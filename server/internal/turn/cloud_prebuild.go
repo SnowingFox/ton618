@@ -12,6 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -21,7 +22,7 @@ import (
 
 // pushCloudBranch pushes the thread's branch at the end of a cloud turn (never the default
 // branch). Best effort: a failure is logged and recorded as an event, never fails the turn.
-func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string) {
+func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string, rec protocol.TurnRecord, git GitSettings) {
 	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
 		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
 	}
@@ -48,7 +49,14 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	// The thread's next turn waits for this (the sandbox is still held): keep it short.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	res, err := pushOnceMore(ctx, branchPush(cl.exec, cwd, thread.ID, branch, def).Push)
+	if waits, stop := c.turnEndWaits(ctx, cl, thread, cwd, def, rec); stop {
+		if svc, _ := c.cloudService(); svc != nil && waits != nil {
+			svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, nil, false, waits)
+		}
+		return
+	}
+	push := branchPush(cl.exec, cwd, thread.ID, branch, def, git)
+	res, err := pushOnceMore(ctx, push.Push)
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
@@ -57,7 +65,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		// Only a proof settles an earlier failure, so look only when there is one.
 		complete := false
 		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
-			proof, perr := c.pushProof(ctx, cl.exec, cwd, thread, branch, def)
+			proof, perr := c.proofOf(ctx, cl.exec, thread, push)
 			complete = perr == nil && proof.Complete() && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
 		}
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
@@ -67,11 +75,33 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	}
 }
 
-// pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
-func (c *Coordinator) pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (cloudsync.Proof, error) {
-	return c.proofOf(ctx, tgt, thread, branchPush(tgt, cwd, thread.ID, branch, def))
+// turnEndWaits: only the person of the thread can push, and somebody else caused this turn. waits is nil when nothing is known
+// to be missing on the remote.
+func (c *Coordinator) turnEndWaits(ctx context.Context, cl *cloudLaunch, thread protocol.Thread, cwd, def string, rec protocol.TurnRecord) (waits error, stop bool) {
+	proj, err := c.store.GetProject(ctx, thread.ProjectID)
+	if err != nil {
+		return nil, false // the push says what is wrong
+	}
+	in := PushLeaveInput{Thread: thread, Project: proj, PersonID: GitPerson(ctx, c.store, thread, rec.UserID, rec.Source), By: githost.PushBySomebody, TurnID: rec.ID}
+	if in.PersonID != "" && in.PersonID == strings.TrimSpace(rec.CausedBy) {
+		in.By = githost.PushByOwnTurn
+	}
+	leave, err := c.askPushLeave(ctx, in)
+	if err == nil {
+		leave.Done()
+		return nil, false
+	}
+	if !errors.Is(err, sandbox.ErrWaitsForPerson) {
+		return nil, false
+	}
+	why, pushed := c.waitsWith(ctx, cl.exec, cwd, thread, def, err)
+	if pushed {
+		return nil, true
+	}
+	return why, true
 }
 
+// proofOf looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
 func (c *Coordinator) proofOf(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread, push cloudsync.BranchPush) (cloudsync.Proof, error) {
 	root := sandboxWorkspaceRoot(ctx, tgt)
 	if members, own := sandbox.OwnWorkOnly(ctx); own {
@@ -109,10 +139,12 @@ func (c *Coordinator) otherCheckouts(ctx context.Context, thread protocol.Thread
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
-func branchPush(tgt target.ExecutionTarget, cwd, threadID, branch, def string) cloudsync.BranchPush {
+func branchPush(tgt target.ExecutionTarget, cwd, threadID, branch, def string, git GitSettings) cloudsync.BranchPush {
+	env := map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": threadID}
+	addGitSettings(env, git, "")
 	return cloudsync.BranchPush{Branch: branch, Default: def, Run: func(ctx context.Context, script string, stdin []byte) (cloudsync.ShellOutput, error) {
 		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Stdin: stdin,
-			Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": threadID}, Timeout: 80 * time.Second})
+			Env: env, Timeout: 80 * time.Second})
 		if err != nil {
 			return cloudsync.ShellOutput{}, err
 		}
@@ -192,10 +224,18 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	if cwd == "" {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
 	}
+	leave, err := c.leaveToSave(ctx, thread, false)
+	if errors.Is(err, sandbox.ErrWaitsForPerson) {
+		err, _ = c.waitsWith(ctx, tgt, cwd, thread, def, err)
+	}
+	if err != nil {
+		return sandbox.SavedWork{Branch: branch}, err
+	}
+	defer leave.Done()
 	if sandbox.OnSharedDisk(ctx) {
 		return w.saveSharedCheckout(ctx, st, thread, tgt, cwd)
 	}
-	push := branchPush(tgt, cwd, thread.ID, branch, def)
+	push := branchPush(tgt, cwd, thread.ID, branch, def, leave.Git)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
 	res, err := pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
 		return push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
@@ -207,7 +247,7 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	if err = c.pushProblem(ctx, thread, res, err); err != nil {
 		return saved, err
 	}
-	proof, err := c.pushProof(ctx, tgt, cwd, thread, branch, def)
+	proof, err := c.proofOf(ctx, tgt, thread, push)
 	if err != nil {
 		return saved, fmt.Errorf("can't check that everything is saved: %w", err)
 	}

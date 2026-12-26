@@ -80,6 +80,16 @@ describe("the warning that work is not saved", () => {
     await settle();
     expect(reports).toEqual(['POST /api/cloud/sandboxes/sbx_1/warned {"id":"sbx_1","use":4,"failure":2}']);
   });
+  test("the quiet line about work that waits for its person counts too, and Save saves it", async () => {
+    await show({ ...KEPT, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push there" });
+    look!(1);
+    await settle();
+    expect(reports).toEqual(['POST /api/cloud/sandboxes/sbx_1/warned {"id":"sbx_1","use":4,"failure":2}']);
+    const save = document.querySelector('[data-slot="notice-action"]') as unknown as Record<string, { onClick(e: object): void }>;
+    save[Object.keys(save).find((k) => k.startsWith("__reactProps"))!]!.onClick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    expect(reports[1]).toStartWith("POST /api/cloud/sandboxes/sbx_1/save");
+  });
   test("a hidden tab has shown nothing", async () => {
     await show(KEPT);
     (document as unknown as { visibilityState: string }).visibilityState = "hidden";

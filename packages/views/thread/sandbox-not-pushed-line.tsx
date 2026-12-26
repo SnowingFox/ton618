@@ -1,21 +1,23 @@
 import * as React from "react";
-import { useApi, useWhoAmI, type CloudSandbox } from "@ton618/core";
-import { Notice } from "@ton618/ui";
+import { useApi, useSaveCloudSandbox, useWhoAmI, type CloudSandbox } from "@ton618/core";
+import { Notice, NoticeAction, toast } from "@ton618/ui";
+import { sentence } from "./cloud-problem";
 
 /** How long before its date files that a save left out become a warning. The server only counts a look from then on. */
 const WARN_BEFORE_MS = 72 * 3_600_000;
 
 /**
- * What this live sandbox has that is nowhere else. "warn": a save failed, or files that are never saved, like .env, are only
+ * What this live sandbox has that is nowhere else. "waits": only its person can push it. "warn": a save failed, or files that are never saved, like .env, are only
  * here and the date is near. "quiet": such files, long before the date. "unproven": a save worked, but nothing shows that it was
  * everything, so the sandbox is never deleted by itself.
  */
 export function unsavedWork(
   sandbox: Pick<CloudSandbox, "state" | "stateReason" | "keepUntil"> | null | undefined,
   now = Date.now(),
-): "warn" | "quiet" | "unproven" | null {
+): "warn" | "waits" | "quiet" | "unproven" | null {
   if (!sandbox || !["running", "pausing", "paused", "resuming"].includes(sandbox.state)) return null;
   if (sandbox.stateReason === "not_pushed") return "warn";
+  if (sandbox.stateReason === "waits_for_person") return "waits";
   if (sandbox.stateReason === "left_out") return Date.parse(sandbox.keepUntil ?? "") - now <= WARN_BEFORE_MS ? "warn" : "quiet";
   return sandbox.stateReason === "unproven" ? "unproven" : null;
 }
@@ -98,6 +100,46 @@ export function SandboxNotPushedLine({
         {paused || leftOut
           ? "The next message in Cloud goes on in it and keeps it longer."
           : refused && "Take the file out of the commits, or push the branch yourself if the file may be public."}
+      </Notice>
+    </div>
+  );
+}
+
+/**
+ * Only the person themself can push this work (TON-505). Nothing failed, so the line is quiet, but it says all that a warning
+ * says: what isn't pushed, from when the sandbox can be deleted, and how to keep the work. Their look counts as the warning.
+ */
+export function SandboxWaitsLine({ sandbox, className }: { sandbox: CloudSandbox; className?: string }): React.JSX.Element {
+  const line = React.useRef<HTMLDivElement>(null);
+  useReportSeen(sandbox, line);
+  const me = useWhoAmI().data?.userId;
+  const save = useSaveCloudSandbox();
+  const theirs = Boolean(me && me === sandbox.ownerUserId);
+  const until = isPastDate(sandbox.keepUntil) ? "" : keptUntil(sandbox.keepUntil);
+  const why = (sandbox.error || "Work in this sandbox waits for its owner").replace(/\bin it\b/, "in this sandbox");
+  return (
+    <div ref={line} data-slot="sandbox-waits" className={className}>
+      <Notice
+        tone="neutral"
+        action={
+          theirs && (
+            <NoticeAction
+              disabled={save.isPending}
+              onClick={() =>
+                save.mutate(
+                  { id: sandbox.id, threadId: sandbox.threadId },
+                  { onSuccess: () => toast.success("Saved"), onError: (e) => toast.error(e.message) },
+                )
+              }
+            >
+              {save.isPending ? "Saving" : "Save"}
+            </NoticeAction>
+          )
+        }
+      >
+        {sentence(why)} {until ? `From ${until} the sandbox can be deleted, with everything in it that isn't pushed.` : "The sandbox can be deleted soon, with everything in it that isn't pushed."}{" "}
+        {theirs ? "Send a message or save it to keep the work." : "A message from its owner keeps the work."}
+        {sandbox.roomRunsOut && " There is little room left for sandboxes here, so please don't wait long."}
       </Notice>
     </div>
   );

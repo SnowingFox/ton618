@@ -3,9 +3,12 @@ package turn
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -25,6 +28,7 @@ type GitAccessInput struct {
 	// After is an earlier answer for the same work, whose token the Git host didn't accept (zero =
 	// none): the same account gets a new one.
 	After GitAccess
+	Turn  GitTurn
 }
 
 // GitHostProblem is a GitAccessSource's error: why the Git host couldn't be asked. It says nothing
@@ -56,8 +60,22 @@ type GitAccess struct {
 	// CloneURL is the https address to use instead of the project's where the computer isn't the
 	// person's own, so that an ssh address neither ignores the credential nor uses its key.
 	CloneURL string
-	// Message, Fix: when not usable, who has to do what, and the button the thread offers.
+	// Through is the https address that git really talks to for this clone or fetch, "" = the repository's own. Token is for
+	// it alone, and origin keeps the repository's address. It is not used on the person's own computer.
+	Through string
+	// ServerURL: see target.GitCredential. Only in the cloud.
+	ServerURL string
+	// OnDemand: a clone in the cloud leaves out the contents of files until git needs them. On a computer it has them all:
+	// git would ask for the rest with the logins that are saved there.
+	OnDemand bool
+	// NoLFS: large files can't be had through that address, so their pointers stay in the checkout.
+	NoLFS bool
+	// Message, Fix: when not usable, who has to do what, and the button the thread offers. Button: what it shows and
+	// opens when the host has a page of its own.
 	Message, Fix string
+	Button       *protocol.FixButton
+	// About is what people read about the host. Without it (tests) the hosts that every server knows count.
+	About githost.Integration
 	// Left: the person isn't in the workspace any more, in words. A public repository is usable all the same.
 	Left string
 }
@@ -84,12 +102,13 @@ func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt pro
 	}
 	actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return fn(actx, GitAccessInput{WorkspaceID: firstNonEmptyStr(workspaceID, project.WorkspaceID), PersonID: gitperson.From(ctx), Target: tgt, Project: project, Credential: credential, After: after})
+	return fn(actx, GitAccessInput{WorkspaceID: firstNonEmptyStr(workspaceID, project.WorkspaceID), PersonID: gitperson.From(ctx), Target: tgt, Project: project, Credential: credential, After: after, Turn: gitTurnFrom(ctx)})
 }
 
 // gitAccessError: the person can't use the project's repository. Its text names who has to act.
 type gitAccessError struct {
 	message, fix string
+	button       *protocol.FixButton
 	problem      *GitHostProblem // the host couldn't be asked
 }
 
@@ -111,7 +130,7 @@ func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, 
 		return a, &gitAccessError{fix: protocol.CheckoutFixRetry, problem: p,
 			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": " + why}
 	case !a.OwnComputer && !a.Usable:
-		return a, &gitAccessError{message: a.Message, fix: a.Fix}
+		return a, &gitAccessError{message: a.Message, fix: a.Fix, button: a.Button}
 	}
 	return a, nil
 }
@@ -162,6 +181,7 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	}
 	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)
 	rep.fixUserID = gitperson.From(ctx)
+	rep.buttonOf(err)
 	if isCloudTarget(l.tgtCfg) && strings.TrimSpace(thread.ParentThreadID) == "" && !c.hasLiveSandbox(ctx, thread.ID) {
 		rep.failMissing(&codeMissingError{line: denied.message, fix: denied.fix, without: protocol.CheckoutWithoutCode})
 	} else {
@@ -171,7 +191,43 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	return false
 }
 
+// ThroughFor is Through, but never on the person's own computer.
+func (a GitAccess) ThroughFor() string {
+	if a.OwnComputer {
+		return ""
+	}
+	return strings.TrimSpace(a.Through)
+}
+
 // gitCredential is what a clone or fetch authenticates with.
 func (a GitAccess) gitCredential() target.GitCredential {
-	return target.GitCredential{Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer}
+	return target.GitCredential{Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), ServerURL: a.ServerURL, NoLFS: a.NoLFS && !a.OwnComputer}
+}
+
+// fetchBranchFiles gets the files of a branch that a clone on demand left out, with the access of ctx's person: the server's
+// own git commands have none. It reports whether there was something to get, so that the command can run once more.
+func (c *Coordinator) fetchBranchFiles(ctx context.Context, tgt target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID, dir, branch string) bool {
+	repoURL := strings.TrimSpace(project.RepoURL)
+	access, err := c.requireGitAccess(ctx, workspaceID, tgtCfg, project, GitAccess{})
+	if err != nil || !access.OnDemand || !strings.HasPrefix(firstNonEmptyStr(access.CloneURL, repoURL), "https://") {
+		return false
+	}
+	fetched := false
+	err = WithGitToken(ctx, repoURL, access, func(ctx context.Context, after GitAccess) (GitAccess, error) {
+		return c.requireGitAccess(ctx, workspaceID, tgtCfg, project, after)
+	}, func(a GitAccess) error {
+		var err error
+		for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch, "refs/remotes/origin/HEAD"} {
+			got, ferr := target.FetchMissingFiles(ctx, tgt, dir, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), ref, a.gitCredential(), checkoutFetchTimeout)
+			if fetched = fetched || got; ferr == nil {
+				return nil
+			}
+			err = ferr
+		}
+		return err
+	})
+	if err != nil {
+		log.Printf("project %s: get the files of a branch: %s", project.ID, errkind.Of(err))
+	}
+	return fetched
 }

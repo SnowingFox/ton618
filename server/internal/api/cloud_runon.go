@@ -13,6 +13,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -260,6 +261,9 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 			// "Use cloud snapshots" is the environment's prebuild toggle (on by default).
 			info.Enabled = env.Spec.Prebuild.Enabled
 		}
+	}
+	if ref, err := githost.ParseURL(proj.RepoURL); err == nil && !s.gitHostRegistry().Can(ref).Snapshots {
+		info.Enabled, info.NoSnapshots = false, true
 	}
 	template := ""
 	if s.cloud != nil {

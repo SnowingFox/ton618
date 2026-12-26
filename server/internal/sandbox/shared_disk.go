@@ -156,7 +156,10 @@ func (e sharedFailure) outcome(fullDays int) db.CloudSaveOutcome {
 	if e.doubt != "" {
 		return db.CloudSaveUnproven
 	}
-	return db.CloudSaveRefused
+	if !slices.ContainsFunc(e.failed, func(err error) bool { return !errors.Is(err, ErrWaitsForPerson) }) {
+		return db.CloudSaveWaits
+	}
+	return db.CloudSaveRefused // somebody may have repaired it, so another save looks before the end
 }
 
 // stopCommandsScript stops what the threads named in its arguments left running: an agent's commands inherit

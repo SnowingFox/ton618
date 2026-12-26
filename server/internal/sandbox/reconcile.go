@@ -218,6 +218,13 @@ func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Inf
 		}
 		return
 	}
+	if r.SaveOutcome == db.CloudSaveWaits {
+		if unlock, err := s.tryLockThreads(ctx, r); err == nil {
+			defer unlock()
+			s.endWaiting(ctx, r)
+		}
+		return
+	}
 	if s.pastDate(r) && r.SaveOutcome != db.CloudSaveNoResult {
 		// What a save found says what the remote had then. It can have lost the branch since, so only a save right before the
 		// end permits it (TON-467).
@@ -245,8 +252,8 @@ func (s *Service) pastDate(r db.CloudSandboxRow) bool {
 // endPastDate ends a used sandbox whose date has passed, right after the save that found r, when the database permits it. Without a result of its last save, a
 // proof or a warning it stays. A spare one has no date: it stays until an operator decides.
 func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
-	if !s.pastDate(r) ||
-		(r.SaveOutcome != db.CloudSaveSaved && (r.SaveOutcome != db.CloudSaveRefused || r.WarnedAt == nil)) {
+	warned := r.WarnedAt != nil && (r.SaveOutcome == db.CloudSaveRefused || r.SaveOutcome == db.CloudSaveWaits)
+	if !s.pastDate(r) || r.SaveOutcome != db.CloudSaveSaved && !warned {
 		return false
 	}
 	_, err := s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)

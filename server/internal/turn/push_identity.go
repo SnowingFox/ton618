@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -23,11 +24,15 @@ type PushIdentity struct {
 	Account string
 	// Connected: the person has an account for the repository's host, so git signs in with it.
 	Connected bool
-	// NoSignIn says why git can't sign in on this computer ("" = it can). Set by checkGitHelper.
+	// NoSignIn says why git can't sign in on this computer ("" = it can).
 	NoSignIn string
 	// HelperToken is the turn's own token that `ton git-credential` authenticates with. Set at
 	// launch by withHelperToken.
 	HelperToken string
+	// About is what people read about the repository's host. Without it the hosts that every server knows count.
+	About githost.Integration
+	// Git is what the repository's host hands to git for this turn, on any computer but the person's own.
+	Git GitSettings
 }
 
 // GitComputer is whose computer a turn runs on, as far as git is concerned.
@@ -49,6 +54,7 @@ type PushIdentityInput struct {
 	Thread   protocol.Thread
 	Target   protocol.ExecutionTarget
 	PersonID string // GitPerson
+	Turn     GitTurn
 }
 
 // PushIdentitySource decides a turn's push identity (nil = the computer's own git).
@@ -135,6 +141,7 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 	out[GitIdentityEnv] = GitIdentityApp
 	out["GIT_TERMINAL_PROMPT"] = "0" // nobody is there to type a password: fail instead of waiting
 	if id.Computer == GitCloudComputer {
+		addGitSettings(out, id.Git, existing)
 		return out
 	}
 	params := []string{gitConfigParam("credential.helper="), gitConfigParam("commit.gpgsign=false"), gitConfigParam("tag.gpgsign=false")}
@@ -160,6 +167,7 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 	if id.HelperToken != "" {
 		out[GitCredentialTokenEnv] = id.HelperToken
 	}
+	addGitSettings(out, id.Git, joined)
 	return out
 }
 
@@ -182,7 +190,11 @@ func PushIdentityNote(id PushIdentity) string {
 		sb.WriteString(" " + id.NoSignIn + ". Pushes and private fetches fail here: if the user asks for one, tell them why and to use another computer.")
 	} else if id.RepoURL != "" && id.Account != "" {
 		sb.WriteString(fmt.Sprintf(" Pushes and pull requests go out as %s: plain `git push` and `ton prs create` already authenticate, for this repository only.", id.Account))
-		sb.WriteString(" GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push. If GitHub refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect GitHub in Settings → Account → Integrations. If it says permission denied (403), don't try again: the user needs write access to the repository, and the ton618 GitHub App has to be installed for it (same page).")
+		about := id.About
+		if about.Name == "" {
+			about, _ = githost.AboutAddress(id.RepoURL)
+		}
+		sb.WriteString(" " + about.PushHelp())
 	}
 	sb.WriteString(" Never run `gh auth login`, ask for a token, or change git credential or identity settings." + say)
 	return sb.String()

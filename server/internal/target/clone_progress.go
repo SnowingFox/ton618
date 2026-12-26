@@ -42,6 +42,11 @@ type CloneRequest struct {
 	Token string
 	// Isolated: see GitCredential.Isolated.
 	Isolated bool
+	// Through, ServerURL and NoLFS: see GitCredential.
+	Through, ServerURL string
+	NoLFS              bool
+	// OnDemand leaves out the contents of files until git needs them, which takes the network and the access again.
+	OnDemand bool
 	Timeout  time.Duration
 }
 
@@ -106,9 +111,20 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 	if branch != "" {
 		flags += " --branch " + ShellQuote(branch)
 	}
-	read, auth, err := GitCredential{Username: req.Username, Token: req.Token, Isolated: req.Isolated}.gitFlags(repoURL)
+	if req.OnDemand {
+		flags += " --filter=blob:none"
+	}
+	if req.NoLFS {
+		flags += ` "$@"`
+	}
+	read, auth, err := GitCredential{Username: req.Username, Token: req.Token, Isolated: req.Isolated, Through: req.Through, ServerURL: req.ServerURL, NoLFS: req.NoLFS}.gitFlags(repoURL)
 	if err != nil {
 		return "", err
+	}
+	if req.NoLFS { // the new checkout keeps it, for its worktrees
+		read += `set --
+if command -v git-lfs >/dev/null 2>&1; then set -- --config 'filter.lfs.smudge=git-lfs smudge --skip -- %f' --config 'filter.lfs.process=git-lfs filter-process --skip'; fi
+`
 	}
 	return fmt.Sprintf(`%sdest=%s
 while [ "$dest" != "/" ] && [ "${dest%%/}" != "$dest" ]; do dest="${dest%%/}"; done

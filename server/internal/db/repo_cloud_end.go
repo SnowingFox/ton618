@@ -137,8 +137,9 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 				WHEN 'person' THEN use_count = 0 OR (s.id = $3 AND use_count = $4 AND `+cloudSaveFailure+` IN (0, $5))
 				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND `+cloudHolder+` = '' AND save_use = use_count
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
-					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE) -- right after a save (TON-467)
-					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))
+					AND ((save_outcome = 'waits' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8)) -- no save could work (TON-505)
+						OR (COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE) -- right after a save (TON-467)
+							AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))))
 				WHEN 'moved' THEN NOT nobodys AND state = 'running' AND thread_id = '' AND `+cloudHolder+` = '' AND NOT `+cloudPublishes+`
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE) AND save_outcome = 'saved' AND save_use = use_count
 					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)

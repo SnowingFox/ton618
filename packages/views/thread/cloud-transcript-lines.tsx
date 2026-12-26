@@ -3,7 +3,7 @@ import { keptInPulls, type CloudSandbox, type TurnRecord } from "@ton618/core";
 import { DotGridLoader, Notice, TextShimmer, cn } from "@ton618/ui";
 import { formatRetention } from "../cloud/cloud-model";
 import { sentence } from "./cloud-problem";
-import { SandboxNotPushedLine, SandboxWorkLostLine, isPastDate, keptUntil, unsavedWork } from "./sandbox-not-pushed-line";
+import { SandboxNotPushedLine, SandboxWaitsLine, SandboxWorkLostLine, isPastDate, keptUntil, unsavedWork } from "./sandbox-not-pushed-line";
 
 /**
  * Where a turn's sandbox is (TON-204): starting, paused after the turn, or ended. A turn that Cloud
@@ -66,6 +66,7 @@ export function SandboxIdleLine({
   if (!sandbox) return null;
   const unsaved = unsavedWork(sandbox);
   if (unsaved === "warn") return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
+  if (unsaved === "waits") return <SandboxWaitsLine sandbox={sandbox} className={className} />;
   if (sandbox.workLost) return <SandboxWorkLostLine savedAt={sandbox.savedAt} className={className} />;
   const text = startFailed ? null : idleText(sandbox, unsaved, retentionSeconds);
   // It is there after every pause, so it stays quieter than a line that asks for something.

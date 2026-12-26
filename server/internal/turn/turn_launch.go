@@ -56,6 +56,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 	ctx = gitperson.With(ctx, GitPerson(ctx, c.store, thread, input.UserID, input.Source))
+	ctx = c.withGitTurn(ctx, l, res)
 	if !c.checkGitAccess(ctx, l, thread, res) {
 		return
 	}
@@ -265,7 +266,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		pushThread, pushCwd := thread, ws.effectiveCwd
 		l.m.beforeRelease = func() {
 			c.syncCloudDriveTurnEnd(cloud, pushThread)
-			c.pushCloudBranch(cloud, pushThread, pushCwd)
+			c.pushCloudBranch(cloud, pushThread, pushCwd, turnRecord, assembled.git)
 		}
 	}
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, ws.effectiveCwd, turnReq)

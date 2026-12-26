@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 )
 
 var (
@@ -117,6 +119,22 @@ func APIBaseURLFor(host string, kind HostKind) string {
 	default:
 		return ""
 	}
+}
+
+// Address is the address of a repository that a client names: "owner/name" is one on GitHub, as older clients send it.
+func Address(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if slug := githubapp.RepoSlugFromURL(raw); slug != "" {
+		return "https://github.com/" + slug + ".git"
+	}
+	return raw
+}
+
+// SameRepository reports whether two addresses are of one repository.
+func SameRepository(a, b string) bool {
+	x, errX := ParseURL(a)
+	y, errY := ParseURL(b)
+	return errX == nil && errY == nil && strings.EqualFold(x.NormalizedRemote(), y.NormalizedRemote())
 }
 
 // ParseURL parses an HTTPS, SSH (`ssh://`), or SCP-like (`git@host:path`) git repository URL

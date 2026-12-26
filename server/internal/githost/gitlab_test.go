@@ -298,13 +298,13 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 	if _, err := reg.GitLab().GitCredentials(ctx, glRef, AuthContext{ActingUserID: "user-expired"}); !errors.Is(err, ErrAuthRequired) {
 		t.Fatalf("expired token should fail with ErrAuthRequired, got %v", err)
 	}
-	if det, err := reg.Detect(ctx, "ws", "user-expired", "https://gitlab.com/group/repo.git", false); err != nil || det.HasToken {
+	if det, err := reg.Detect(ctx, AuthContext{WorkspaceID: "ws", ActingUserID: "user-expired"}, "https://gitlab.com/group/repo.git", false); err != nil || det.HasToken {
 		t.Fatalf("Detect must not report expired token as ready: %+v, err=%v", det, err)
 	}
 
 	// 11. Detect with default DialPolicy propagates ErrBlockedHost when probing loopback.
 	strictReg := NewRegistry(RegistryOptions{Store: store})
-	if _, err := strictReg.Detect(ctx, "ws", "", "https://127.0.0.1/org/repo.git", true); !errors.Is(err, ErrBlockedHost) {
+	if _, err := strictReg.Detect(ctx, AuthContext{WorkspaceID: "ws"}, "https://127.0.0.1/org/repo.git", true); !errors.Is(err, ErrBlockedHost) {
 		t.Fatalf("Detect(probe=true) on loopback = %v, want ErrBlockedHost", err)
 	}
 

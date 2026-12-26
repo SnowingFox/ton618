@@ -17,7 +17,8 @@ type ProjectGitCheck struct {
 	// Message is for the person: what is missing and what to do.
 	Message string `json:"message"`
 	// Fix is a CheckoutFix* the person can do about it ("" = nothing but checking again).
-	Fix string `json:"fix,omitempty"`
+	Fix       string     `json:"fix,omitempty"`
+	FixButton *FixButton `json:"fixButton,omitempty"` // nil = what Fix always shows
 	// Address is the repository that Fix is for. It may be another folder's than the project's own.
 	Address string `json:"address,omitempty"`
 	// Note is something else to know after a change of the address.

@@ -204,6 +204,11 @@ describe("setupEnvironmentView", () => {
     );
     expect(setupEnvironmentView({ ...err, fix: "connect_gitlab" })?.fix?.label).toBe("Connect GitLab");
     expect(setupEnvironmentView({ ...err, fix: "install_github_app" })?.fix?.label).toBe("Install the GitHub App");
+    // The words and the page of the host itself, and never an address outside of the app (TON-505).
+    const own = { ...err, fix: "connect_host" as const, fixButton: { label: "Connect Code", page: "/settings/account/integrations/code" } };
+    expect(setupEnvironmentView(own)?.fix).toEqual({ kind: "connect_host", label: "Connect Code", page: "/settings/account/integrations/code" });
+    expect(setupEnvironmentView({ ...own, fixButton: { page: "//example.com" } })?.fix).toEqual({ kind: "connect_host", label: "Connect account", page: "/settings/account/integrations" });
+    expect(setupEnvironmentView({ ...own, fix: "connect_gitlab", fixButton: { label: "Connect git.example.com" } })?.fix?.label).toBe("Connect git.example.com");
     // A Git account is its owner's to connect: another member gets Retry (TON-371).
     const adas = setupEnvironmentView({ ...err, fix: "connect_github", fixUserId: "ada" })!.fix!;
     expect(checkoutFixFor(adas, "ada")).toEqual({ kind: "connect_github", label: "Connect GitHub" });

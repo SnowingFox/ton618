@@ -34,21 +34,21 @@ type BotMemory struct {
 
 // BotConfig stores per-bot defaults for spawning crew threads and PR workflows.
 type BotConfig struct {
-	CrewTargetID       string            `json:"crewTargetId,omitempty"`
-	CrewMachineID      string            `json:"crewMachineId,omitempty"`
-	CrewHarness        HarnessID         `json:"crewHarness,omitempty"`
-	CrewModelKey       string            `json:"crewModelKey,omitempty"`
-	CrewRouteID        string            `json:"crewRouteId,omitempty"`
-	CrewEffort         EffortLevel       `json:"crewEffort,omitempty"`
-	MaxConcurrentCrew  int               `json:"maxConcurrentCrew,omitempty"`
-	BranchPrefix       string            `json:"branchPrefix,omitempty"`
-	PRDefaultDraft     *bool             `json:"prDefaultDraft,omitempty"`
-	AutoWakeOnCrewDone *bool             `json:"autoWakeOnCrewDone,omitempty"`
+	CrewTargetID       string      `json:"crewTargetId,omitempty"`
+	CrewMachineID      string      `json:"crewMachineId,omitempty"`
+	CrewHarness        HarnessID   `json:"crewHarness,omitempty"`
+	CrewModelKey       string      `json:"crewModelKey,omitempty"`
+	CrewRouteID        string      `json:"crewRouteId,omitempty"`
+	CrewEffort         EffortLevel `json:"crewEffort,omitempty"`
+	MaxConcurrentCrew  int         `json:"maxConcurrentCrew,omitempty"`
+	BranchPrefix       string      `json:"branchPrefix,omitempty"`
+	PRDefaultDraft     *bool       `json:"prDefaultDraft,omitempty"`
+	AutoWakeOnCrewDone *bool       `json:"autoWakeOnCrewDone,omitempty"`
 	// AutoSaveUploadsToDrive mirrors images and files pasted/uploaded in this captain (or
 	// workstream) thread into Captain Drive under owner/YYYY-MM-DD/<name>. Unset (nil) defaults
 	// to true (TON-239).
-	AutoSaveUploadsToDrive *bool         `json:"autoSaveUploadsToDrive,omitempty"`
-	EnvVars            map[string]string `json:"envVars,omitempty"`
+	AutoSaveUploadsToDrive *bool             `json:"autoSaveUploadsToDrive,omitempty"`
+	EnvVars                map[string]string `json:"envVars,omitempty"`
 	// ChatLayout is how the captain's conversation is drawn: "" (transcript) or "chat"
 	// (avatars, steps folded after the answer). Workstreams default to chat (TON-228).
 	ChatLayout string `json:"chatLayout,omitempty"`
@@ -110,6 +110,8 @@ type BotFileContent struct {
 type BotPullRequestsResponse struct {
 	BotID        string            `json:"botId"`
 	PullRequests []PullRequestInfo `json:"pullRequests"`
+	// Missing: repositories whose Git host gave no answer in time. Nobody knows what is there.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // BranchLayer is one branch's place in a stacked-diff chain, read from git metadata

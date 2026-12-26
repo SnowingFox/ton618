@@ -202,6 +202,8 @@ export interface BotFileContent {
 export interface BotPullRequestsResponse {
   botId: string;
   pullRequests: PullRequestInfo[];
+  /** Repositories whose Git host gave no answer in time: nobody knows what is there. */
+  missing?: string[];
 }
 
 /**

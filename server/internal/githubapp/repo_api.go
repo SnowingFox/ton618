@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -441,7 +442,10 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// RepoSlugFromURL returns "owner/name" for a github.com https/ssh/scp URL ("" otherwise).
+// ownerAndName is a repository without a host. The short ssh address of another host, "git@example.com:team/app", is none.
+var ownerAndName = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+// RepoSlugFromURL returns "owner/name" for a github.com https/ssh/scp URL or a plain "owner/name" ("" otherwise).
 func RepoSlugFromURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -455,8 +459,8 @@ func RepoSlugFromURL(raw string) string {
 	default:
 		u, err := url.Parse(s)
 		if err != nil || (u.Host != "github.com" && u.Host != "www.github.com") {
-			if !strings.Contains(s, "://") && strings.Count(s, "/") == 1 {
-				rest = s // owner/name
+			if ownerAndName.MatchString(s) {
+				rest = s
 				break
 			}
 			return ""

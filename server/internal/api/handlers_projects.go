@@ -13,8 +13,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githubapp"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -173,58 +171,8 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a Git repository URL")
 			return
 		}
-		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
-			access, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: wsID, PersonID: s.requestGitPerson(r), RepoURL: repoURL, API: true})
-			switch {
-			case err == nil && access.GitHub != nil:
-				if info, err := access.GitHub.RepoInfo(ctx); err == nil {
-					// Preserve explicit SSH URLs for device checkouts when clone:false (L1).
-					if in.Clone || strings.HasPrefix(strings.ToLower(repoURL), "https://") {
-						repoURL = "https://github.com/" + info.FullName + ".git"
-					}
-					if defaultBranch == "" {
-						defaultBranch = info.DefaultBranch
-					}
-				}
-			case err != nil && in.Clone:
-				writeError(w, http.StatusBadGateway, "github_error", gitHostProblem("GitHub", err))
-				return
-			case in.Clone && access.State != gitAccessNotConfigured:
-				msg, _ := s.gitAccessAnswer(r, access)
-				writeError(w, http.StatusConflict, "github_app_missing", msg)
-				return
-			}
-		} else {
-			// TON-230 / TON-323: GitLab.com and self-hosted Git hosts work machine-free via native
-			// git over HTTPS + sealed tokens, or on devices with the user's own credentials.
-			authCtx := githost.AuthContext{
-				WorkspaceID:          wsID,
-				ActingUserID:         s.requestGitPerson(r),
-				AllowAnonymous:       true,
-			}
-			ref, prov, rerr := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
-			if rerr != nil {
-				if in.Clone {
-					writeError(w, http.StatusBadRequest, "validation_error",
-						"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
-					return
-				}
-				parsed, perr := githost.ParseURL(repoURL)
-				if perr != nil {
-					writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
-					return
-				}
-				// Preserve explicit SSH URLs for device-side SSH checkouts; canonicalize HTTPS URLs.
-				if parsed.Scheme == "https" {
-					repoURL = parsed.HTTPSURL
-				}
-			} else {
-				// Canonicalize to HTTPS unless the user explicitly created a machine-free SSH project.
-				if in.Clone || ref.Scheme == "https" {
-					repoURL = ref.HTTPSURL
-				}
-				s.enrichGitLabProjectMetadata(ctx, r, ref, prov, authCtx, in.Clone || ref.Scheme == "https", &repoURL, &defaultBranch)
-			}
+		if !s.cloudProjectRepo(w, r, wsID, in.Clone, &repoURL, &defaultBranch) {
+			return
 		}
 		cwd = ""
 	} else {
@@ -299,7 +247,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 				return
 			}
 			// As the person who asks: their account, and on their own computer its git login.
-			clonedPath, err := s.cloneAsPerson(ctx, execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
+			clonedPath, err := s.cloneAsPerson(auth.WithCause(ctx, s.causedBy(r)), execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, "clone_failed", err.Error())
 				return

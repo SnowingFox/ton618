@@ -29,9 +29,9 @@ func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Post("/git-hosts/tokens/{id}/test", s.handleTestGitHostToken)
 	api.Post("/git-hosts/detect", s.handleDetectGitHost)
 
-	api.Post("/git-hosts/pulls", s.handleCreateGitHostPull)
-	api.Post("/git-hosts/pulls/{number}/merge", s.handleMergeGitHostPull)
-	api.Patch("/git-hosts/pulls/{number}", s.handleUpdateGitHostPull)
+	api.Post("/git-hosts/pulls", s.handleCreateChangeRequest)
+	api.Post("/git-hosts/pulls/{number}/merge", s.handleMergeChangeRequest)
+	api.Patch("/git-hosts/pulls/{number}", s.handleUpdateChangeRequest)
 }
 
 // wireCloneTokenSources gives the coordinator the turn's person's Git access and identity (TON-371).
@@ -42,18 +42,23 @@ func (s *Server) wireCloneTokenSources() {
 	s.coordinator.SetGitAccessSource(s.turnGitAccess)
 	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
 	s.coordinator.SetSharedSaves(sharedSaves{s})
+	s.coordinator.SetPushLeaveSource(s.pushLeave)
+	s.coordinator.SetOnGitTurnEnded(func(ctx context.Context, turnID string) { s.gitHostRegistry().TurnEnded(ctx, turnID) })
 }
 
-// SetGitHosts overrides the Server's githost.Registry (used by tests to inject mock upstreams).
+// SetGitHosts replaces the Server's githost.Registry: a server with more hosts, or a test.
 func (s *Server) SetGitHosts(reg *githost.Registry) {
 	s.gitHostsMu.Lock()
 	s.gitHosts = reg
 	s.gitHostsMu.Unlock()
 }
 
-// gitHostRegistry returns the cached Registry, lazily constructing and storing one shared
+// gitHostRegistry is the one place that knows Git hosts apart. It works with the server's GitHub App.
+func (s *Server) gitHostRegistry() *githost.Registry { return s.storedGitHosts().WithGitHub(s.github) }
+
+// storedGitHosts returns the cached Registry, lazily constructing and storing one shared
 // instance so underlying HTTP transports and connection pools are reused across requests.
-func (s *Server) gitHostRegistry() *githost.Registry {
+func (s *Server) storedGitHosts() *githost.Registry {
 	s.gitHostsMu.RLock()
 	reg := s.gitHosts
 	s.gitHostsMu.RUnlock()
@@ -71,6 +76,7 @@ func (s *Server) gitHostRegistry() *githost.Registry {
 	}
 	s.gitHosts = githost.NewRegistry(githost.RegistryOptions{
 		GitHub: s.github,
+		Hosts:  s.moreGitHosts,
 		Store:  store,
 		Policy: githost.DialPolicy{
 			AllowPrivateHosts: githost.ParseAllowPrivateHosts(s.cfg.GitHostAllowPrivateHosts()),
@@ -194,9 +200,8 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if githost.DetectHostKind(host) == githost.HostGitHub {
-		writeError(w, http.StatusBadRequest, "github_first_class",
-			"GitHub uses the first-class GitHub App integration. Connect it in Settings → Account → Integrations → GitHub.")
+	if about := s.gitHostRegistry().AboutHost(host); !about.Tokens {
+		writeError(w, http.StatusBadRequest, about.CodeNoToken(), about.Name+" takes no token here. Connect it in "+about.Page+".")
 		return
 	}
 	token := strings.TrimSpace(in.Token)
@@ -204,11 +209,8 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "a non-empty token without newlines is required")
 		return
 	}
-	hostKind := strings.ToLower(strings.TrimSpace(in.HostKind))
-	if hostKind == "" {
-		hostKind = string(githost.HostGitLab)
-	}
-	if hostKind != string(githost.HostGitLab) && hostKind != string(githost.HostGeneric) {
+	hostKind, known := githost.ParseTokenHost(in.HostKind)
+	if !known {
 		writeError(w, http.StatusBadRequest, "validation_error", `hostKind must be "gitlab" or "git"`)
 		return
 	}
@@ -229,7 +231,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 
 	probeRepoURL := strings.TrimSpace(in.ProbeRepoURL)
-	shouldVerify := hostKind == string(githost.HostGitLab) || (hostKind == string(githost.HostGeneric) && probeRepoURL != "")
+	shouldVerify := hostKind.HasAPI() || probeRepoURL != ""
 	if in.Verify != nil {
 		shouldVerify = *in.Verify
 	}
@@ -237,7 +239,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	row := db.GitHostTokenRow{
 		UserID:       uid,
 		Host:         host,
-		HostKind:     hostKind,
+		HostKind:     string(hostKind),
 		TokenKind:    tokenKind,
 		GitUsername:  gitUser,
 		AllowSandbox: in.AllowSandbox != nil && *in.AllowSandbox,
@@ -246,7 +248,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var version string
-	if shouldVerify && hostKind == string(githost.HostGeneric) && probeRepoURL != "" {
+	if shouldVerify && !hostKind.HasAPI() && probeRepoURL != "" {
 		ref, perr := githost.ParseURL(probeRepoURL)
 		if perr != nil || ref.Scheme != "https" || ref.Host != host {
 			writeError(w, http.StatusBadRequest, "validation_error", "probeRepoUrl must be an HTTPS repository URL on the same host")
@@ -264,7 +266,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		vctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
-		verr := s.askRepository(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
+		verr := s.gitHostRegistry().Ask(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
 		cancel()
 		release()
 		if verr != nil {
@@ -274,7 +276,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		now := time.Now().UTC()
 		row.LastVerifiedAt = &now
 	}
-	if shouldVerify && hostKind == string(githost.HostGitLab) {
+	if shouldVerify && hostKind.HasAPI() {
 		vctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		vr, verr := s.gitHostRegistry().GitLab().VerifyToken(vctx, host, token, githost.TokenKind(tokenKind))
 		cancel()
@@ -318,7 +320,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// user_git_host_tokens is global per user across workspaces; invalidate every workspace cache entry owned by uid.
-	s.forgetUserHostPRCache(uid)
+	s.forgetPullListsOf(uid)
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
@@ -351,7 +353,7 @@ func (s *Server) handleDeleteGitHostToken(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// user_git_host_tokens is global per user across workspaces; invalidate every workspace cache entry owned by uid.
-	s.forgetUserHostPRCache(uid)
+	s.forgetPullListsOf(uid)
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
@@ -375,7 +377,7 @@ func (s *Server) handleTestGitHostToken(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "token not found")
 		return
 	}
-	if row.HostKind != string(githost.HostGitLab) {
+	if !githost.HostKind(row.HostKind).HasAPI() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"token":   toGitHostTokenDTO(row),
@@ -426,7 +428,7 @@ func (s *Server) handleDetectGitHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	res, err := s.gitHostRegistry().Detect(ctx, s.callerWorkspaceID(r), s.callerUserID(r), in.RepoURL, in.Probe)
+	res, err := s.gitHostRegistry().Detect(ctx, s.hostAuth(r, s.callerWorkspaceID(r), s.callerUserID(r), false), in.RepoURL, in.Probe)
 	if err != nil {
 		s.writeGitHostError(w, err)
 		return

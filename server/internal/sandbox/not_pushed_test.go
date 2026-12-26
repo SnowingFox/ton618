@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
-var person = sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}
+var person = sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1", Confirmed: true}
 
 // newRefusedEnv has a running, idle sandbox whose branch ton618 refuses to push because of .env.
 func newRefusedEnv(t *testing.T) (*env, *saver, *fake.Driver, db.CloudSandboxRow) {

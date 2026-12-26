@@ -64,7 +64,12 @@ type RepoInfo struct {
 	InputsHash func(ctx context.Context, branch string) string
 	// Enabled: "Use cloud snapshots" (environment toggle).
 	Enabled bool
+	// NoSnapshots: the Git host wants none of its code in a snapshot, also not when somebody asks for one.
+	NoSnapshots bool
 }
+
+// ErrNoSnapshotsHere: see RepoInfo.NoSnapshots.
+var ErrNoSnapshotsHere = errors.New("this project's Git host doesn't allow cloud snapshots of its code")
 
 // BuildSizer is an optional SetupRunner extension: the size a project's sandboxes start with now
 // (its environment's override, "" = none). A build uses it, else the workspace default, else the
@@ -108,7 +113,7 @@ type PlannedBuild struct {
 // branch one when both were), so the thread can link to it (TON-209).
 func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo, branch string) PlannedBuild {
 	var out PlannedBuild
-	if !repo.Enabled || repo.Repo == "" || s.setupRunner() == nil || !s.SnapshotsSupported() {
+	if !repo.Enabled || repo.NoSnapshots || repo.Repo == "" || s.setupRunner() == nil || !s.SnapshotsSupported() {
 		return out
 	}
 	def := repo.DefaultBranch
@@ -161,6 +166,9 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 func (s *Service) RebuildSnapshot(ctx context.Context, projectID, workspaceID string, repo RepoInfo, branch string) (db.CloudSnapshotRow, error) {
 	if repo.Repo == "" {
 		return db.CloudSnapshotRow{}, errors.New("this project has no repository")
+	}
+	if repo.NoSnapshots {
+		return db.CloudSnapshotRow{}, ErrNoSnapshotsHere
 	}
 	if s.setupRunner() == nil || !s.SnapshotsSupported() {
 		return db.CloudSnapshotRow{}, errors.New("cloud snapshots aren't available on this server")
@@ -651,7 +659,7 @@ var LockfileNames = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 
 // ProjectSnapshots lists the snapshots of a repo for a project page.
 func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo) (protocol.CloudProjectSnapshots, error) {
-	out := protocol.CloudProjectSnapshots{ProjectID: projectID, Supported: s.SnapshotsSupported() && s.setupRunner() != nil, Enabled: repo.Enabled,
+	out := protocol.CloudProjectSnapshots{ProjectID: projectID, Supported: s.SnapshotsSupported() && s.setupRunner() != nil && !repo.NoSnapshots, Enabled: repo.Enabled,
 		Repo: repo.Repo, DefaultBranch: repo.DefaultBranch, Snapshots: []protocol.CloudSnapshot{}, ExpireAfterSeconds: int64(s.cfg.SnapshotExpireAfter / time.Second)}
 	if repo.Repo == "" {
 		return out, nil

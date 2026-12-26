@@ -49,6 +49,10 @@ func (s *Service) saveNow(ctx context.Context, id string, actor Actor) (db.Cloud
 	case s.Busy(id) || r.BusyHolder != "":
 		return r, fmt.Errorf("%w: a turn runs in the sandbox", db.ErrConflict)
 	}
+	ctx = withSaveBy(ctx, actor)
+	if why := s.waits(ctx, r); errors.Is(why, ErrWaitsForPerson) { // it needs somebody else, so what is noted stays
+		return r, &KeptError{Why: why, How: "Nothing was changed"}
+	}
 	// It goes on when they close the page, or when a proxy gives up on the request.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endBudget)
 	defer cancel()
