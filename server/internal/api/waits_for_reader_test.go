@@ -28,7 +28,7 @@ func TestAReaderSeesWhatTheirMessageLeavesBehind(t *testing.T) {
 	} {
 		n.ThreadID, n.WorkspaceID = th.ID, th.WorkspaceID
 		if n.Source == nil {
-			n.Source = &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadCode: n.Message}
+			n.Source = &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadCode: n.Message, NoOthers: true}
 		}
 		if _, err := f.store.PutNote(f.ctx, n); err != nil {
 			t.Fatal(err)

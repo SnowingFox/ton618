@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -13,7 +14,8 @@ import (
 //
 // The cause is a fact about one turn. Known limit: text that an earlier turn has read is still in the conversation, and a
 // later turn of the same person counts as theirs again. An editor's message and a pull request's comments are no different.
-// Whoever needs more than that has to look at the thread itself.
+// Whoever needs more than that has to look at the thread itself. Nor is it known who chose the name of a thread that had
+// an editor once and has none any more.
 
 // harmlessTexts are the reminders without a word of anybody else in them. A new one isn't harmless until it is listed here.
 // The reminder about idle steps of a flow is not: whoever edits the flow writes the notes and the keys of its steps.
@@ -23,7 +25,48 @@ var harmlessTexts = map[protocol.ServerText]bool{
 
 // harmless reports whether a turn of cause is still what it was after it has read the note.
 func harmless(n db.NoteFacts, cause protocol.Cause) bool {
-	return harmlessTexts[n.ServerText] || !n.ForOwner && n.Cause.Backs(cause)
+	return harmlessTexts[n.ServerText] || !n.ForOwner && n.NoOthers && n.Cause.Backs(cause)
+}
+
+// markNames is source as it is stored with a note that person caused. The server puts names into the text of a message
+// between threads and of a crew update, and whoever can write in a thread can choose its name and its branch.
+func (c *Coordinator) markNames(ctx context.Context, source *protocol.MessageSource, person string, atts []protocol.TurnAttachment) *protocol.MessageSource {
+	if source == nil {
+		return nil
+	}
+	marked := *source
+	marked.NoOthers = len(atts) == 0 && c.noOthersNames(ctx, source, strings.TrimSpace(person)) // a mention has the name of what it is about
+	return &marked
+}
+
+func (c *Coordinator) noOthersNames(ctx context.Context, source *protocol.MessageSource, person string) bool {
+	switch source.Kind {
+	case protocol.MessageSourceThread:
+		return c.onlyWritableBy(ctx, source.ThreadID, person)
+	case protocol.MessageSourceCrewUpdate:
+		for _, ev := range crewWakeEvents(source) {
+			if crewStackNote(ev) != "" || !c.onlyWritableBy(ctx, ev.ThreadID, person) { // the note names branches of other threads
+				return false
+			}
+		}
+		return len(source.Items) > 0
+	}
+	return false
+}
+
+// onlyWritableBy reports whether nobody but person can write in the thread, or has its captain do it. In work for a chat
+// the people there have their say too, and a side thread belongs to whoever can write in its parent.
+func (c *Coordinator) onlyWritableBy(ctx context.Context, threadID, person string) bool {
+	for range 2 { // the thread, and its captain
+		th, err := c.store.GetThread(ctx, threadID)
+		if err != nil || person == "" || th.CreatedByUserID != person || len(th.EditorUserIDs) > 0 || th.IntegrationBotID != "" || th.OriginThreadID != "" || th.ParentThreadID != "" {
+			return false
+		}
+		if threadID = strings.TrimSpace(th.CaptainID); threadID == "" {
+			break
+		}
+	}
+	return threadID == "" // not with a captain that has one itself
 }
 
 // HostNeedsPerson reports whether a Git host of the thread's project serves only what a person is confirmed to have caused

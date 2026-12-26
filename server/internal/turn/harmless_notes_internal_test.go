@@ -16,14 +16,15 @@ func TestWhatIsHarmless(t *testing.T) {
 		note db.NoteFacts
 		want bool
 	}{
-		"hers, the same sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInCLI)}, true},
-		"hers, a better sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInWeb)}, true},
-		"hers, a weaker sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInAPIKey)}, false},
-		"hers, the sign-in not known":   {db.NoteFacts{Cause: hers(protocol.SignInUnknown)}, false},
-		"hers, a sign-in that is new":   {db.NoteFacts{Cause: hers("telepathy")}, false},
-		"hers, but it waits for her":    {db.NoteFacts{Cause: hers(protocol.SignInWeb), ForOwner: true}, false},
-		"Bob's":                         {db.NoteFacts{Cause: protocol.Cause{By: "bob", Via: protocol.SignInWeb}}, false},
-		"nobody's":                      {db.NoteFacts{}, false},
+		"hers, the same sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInCLI), NoOthers: true}, true},
+		"hers, a better sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInWeb), NoOthers: true}, true},
+		"hers, a weaker sign-in":        {db.NoteFacts{Cause: hers(protocol.SignInAPIKey), NoOthers: true}, false},
+		"hers, the sign-in not known":   {db.NoteFacts{Cause: hers(protocol.SignInUnknown), NoOthers: true}, false},
+		"hers, with somebody's name":    {db.NoteFacts{Cause: hers(protocol.SignInWeb)}, false},
+		"hers, a sign-in that is new":   {db.NoteFacts{Cause: hers("telepathy"), NoOthers: true}, false},
+		"hers, but it waits for her":    {db.NoteFacts{Cause: hers(protocol.SignInWeb), NoOthers: true, ForOwner: true}, false},
+		"Bob's":                         {db.NoteFacts{Cause: protocol.Cause{By: "bob", Via: protocol.SignInWeb}, NoOthers: true}, false},
+		"nobody's":                      {db.NoteFacts{NoOthers: true}, false},
 		"the budget":                    {db.NoteFacts{ServerText: protocol.ServerTextBudget}, true},
 		"the budget, spent by Bob":      {db.NoteFacts{ServerText: protocol.ServerTextBudget, Cause: protocol.Cause{By: "bob"}, ForOwner: true}, true},
 		"a text that nobody has listed": {db.NoteFacts{ServerText: "something_new"}, false},
@@ -32,7 +33,7 @@ func TestWhatIsHarmless(t *testing.T) {
 			t.Errorf("%s: harmless %v, want %v", name, got, tc.want)
 		}
 	}
-	if harmless(db.NoteFacts{}, protocol.Cause{}) {
+	if harmless(db.NoteFacts{NoOthers: true}, protocol.Cause{}) {
 		t.Error("nobody's note is harmless for a turn of nobody")
 	}
 	if len(harmlessTexts) != 1 {

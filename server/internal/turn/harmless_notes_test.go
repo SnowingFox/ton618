@@ -45,7 +45,7 @@ func (e *payEnv) cause(turnID string) protocol.Cause {
 func (e *payEnv) puts(message string, cause protocol.Cause, change func(*db.Note)) {
 	e.t.Helper()
 	n := db.Note{ThreadID: e.bot.ID, WorkspaceID: e.ws, UserID: e.alice, Message: message, CausedBy: cause.By, CausedVia: cause.Via, CausedDirectly: cause.Directly,
-		Source: &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: e.crew.ID}}
+		Source: &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: e.crew.ID, NoOthers: true}}
 	if change != nil {
 		change(&n)
 	}
@@ -74,10 +74,15 @@ func (e *payEnv) staysBehind(texts ...string) {
 // readsNow: Alice presses Read now. A turn of its own reads these, and counts for no more than they do.
 func (e *payEnv) readsNow(texts ...string) {
 	e.t.Helper()
+	e.readsNowAs(protocol.Cause{By: e.alice}, texts...)
+}
+
+func (e *payEnv) readsNowAs(want protocol.Cause, texts ...string) {
+	e.t.Helper()
 	id := e.says("Read what is waiting for you.", protocol.TurnIntentReadWaiting)
 	e.reads(id, append([]string{"Read what is waiting for you."}, texts...)...)
-	if got := e.cause(id); got != (protocol.Cause{By: e.alice}) {
-		e.t.Fatalf("caused by %+v, want it to be weaker", got)
+	if got := e.cause(id); got != want {
+		e.t.Fatalf("caused by %+v, want %+v", got, want)
 	}
 }
 
@@ -108,6 +113,9 @@ func TestWhatWeakensStaysBehindWhereAPersonIsNeeded(t *testing.T) {
 	for note, put := range map[string]func(e *payEnv){
 		"another person's update": func(e *payEnv) { e.puts("msg-x", protocol.Cause{}, func(n *db.Note) { n.ForOwner = true }) },
 		"a weaker sign-in":        func(e *payEnv) { e.puts("msg-x", protocol.Cause{By: e.alice}, nil) },
+		"a name that somebody else may have chosen": func(e *payEnv) {
+			e.puts("msg-x", inTheApp(e.alice).Follows(), func(n *db.Note) { n.Source.NoOthers = false })
+		},
 		"text of outsiders": func(e *payEnv) {
 			e.puts("msg-x", protocol.Cause{}, func(n *db.Note) { n.Source = &protocol.MessageSource{Kind: protocol.MessageSourcePullRequest} })
 		},
@@ -126,14 +134,18 @@ func TestWhatWeakensStaysBehindWhereAPersonIsNeeded(t *testing.T) {
 		} {
 			t.Run(note+", needed by: "+where, func(t *testing.T) {
 				e := newPayEnv(t)
+				weaker := protocol.Cause{By: e.alice}
+				if strings.HasPrefix(note, "a name") {
+					weaker = inTheApp(e.alice).Follows() // her own crew's doing, but not her own message any more
+				}
 				set(e)
 				put(e)
 				e.puts("msg-hers", inTheApp(e.alice).Follows(), nil)
 				if where == "" {
 					id := e.says("from alice", "")
 					e.reads(id, "from alice", "msg-x", "msg-hers")
-					if got := e.cause(id); got != (protocol.Cause{By: e.alice}) {
-						t.Fatalf("caused by %+v, want it to be weaker", got)
+					if got := e.cause(id); got != weaker {
+						t.Fatalf("caused by %+v, want %+v", got, weaker)
 					}
 					e.endTurn(e.c, e.bot.ID)
 					// The cause is a fact about one turn: the next message is her own again.
@@ -149,7 +161,7 @@ func TestWhatWeakensStaysBehindWhereAPersonIsNeeded(t *testing.T) {
 				}
 				e.endTurn(e.c, e.bot.ID)
 				e.staysBehind("msg-x")
-				e.readsNow("msg-x")
+				e.readsNowAs(weaker, "msg-x")
 				e.endTurn(e.c, e.bot.ID)
 				if n := e.count(`read_at IS NULL`); n != 0 {
 					t.Fatalf("%d still wait", n)
@@ -205,6 +217,94 @@ func TestReadNowBeginsWithWhatItOffers(t *testing.T) {
 				t.Fatalf("%d wait, want the 2 that had no room", n)
 			}
 			e.reads(e.says("and now", ""), "and now", "msg-hers-48.", "msg-hers-49.")
+		})
+	}
+}
+
+// The server writes names into what Alice's own crew reports: the title and the branch of the crew. The report is harmless
+// only while nobody else can have chosen them.
+func TestNamesOfOthersInAReport(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		set      string // SQL for the threads: $1 crew, $2 captain, $3 Bob
+		mentions bool
+		want     bool
+	}{
+		"only Alice":                       {`SELECT $1::text, $2::text, $3::text`, false, true},
+		"Bob is an editor of the crew":     {`UPDATE threads SET editor_user_ids = ARRAY[$3] WHERE id = $1 AND $2 <> ''`, false, false},
+		"Bob is an editor of the captain":  {`UPDATE threads SET editor_user_ids = ARRAY[$3] WHERE id = $2 AND $1 <> ''`, false, false},
+		"Bob made the crew":                {`UPDATE threads SET created_by_user_id = $3 WHERE id = $1 AND $2 <> ''`, false, false},
+		"the crew works for a chat":        {`UPDATE threads SET origin_thread_id = $2 WHERE id = $1 AND $3 <> ''`, false, false},
+		"it mentions a thread by its name": {`SELECT $1::text, $2::text, $3::text`, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPayEnv(t)
+			if _, err := e.store.Pool().Exec(ctx, tc.set, e.crew.ID, e.bot.ID, e.bob); err != nil {
+				t.Fatal(err)
+			}
+			text := "[message from " + e.crew.Code + " \"the title\"]\nmsg-tell"
+			if tc.mentions {
+				text += " @thread:" + e.other.Code
+			}
+			res, err := e.c.Tell(ctx, e.bot.ID, turn.StartTurnInput{Message: text, UserID: e.alice, AutoWake: true,
+				Source: &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: e.crew.ID, NoReply: true}}.CausedAs(inTheApp(e.alice).Follows()), turn.TellNoReply)
+			if err != nil || res.Queued == nil {
+				t.Fatalf("%+v, %v, want it to wait", res, err)
+			}
+			waits := 1
+			if !tc.mentions {
+				e.writes(e.alice, e.other, "still at work") // so the update of the crew is routine and waits
+				tr, err := e.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: e.crew.ID, UserID: e.alice, CausedBy: e.alice, CausedVia: protocol.SignInWeb, UserMessage: "work", Status: protocol.TurnStatusCompleted})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := e.c.SaveCrewTurnEnd(ctx, tr, "completed"); err != nil {
+					t.Fatal(err)
+				}
+				e.c.FlushPendingCrewWakes()
+				waits = 2
+			}
+			if n := e.count(`read_at IS NULL AND (source->>'noOthers' = 'true') IS ` + map[bool]string{true: "TRUE", false: "NOT TRUE"}[tc.want]); n != waits {
+				t.Fatalf("%d of %d notes are marked as they should be", n, waits)
+			}
+			id := e.says("from alice", "")
+			e.reads(id, "from alice", "msg-tell")
+			want := protocol.Cause{By: e.alice}
+			if tc.want {
+				want = inTheApp(e.alice)
+			}
+			if got := e.cause(id); got.By != want.By || got.Directly != want.Directly {
+				t.Fatalf("caused by %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// Read now fails before its agent starts, and what waited waits again. Retry reads it, but only when a person asks for that.
+func TestRetryOfReadNow(t *testing.T) {
+	ctx := context.Background()
+	for name, directly := range map[string]bool{"Alice": true, "an agent of hers": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newPayEnv(t)
+			e.needsPerson()
+			e.puts("msg-bob", protocol.Cause{By: e.bob, Via: protocol.SignInWeb}, func(n *db.Note) { n.ForOwner = true })
+			e.readsNow("msg-bob")
+			e.endTurn(e.c, e.bot.ID)
+			for _, q := range []string{`UPDATE thread_notes SET read_at = NULL, turn_id = '' WHERE thread_id = $1`,
+				`UPDATE turns SET status = 'failed', error_code = '` + turn.ErrorCodeCheckoutFailed + `' WHERE thread_id = $1`} {
+				if _, err := e.store.Pool().Exec(ctx, q, e.bot.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cause := inTheApp(e.alice)
+			cause.Directly = directly
+			if _, err := e.c.RetryCheckout(ctx, e.bot.ID, turn.StartTurnInput{UserID: e.alice}.CausedAs(cause)); err != nil {
+				t.Fatal(err)
+			}
+			id := e.waitStarted()
+			if told := e.told(id); strings.Contains(told, "msg-bob") != directly {
+				t.Fatalf("the agent was told %q", told)
+			}
 		})
 	}
 }

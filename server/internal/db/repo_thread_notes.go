@@ -47,6 +47,7 @@ type Note struct {
 type NoteFacts struct {
 	Cause      protocol.Cause
 	ServerText protocol.ServerText
+	NoOthers   bool // MessageSource.NoOthers
 	ForOwner   bool
 }
 
@@ -60,7 +61,7 @@ type TakenNote struct {
 func (n TakenNote) Facts() NoteFacts {
 	f := NoteFacts{Cause: n.Cause(), ForOwner: n.ForOwner}
 	if n.Source != nil {
-		f.ServerText = n.Source.ServerText
+		f.ServerText, f.NoOthers = n.Source.ServerText, n.Source.NoOthers
 	}
 	return f
 }

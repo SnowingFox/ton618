@@ -136,8 +136,9 @@ func (c *Coordinator) steerOrNote(ctx context.Context, ns NoteStore, thread prot
 }
 
 func (c *Coordinator) putNote(ctx context.Context, ns NoteStore, thread protocol.Thread, input StartTurnInput, wakes bool) (SendResult, error) {
+	atts := c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, CausedBy: input.CausedBy, CausedVia: input.CausedVia, CausedDirectly: input.CausedDirectly, Message: input.Message,
-		Attachments: c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments), Source: input.Source, Wakes: wakes, Within: c.window()})
+		Attachments: atts, Source: c.markNames(ctx, input.Source, input.CausedBy, atts), Wakes: wakes, Within: c.window()})
 	if err != nil {
 		return SendResult{}, err
 	}

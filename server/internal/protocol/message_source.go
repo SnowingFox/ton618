@@ -96,6 +96,9 @@ type MessageSource struct {
 
 	// ServerText: see there.
 	ServerText ServerText `json:"serverText,omitempty"`
+	// NoOthers: the server has looked, and nobody but the person who caused the message can have chosen a name in it, of a
+	// thread or a branch. Without it somebody may have (turn.noOthersNames).
+	NoOthers bool `json:"noOthers,omitempty"`
 
 	// issue_comment
 	IssueCode   string `json:"issueCode,omitempty"`

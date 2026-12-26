@@ -20,7 +20,7 @@ type WaitingNote struct {
 // soon is not in it.
 func (d *DB) WaitingNotes(ctx context.Context, threadID, userID string) ([]WaitingNote, error) {
 	rows, err := d.pool.Query(ctx, `
-		SELECT n.caused_by, n.caused_via, n.caused_directly, COALESCE(n.source->>'serverText', ''), `+forOwnerNote+`,
+		SELECT n.caused_by, n.caused_via, n.caused_directly, COALESCE(n.source->>'serverText', ''), COALESCE(n.source->>'noOthers', '') = 'true', `+forOwnerNote+`,
 			n.id, COALESCE(n.source->>'kind', ''), COALESCE(NULLIF(n.source->'items'->0->>'threadCode', ''), n.source->>'threadCode', ''),
 			COALESCE(n.source->'items'->0->>'status', ''), CASE WHEN u.id = $2 THEN '' ELSE COALESCE(u.name, '') END
 		FROM thread_notes n
@@ -31,7 +31,7 @@ func (d *DB) WaitingNotes(ctx context.Context, threadID, userID string) ([]Waiti
 		return nil, fmt.Errorf("list what waits: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (n WaitingNote, err error) {
-		err = row.Scan(&n.Cause.By, &n.Cause.Via, &n.Cause.Directly, &n.ServerText, &n.ForOwner,
+		err = row.Scan(&n.Cause.By, &n.Cause.Via, &n.Cause.Directly, &n.ServerText, &n.NoOthers, &n.ForOwner,
 			&n.Shown.ID, &n.Shown.Kind, &n.Shown.ThreadCode, &n.Shown.Status, &n.Shown.PersonName)
 		return n, err
 	})
