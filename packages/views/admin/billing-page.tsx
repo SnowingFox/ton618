@@ -283,11 +283,7 @@ function CreditSourcesCard({
                   )}
                 </span>
               </div>
-              {src.usedShare !== null ? (
-                <SegmentedMeter share={loading ? 0 : src.usedShare} />
-              ) : (
-                <span className="text-micro text-muted-foreground-3">Used after included allowances run out.</span>
-              )}
+              {src.usedShare !== null && <SegmentedMeter share={loading ? 0 : src.usedShare} />}
             </div>
             <div className="flex w-48 shrink-0 flex-col items-end gap-0.5 tabular-nums">
               <span className="flex h-5 items-center text-label font-medium text-foreground">
@@ -618,9 +614,6 @@ function UsageReportSection({ account }: { account: BillingAccount | undefined }
       <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-label font-medium text-foreground">Usage</h2>
-          <p className="text-caption text-muted-foreground-2">
-            What billed credits, split by day, model, machine, thread or member.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Segmented label="Window" options={WINDOW_OPTIONS} value={usageWindow} onChange={setUsageWindow} />
@@ -663,7 +656,7 @@ function UsageReportSection({ account }: { account: BillingAccount | undefined }
           loading={loading}
           error={query.error}
           skeletonRows={6}
-          empty="No billed usage in this window."
+          empty="Nothing billed"
           minWidth={820}
         />
       </div>
@@ -794,7 +787,6 @@ export function AdminBillingPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Billing"
-        description="Plan, credit sources, usage and billing activity for this workspace."
         actions={
           operator ? (
             <Button variant="outline" type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>

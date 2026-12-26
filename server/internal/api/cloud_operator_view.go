@@ -186,7 +186,7 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 	if all(row) {
 		out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	}
-	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
+	if events, _, err := s.db.NewestCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
 			if all(row) {
 				out.Events = append(out.Events, sandbox.EventView(e))
@@ -194,6 +194,7 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 				out.Events = append(out.Events, operatorEvent(row, e))
 			}
 		}
+		s.numberTurns(r.Context(), out.Events)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

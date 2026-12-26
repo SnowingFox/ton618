@@ -33,21 +33,6 @@ function prKey(fullRepo: string, number: number, hostOrUrl?: string): string {
   return `${host}/${fullRepo.toLowerCase()}#${number}`;
 }
 
-function prStateRank(state: PullRequestState): number {
-  switch (state) {
-    case "open":
-      return 0;
-    case "draft":
-      return 1;
-    case "merged":
-      return 2;
-    case "closed":
-      return 3;
-    default:
-      return 4;
-  }
-}
-
 /** Extract unique GitHub PR and GitLab MR URLs from arbitrary text (tool output, markdown, etc.). */
 export function extractPullRequestRefsFromText(
   text: string | undefined,
@@ -270,34 +255,6 @@ export function resolvePullRequestRefs(
       state: "open",
     };
   });
-}
-
-function isDefaultBranch(branch: string | undefined): boolean {
-  const low = (branch ?? "").trim().toLowerCase();
-  return !low || low === "main" || low === "master" || low === "head";
-}
-
-/** Pick the best PR matching a branch name (ignoring default branches). */
-export function findPRForBranch(
-  prs: readonly PullRequestInfo[] | undefined,
-  branch: string | undefined,
-): PullRequestInfo | undefined {
-  if (!prs || prs.length === 0 || isDefaultBranch(branch)) return undefined;
-  const target = branch!.trim();
-  let best: PullRequestInfo | undefined;
-  for (const pr of prs) {
-    if (pr.headBranch !== target) continue;
-    if (!best) {
-      best = pr;
-      continue;
-    }
-    const ri = prStateRank(pr.state);
-    const rj = prStateRank(best.state);
-    if (ri < rj || (ri === rj && pr.number > best.number)) {
-      best = pr;
-    }
-  }
-  return best;
 }
 
 /** Format a PR/MR label (`repo#137` for PRs, `repo!19` for GitLab MRs; `#137` / `!19` when compact). */

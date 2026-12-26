@@ -19,6 +19,7 @@ import {
   type CheckGrantResult,
 } from "@ton618/core";
 import {
+  Hint,
   Button,
   Dialog,
   DialogContent,
@@ -143,7 +144,7 @@ function ConnectorCard({ connector }: { connector: ConnectorInfo }): React.JSX.E
       </div>
       {accounts.length === 0 ? (
         <div className="border-t-[0.5px] border-border-1 px-4 py-6 text-center text-caption text-muted-foreground-2">
-          No accounts connected. Discover looks for credentials on this host.
+          No accounts yet
         </div>
       ) : (
         <div className="flex flex-col divide-y-[0.5px] divide-border-1 border-t-[0.5px] border-border-1">
@@ -538,7 +539,7 @@ function CheckAccessCard({ connectors }: { connectors: readonly ConnectorInfo[] 
   };
 
   return (
-    <AdminCard title="Check access" aside="Dry run; nothing is minted">
+    <AdminCard title={<Hint text="Only checks. No credential is made">Check access</Hint>}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-[120px_120px_minmax(0,1fr)_minmax(0,1.4fr)_96px_auto]">
           <Select value={connector} onValueChange={(v) => v && setConnector(v as string)}>
@@ -609,9 +610,7 @@ function CheckAccessCard({ connectors }: { connectors: readonly ConnectorInfo[] 
               </span>
               <span className="ml-auto hidden truncate text-micro text-muted-foreground-3 @2xl:block">{result.asked}</span>
             </>
-          ) : (
-            <span className="text-muted-foreground-3">Pick a principal and a resource to see whether a grant covers it.</span>
-          )}
+          ) : null}
         </div>
       </form>
     </AdminCard>
@@ -741,14 +740,10 @@ export function AdminPermissionsPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Permissions"
-        description="Connector accounts stay in the control plane. Grants decide who may use them, and every decision is audited."
       />
 
       <section className="flex flex-col gap-2.5">
-        <div className="flex flex-col gap-0.5 px-0.5">
-          <h2 className="text-label font-medium text-foreground">Connectors</h2>
-          <p className="text-caption text-muted-foreground-2">Accounts the broker can mint short-lived credentials from.</p>
-        </div>
+        <h2 className="px-0.5 text-label font-medium text-foreground">Connectors</h2>
         {connectorsQuery.isError ? (
           <span className="text-caption text-destructive">{connectorsQuery.error.message}</span>
         ) : (
@@ -761,7 +756,7 @@ export function AdminPermissionsPage(): React.JSX.Element {
       </section>
 
       <AdminTable
-        title="Grants"
+        title={<Hint text="Without any grant, GitHub accounts read and write every repository they reach. The first grant replaces that">Grants</Hint>}
         aside={grantsQuery.data ? `${grants.length}` : undefined}
         actions={
           <Button type="button" size="xs" variant="outline" disabled={connectors.length === 0} onClick={() => setCreateOpen(true)}>
@@ -775,7 +770,7 @@ export function AdminPermissionsPage(): React.JSX.Element {
         loading={grantsQuery.isLoading}
         error={grantsQuery.error}
         skeletonRows={4}
-        empty="No explicit grants. Connected GitHub accounts default to workspace read+write on repo:* until narrowed by a grant."
+        empty="No grants: GitHub accounts read and write every repository they reach"
         minWidth={820}
       />
 

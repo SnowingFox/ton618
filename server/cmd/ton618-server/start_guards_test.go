@@ -337,6 +337,17 @@ func TestNoServerOnATakenAddress(t *testing.T) {
 	r.untouched()
 }
 
+// A mistake in the setting is found before the running turns in the database are ended (TON-534).
+func TestNoServerWithACodeProviderItDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	code, out := r.startWith([]string{"TON618_CODE_PROVIDER=gihub"}, freeAddr(t), r.dsn).ends()
+	if code == 0 || !strings.Contains(out, `TON618_CODE_PROVIDER is "gihub", and this server knows github, none`) {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	r.untouched()
+}
+
 const refusal = "another ton618-server is using this database"
 
 func (r *serverRig) hasLeader(store *db.DB) func() bool {

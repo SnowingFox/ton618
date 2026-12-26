@@ -159,6 +159,7 @@ export function ProjectDetailPage(): React.JSX.Element {
     (overview?.readmeExcerpt ? stripMarkdownInline(overview.readmeExcerpt) : "") ||
     (project.targetId ? compactPath(project.cwd) : repoSlugOf(project.repoUrl));
   const branch = overview?.branch || project.defaultBranch;
+  const inCloud = project.repoUrl && !projectPlaceProblem(project, "cloud") ? () => launchThread(project, { cloud: true }) : undefined;
 
   return (
     <div
@@ -265,7 +266,8 @@ export function ProjectDetailPage(): React.JSX.Element {
                 {target ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Server className="size-3 text-muted-foreground-3" />
-                    <span>{target.name}</span>
+                    <span className={cn(target.status !== "online" && "text-muted-foreground-3")}>{target.name}</span>
+                    {target.status !== "online" && <span className="text-muted-foreground-3">Offline</span>}
                   </span>
                 ) : !project.targetId ? (
                   <span className="inline-flex items-center gap-1.5">
@@ -289,9 +291,8 @@ export function ProjectDetailPage(): React.JSX.Element {
                   </span>
                 )}
                 {project.onlyUserId && (
-                  <span className="inline-flex items-center gap-1.5">
+                  <span role="img" aria-label="Only you" title="Only you">
                     <Lock className="size-3 text-muted-foreground-3" />
-                    <span>Only you</span>
                   </span>
                 )}
                 {project.defaultHarness && (
@@ -336,7 +337,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                 overviewError={overviewError}
                 onBrowseFiles={() => setTab("files")}
                 onNewThread={() => launchThread(project)}
-                onUseCloud={() => launchThread(project, { cloud: true })}
+                onUseCloud={inCloud}
               />
             </TabsContent>
 
@@ -364,7 +365,7 @@ export function ProjectDetailPage(): React.JSX.Element {
               <ProjectFilesTab
                 project={project}
                 initialPath={overview?.readmePath}
-                onUseCloud={() => launchThread(project, { cloud: true })}
+                onUseCloud={inCloud}
               />
             </TabsContent>
 

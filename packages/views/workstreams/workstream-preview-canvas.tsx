@@ -16,6 +16,8 @@ export type { WorkstreamPreviewPerson } from "./workstream-preview-model";
 
 export const WORKSTREAM_VISIBILITY = {
   private: { label: "Private to editors", Icon: Lock },
+  /** The project is only yours: the lock says it, without words (TON-533). */
+  onlyYou: { label: "", Icon: Lock },
   workspace: { label: "Workspace can view", Icon: Users },
   unknown: { label: "Visibility unconfirmed", Icon: CircleHelp },
 };
@@ -125,9 +127,9 @@ export function WorkstreamPreviewCanvas({
         <span className="mt-2 max-w-[calc(100%-2rem)] truncate text-[11px] text-muted-foreground-2">{runtimeLabel ? `crew on ${runtimeLabel}` : "crew"}</span>
       </div>
 
-      <span className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 text-[11px] text-muted-foreground-1 shadow-sm">
+      <span title={label || undefined} className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 text-[11px] text-muted-foreground-1 shadow-sm">
         <VisibilityIcon className="size-3.5" aria-hidden="true" />
-        {label}
+        {visibility === "private" ? <span className="sr-only">{label}</span> : label}
       </span>
     </div>
   );

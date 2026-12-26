@@ -6,15 +6,17 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 const maxSetupDetailRunes = 160
 
 var (
-	reSetupURLCreds    = regexp.MustCompile(`(?i)\b(https?://)([^/@\s]+)@`)
-	reSetupAuthHeader  = regexp.MustCompile(`(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+|private-token\s*:\s*|x-api-key\s*:\s*|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{6,})`)
-	reSetupKnownTokens = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|ton_(?:sk|tt|ls|dt)_[A-Za-z0-9_-]{6,}|xox[baprs]-[A-Za-z0-9-]{8,})\b`)
+	reSetupURLCreds   = regexp.MustCompile(`(?i)\b(https?://)([^/@\s]+)@`)
+	reSetupAuthHeader = regexp.MustCompile(`(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+|private-token\s*:\s*|x-api-key\s*:\s*|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{6,})`)
+	// Tokens of other services that hiddentoken doesn't know. Ours and GitHub's are its list.
+	reSetupOtherTokens = regexp.MustCompile(`\b(?:glpat-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{8,})\b`)
 	// M10: scrub single-quoted, double-quoted, and unquoted secret env assignments.
 	reSetupEnvSecretDQ = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH)[A-Z0-9_]*\s*=\s*)"[^"]*"`)
 	reSetupEnvSecretSQ = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH)[A-Z0-9_]*\s*=\s*)'[^']*'`)
@@ -41,11 +43,11 @@ func sanitizeSetupDetail(raw string, secrets ...string) string {
 	}
 	s = reSetupURLCreds.ReplaceAllString(s, "${1}[REDACTED]@")
 	s = reSetupAuthHeader.ReplaceAllString(s, "${1}[REDACTED]")
-	s = reSetupKnownTokens.ReplaceAllString(s, "[REDACTED]")
 	s = reSetupEnvSecretDQ.ReplaceAllString(s, `${1}"[REDACTED]"`)
 	s = reSetupEnvSecretSQ.ReplaceAllString(s, `${1}'[REDACTED]'`)
 	s = reSetupEnvSecretUQ.ReplaceAllString(s, `${1}[REDACTED]`)
 	s = reSetupFlagSecret.ReplaceAllString(s, `${1}[REDACTED]`)
+	s = hiddentoken.Hide(reSetupOtherTokens.ReplaceAllString(s, "[REDACTED]")) // after the values above, whose marks it would cut
 	s = reSetupHomePath.ReplaceAllString(s, "~")
 
 	var b strings.Builder

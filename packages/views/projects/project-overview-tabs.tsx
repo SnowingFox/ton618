@@ -144,7 +144,8 @@ export interface ProjectReadmeTabProps {
   overviewError?: string;
   onBrowseFiles: () => void;
   onNewThread: () => void;
-  onUseCloud: () => void;
+  /** Not for a project that stays on its computer. */
+  onUseCloud?: () => void;
 }
 
 export function ProjectReadmeTab({
@@ -203,20 +204,12 @@ export function ProjectReadmeTab({
             </p>
             {deviceOffline ? (
               <DeviceOfflineNotice
-                message={
-                  project.repoUrl
-                    ? "Continue in cloud, or reconnect the device."
-                    : "Reconnect the device to read this folder."
-                }
-                onUseCloud={project.repoUrl ? onUseCloud : undefined}
+                message=""
+                onUseCloud={onUseCloud}
                 className="max-w-md justify-center"
               />
             ) : (
               <>
-                <p className="text-micro text-muted-foreground-2">
-                  Browse project files or start a new thread to explore the
-                  repository.
-                </p>
                 <div className="mt-1 flex items-center gap-2">
                   <Button
                     size="xs"

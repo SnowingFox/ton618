@@ -4,7 +4,6 @@ import {
   Button,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -99,7 +98,6 @@ export function NewAutomationDialog({
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{template ? template.name : "New automation"}</DialogTitle>
-            <DialogDescription>A prompt that runs on a schedule, as you.</DialogDescription>
           </DialogHeader>
           <label className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Name</span>

@@ -7,8 +7,6 @@ import { PLAN_TIERS, formatCompactCount, formatMaxSize } from "./onboarding-mode
 
 export interface OnboardingPlanStepProps {
   loading: boolean;
-  included: boolean;
-  includedPlanName?: string;
   official: boolean;
   paidPlansAvailable: boolean;
   interval: "monthly" | "annual";
@@ -20,8 +18,6 @@ export interface OnboardingPlanStepProps {
 
 export function OnboardingPlanStep({
   loading,
-  included,
-  includedPlanName,
   official,
   paidPlansAvailable,
   interval,
@@ -46,24 +42,10 @@ export function OnboardingPlanStep({
     );
   }
 
-  if (included) {
-    return (
-      <StepHeader
-        title={`${includedPlanName ?? "Plan"} included`}
-        description="Your workspace plan is included on this server."
-      />
-    );
-  }
-
   return (
     <div className="flex flex-col gap-5">
       <StepHeader
         title="Pick a plan"
-        description={
-          official
-            ? "Machine minutes and model credits. Change or cancel anytime."
-            : "Machine minutes. Change or cancel anytime."
-        }
         action={<BillingIntervalToggle value={interval} onChange={onIntervalChange} />}
       />
 
@@ -137,9 +119,7 @@ export function OnboardingPlanStep({
       </div>
 
       <p className="text-center text-caption text-muted-foreground-2">
-        {paidPlansAvailable
-          ? "Cloud runs on a plan or a credit balance. The Free plan keeps your subscriptions and keys on devices you connect."
-          : "Payments aren’t set up on this server yet, so paid plans aren’t available. Continue on Free with your own subscriptions and keys."}
+        Free keeps your own subscriptions and keys, on your own devices
       </p>
     </div>
   );

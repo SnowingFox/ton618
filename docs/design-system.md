@@ -5,7 +5,7 @@ The spec behind every screen. It is derived from `packages/ui/styles/tokens.css`
 `packages/ui/components/ui/`. When this note and the code disagree, the tokens win;
 update this note. Reference screens that already follow it: Settings → General,
 Settings → Models (`settings/models/connections-section.tsx`), Usage
-(`settings/usage/usage-sections.tsx`), the Home composer and the sidebar.
+(`settings/usage/usage-overview-parts.tsx`), the Home composer and the sidebar.
 
 ## Principles
 
@@ -20,6 +20,14 @@ Settings → Models (`settings/models/connections-section.tsx`), Usage
   `dark` class on its root, so every token inside resolves to the dark values.
 - **One primary per screen.** `Button variant="default"` (solid ink) is the single
   next step. Everything else is `outline`, `ghost` or a text link.
+- **A sentence stands on a page only if the person has to do something now** (TON-535), or decides about
+  money, somebody's work, who sees something, or a deletion. No line under a page title, a section or a
+  field. What isn't obvious from the name goes into `Hint` (`SettingsRow hint`, `SettingsSection hint`): a
+  tooltip, with an "i" to tap on a touch screen. A plain `title` is only for what another place says too.
+- **A choice says itself what it does**, in at most five words ("Personal, only you", "Workspace can view").
+- **An empty page is its button.** "New captain" needs no sentence about captains. An empty section that has
+  no button isn't shown.
+- **A step where nothing can be done isn't a step.** Leave it out instead of explaining why.
 - **Calm selection.** Selected = tinted hairline + wash + check. Never a heavy
   1–1.5px black border.
 

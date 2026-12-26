@@ -24,8 +24,9 @@ var ErrNoGitHubToken = errors.New("github gave no working token for a repository
 // maxNewTokens is how many repository tokens one question about a person's access may make.
 const maxNewTokens = 2
 
-// Match: an address without a host is one on GitHub, as older clients send it.
-func (g *GitHubProvider) Match(ref RepoRef) bool { return ref.HostKind == HostGitHub || ref.Host == "" }
+func (g *GitHubProvider) ID() string { return ProviderGitHub }
+
+func (g *GitHubProvider) Match(ref RepoRef) bool { return ref.HostKind == HostGitHub }
 
 func (g *GitHubProvider) About(RepoRef) Integration {
 	return Integration{

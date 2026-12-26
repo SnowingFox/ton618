@@ -4,7 +4,6 @@ import { Pressable,
   Button,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -90,9 +89,6 @@ export function NewOutcomeDialog({
       <DialogContent data-slot="new-outcome-dialog" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>New outcome</DialogTitle>
-          <DialogDescription>
-            Say what to move. The captain researches it, fixes the measuring method, and proposes a goal and budget in its chat.
-          </DialogDescription>
         </DialogHeader>
         <Textarea
           autoFocus
@@ -101,6 +97,7 @@ export function NewOutcomeDialog({
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
           }}
+          aria-label="What to move"
           placeholder="Keep required CI under 5 minutes"
           rows={3}
           className="resize-none"

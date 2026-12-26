@@ -208,7 +208,6 @@ export function AdminOverviewPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Overview"
-        description="Machines, runs, cold starts, gateway traffic and spend across the workspace."
         actions={<Segmented label="Range" options={ADMIN_RANGES} value={range} onChange={setRange} />}
       />
 

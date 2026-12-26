@@ -150,7 +150,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		path := co.path
 		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
-			line, fix := describeCheckoutError(repoName, proj.RepoURL, err, true)
+			line, fix := c.describeCheckoutError(repoName, proj.RepoURL, err, true)
 			rep.buttonOf(err)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			missing := &codeMissingError{line: line, fix: fix}

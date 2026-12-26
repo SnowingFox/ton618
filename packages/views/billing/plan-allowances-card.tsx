@@ -2,6 +2,7 @@ import * as React from "react";
 import { Plus } from "lucide-react";
 import type { BillingAccount } from "@ton618/core";
 import {
+  Hint,
   NumberRoll,
   Pill as UiPill,
   Pressable,
@@ -128,7 +129,9 @@ export function PlanAllowancesCard({
               <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1.5">
                 <div className="flex min-w-0 items-baseline justify-between gap-3 text-caption">
                   <span className="min-w-0 truncate text-foreground">
-                    {src.label}
+                    {src.usedShare === null ? (
+                      <Hint text={official ? "Pays for Cloud time and official models once the included part is used up" : "Pays for Cloud time once the included part is used up"}>{src.label}</Hint>
+                    ) : src.label}
                   </span>
                   <span className="shrink-0 whitespace-nowrap text-muted-foreground-2 tabular-nums">
                     {loading || !sources ? (
@@ -140,15 +143,7 @@ export function PlanAllowancesCard({
                     )}
                   </span>
                 </div>
-                {src.usedShare !== null ? (
-                  <BillingSegmentedMeter share={loading ? 0 : src.usedShare} />
-                ) : (
-                  <span className="text-micro text-muted-foreground-3">
-                    {official
-                      ? "Covers machine minutes and official model calls beyond included allowances."
-                      : "Covers machine minutes beyond the plan allowance."}
-                  </span>
-                )}
+                {src.usedShare !== null && <BillingSegmentedMeter share={loading ? 0 : src.usedShare} />}
               </div>
 
               <div className="flex w-48 shrink-0 flex-col items-end gap-0.5 tabular-nums">
@@ -238,9 +233,7 @@ export function PlanAllowancesCard({
                 <Skeleton className="h-3 w-24" />
               ) : plan?.maxSize ? (
                 `Up to ${plan.maxSize} size · ${formatCount(plan.apiRpm)} rpm`
-              ) : (
-                "Local & SSH machines cost $0"
-              )}
+              ) : null}
             </span>
           </div>
         </div>

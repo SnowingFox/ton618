@@ -50,7 +50,7 @@ function canShow(query: Query, threadId: string): boolean {
   return root !== "threads" || kind === "list" || kind === "side" || id === threadId;
 }
 
-function names(value: unknown, threadId: string): boolean {
+export function names(value: unknown, threadId: string): boolean {
   if (value === threadId) return true;
   return typeof value === "object" && value !== null && Object.values(value).some((inner) => names(inner, threadId));
 }
@@ -78,22 +78,46 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  */
 export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>, where: (query: Query) => boolean = (query) => canShow(query, threadId)): void {
   dropKeptText(threadId);
+  forgetAnswers(client, [threadId], refused, where, (query) => withoutThread(query, threadId));
+  notifyManager.batch(() => {
+    for (const query of client.getQueryCache().findAll({ predicate: isSum })) startAgain(client, query, () => true);
+  });
+}
+
+/** Sums of turns, for the threads that the reader may open. They name people, models and costs but no threads, so nothing in them says that one is lost. */
+const isSum = ({ queryKey: [root, kind] }: Query): boolean => root === "usage" || (root === "billing" && kind === "summary");
+
+/** Drops an answer, also one that is on its way, and reads it again where it is on screen. `kept`: what stays of it until then. */
+function startAgain(client: QueryClient, query: Query, hides: (before: unknown) => boolean, kept?: unknown): void {
+  const { dataUpdatedAt } = query.state;
+  query.reset();
+  // While this one loads, a page can still show the answer of the range before: that copy is not in the cache.
+  for (const page of query.observers) {
+    const { isPlaceholderData, data: before } = page.getCurrentResult();
+    if (isPlaceholderData && hides(before)) page.setOptions({ ...page.options, placeholderData: undefined });
+  }
+  if (kept !== undefined) client.setQueryData(query.queryKey, kept, { updatedAt: dataUpdatedAt });
+  void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+}
+
+/**
+ * The part of forgetThread in the query cache, for anything with an id. `source`, the read that said so, is left to the caller.
+ * `keep`: what stays of an answer until it is read again.
+ */
+export function forgetAnswers(client: QueryClient, ids: readonly string[], source: Query<any, any, any, any> | undefined, where: (query: Query) => boolean, keep: (query: Query) => unknown = () => undefined): void {
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
-      if (query.queryHash === refused?.queryHash || !where(query)) continue;
-      const { data, dataUpdatedAt, fetchStatus } = query.state;
-      const shows = data !== undefined && (query.queryKey.includes(threadId) || names(data, threadId));
+      if (query.queryHash === source?.queryHash || !where(query)) continue;
+      const { data, fetchStatus } = query.state;
+      const shows = data !== undefined && ids.some((id) => query.queryKey.includes(id) || names(data, id));
       if (!shows && fetchStatus === "idle") continue;
-      const kept = shows ? withoutThread(query, threadId) : data;
-      query.reset();
-      if (kept !== undefined) client.setQueryData(query.queryKey, kept, { updatedAt: dataUpdatedAt });
-      void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      startAgain(client, query, (before) => ids.some((id) => names(before, id)), shows ? keep(query) : data);
     }
   });
 }
 
 /** The Cloud reads that name threads. */
-const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
+export const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "events", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
 
 /**
  * A thread's detail was refused, for example because the notice was missed while the computer slept.

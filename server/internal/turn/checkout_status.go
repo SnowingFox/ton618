@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -383,7 +382,7 @@ var (
 // describeCheckoutError turns a checkout failure into one short line ("Couldn't clone acme/web:
 // permission denied") and one fix action. Missing access has its own message, which
 // names who has to act; onMachine is true on a cloud machine (where "use a cloud machine" is no fix).
-func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (string, string) {
+func (c *Coordinator) describeCheckoutError(repo, repoURL string, err error, onMachine bool) (string, string) {
 	var denied *gitAccessError
 	if errors.As(err, &denied) {
 		return denied.message, denied.fix
@@ -394,8 +393,8 @@ func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (str
 	}
 	verb := "clone"
 	var occ *checkoutOccupiedError
-	about, ref := githost.AboutAddress(repoURL)
-	connects := ref.Host != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
+	about := c.aboutAddress(repoURL)
+	connects := about.Fix != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
 	reason, fix := "", protocol.CheckoutFixRetry
 	switch {
 	case errors.As(err, &occ):
@@ -553,7 +552,7 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 		if ctx.Err() != nil {
 			return
 		}
-		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
+		line, fix := c.describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
 		rep.buttonOf(err)
 		rep.fail(line, fix)
 		return

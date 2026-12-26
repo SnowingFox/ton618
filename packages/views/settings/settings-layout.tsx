@@ -8,7 +8,7 @@ import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
 import { BillingSettings } from "./billing-settings";
-import { GitSettings, MachinesSettings } from "./machines-settings";
+import { MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
 import { GitHubAppCallback } from "./github-settings";
@@ -22,6 +22,9 @@ import { SettingsErrorBoundary } from "./settings-error-boundary";
 import { ShortcutsSettings } from "./shortcuts-settings";
 import { UpdatesSettings } from "./updates-settings";
 import { UsageSettings } from "./usage-settings";
+import { AllTurnsPage } from "./usage/all-turns-page";
+import { SandboxHistoryPage } from "./usage/sandbox-history-page";
+import { usageParent } from "./usage/usage-address";
 import { SettingsNavigation } from "./settings-navigation";
 import { activeSettingsPage, legacySettingsRedirect, settingsIndex, settingsScope } from "./settings-registry";
 import { SettingsScopeSwitcher } from "./settings-scope-switcher";
@@ -47,7 +50,9 @@ export function SettingsLayout(): React.JSX.Element {
   const nested = page && path !== page.path;
   const wideContent = page?.slug === "usage" || page?.slug === "billing";
   const showList = compact && atIndex;
-  const backTo = !compact || atIndex ? "/new" : nested ? page.path : settingsIndex(scope);
+  // The pages behind Usage lead back to their tab, with the same range.
+  const parent = page?.slug === "usage" ? usageParent(path, nav.searchParams) : page?.path;
+  const backTo = !compact || atIndex ? "/new" : nested ? parent! : settingsIndex(scope);
   const backLabel = backTo === "/new" ? "Back to app" : nested ? page.title : "All settings";
 
   // Remount forms, dialogs and one-time secrets on a context change, without
@@ -80,10 +85,11 @@ export function SettingsLayout(): React.JSX.Element {
           ),
         )}
         <Route path="machines" element={<MachinesSettings />} />
-        <Route path="git" element={<GitSettings />} />
         <Route path="api-keys" element={<ApiKeysSettings />} />
         <Route path="github-app/callback" element={<GitHubAppCallback />} />
         <Route path="usage" element={<UsageSettings />} />
+        <Route path="usage/turns" element={<AllTurnsPage />} />
+        <Route path="usage/history" element={<SandboxHistoryPage />} />
         <Route path="billing" element={<BillingSettings />} />
         <Route path="diagnostics" element={<DiagnosticsSettings />} />
         <Route path="updates" element={<UpdatesSettings />} />
@@ -138,7 +144,7 @@ export function SettingsLayout(): React.JSX.Element {
             )}>
               {!compact && nested && (
                 <AppLink
-                  to={page.path}
+                  to={parent!}
                   className="mb-4 inline-flex items-center gap-1 text-caption text-muted-foreground-1 hover:text-foreground"
                 >
                   <ChevronLeft className="size-3.5" /> {page.title}

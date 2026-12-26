@@ -125,9 +125,6 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
                 allowPrivate={allowPrivate}
                 onChange={(v) => save({ visibility: v }, v === "private" ? "Thread is private" : "Workspace can view")}
               />
-              <span className="truncate text-micro text-muted-foreground-3">
-                {visibility === "private" ? "Only people below can open it" : "Members can view, not change"}
-              </span>
             </div>
           </div>
         </div>
@@ -246,7 +243,7 @@ function AccessPicker({
   allowPrivate: boolean;
   onChange: (v: Access) => void;
 }): React.JSX.Element {
-  const label = value === "private" ? "Private" : "Workspace can view";
+  const label = value === "private" ? "Private, you and editors" : "Workspace can view";
   if (disabled) {
     return <span className="truncate text-label font-medium text-foreground">{label}</span>;
   }

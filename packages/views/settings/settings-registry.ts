@@ -3,6 +3,7 @@ import {
   integrationMovedTo,
   integrationNames,
   integrationPath,
+  integrationsOf,
   integrationSearchRows,
   type ShownIntegrations,
 } from "./integrations/settings-integrations";
@@ -174,16 +175,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
-    slug: "git",
-    path: "/settings/git",
-    group: "machines",
-    title: "Git & Worktrees",
-    description: "Worktree isolation and a link to diff display preferences.",
-    rows: [
-      { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
-    ],
-  },
-  {
     slug: "api-keys",
     path: "/settings/api-keys",
     group: "administration",
@@ -198,18 +189,15 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "usage",
     path: "/settings/usage",
     group: "administration",
-    title: "Usage & Quotas",
-    description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
+    title: "Usage",
+    description: "What models and sandboxes used, what is left, every turn and the history of your sandboxes.",
     rows: [
-      { title: "What's left", keywords: ["credits", "remaining", "machine minutes", "runs out", "reset", "period", "billing"] },
-      { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
-      { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
-      { title: "Sandboxes", keywords: ["cloud", "sandbox", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
-      { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
-      { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
-      { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
+      { title: "Models", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache", "credits", "remaining", "runs out", "token mix", "members", "billed", "own keys", "quotas", "24h", "7d", "30d", "90d", "custom range"] },
+      { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "running", "paused", "default size", "crew per sandbox", "compute", "hours", "minutes"] },
       { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
-      { title: "Subscription limits", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
+      { title: "All turns", path: "/settings/usage/turns", keywords: ["per-turn usage", "table", "thread", "model", "duration", "harness"] },
+      { title: "Subscription limits", path: "/settings/models", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
+      { title: "Sandbox history", path: "/settings/usage/history", keywords: ["ended", "size", "sandbox details", "copies"] },
     ],
   },
   {
@@ -252,9 +240,16 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   },
 ];
 
+const MOVED: Readonly<Record<string, string>> = {
+  "/settings/devboxes": "/settings/machines",
+  "/settings/git": "/settings/appearance",
+  "/settings/account/integrations/gitlab": "/settings/account/integrations",
+  "/settings/integrations/git-hosts": "/settings/account/integrations",
+};
+
 /** Where an older address leads now. `path` is in small letters, without a slash at the end. */
 function movedTo(path: string, integrations?: ShownIntegrations): string | undefined {
-  return path === "/settings/devboxes" ? "/settings/machines" : integrationMovedTo(path, integrations);
+  return integrationAt(path, integrations) ? integrationMovedTo(path, integrations) : MOVED[path];
 }
 
 /** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
@@ -302,6 +297,7 @@ export function settingsNavigation(scope: SettingsScope, search: string, hasAds 
     if (!query && group.scope !== scope) continue;
     const pages = SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
+      if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
       const description = typeof page.description === "function" ? page.description(integrations) : page.description;

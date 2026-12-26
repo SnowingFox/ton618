@@ -243,7 +243,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 			return protocol.TurnRecord{}, nerr
 		}
 		if nerr != nil && !c.expectsDevice(ctx, thread, tgtCfg.NodeID) {
-			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
+			return protocol.TurnRecord{}, fmt.Errorf("node %s %w", tgtCfg.NodeID, ErrComputerOffline)
 		}
 		if nerr == nil { // else launchTurn waits for it
 			if execTarget, err = rt.Target(tgtCfg); err != nil {

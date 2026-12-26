@@ -53,6 +53,8 @@ export const queryKeys = {
     branches: (owner: string, repo: string) =>
       ["github", "repos", owner, repo, "branches"] as const,
   },
+  /** Apart from `targets`: reading it asks the computer, so news about computers must not repeat it. */
+  targetCheck: (id: string) => ["targetCheck", id] as const,
   /** Apart from `projects`: reading it asks the Git host, so project events must not repeat it. */
   projectFolderCheck: (targetId: string, folders: readonly string[]) => ["projectFolderCheck", targetId, ...folders] as const,
   projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,
@@ -167,6 +169,7 @@ export const queryKeys = {
         q.from ?? "",
         q.to ?? "",
         q.harness ?? "all",
+        q.member ?? "",
         q.limit ?? 0,
       ] as const,
   },
@@ -196,6 +199,10 @@ export const queryKeys = {
     memory: () => ["cloud", "memory"] as const,
     /** What a person is asked before a sandbox ends, for each place that asks. */
     endQuestion: (id: string, place: string) => ["cloud", "end-question", id, place] as const,
+    /** What the server last hid of a sandbox (SandboxHidden). */
+    hidden: (id: string) => ["cloud", "hidden", id] as const,
+    /** When the usage by thread was read again because the sandbox's thread is hidden. */
+    usageChecked: (id: string) => ["cloud", "usage-checked", id] as const,
     /** A deletion that was refused for work in a shared sandbox. */
     sharedWork: () => ["cloud", "shared-work"] as const,
     sandboxUsage: (query: { from?: string; to?: string; tz?: string }) => ["cloud", "sandbox-usage", query] as const,

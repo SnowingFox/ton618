@@ -97,9 +97,9 @@ describe("list model", () => {
     expect(rowScheduleLabel(undefined)).toBe("On demand");
   });
 
-  test("templates: schedule ones are available, others are coming soon", () => {
+  test("templates: only those that work", () => {
     expect(findTemplate("daily-pr-sweep")?.draft.triggers[0]?.cron).toBe("0 9 * * 1-5");
     expect(findTemplate("webhook-triage")).toBeUndefined();
-    expect(AUTOMATION_TEMPLATES.filter((t) => !t.available).map((t) => t.kind).sort()).toEqual(["github", "lark", "webhook"]);
+    expect(AUTOMATION_TEMPLATES.every((t) => t.draft.instructions && t.draft.triggers.length > 0)).toBe(true);
   });
 });

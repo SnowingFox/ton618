@@ -26,7 +26,7 @@ export const PROJECTS = [
   project("web", "Storefront", { ...on("studio", "/home/studio/storefront"), repoUrl: "https://github.com/acme/storefront.git", defaultBranch: "main", sortOrder: 3,
     folders: [{ id: "a", name: "storefront", primary: true, paths: [] }, { id: "b", name: "design tokens", primary: false, paths: [] }] }),
   project("api", "Orders API", { repoUrl: "https://github.com/acme/orders-api.git", defaultBranch: "main", sortOrder: 4 }),
-  project("docs", "Handbook", { repoUrl: "https://gitlab.com/acme/handbook.git", defaultBranch: "main", sortOrder: 5 }),
+  project("docs", "Handbook", { repoUrl: "https://github.com/acme/handbook.git", defaultBranch: "main", sortOrder: 5 }),
 ];
 export const MEMBER_PROJECTS = [
   { id: "m1", name: "Weekend game", person: { userId: "noa", name: "Noa Weiss" }, machine: "Noa's laptop", lastUsedAt: ago(35) },
@@ -40,8 +40,15 @@ export const THREADS = [
 export const DEVICES = [
   { nodeId: "n-mac", name: "MacBook Pro", hostname: "lee-mbp", os: "darwin", arch: "arm64", version: "0.2.8", kind: "device", access: "personal", ownerUserId: "u", online: true },
   { nodeId: "n-mini", name: "Mac mini", hostname: "mini", os: "darwin", arch: "arm64", version: "0.2.8", kind: "device", access: "personal", ownerUserId: "u", online: false, lastSeenAt: ago(300) },
-  { nodeId: "n-studio", name: "Studio server", hostname: "studio", os: "linux", arch: "amd64", kind: "ssh", access: "shared", online: true, ssh: { host: "studio.example.com", user: "dev" } },
+  { nodeId: "n-studio", name: "Studio server", hostname: "studio", os: "linux", arch: "amd64", kind: "ssh", access: "shared", ownerUserId: "noa", online: true, ssh: { host: "studio.example.com", user: "dev" } },
 ];
+
+/** GitHub, connected, with some repositories. */
+export const GITHUB = { appConfigured: true, account: { login: "leepark", connected: true }, installations: [{ id: 1, account: "leepark", accountType: "User" }], needsUserAuth: false, canManage: false };
+const REPOS = [["acme/storefront", 120], ["acme/first", 60 * 5], ["leepark/site", 60 * 30], ["acme/orders-api", 60 * 24 * 9]].map(([fullName, minutes]) => {
+  const [owner, name] = fullName.split("/");
+  return { owner, name, fullName, cloneUrl: `https://github.com/${fullName}.git`, defaultBranch: "main", updatedAt: ago(minutes), private: true };
+});
 
 /** What the server answers. `role` is the viewer's; an empty workspace has no projects. */
 export function answers({ role = "member", empty = false, projects = PROJECTS, check } = {}) {
@@ -56,11 +63,13 @@ export function answers({ role = "member", empty = false, projects = PROJECTS, c
     "/api/targets": TARGETS,
     "/api/devices": DEVICES,
     "/api/nodes": DEVICES.map((d) => ({ id: d.nodeId, kind: "device", status: d.online ? "online" : "offline", name: d.name })),
-    "/api/cloud": { enabled: true, running: 0, provider: { available: true } },
+    "/api/cloud": { enabled: true, running: 0, provider: { available: true }, limits: { pausedRetentionSeconds: 7 * 86400 } },
     "/api/machines/config": { enabled: true },
-    "/api/targets/mac/dirs": ["storefront", "notes", "design"].map((name) => ({ path: `/Users/lee/${name}`, name, isGitRepo: true, branch: "main" })),
+    "/api/targets/mac/dirs": ["storefront", "notes", "design"].map((name) => ({ path: `/Users/lee/${name}`, name, isGitRepo: name !== "design", branch: "main" })),
+    "/api/targets/mini/dirs": [],
     "/api/targets/mac/branches": { current: "main", defaultBranch: "main", branches: ["main"] },
-    "/api/integrations/github": { installations: [] },
+    "/api/integrations/github": GITHUB,
+    "/api/integrations/github/repos": REPOS,
   };
 }
 

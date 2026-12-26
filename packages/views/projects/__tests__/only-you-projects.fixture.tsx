@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { applyWorkspaceEventToQueryClient, CoreProvider, createDefaultQueryClient, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
+import { applyWorkspaceEventToQueryClient, CoreProvider, createDefaultQueryClient, openPersonStorage, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
 import { Button, Toaster, TooltipProvider } from "@ton618/ui";
 import { CaptainDialogHost } from "../../captains/captain-dialog";
 import { openEditCaptainDialog, openNewCaptainDialog } from "../../captains/captain-dialog-store";
@@ -12,7 +12,6 @@ import { NewThreadPalette, openNewThreadPalette } from "../../threads/new-thread
 import { NewWorkstreamDialogHost } from "../../workstreams/new-workstream-dialog";
 import { openNewWorkstreamDialog } from "../../workstreams/workstream-dialog-store";
 import { SetupRuntimeCard } from "../../workspace-panel/setup-runtime-card";
-import { NewProjectDialog } from "../new-project-dialog";
 import { ProjectGitAddressRow } from "../project-git-address-row";
 
 // Every place that starts work in a project, on the real hooks: scripts/only-you-projects.test.mjs
@@ -55,15 +54,6 @@ function Footer(): React.JSX.Element {
   );
 }
 
-function Folder(): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <Opened open={() => setOpen(true)}>
-      <NewProjectDialog open={open} onOpenChange={setOpen} />
-    </Opened>
-  );
-}
-
 function Settings(): React.JSX.Element | null {
   const project = useProjects().data?.find((p) => p.id === "p");
   return project ? <ProjectGitAddressRow project={project} /> : null;
@@ -92,13 +82,16 @@ function Page(): React.JSX.Element {
     case "footer":
       return <Footer />;
     default:
-      return <Folder />;
+      return <HomePage />;
   }
 }
 
+openPersonStorage("u", "u"); // the app does it before it shows any page: drafts are kept per person
 const queryClient = createDefaultQueryClient();
 /** A test calls it when it changed a project "in another tab": what the server's event does here. */
 (window as unknown as { projectsUpdated: () => void }).projectsUpdated = () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never);
+/** The same for a computer that goes offline or comes back. */
+(window as unknown as { computerChanged: (status: string) => void }).computerChanged = (status) => applyWorkspaceEventToQueryClient(queryClient, { type: "node.status", nodeId: "n-mac", status } as never);
 
 createRoot(document.getElementById("root")!).render(
   <MemoryRouter>

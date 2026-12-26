@@ -26,6 +26,8 @@ export interface CloudMemorySandbox extends CloudSharedThreads, Pick<CloudSandbo
   threadId?: string;
   threadCode?: string;
   threadTitle?: string;
+  /** The thread's. */
+  projectId?: string;
   workspaceId?: string;
   size?: string;
   memoryMb: number;

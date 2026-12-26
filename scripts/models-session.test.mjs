@@ -148,11 +148,11 @@ describe.skipIf(!hasChromium())("Model connections across sessions", () => {
   }, "/api/providers/Ada/refresh", { ok: true, modelCount: 2 }), 20_000);
 });
 
-test.skipIf(!hasChromium())("Usage clears the previous model breakdown while the new account loads", async () => {
+for (const usagePage of ["/settings/usage", "/settings/usage/turns"]) test.skipIf(!hasChromium())(`${usagePage} clears the previous models while the new account loads`, async () => {
   const data = account("Ada", "admin", "ws");
   const nextRead = Promise.withResolvers();
   const t = await openPage(browser, {
-    script, css, path: "/settings/usage", data,
+    script, css, path: usagePage, data,
     onRequest: async ({ path }) => {
       if (path === "/api/usage/summary") return { body: "null", contentType: "application/json" };
       if (path !== "/api/usage") return;
@@ -162,21 +162,48 @@ test.skipIf(!hasChromium())("Usage clears the previous model breakdown while the
         totals: { totalTokens: 10, inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
           reasoningTokens: 0, totalCostUsd: 0, turnCount: 1, threadCount: 1 },
         byModel: [{ key: name + "-model", label: name + " model", tokens: 10, turns: 1, sessions: 1, costUsd: 0 }],
-        byHarness: [], turns: [], daily: [],
+        byHarness: [], turns: [{ turnId: "t", threadId: "th", threadTitle: "A thread", harness: "codex", model: name + " model", inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 10, costUsd: 0, createdAt: new Date().toISOString() }], daily: [],
       } };
     },
   });
   try {
-    await t.page.getByText("Ada model", { exact: true }).waitFor();
+    await t.page.getByText("Ada model", { exact: true }).locator("visible=true").first().waitFor();
     Object.assign(data, account("Bo", "member", "ws"));
     await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
-    await t.page.getByText(/Bo@example.test/).first().waitFor();
+    await t.page.waitForFunction(() => !document.body.textContent.includes("Ada model"));
     expect(await t.page.locator("body").innerText()).not.toContain("Ada model");
     nextRead.resolve();
-    await t.page.getByText("Bo model", { exact: true }).waitFor();
+    await t.page.getByText("Bo model", { exact: true }).locator("visible=true").first().waitFor();
     expect(t.errors).toEqual([]);
   } finally {
     nextRead.resolve();
+    await t.close();
+  }
+}, 20_000);
+
+// Found by TH-2764 in the review of #513.
+for (const saved of [false, true]) test.skipIf(!hasChromium())(`a budget that ${saved ? "is being changed" : "is not saved yet"} goes with its person`, async () => {
+  const data = account("Ada", "admin", "ws");
+  const t = await openPage(browser, { script, css, path: "/settings/usage", data, onRequest: async ({ path }) => (path === "/api/usage" ? { json: { totals: { totalTokens: 10, totalCostUsd: data["/api/auth/me"].userId === "Bo" ? 22 : 77, turnCount: 1, threadCount: 1 }, byModel: [], byHarness: [], turns: [], daily: [] } } : path === "/api/usage/summary" ? { body: "null", contentType: "application/json" } : undefined) });
+  try {
+    const cost = t.page.locator('[data-slot="usage-numbers"]').getByRole("button", { name: /^Cost/ }), field = t.page.getByLabel("Budget in USD a month");
+    await cost.getByText("$77.00").waitFor();
+    await cost.click();
+    await t.page.getByRole("button", { name: "Set budget" }).click();
+    await field.fill("379.35");
+    if (saved) {
+      await field.press("Enter");
+      await t.page.getByRole("button", { name: "Edit budget" }).click();
+    }
+    Object.assign(data, account("Bo", "member", "ws"));
+    await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+    await cost.getByText("$22.00").waitFor();
+    await t.page.waitForTimeout(300);
+    expect(await t.page.locator("input").evaluateAll((all) => all.map((el) => el.value))).not.toContain("379.35");
+    await cost.click();
+    await t.page.getByRole("button", { name: "Set budget" }).waitFor();
+    expect(await t.page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("monthlyBudget") && k.includes("Bo")))).toEqual([]);
+  } finally {
     await t.close();
   }
 }, 20_000);

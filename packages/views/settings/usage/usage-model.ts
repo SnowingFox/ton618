@@ -1,26 +1,21 @@
-import type {
-  UsageDailyPoint,
-  UsageQuery,
-  UsageRange,
-  UsageTotals,
-} from "@ton618/core";
+import type { UsageDailyPoint, UsageQuery, UsageTotals } from "@ton618/core";
 
 // ---------------------------------------------------------------------------
 // Range selection
 // ---------------------------------------------------------------------------
 
-export type PresetRange = Exclude<UsageRange, "custom">;
+export type PresetRange = "24h" | "7d" | "30d" | "90d" | "1y";
 
 export const RANGE_PRESETS: readonly { id: PresetRange; label: string }[] = [
   { id: "24h", label: "24h" },
   { id: "7d", label: "7d" },
   { id: "30d", label: "30d" },
   { id: "90d", label: "90d" },
-  { id: "all", label: "All" },
+  { id: "1y", label: "1y" },
 ];
 
 export interface UsageRangeState {
-  range: UsageRange;
+  range: PresetRange | "custom";
   /** Local calendar day, YYYY-MM-DD (custom only). */
   from?: string;
   /** Local calendar day, YYYY-MM-DD (custom only). */
@@ -54,30 +49,40 @@ export function orderDays(a: string, b: string): { from: string; to: string } {
   return a <= b ? { from: a, to: b } : { from: b, to: a };
 }
 
-/** Local-day bounds as RFC3339 instants, so a custom range covers whole local days. */
+/** Whole local days as RFC3339 instants, up to the midnight after the last one, which is not counted. */
 export function localDayBounds(from: string, to: string): { from: string; to: string } | undefined {
   const ordered = orderDays(from, to);
   const start = parseLocalISODate(ordered.from);
   const end = parseLocalISODate(ordered.to);
   if (!start || !end) return undefined;
-  const endOfDay = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59, 59, 999);
-  return { from: start.toISOString(), to: endOfDay.toISOString() };
+  return { from: start.toISOString(), to: new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).toISOString() };
 }
 
-export function buildUsageQuery(
-  state: UsageRangeState,
-  harness: string,
-  limit: number,
-): UsageQuery {
-  const base: UsageQuery = {
-    harness: harness === "all" ? "all" : (harness as UsageQuery["harness"]),
-    limit,
-  };
-  if (state.range === "custom" && state.from && state.to) {
-    const bounds = localDayBounds(state.from, state.to);
-    if (bounds) return { ...base, range: "custom", from: bounds.from, to: bounds.to };
-  }
-  return { ...base, range: state.range === "custom" ? "30d" : state.range };
+const DAY_MS = 86_400_000;
+/** The server sums up at most 400 days. */
+const MOST_DAYS = 365;
+
+/** Days of one's own choice, the last year of them when there are more. */
+export function customRange(a: string, b: string): UsageRangeState {
+  const { from, to } = orderDays(a, b);
+  const last = parseLocalISODate(to)!;
+  const first = toLocalISODate(new Date(last.getFullYear(), last.getMonth(), last.getDate() - (MOST_DAYS - 1)));
+  return { range: "custom", from: from < first ? first : from, to };
+}
+
+/** The range as moments, whole hours for one that moves on. Every request of the page asks for the same ones. */
+export function rangeBounds(state: UsageRangeState, at = new Date()): { from: string; to: string } {
+  const custom = state.range === "custom" && state.from && state.to ? localDayBounds(state.from, state.to) : undefined;
+  if (custom) return custom;
+  const hour = new Date(at);
+  hour.setMinutes(0, 0, 0);
+  const to = hour.getTime() + 3_600_000;
+  const days = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": MOST_DAYS, custom: 30 }[state.range];
+  return { from: new Date(to - days * DAY_MS).toISOString(), to: new Date(to).toISOString() };
+}
+
+export function buildUsageQuery(state: UsageRangeState, harness: string, limit: number): UsageQuery {
+  return { harness: harness as UsageQuery["harness"], limit, range: "custom", ...rangeBounds(state) };
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -91,28 +96,6 @@ export function formatDay(value: string, now = new Date()): string {
   const date = parseLocalISODate(value);
   if (!date) return value;
   return (date.getFullYear() === now.getFullYear() ? SHORT_DATE : SHORT_DATE_YEAR).format(date);
-}
-
-export function describeRange(state: UsageRangeState, now = new Date()): string {
-  switch (state.range) {
-    case "24h":
-      return "Last 24 hours";
-    case "7d":
-      return "Last 7 days";
-    case "30d":
-      return "Last 30 days";
-    case "90d":
-      return "Last 90 days";
-    case "all":
-      return "All time";
-    case "custom": {
-      if (!state.from || !state.to) return "Custom range";
-      const { from, to } = orderDays(state.from, state.to);
-      return from === to
-        ? formatDay(from, now)
-        : `${formatDay(from, now)} – ${formatDay(to, now)}`;
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +214,6 @@ export function tokenMix(totals: UsageTotals): MixSegment[] {
   return raw.map((s) => ({ ...s, share: sum > 0 ? Math.max(0, s.value) / sum : 0 }));
 }
 
-const DAY_MS = 86_400_000;
 const MAX_SERIES_DAYS = 400;
 
 /** Minimum days shown on the daily axis for each preset. */
@@ -240,7 +222,7 @@ const PRESET_SPAN_DAYS: Record<PresetRange, number> = {
   "7d": 7,
   "30d": 30,
   "90d": 90,
-  all: 7,
+  "1y": 365,
 };
 
 function addDays(day: string, delta: number): string | undefined {
@@ -310,34 +292,6 @@ export function fillDailySeries(
     out.push(byDay.get(day) ?? emptyDay(day));
   }
   return out;
-}
-
-export interface HeatCell {
-  day: string;
-  intensity: 0 | 1 | 2 | 3 | 4;
-}
-
-/**
- * GitHub-style week columns (Sunday at top). Days outside the data are `null` so the first
- * and last columns line up with weekdays.
- */
-export function buildHeatmapWeeks(daily: readonly { day: string; intensity: number }[]): (HeatCell | null)[][] {
-  if (daily.length === 0) return [];
-  const sorted = [...daily].sort((a, b) => (a.day < b.day ? -1 : 1));
-  const cells: (HeatCell | null)[] = [];
-  const firstDate = parseLocalISODate(sorted[0]!.day);
-  const lead = firstDate ? firstDate.getDay() : 0;
-  for (let i = 0; i < lead; i++) cells.push(null);
-  for (const p of sorted) {
-    cells.push({
-      day: p.day,
-      intensity: Math.max(0, Math.min(4, Math.round(p.intensity))) as HeatCell["intensity"],
-    });
-  }
-  while (cells.length % 7 !== 0) cells.push(null);
-  const weeks: (HeatCell | null)[][] = [];
-  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
-  return weeks;
 }
 
 export function formatTokenCount(count: number | undefined): string {

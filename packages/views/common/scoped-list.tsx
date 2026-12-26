@@ -207,11 +207,11 @@ export function ListEmpty({
   art,
   text,
   children,
-}: React.PropsWithChildren<{ slot: string; art: React.ReactNode; text: string }>): React.JSX.Element {
+}: React.PropsWithChildren<{ slot: string; art: React.ReactNode; text?: string }>): React.JSX.Element {
   return (
     <div data-slot={slot} className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-3 text-center">
       {art}
-      <p className="text-label text-muted-foreground-1">{text}</p>
+      {text && <p className="text-label text-muted-foreground-1">{text}</p>}
       {children}
     </div>
   );

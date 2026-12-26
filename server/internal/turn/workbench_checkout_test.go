@@ -181,7 +181,7 @@ func TestDescribeCheckoutError(t *testing.T) {
 		{"occupied", gh, &checkoutOccupiedError{"x exists and is not a git repository"}, false,
 			"Couldn't check out acme/web: the folder is already in use", protocol.CheckoutFixRetry},
 	} {
-		line, fix := describeCheckoutError("acme/web", tc.url, tc.err, tc.onMachine)
+		line, fix := (&Coordinator{}).describeCheckoutError("acme/web", tc.url, tc.err, tc.onMachine)
 		if line != tc.line || fix != tc.fix {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.name, line, fix, tc.line, tc.fix)
 		}

@@ -60,7 +60,8 @@ func (s *Server) handleCloudMemory(w http.ResponseWriter, r *http.Request) {
 		if u.NoThread {
 			continue // its person has to know where it is
 		}
-		if _, ok := named[u.ThreadID]; !ok {
+		th, ok := named[u.ThreadID]
+		if u.ProjectID = th.ProjectID; !ok {
 			u.ThreadID, u.ThreadCode, u.ThreadTitle, u.WorkspaceID = "", "", "", ""
 		}
 	}

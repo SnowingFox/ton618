@@ -536,7 +536,7 @@ func (d *DB) QueryUsageAnalytics(
 	harnessFilter string,
 	limit int,
 ) (protocol.UsageAnalyticsResponse, error) {
-	return d.QueryUsageAnalyticsForUser(ctx, workspaceID, "", fromTime, toTime, harnessFilter, limit)
+	return d.QueryUsageAnalyticsForUser(ctx, workspaceID, "", fromTime, toTime, harnessFilter, "", limit)
 }
 
 // QueryUsageAnalyticsForUser scopes per-turn rows (and thread titles) so other users' private
@@ -545,7 +545,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	ctx context.Context,
 	workspaceID, viewerUserID string,
 	fromTime, toTime *time.Time,
-	harnessFilter string,
+	harnessFilter, memberFilter string,
 	limit int,
 ) (protocol.UsageAnalyticsResponse, error) {
 	if workspaceID == "" {
@@ -594,9 +594,9 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
-	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID).Scan(
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
+			AND `+usageFilterSQL("$4", "$6")+`
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID, memberFilter).Scan(
 		&res.Totals.TotalTokens,
 		&res.Totals.InputTokens,
 		&res.Totals.OutputTokens,
@@ -627,11 +627,11 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
+			AND `+usageFilterSQL("$4", "$6")+`
 		GROUP BY harness_key
 		ORDER BY tokens DESC, cost_usd DESC, harness_key ASC
-	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID, memberFilter)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage by harness: %w", err)
 	}
@@ -670,11 +670,11 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
+			AND `+usageFilterSQL("$4", "$6")+`
 		GROUP BY resolved_model_key
 		ORDER BY tokens DESC, cost_usd DESC, resolved_model_key ASC
-	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID, memberFilter)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage by model: %w", err)
 	}
@@ -712,11 +712,11 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
+			AND `+usageFilterSQL("$4", "$6")+`
 		GROUP BY day
 		ORDER BY day ASC
-	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID, memberFilter)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query daily usage: %w", err)
 	}
@@ -747,7 +747,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	// Gap-fill continuous UTC calendar days when a bounded range <= 366 days is queried.
 	if fromTime != nil && toTime != nil {
 		startDay := time.Date(fromTime.UTC().Year(), fromTime.UTC().Month(), fromTime.UTC().Day(), 0, 0, 0, 0, time.UTC)
-		endDay := time.Date(toTime.UTC().Year(), toTime.UTC().Month(), toTime.UTC().Day(), 0, 0, 0, 0, time.UTC)
+		endDay := toTime.UTC().Add(-time.Nanosecond).Truncate(24 * time.Hour) // the end itself is not counted
 		spanDays := int(endDay.Sub(startDay)/(24*time.Hour)) + 1
 		if spanDays > 0 && spanDays <= 366 {
 			for cur := startDay; !cur.After(endDay); cur = cur.AddDate(0, 0, 1) {
@@ -795,11 +795,11 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$6")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
+			AND `+usageFilterSQL("$4", "$7")+`
 		ORDER BY u.created_at DESC
 		LIMIT $5
-	`, workspaceID, fromTime, toTime, harnessFilter, limit, viewerUserID)
+	`, workspaceID, fromTime, toTime, harnessFilter, limit, viewerUserID, memberFilter)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage turns: %w", err)
 	}

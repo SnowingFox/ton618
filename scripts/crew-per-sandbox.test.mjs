@@ -21,7 +21,6 @@ const CONFIG = {
   sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }, { id: "large", label: "Large", vcpu: 8, memoryMb: 16384, diskMb: 20480 }],
   limits: { maxRunning: 0, idleAction: "pause", idleAfterSeconds: 600, pausedRetentionSeconds: 604800, maxRunSeconds: 86400, snapshotExpireAfterSeconds: 604800 },
 };
-const MEMORY = { usedMb: 4096, allowedMb: 16384, sandboxes: [{ id: "sbx_1", threadId: "t1", threadCode: "TH-12", threadTitle: "Build the settings page", memoryMb: 4096, state: "running", working: true, since: "2026-12-24T02:00:00Z" }] };
 
 /** `hold`: the first answer of this kind ("GET", "size" or "crew") after `held()` waits for `release()`. */
 async function open(config, { width = 800, dark = false, hold } = {}) {
@@ -58,11 +57,10 @@ async function open(config, { width = 800, dark = false, hold } = {}) {
       return setting(route, "size");
     }
     if (path === "/api/cloud") return setting(route, "GET");
-    if (path === "/api/cloud/memory") return route.fulfill({ json: MEMORY });
     return route.fulfill({ json: path === "/api/workspaces" ? [] : {} });
   });
   await page.goto("https://fixture.invalid/");
-  await page.getByText("Build the settings page").waitFor();
+  await page.getByText("Settings are read").waitFor();
   const size = page.locator('[data-slot="cloud-size-picker"]'), crew = page.locator('[data-slot="crew-per-sandbox-picker"]');
   return {
     page, saved, state, release, size, crew,

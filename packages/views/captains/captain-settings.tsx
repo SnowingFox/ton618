@@ -274,7 +274,6 @@ function GeneralPane({
           <SettingsRow
             size="roomy"
             title="Name"
-            description="How it shows in the sidebar and chats"
             control={
               <Input
                 aria-label="Name"
@@ -289,7 +288,7 @@ function GeneralPane({
               />
             }
           />
-          <SettingsRow size="roomy" stacked title="Description" description="Shows under its name everywhere">
+          <SettingsRow size="roomy" stacked title="Description">
             <Textarea
               aria-label="Description"
               rows={3}
@@ -345,7 +344,6 @@ function OrganizeSection({ captain, canEdit }: { captain: CaptainCard; canEdit: 
         <SettingsRow
           size="roomy"
           title="Pin"
-          description="Keep it at the top of your lists"
           control={
             <Switch
               aria-label="Pin"
@@ -377,7 +375,7 @@ function DriveSection({ captain, canEdit }: { captain: CaptainCard; canEdit: boo
         <SettingsRow
           size="roomy"
           title="Save uploads to Drive"
-          description="Automatically save pasted images and files to owner/YYYY-MM-DD/ in Captain Drive"
+          hint="Pasted images and files go to owner/<date>/ in its Drive"
           control={
             <Switch
               aria-label="Save uploads to Drive"

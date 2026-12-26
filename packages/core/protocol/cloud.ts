@@ -494,6 +494,8 @@ export interface CloudSandboxEvent {
   actorId?: string;
   actorName?: string;
   turnId?: string;
+  /** Which turn of the sandbox it is, from 1. An older server leaves it out. */
+  turnNo?: number;
   /** turn_started: whose turn it is. Left out when the reader can't open that thread. */
   thread?: CloudThreadRef;
   run?: number;
@@ -514,8 +516,10 @@ export interface CloudSandboxEvent {
 /** GET /api/cloud/sandboxes/{id} */
 export interface CloudSandboxDetail {
   sandbox: CloudSandbox;
-  /** Oldest first, newest 200. */
+  /** The newest ones, the oldest of them first. */
   events: CloudSandboxEvent[];
+  /** The cursor for those before them (listOlderCloudSandboxEvents); left out when there are none. */
+  older?: string;
   /** The caller may Pause / Extend / End it (owner or workspace admin). */
   canManage: boolean;
   provider?: CloudProviderInfo;
@@ -748,7 +752,7 @@ export interface CloudSandboxUsage {
   /** Every day of the range, in the asked time zone. */
   days: { date: string; seconds: number; sandboxes: number }[];
   /** Most first, at most 50. One entry without threadId: their deleted threads, those they can't open any more, and the rest. */
-  threads: { threadId?: string; threadCode?: string; threadTitle?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
+  threads: { threadId?: string; threadCode?: string; threadTitle?: string; projectId?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
   sizes: { vcpu: number; memoryMb: number; seconds: number; sandboxes: number }[];
   /** The most at once from `at` to the next point. */
   memory?: { at: string; usedMb: number }[];

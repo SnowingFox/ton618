@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   useCloudSandboxMetrics,
+  useSeenCloudMetrics,
   type CloudConfig,
   type CloudSandbox,
   type CloudSandboxMetric,
@@ -20,25 +21,6 @@ const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 const SPARK_W = 268;
 const SPARK_H = 30;
-const MAX_BUFFERED_SANDBOXES = 20;
-const MAX_BUFFERED_POINTS = 60;
-const METRICS_WINDOW_MS = 15 * 60_000;
-
-interface BufferedMetrics {
-  savedAt: number;
-  samples: CloudSandboxMetric[];
-}
-
-/**
- * Per-sandbox in-memory metrics buffer so providers that return only 1 sample per poll
- * still build a smooth sparkline while the popover stays open. Entries expire after 15m
- * so reopening a popover later never displays stale readings as live.
- */
-const metricsBuffer = new Map<string, BufferedMetrics>();
-
-export function clearCloudMetricsBuffer(): void {
-  metricsBuffer.clear();
-}
 
 function capitalize(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
@@ -97,52 +79,6 @@ export function formatGiBOf(usedBytes: number, totalBytes: number): string {
   return `${formatGbNumber(safeUsed / GIB)} of ${formatGbNumber(totalBytes / GIB)} GB`;
 }
 
-/**
- * Merge buffered metrics with an incoming poll, sorted ascending by timestamp, deduplicated
- * per second (latest sample wins), pruned to the newest `windowMs` window (default 15m),
- * and capped to `maxPoints` (default 60).
- */
-export function mergeCloudMetrics(
-  prev: readonly CloudSandboxMetric[],
-  incoming: readonly CloudSandboxMetric[] | undefined,
-  maxPoints = MAX_BUFFERED_POINTS,
-  windowMs = METRICS_WINDOW_MS,
-): CloudSandboxMetric[] {
-  const combined: { ms: number; sample: CloudSandboxMetric }[] = [];
-  for (const list of [prev, incoming]) {
-    if (!list) continue;
-    for (const sample of list) {
-      if (!sample?.at) continue;
-      const ms = Date.parse(sample.at);
-      if (Number.isFinite(ms)) combined.push({ ms, sample });
-    }
-  }
-  if (combined.length === 0) return [];
-  combined.sort((a, b) => a.ms - b.ms);
-  const newestMs = combined[combined.length - 1]!.ms;
-  const cutoff = newestMs - windowMs;
-  const deduped: CloudSandboxMetric[] = [];
-  let lastSec = Number.NaN;
-  for (const { ms, sample } of combined) {
-    if (ms < cutoff) continue;
-    const sec = Math.floor(ms / 1000);
-    if (sec === lastSec) {
-      deduped[deduped.length - 1] = sample;
-    } else {
-      deduped.push(sample);
-      lastSec = sec;
-    }
-  }
-  return deduped.length > maxPoints ? deduped.slice(-maxPoints) : deduped;
-}
-
-function readFreshBuffer(sandboxId: string): CloudSandboxMetric[] {
-  const entry = metricsBuffer.get(sandboxId);
-  if (!entry) return [];
-  if (Date.now() - entry.savedAt > METRICS_WINDOW_MS) return [];
-  return entry.samples;
-}
-
 function isNonRetryableClientError(err: unknown): boolean {
   const status = (err as { status?: number } | null)?.status;
   return typeof status === "number" && status >= 400 && status < 500;
@@ -158,25 +94,7 @@ function useAccumulatedCloudMetrics(sandboxId: string, enabled: boolean) {
       return 5000;
     },
   });
-  const buffered = readFreshBuffer(sandboxId);
-  const samples = React.useMemo(
-    () => mergeCloudMetrics(buffered, query.data),
-    [buffered, query.data],
-  );
-
-  React.useEffect(() => {
-    if (!query.data || query.data.length === 0) return;
-    const prev = readFreshBuffer(sandboxId);
-    const next = mergeCloudMetrics(prev, query.data);
-    metricsBuffer.delete(sandboxId);
-    metricsBuffer.set(sandboxId, { savedAt: Date.now(), samples: next });
-    if (metricsBuffer.size > MAX_BUFFERED_SANDBOXES) {
-      const oldest = metricsBuffer.keys().next().value;
-      if (oldest !== undefined) metricsBuffer.delete(oldest);
-    }
-  }, [sandboxId, query.data]);
-
-  return { samples, isLoading: query.isLoading };
+  return { samples: useSeenCloudMetrics(sandboxId, query.data), isLoading: query.isLoading };
 }
 
 /**

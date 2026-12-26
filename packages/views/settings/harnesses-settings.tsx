@@ -91,7 +91,6 @@ export function HarnessesSettings(): React.JSX.Element {
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Harnesses"
-        description="Coding CLIs on each devbox. Install missing ones in place."
         actions={
           <Button
             type="button"
@@ -122,10 +121,9 @@ export function HarnessesSettings(): React.JSX.Element {
       ) : targets.length === 0 ? (
         <MatrixMessage
           title="No devices or devboxes yet"
-          body="Cloud sandboxes come with the harnesses installed. This page installs them on computers and devboxes you connect."
           action={
             <AppLink to="/devices" className={buttonVariants({ variant: "outline", size: "xs" })}>
-              Open Devices
+              Add a device
               <ArrowRight className="size-3" />
             </AppLink>
           }
@@ -530,13 +528,13 @@ function MatrixMessage({
   action,
 }: {
   title: string;
-  body: string;
+  body?: string;
   action?: React.ReactNode;
 }): React.JSX.Element {
   return (
     <div className="flex flex-col items-start gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-5 shadow-card">
       <span className="text-label font-medium text-foreground">{title}</span>
-      <span className="max-w-md text-caption text-muted-foreground-2">{body}</span>
+      {body && <span className="max-w-md text-caption text-muted-foreground-2">{body}</span>}
       {action && <div className="pt-1">{action}</div>}
     </div>
   );

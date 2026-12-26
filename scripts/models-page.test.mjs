@@ -72,8 +72,8 @@ describe.skipIf(!hasChromium())("Models in Settings", () => {
 
   test("empty groups keep their own add action", async () => {
     const t = await open({ width: 390, data: { ...modelsData(), "/api/quotas": [], "/api/providers": [], "/api/models": [] } });
-    await t.page.getByText(/Add an endpoint for everyone/).waitFor();
-    await t.page.getByText(/Connect your subscription/).waitFor();
+    await t.page.getByText("No workspace models yet").waitFor();
+    await t.page.getByRole("button", { name: "Connect a model" }).waitFor();
     await t.page.getByLabel("Add personal connection").waitFor();
     await t.page.getByLabel("Add workspace endpoint").waitFor();
     expect(t.errors).toEqual([]);

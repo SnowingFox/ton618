@@ -154,6 +154,7 @@ type UsageAnalyticsResponse struct {
 	Totals    UsageTotals         `json:"totals"`
 	ByHarness []UsageBreakdownRow `json:"byHarness"`
 	ByModel   []UsageBreakdownRow `json:"byModel"`
+	ByMember  []UsageBreakdownRow `json:"byMember"`
 	Daily     []UsageDailyPoint   `json:"daily"`
 	Turns     []UsageTurnRow      `json:"turns"`
 }

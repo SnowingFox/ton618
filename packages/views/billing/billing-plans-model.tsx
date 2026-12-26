@@ -142,30 +142,19 @@ export function canManageBilling(
  */
 export function BillingUnavailableNotice({
   className,
-  compact = false,
 }: {
   className?: string;
-  compact?: boolean;
 }): React.JSX.Element {
   return (
     <div
       role="status"
       className={cn(
-        "flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption",
+        "flex items-center gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption",
         className,
       )}
     >
-      <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="font-medium text-foreground">
-          Payments aren’t set up yet
-        </span>
-        <span className="text-micro text-muted-foreground-2">
-          {compact
-            ? "Plans and credits can’t be bought on this server right now."
-            : "Plans and credits can’t be bought on this server right now. Your current plan and balance keep working."}
-        </span>
-      </div>
+      <CreditCard className="size-4 shrink-0 text-muted-foreground-2" />
+      <span className="min-w-0 text-foreground">Plans and credits can’t be bought on this server yet</span>
     </div>
   );
 }
