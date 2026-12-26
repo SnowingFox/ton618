@@ -135,7 +135,7 @@ func inspectProjectOverview(
 		readmeBytes = 4096
 	}
 
-	script := fmt.Sprintf(`
+	script := target.OpenFileShellFn + fmt.Sprintf(`
 set -e
 dir=%s
 if [ ! -d "$dir" ]; then
@@ -171,7 +171,7 @@ file=%s
 if [ -n "$readme" ]; then
   printf '__TON_README_PATH__=%%s\n' "$readme"
   echo "__TON_README_B64_BEGIN__"
-  head -c %d "$file" | base64 | tr -d '\n'
+  (open_file "$file" && head -c %d <&3 | base64 | tr -d '\n') || true
   echo ""
   echo "__TON_README_B64_END__"
 fi
@@ -454,19 +454,15 @@ func (s *Server) serveTargetFileContent(
 		writePlaceError(w, err, "not_found", "file not found")
 		return
 	}
-	script := fmt.Sprintf(`
-set -e
-full=%s
-if [ ! -f "$full" ] || [ -L "$full" ]; then
-  echo "__TON_NOT_FOUND__"
-  exit 0
-fi
-size=$(wc -c < "$full" | tr -d ' ')
+	script := target.OpenFileShellFn + fmt.Sprintf(`(
+open_file %s || exit 1
+size=$(wc -c < "$name" | tr -d ' ')
 printf '__TON_SIZE__=%%s\n' "$size"
 echo "__TON_B64_BEGIN__"
-head -c %d "$full" | base64 | tr -d '\n'
+head -c %d <&3 | base64 | tr -d '\n'
 echo ""
 echo "__TON_B64_END__"
+) || echo "__TON_NOT_FOUND__"
 `, target.ShellQuote(file.Path), maxProjectFileBytes)
 
 	runCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)

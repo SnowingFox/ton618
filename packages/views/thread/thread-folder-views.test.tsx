@@ -58,12 +58,15 @@ const OFFLINE = fails(503, "node_offline", "Your device is offline");
 let targets: ExecutionTarget[];
 /** The server's answer about the thread's folder; undefined holds the request in `held`. */
 let answer: Answer | undefined;
+/** An error of the request for the changes. */
+let gitAnswer: Answer | undefined;
 let held: ((answer: Answer) => void)[];
 let requests: URL[];
 
 beforeEach(() => {
   targets = [LAPTOP];
   answer = undefined;
+  gitAnswer = undefined;
   held = [];
   requests = [];
   useWorkspaceStore.getState().clear(); // no person of an earlier test file: this server names nobody
@@ -83,7 +86,7 @@ beforeEach(() => {
     if (path.endsWith("/files")) return reply([{ path: "README.md", size: 3 }]);
     if (path.endsWith("/file")) return reply({ path: "README.md", content: "# web", size: 5 });
     if (path.startsWith("/api/targets/") && path.endsWith("/git"))
-      return reply({ isRepo: true, branch: "main", files: [], diffs: [], dirty: false });
+      return gitAnswer ? reply(gitAnswer.body, gitAnswer.status) : reply({ isRepo: true, branch: "main", files: [], diffs: [], dirty: false });
     if (path.endsWith("/skills")) return reply([]);
     return reply({});
   }) as typeof fetch;
@@ -207,6 +210,33 @@ describe("the right panel of a project's thread", () => {
       await settle();
       expect(foldersAsked()).toEqual([]);
       expect(view.text("panel")).toContain("This project has no folder on this device yet.");
+    });
+  }
+});
+
+describe("the changes of a thread in the cloud", () => {
+  const drawer = (folder: { threadId?: string; cwd?: string }) =>
+    show(
+      <div data-view="changes">
+        <GitDiffDrawer
+          targetId="cloud"
+          folder={{ byServer: false, isLoading: false, error: null, retry: () => undefined, ...folder }}
+          expanded
+          onClose={() => undefined}
+        />
+      </div>,
+    );
+  for (const [name, error, text] of [
+    ["a sandbox that sleeps", fails(409, "sandbox_not_running", "the sandbox is not running"), "asleep"],
+    ["a device that is away", fails(503, "node_unavailable", "Your device is offline"), "offline"],
+  ] as const) {
+    test(`${name} is said, not "no repository"`, async () => {
+      gitAnswer = error;
+      const view = drawer({ threadId: "t1", cwd: "/workspace/web" });
+      // An error of the server is asked for once more after a second.
+      for (let i = 0; i < 100 && view.text("changes").includes("Loading"); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(view.text("changes")).toContain(text);
+      expect(view.text("changes")).not.toContain("not a git repository");
     });
   }
 });

@@ -67,7 +67,6 @@ server/internal/api/handlers_github_auth.go 830
 server/internal/api/handlers_integrations.go 778
 server/internal/api/handlers_issues.go 911
 server/internal/api/handlers_prs.go 775
-server/internal/api/handlers_targets.go 668
 server/internal/auth/service.go 868
 server/internal/automations/service.go 949
 server/internal/blobstore/migrate.go 694

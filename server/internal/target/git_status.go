@@ -10,12 +10,14 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// GitStatusAndDiffViaExec inspects git branch, porcelain status, numstat, and per-file unified diffs.
+// GitStatusAndDiffViaExec inspects git branch, porcelain status, numstat, and per-file unified diffs. It takes no lock
+// (gitNoPromptEnv), because an agent may work there.
 func GitStatusAndDiffViaExec(ctx context.Context, execFn func(context.Context, ExecRequest) (*ExecResult, error), cwd string) (*protocol.GitStatusAndDiff, error) {
 	rootRes, err := execFn(ctx, ExecRequest{
 		Command: "git",
 		Args:    []string{"rev-parse", "--show-toplevel"},
 		Cwd:     cwd,
+		Env:     gitNoPromptEnv,
 		Timeout: 6 * time.Second,
 	})
 	if err != nil {
@@ -33,6 +35,7 @@ func GitStatusAndDiffViaExec(ctx context.Context, execFn func(context.Context, E
 		Command: "git",
 		Args:    []string{"status", "--porcelain=v1", "-z", "-b"},
 		Cwd:     cwd,
+		Env:     gitNoPromptEnv,
 		Timeout: 8 * time.Second,
 	})
 	if err != nil {
@@ -48,6 +51,7 @@ func GitStatusAndDiffViaExec(ctx context.Context, execFn func(context.Context, E
 			Command: "git",
 			Args:    args,
 			Cwd:     cwd,
+			Env:     gitNoPromptEnv,
 			Timeout: 8 * time.Second,
 		}); err == nil && nsRes != nil && nsRes.ExitCode == 0 {
 			for file, n := range parseNumstat(nsRes.Stdout) {
@@ -71,6 +75,7 @@ func GitStatusAndDiffViaExec(ctx context.Context, execFn func(context.Context, E
 	diffRes, err := execFn(ctx, ExecRequest{
 		Command: gitDiffCommand + " HEAD 2>/dev/null || " + gitDiffCommand,
 		Cwd:     cwd,
+		Env:     gitNoPromptEnv,
 		Shell:   true,
 		Timeout: 10 * time.Second,
 	})

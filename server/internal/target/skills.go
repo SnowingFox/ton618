@@ -400,26 +400,29 @@ func readBoundedFile(path string, maxBytes int64) (string, error) {
 }
 
 // scanSkillsShellFn prints a record for each skill file and its first lines. A tab ends a field and a line break the record,
-// so a file with one in its path is left out.
+// so a file with one in its path is left out. Each record takes one subshell: a person can have hundreds of them.
 const scanSkillsShellFn = `tab=$(printf '\t')
 skill_record() {
   [ -f "$4" ] || return 0
-  r=$(real_path "$4")
-  case "$r$4" in *"$tab"*|*"$nl"*) return 0 ;; esac
-  printf '` + skillRecordMarker + `%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$r" "$3" "$4"
-  [ -n "$r" ] && head -n 45 "$r" 2>/dev/null
+  (
+    enter_real "$4"
+    case "$r$4" in *"$tab"*|*"$nl"*) exit 0 ;; esac
+    printf '` + skillRecordMarker + `%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$r" "$3" "$4"
+    name=./${r##*/}
+    open_here && exec head -n 45 <&3
+  ) 2>/dev/null
   printf '\n'
 }
 scan_skill_dir() {
   [ -d "$1" ] || return 0
   for d in "$1"/*; do
-    [ -d "$d" ] && skill_record "$2" "$3" "$(basename "$d")" "$d/SKILL.md"
+    [ -d "$d" ] && skill_record "$2" "$3" "${d##*/}" "$d/SKILL.md"
   done
 }
 scan_cmd_dir() {
   [ -d "$1" ] || return 0
   for f in "$1"/*.md; do
-    skill_record "$2" "$3" "$(basename "$f" .md)" "$f"
+    m=${f##*/}; skill_record "$2" "$3" "${m%.md}" "$f"
   done
 }
 `
@@ -437,7 +440,7 @@ func DiscoverSkillsViaExec(
 	roots := skillRootsForHarness(harness, cwd != "")
 
 	var script strings.Builder
-	script.WriteString(realPathsScript([]string{ShellPathExpr(cwd)}) + scanSkillsShellFn)
+	script.WriteString(realPathsScript([]string{ShellPathExpr(cwd)}) + OpenFileShellFn + scanSkillsShellFn)
 
 	for _, root := range roots {
 		var dirExpr string

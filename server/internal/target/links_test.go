@@ -144,6 +144,22 @@ func TestNamesThatLookLikeAnotherPlace(t *testing.T) {
 			}
 		}
 	}
+	// The file that a link names, not the one without the line breaks.
+	for _, end := range []string{"\n", "\n\n"} {
+		if err := os.WriteFile(repo+"/f"+end, []byte("fine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(repo+"/f", []byte("another"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link("f\n", repo+"/to-one")
+	link("f\n\n", repo+"/to-two")
+	for _, name := range []string{"to-one", "to-two"} {
+		if got, err := FindFile(context.Background(), local.ExecOnce, repo, name, allowed); err != ErrNoSuchPlace {
+			t.Errorf("%s: %q, %v", name, got.Path, err)
+		}
+	}
 	// A skill's folder with the beginning of another record in its name.
 	dir := repo + "/.claude/skills/x\ty\tz\n" + skillRecordMarker + "project\tclaude"
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -153,5 +169,73 @@ func TestNamesThatLookLikeAnotherPlace(t *testing.T) {
 	skills, err := DiscoverSkillsViaExec(context.Background(), local.ExecOnce, repo, protocol.HarnessClaudeCode, false)
 	if err != nil || len(skills) != 5 {
 		t.Errorf("skills: %+v, %v", skills, err)
+	}
+}
+
+// What is read is the file that was looked up, also when somebody puts a link in its place in between.
+func TestOpenFileRefusesAnotherFile(t *testing.T) {
+	root := linkedDisk(t)
+	exec := NewLocalTarget("", t.TempDir(), nil).ExecOnce
+	read := func(p, before string) string {
+		t.Helper()
+		// "before" runs between entering the folder and opening the file.
+		script := strings.Replace(OpenFileShellFn, "  exec 3<", "  "+before+"\n  exec 3<", 1)
+		res, err := exec(context.Background(), ExecRequest{Shell: true, Command: script + "(open_file " + ShellQuote(p) + " && open_again && cat <&3 && cat <&4) || echo refused"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(res.Stdout)
+	}
+	if got := read(root+"/repo/ok.txt", ":"); got != "finefine" {
+		t.Errorf("the file: %q", got)
+	}
+	for _, p := range []string{"/repo/README.txt", "/repo/README.md", "/repo/.claude/skills/outside/SKILL.md", "/repo/missing", "/repo"} {
+		if got := read(root+p, ":"); got != "refused" {
+			t.Errorf("%s: %q", p, got)
+		}
+	}
+	if got := read(root+"/repo/ok.txt", "mv ok.txt old.txt; ln -s ../outside/SKILL.md ok.txt"); got != "refused" {
+		t.Errorf("a link instead of the file: %q", got)
+	}
+	// The second time the file is opened counts too.
+	if err := os.WriteFile(root+"/repo/twice.txt", []byte("fine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := exec(context.Background(), ExecRequest{Shell: true, Command: OpenFileShellFn + "(open_file " + ShellQuote(root+"/repo/twice.txt") +
+		" && rm twice.txt && ln -s ../outside/SKILL.md twice.txt && open_again && cat <&4) || echo refused"})
+	if err != nil || strings.TrimSpace(res.Stdout) != "refused" {
+		t.Errorf("a link before the file is opened again: %+v, %v", res, err)
+	}
+	if err := os.WriteFile(root+"/repo/again.txt", []byte("fine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(root+"/repo/again.txt", "mv ../repo ../moved; ln -s outside ../repo"); got != "finefine" {
+		t.Errorf("a link instead of the folder: %q", got)
+	}
+}
+
+// Everybody's own files of a captain's Drive stay out, also those that were moved out of it.
+func TestPlaceWithoutAFolder(t *testing.T) {
+	in := Place{Path: "/workspace", without: ".drive"}
+	for p, want := range map[string]bool{
+		"app/a.txt": true, ".drive/a.txt": false, "x/.drive": false, ".drive-unsaved-20261226T080000Z-ab12/a.txt": false, "/workspace/.drives/a.txt": true, "my.drive-x": true,
+	} {
+		if got := in.Shows(p); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}
+
+// Somebody looks at the changes while an agent works there.
+func TestLookingAtChangesTakesNoLock(t *testing.T) {
+	asked := 0
+	_, err := GitStatusAndDiffViaExec(context.Background(), func(_ context.Context, r ExecRequest) (*ExecResult, error) {
+		if asked++; r.Env["GIT_OPTIONAL_LOCKS"] != "0" {
+			t.Errorf("%s %v may take a lock", r.Command, r.Args)
+		}
+		return &ExecResult{Stdout: "/repo\n"}, nil
+	}, "/repo")
+	if err != nil || asked < 4 {
+		t.Errorf("%d commands, %v", asked, err)
 	}
 }
