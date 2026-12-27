@@ -17,6 +17,7 @@ import {
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
 import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
 import { dropRefusedSandbox } from "../queries/sandbox-access-loss";
+import { readComputersAfterReconnect } from "../queries/target-status";
 import { dropRefusedCaptainStore, dropRefusedThread } from "../queries/thread-access-loss";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
@@ -189,6 +190,8 @@ export function CoreProvider({
         // A project may have been deleted, or the person's role changed (which closes the socket).
         void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
+        // A computer may have gone away or come back.
+        readComputersAfterReconnect(queryClient);
       }
     });
     const unsubEvents = workspaceWs.onEvent((event) => {

@@ -577,16 +577,15 @@ export function threadCreateCwd(
   return effectiveCwd || undefined;
 }
 
-/** Subtitle of a device in the composer's machine menu while a project is selected. */
-export function machineSubtitleForProject(
+/** The folder of a project on a computer, for the computer's tooltip. */
+export function projectFolderLabel(
   project: (ProjectWithLocations & Pick<Project, "repoUrl">) | null | undefined,
   targetId: string,
 ): string | null {
   if (!project) return null;
   const loc = locationOnTarget(project, targetId);
   if (loc) return compactPath(loc.path);
-  if (project.repoUrl?.trim()) return "Clones on first run";
-  return null;
+  return project.repoUrl?.trim() ? "Clones on first run" : null;
 }
 
 /** Composer project search: name, then path/repo matches. */
