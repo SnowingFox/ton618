@@ -465,6 +465,7 @@ func main() {
 	apiServer.StartAttachmentCleanup(watchCtx)
 	apiServer.StartCloudSyncCleanup(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
+	startEventLogShortening(watchCtx, store, os.Getenv(eventLogDaysEnv), logger)
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
