@@ -27,6 +27,9 @@ func FullPlace(err error) *db.CloudPlace {
 
 // placeErr is the refusal of a start for which there is no place now.
 func placeErr(p *db.CloudPlace, r db.CloudSandboxRow) error {
+	if !p.PauseHelps() {
+		return &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, Place: p, transient: true}
+	}
 	return &GateError{Code: protocol.CloudErrLimitReached, RequestID: r.RequestID, SandboxID: r.ID, Err: placeFull(p.Text()), Place: p, transient: true}
 }
 
@@ -44,6 +47,16 @@ func noRoomPlace(err error, serviceID string) *db.CloudPlace {
 		return nil
 	}
 	return &db.CloudPlace{Scope: protocol.CloudPlaceService, Unit: protocol.CloudPlaceMemory, ServiceID: serviceID}
+}
+
+// accountFull is the refusal of a start while the provider's disk or our balance is too low (TON-546). A turn waits: somebody
+// tops it up, or old disks end.
+func accountFull(req StartRequest, r db.CloudSandboxRow, err error) error {
+	ge := &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: err, transient: true}
+	if req.Waits {
+		ge.Place = &db.CloudPlace{Scope: protocol.CloudPlaceService, Unit: protocol.CloudPlaceCount, ServiceID: r.ServiceID, Account: true}
+	}
+	return ge
 }
 
 // PlaceWait is a turn's place in the queue. It lives in this server only: a restart ends the turns that wait.
@@ -85,16 +98,21 @@ func (w *PlaceWait) Update(p db.CloudPlace) {
 func (w *PlaceWait) First() bool {
 	w.s.places.mu.Lock()
 	defer w.s.places.mu.Unlock()
-	return w.s.places.before(w.req, w.place.ServiceID) == nil
+	return w.s.places.before(w.req, w.place.ServiceID, w.place.Kept) == nil
 }
 
 // before is somebody who came before the turn of req and waits for a place that it would take. service is where the turn
-// has to run ("" = not decided).
-func (q *placeQueue) before(req StartRequest, service string) *PlaceWait {
+// has to run ("" = not decided). kept: it waits itself until a service may keep another sandbox.
+func (q *placeQueue) before(req StartRequest, service string, kept bool) *PlaceWait {
 	for _, o := range q.line {
 		switch {
 		case o.req.TurnID == req.TurnID:
 			return nil // the rest came later
+		case o.place.Account: // when that ends, there is room for all of them
+		case o.place.Kept: // keptTaken
+			if kept {
+				return o
+			}
 		case o.place.Scope == protocol.CloudPlacePerson && o.req.OwnerUserID == req.OwnerUserID,
 			o.place.Scope == protocol.CloudPlaceWorkspace && o.req.WorkspaceID == req.WorkspaceID,
 			o.place.Scope == protocol.CloudPlaceService && (service == "" || o.place.ServiceID == "" || o.place.ServiceID == service):
@@ -104,6 +122,22 @@ func (q *placeQueue) before(req StartRequest, service string) *PlaceWait {
 	return nil
 }
 
+// keptTaken: somebody who came before the turn of req waits until a service may keep another sandbox. A wake needs no such place,
+// and the admission tells somebody with own sandboxes that ending one helps.
+func (s *Service) keptTaken(req StartRequest) bool {
+	s.places.mu.Lock()
+	defer s.places.mu.Unlock()
+	for _, o := range s.places.line {
+		if o.req.TurnID == req.TurnID {
+			break // the rest came later
+		}
+		if o.place.Kept {
+			return req.Waits
+		}
+	}
+	return false
+}
+
 // notItsTurn refuses a turn that would overtake somebody who waits.
 func (s *Service) notItsTurn(req StartRequest, r db.CloudSandboxRow) error {
 	if !req.Waits {
@@ -111,7 +145,7 @@ func (s *Service) notItsTurn(req StartRequest, r db.CloudSandboxRow) error {
 	}
 	s.places.mu.Lock()
 	defer s.places.mu.Unlock()
-	if o := s.places.before(req, r.ServiceID); o != nil {
+	if o := s.places.before(req, r.ServiceID, false); o != nil {
 		p := o.place
 		return placeErr(&p, r)
 	}
@@ -152,6 +186,9 @@ func (w *PlaceWait) makeRoom(ctx context.Context) bool {
 	s.places.mu.Lock()
 	place := w.place
 	s.places.mu.Unlock()
+	if !place.PauseHelps() {
+		return false
+	}
 	rows = slices.DeleteFunc(rows, func(r db.CloudSandboxRow) bool {
 		return r.OwnerUserID != person || r.ThreadID == w.req.ThreadID ||
 			(place.Scope == protocol.CloudPlacePerson && !r.RunsForPerson()) ||

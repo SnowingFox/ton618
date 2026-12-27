@@ -26,7 +26,7 @@ type CloudServiceAdmission struct {
 	VCPU, MemoryMB, DiskMB int
 }
 
-// CloudPlace says what is full when a sandbox may not run now. It has room again when another one pauses.
+// CloudPlace says what is full when a sandbox may not run now. It has room again when another one pauses (PauseHelps), or ends.
 type CloudPlace struct {
 	Scope     string // protocol.CloudPlacePerson, ...Workspace or ...Service
 	Unit      string // protocol.CloudPlaceMemory (the numbers are MB) or ...Count
@@ -34,7 +34,12 @@ type CloudPlace struct {
 	Used      int
 	Limit     int
 	Need      int
+	// Kept: every service keeps as many sandboxes as it may. Account: the provider's disk or our balance there is too low.
+	Kept, Account bool
 }
+
+// PauseHelps: another sandbox that pauses makes room.
+func (p CloudPlace) PauseHelps() bool { return !p.Kept && !p.Account }
 
 // CloudWakeClaim is how long a server has for a wake before another one may take it over: longer than its
 // own wait for the provider.

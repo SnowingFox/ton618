@@ -23,6 +23,8 @@ type CloudLimits struct {
 	ServiceKept      int
 	// Waits: the caller asks again when there is no place now, so that refusal leaves no row and no event.
 	Waits bool
+	// KeptTaken: somebody who came earlier waits until a service may keep another sandbox, so the next such place is theirs.
+	KeptTaken bool
 }
 
 // cloudOwnRuns says that a row counts against what one person may run at once (PersonRunning, PersonMemoryMB). A sandbox that
@@ -165,7 +167,7 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 			FROM cloud_sandboxes WHERE service_id = $1 AND state NOT IN ('killed','failed')`, c.ServiceID).Scan(&live, &all, &liveMB); err != nil {
 			return nil, nil, fmt.Errorf("count cloud places at a service: %w", err)
 		}
-		if limits.ServiceKept > 0 && all >= limits.ServiceKept {
+		if limits.ServiceKept > 0 && (limits.KeptTaken || all >= limits.ServiceKept) {
 			continue
 		}
 		busy := fullPlace(protocol.CloudPlaceService, live, c.MaxRunning, liveMB, c.MaxMemoryMB, c.MemoryMB)
@@ -180,7 +182,8 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	case own > 0: // every service keeps as many as it may: ending one of theirs is what helps
 		return tooMany("Cloud can't keep more sandboxes right now. End one of yours to start a new one", own)
 	default:
-		return nil, &cloudRefusal{code: protocol.CloudErrFull, reason: protocol.CloudEndLimitReached, message: "Cloud is full right now"}, nil
+		return nil, &cloudRefusal{code: protocol.CloudErrFull, reason: protocol.CloudEndLimitReached, message: "Cloud is full right now",
+			place: &CloudPlace{Scope: protocol.CloudPlaceService, Unit: protocol.CloudPlaceCount, Kept: true}}, nil
 	}
 	return nil, &cloudRefusal{code: protocol.CloudErrLimitReached, reason: protocol.CloudEndLimitReached, message: full.Text(), count: running, place: full}, nil
 }
