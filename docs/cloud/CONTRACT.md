@@ -171,7 +171,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
 | `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/resume` | owner / admin | **no** | `CloudSandbox` |
-| `POST /cloud/sandboxes/{id}/kill {use, failure?, noSave?}` | owner / admin | **no** | `CloudSandbox`, or 409 `sandbox_has_work` when that is not what it is any more |
+| `POST /cloud/sandboxes/{id}/kill {use, failure?, noSave?}` | owner / admin | **no** | `CloudSandbox`, or 409 `sandbox_has_work` when that is not what it is any more. With `noSave` from the web or the desktop app only, else 403 `people_only` |
 | `POST /cloud/sandboxes/{id}/warned {use, failure}` | its owner only | **no** | 204: they had this warning on the screen. 409 `sandbox_changed` when it is not true any more, or was only the quiet line |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
@@ -317,7 +317,9 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 3. Stop ends the wait. After 30 minutes the turn fails with `limit_reached`. A restart, a hand-over or a hold of new turns ends it like any turn that a server update cut, with Retry.
 4. A captain hears how many run. Its instructions name the limit. `GET /api/cloud` has `ownRunning` (`running`, `allowed`) for a person and for a captain's turn, not for other agents. The answer to a create of Cloud crew has the same `ownRunning` for the same callers, counted before that crew's own sandbox starts. Both leave it out where a person has no limit. `GET /api/cloud/memory` has `running` and `allowedRunning` for Settings > Usage > Sandboxes.
 
-Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes never waits.
+Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes of a person or a workspace never waits. The limits of kept sandboxes are checked first, those of the services too: nobody's sandbox is paused when no service could keep a new one.
+
+**When Cloud is full** (`cloud_full`: every service keeps as many sandboxes as it may, or a provider's disk or our balance there is too low), a turn waits in the same way, with `scope` `service`. No sandbox is paused for it, because that makes no room. Whoever waits for a kept place goes before later new sandboxes, and holds up nobody who only wakes one. Everything that is no turn gets `cloud_full` at once.
 
 `GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. Reports about sandboxes name a thread only to a person who may open it and sees its time and cost on the thread itself; all others are one line without a name, also for admins. A service, an API key and an agent get only the sums (`threadsForReader`). `GET /api/usage/sandboxes?from=&to=&tz=` is only about the caller's own sandboxes in the workspace, in any range: in total, by day, thread and size, and the most memory that ran at once. Without a person who reads it is 404.
 

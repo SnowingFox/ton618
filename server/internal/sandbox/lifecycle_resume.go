@@ -68,7 +68,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {
 		if !s.hasDisk(e, wakeDiskFloor) {
-			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
+			return nil, accountFull(req, r, ErrCloudFull)
 		}
 		if err := admit(); err != nil { // again for a turn: a pause since then has metered what ran before it
 			return nil, err
@@ -163,7 +163,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 			return nil, &GateError{Code: protocol.CloudErrLimitReached, RequestID: r.RequestID, SandboxID: r.ID, Err: err, Place: p, transient: true}
 		}
 		if errors.Is(err, ErrNoRoom) {
-			code, err = protocol.CloudErrFull, fmt.Errorf("%w (%w)", ErrCloudFull, err)
+			return nil, accountFull(req, r, fmt.Errorf("resume: %w (%w)", ErrCloudFull, err))
 		}
 		return nil, &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
 	}

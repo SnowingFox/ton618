@@ -402,6 +402,7 @@ type OutcomeLink struct {
 	CostUSD        float64     `json:"costUsd,omitempty"`
 	LastActivityAt string      `json:"lastActivityAt,omitempty"`
 	Via            string      `json:"via,omitempty"`
+	Linked         bool        `json:"linked,omitempty"` // beyond the plan's steps, so unlinking takes it out
 	IssueStatus    IssueStatus `json:"-"`
 }
 

@@ -69,3 +69,29 @@ describe('a deletion while work is only in a sandbox that several threads share 
     });
   }
 });
+
+describe('what only a person decides, in the app (TON-555)', () => {
+  const refused = (what: string) =>
+    createTestRuntime(({ method, path }) => {
+      const message = `only a person can ${what}. Do it in the app: https://ton618.test/page`;
+      if (method === 'DELETE' || method === 'POST') return { status: 403, body: { code: 'people_only', error: message, message } };
+      if (path === '/api/projects') return { body: [{ id: ID, name: 'Work', slug: 'work' }] };
+      return path === '/api/threads' ? { body: [{ id: ID, title: 'Work' }] } : { body: { thread: { id: ID, title: 'Work' }, turns: [], blocks: [] } };
+    });
+  for (const [what, args] of [
+    ['delete a captain', ['threads', 'delete', ID, '--yes']],
+    ['delete a project', ['projects', 'delete', ID, '--yes']],
+    ['approve a budget', ['outcomes', 'approve', 'OC-1', '--tier', '2']],
+    ['resume an outcome', ['outcomes', 'resume', 'OC-1']],
+    ['unlink work from an outcome', ['outcomes', 'unlink', 'OC-1', '--issue', 'TON-1']],
+  ] as const) {
+    test(`${what}: says where, and nothing about keys or roles`, async () => {
+      const { runtime, output } = refused(what);
+      expect(await runCli(['node', 'ton', ...args, '--ai'], '/repo', runtime)).toBe(1);
+      const text = output.stderr + output.stdout;
+      expect(text).toContain(`Only a person can ${what}. Do it in the app: https://ton618.test/page\n`);
+      expect(text).not.toContain('Permission denied');
+      expect(text).not.toContain('API error');
+    });
+  }
+});

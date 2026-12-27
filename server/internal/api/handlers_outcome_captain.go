@@ -152,14 +152,10 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcom
 	return "", nil
 }
 
-// isAgentRequest reports whether r originates from an agent (any turn token, or a local CLI call
-// carrying ActingThreadHeader) rather than a human user.
+// isAgentRequest reports whether r comes from an agent: any turn token, or whoever calls with a person's sign-in or the local
+// secret and names its thread. What only a person decides asks requirePerson.
 func (s *Server) isAgentRequest(r *http.Request) bool {
-	p := auth.FromContext(r.Context())
-	if p.Kind == auth.PrincipalTurn {
-		return true
-	}
-	return p.Kind == auth.PrincipalLocalOwner && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) != ""
+	return auth.FromContext(r.Context()).Kind == auth.PrincipalTurn || namesItsThread(r)
 }
 
 // outcomeThreadGate checks whether sending to an existing non-captain thread linked to one or more
