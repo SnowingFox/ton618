@@ -857,7 +857,7 @@ export interface TurnRecord {
   status: TurnStatus;
   usage?: TurnUsage;
   steers?: string[];
-  /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable | harness_missing. */
+  /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable | project_device_only | harness_missing. */
   errorCode?: string;
   errorMessage?: string;
   /** Cloud turns: the sandbox request id (req_…), kept so a failed start shows it after a reload. */

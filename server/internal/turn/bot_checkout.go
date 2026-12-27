@@ -2,7 +2,6 @@ package turn
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -55,7 +54,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 		return info, false
 	}
 	if why := c.PlaceProblem(ctx, l.thread, proj, tgtCfg); why != "" {
-		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
+		c.refusePlace(l, why)
 		return info, true
 	}
 	info.known = true

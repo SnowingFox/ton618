@@ -478,9 +478,15 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.refuseSandboxOf(r.Context(), w, owner) {
+		return
+	}
 	actorUserID := firstNonEmptyStr(p.UserID, preview.OwnerUserID, db.DefaultUserID)
 	req := s.buildCloudWakeRequest(r.Context(), owner, actorUserID)
 	row, err := s.cloud.WakeForThread(r.Context(), req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: actorUserID})
+	if errors.Is(err, sandbox.ErrNoneKept) && s.refuseSandboxOf(r.Context(), w, owner) {
+		return
+	}
 	if err != nil {
 		status := http.StatusBadGateway
 		code := "cloud_wake_failed"

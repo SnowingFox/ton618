@@ -83,6 +83,7 @@ type cloudSyncEnv struct {
 	wsID     string
 	blobs    *blobstore.LocalFS
 	svc      *sandbox.Service
+	drv      *fake.Driver
 	coord    *turn.Coordinator
 	bc       *captureBroadcaster
 	resolver *multiNodeResolver
@@ -176,7 +177,7 @@ func newCloudSyncEnv(t *testing.T) *cloudSyncEnv {
 	}
 
 	env := &cloudSyncEnv{
-		pg: pg, wsID: wsID, blobs: blobs, svc: svc, resolver: resolver,
+		pg: pg, wsID: wsID, blobs: blobs, svc: svc, drv: drv, resolver: resolver,
 		sbHome: sbHome, devTgt: devTgt, cloudTgt: cloudTgt, bc: &captureBroadcaster{},
 	}
 

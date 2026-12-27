@@ -195,6 +195,7 @@ export const TurnView = React.memo(function TurnView({
     !threadBusy &&
     !inboundMessage &&
     turn.errorCode !== "checkout_failed" &&
+    turn.errorCode !== "project_device_only" &&
     (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
   const { retry: retryTurn, retrying: retryPending } = useTurnRetry(threadId, turn);
 

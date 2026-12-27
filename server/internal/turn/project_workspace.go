@@ -35,7 +35,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		return false
 	}
 	if why := c.PlaceProblem(ctx, *thread, proj, tgtCfg); why != "" && ownFolder {
-		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
+		c.refusePlace(l, why)
 		return false
 	}
 	if ownFolder {

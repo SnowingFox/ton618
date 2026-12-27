@@ -401,8 +401,11 @@ func (e *codeEnv) wantRefused(line string) {
 		e.t.Fatal(err)
 	}
 	last, err := e.pg.GetTurn(ctx, th.LastTurnID)
-	if err != nil || last.Status != protocol.TurnStatusFailed || !strings.Contains(last.ErrorMessage, line) || len(e.cwds) != 0 {
-		e.t.Errorf("the turn: %s %q, %v, the agent started in %v", last.Status, last.ErrorMessage, err, e.cwds)
+	if err != nil || last.Status != protocol.TurnStatusFailed || last.ErrorCode != protocol.ErrCodeProjectPlace || !strings.Contains(last.ErrorMessage, line) || len(e.cwds) != 0 {
+		e.t.Errorf("the turn: %s %s %q, %v, the agent started in %v", last.Status, last.ErrorCode, last.ErrorMessage, err, e.cwds)
+	}
+	if th.CheckoutStatus != nil {
+		e.t.Errorf("the thread still offers %q for %q", th.CheckoutStatus.Fix, th.CheckoutStatus.Error)
 	}
 	var made int
 	if err := e.pg.Pool().QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1) + (SELECT COUNT(*) FROM cloud_sync_uploads WHERE workspace_id = $1)

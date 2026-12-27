@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// ErrCodeProjectPlace is the answer, and the error of a turn, when a project can't run in a place (PlaceProblem).
+const ErrCodeProjectPlace = "project_device_only"
+
 // ProjectPlaces is where a project may run (TON-369). The app and the CLI go by it (projectPlaceProblem
 // in @ton618/core), and the server refuses the same (PlaceProblem). The zero value is nowhere.
 type ProjectPlaces struct {
@@ -23,7 +26,7 @@ type ProjectPlaces struct {
 // is listed for the whole workspace with its project.
 func (p Project) Places() ProjectPlaces {
 	switch {
-	case p.LocalFolder && strings.TrimSpace(p.TargetID) == "":
+	case p.LocalFolder && (strings.TrimSpace(p.TargetID) == "" || p.ComputerRemoved):
 		return ProjectPlaces{Why: p.Name + " has no folder on a computer any more, so nothing can run in it"}
 	case p.LocalFolder:
 		return ProjectPlaces{Devices: []string{p.TargetID}, Why: p.Name + " is a folder on one computer and runs only there"}

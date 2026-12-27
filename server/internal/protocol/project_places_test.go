@@ -24,6 +24,8 @@ func TestProjectPlaces(t *testing.T) {
 		{"a folder that others work in", Project{TargetID: "mac", LocalFolder: true}, []string{"mac"}, "runs only there"},
 		{"with an address", Project{TargetID: "mac", OnlyUserID: "ada", RepoURL: address}, []string{"cloud", "linux", "mac", "nowhere"}, "everybody in the workspace sees"},
 		{"its computer removed", Project{OnlyUserID: "ada", LocalFolder: true}, nil, "has no folder on a computer"},
+		{"its computer removed, and still named", Project{TargetID: "mac", LocalFolder: true, ComputerRemoved: true}, nil, "has no folder on a computer"},
+		{"with an address, its computer removed", Project{TargetID: "mac", RepoURL: address, ComputerRemoved: true}, []string{"cloud", "linux", "mac", "machine", "nowhere"}, ""},
 	} {
 		c.project.Name = "Notes"
 		var allowed []string

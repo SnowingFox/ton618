@@ -531,31 +531,11 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c := s.cloudCallerOf(r)
-	req := sandbox.StartRequest{
-		WorkspaceID: owner.WorkspaceID,
-		OwnerUserID: c.userID,
-		ThreadID:    owner.ID,
-		ProjectID:   owner.ProjectID,
-		Kind:        protocol.CloudSandboxKindThread,
-		Branch:      strings.TrimSpace(owner.Branch),
-	}
-	if owner.ProjectID != "" && s.db != nil {
-		if proj, err := s.db.GetProject(r.Context(), owner.ProjectID); err == nil {
-			repo := s.CloudRepoInfo(r.Context(), proj)
-			req.Repo = repo.Repo
-			req.DefaultBranch = repo.DefaultBranch
-			if !repo.Enabled {
-				req.NoSnapshot = true
-			}
-		}
-		if env, err := s.db.GetEnvironmentByProject(r.Context(), owner.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
-			req.Size = strings.TrimSpace(env.Spec.Size)
-		}
-	}
-	if req.Size == "" {
-		req.Size = s.cloud.WorkspaceDefaultSize(r.Context(), owner.WorkspaceID)
-	}
+	req := s.buildCloudWakeRequest(r.Context(), owner, c.userID)
 	row, err := s.cloud.WakeForThread(r.Context(), req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID})
+	if errors.Is(err, sandbox.ErrNoneKept) && s.refuseSandboxOf(r.Context(), w, owner) {
+		return // it went away in between
+	}
 	if err != nil {
 		status := http.StatusBadGateway
 		code := "cloud_wake_failed"

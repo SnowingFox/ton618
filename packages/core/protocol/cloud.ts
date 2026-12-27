@@ -730,6 +730,8 @@ export type CloudTurnErrorCode =
   /** No place left for anybody. */
   | "cloud_full"
   | "cloud_unavailable"
+  /** The project can't run where the thread is, now or later. The message says why. Also on a computer. */
+  | "project_device_only"
   /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
   | "harness_missing"
   /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */

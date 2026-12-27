@@ -257,6 +257,9 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 	if err != nil || fits {
 		return false, err
 	}
+	if req.OnlyKept {
+		return false, ErrNoneKept // it would have none, so its work stays where it is
+	}
 	refuse := func(why error) error {
 		return &GateError{Code: protocol.CloudErrWorkElsewhere, SandboxID: r.ID, RequestID: r.RequestID, Err: fmt.Errorf("%w: %s", ErrWorkElsewhere, notSavedText(why)), transient: true}
 	}

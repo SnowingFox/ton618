@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // A cloud thread works either on a copy of a local folder or on a clone of the project's
@@ -17,6 +19,12 @@ import (
 // cloudWorksOnFolder reports whether the thread's sandbox gets a folder copy instead of a clone. It is what the person asked
 // for: when the project loses its address, changes on top of a clone never turn into a copy of the whole folder (TON-372).
 func cloudWorksOnFolder(row db.CloudThreadSyncRow) bool { return row.Mode == "folder" }
+
+// folderCopyIn reports whether a folder copy was unpacked at dir in the sandbox: it has the mark of its baseline.
+func folderCopyIn(ctx context.Context, sandbox target.ExecutionTarget, dir string) bool {
+	res, err := sandbox.ExecOnce(ctx, target.ExecRequest{Command: `test -f ` + target.ShellQuote(dir+"/.git/cloud-base.json"), Shell: true, Timeout: 15 * time.Second})
+	return err == nil && res.ExitCode == 0
+}
 
 // cloudThreadSync is the thread's sync state, empty when it has none. An error means the database
 // couldn't say. Then the turn has to stop: a clone in place of the copy would hide the thread's files.

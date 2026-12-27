@@ -35,7 +35,12 @@ type StartRequest struct {
 	SkipAgentBootstrap bool
 	// Waits: the caller waits for a place and asks again (place_queue.go).
 	Waits bool
+	// OnlyKept: the thread goes on in the sandbox that it has. Without one it gets ErrNoneKept and never a new one.
+	OnlyKept bool
 }
+
+// ErrNoneKept: the thread has no sandbox any more, and may not get a new one.
+var ErrNoneKept = errors.New("this thread has no sandbox any more")
 
 // Started is a ready sandbox: connected, daemon registered.
 type Started struct {
@@ -231,6 +236,9 @@ func (s *Service) ensure(ctx context.Context, req StartRequest) (*Started, error
 				break
 			}
 		}
+	}
+	if req.OnlyKept {
+		return nil, ErrNoneKept
 	}
 	return s.create(ctx, req)
 }

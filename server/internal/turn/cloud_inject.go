@@ -120,6 +120,10 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			note = withoutCodeByChoice(proj)
 			rep.codeToGet(codeCanBeHad(*proj) && !in.isSide)
 		}
+		if note.skip != "" && folderStaysAway(proj, choice) { // it waits for local work, and a clone from before may be there
+			in.stayAsItIs(ctx, sandboxWorkspaceRoot(ctx, cl.exec))
+			return nil
+		}
 		if note.skip != "" {
 			in.codeNote = note.brief
 			in.root = sandboxWorkspaceRoot(ctx, cl.exec)

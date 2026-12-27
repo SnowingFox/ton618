@@ -129,16 +129,14 @@ func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch,
 	}
 	folderDir = candidates[0]
 	for _, dir := range candidates {
-		checkRes, cerr := cl.exec.ExecOnce(ctx, target.ExecRequest{
-			Command: `test -f ` + target.ShellQuote(dir+"/.git/cloud-base.json"),
-			Shell:   true,
-			Timeout: 15 * time.Second,
-		})
-		if cerr == nil && checkRes.ExitCode == 0 {
+		if folderCopyIn(ctx, cl.exec, dir) {
 			folderDir = dir
 			onDisk = true
 			break
 		}
+	}
+	if !onDisk && folderStaysAway(cl.project, row) {
+		return "", folderNotHere(*cl.project), false, false, nil // it never came: a sandbox without code
 	}
 	deviceName := firstNonEmptyStr(row.BaseSourceDeviceName, row.HandoffSourceDeviceName, c.projectDeviceName(ctx, *cl.project, &owner), "your device")
 	brief = buildFolderBrief(folderDir, cl.project.Name, deviceName, row.BaseSummary, row.BaseUploadedAt, false)
@@ -184,15 +182,11 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 		sourceTargetID = ""
 	}
 	const folderKey = "primary"
+	staysAway := folderStaysAway(proj, row)
 
 	// Reused or resumed sandbox: only skip unpacking when the baseline marker actually exists.
-	if (in.cl.reused || in.cl.started.Resumed) && (!row.HandoffPending || in.isSide) {
-		checkRes, cerr := in.cl.exec.ExecOnce(ctx, target.ExecRequest{
-			Command: `test -f ` + target.ShellQuote(sandboxDir+"/.git/cloud-base.json"),
-			Shell:   true,
-			Timeout: 15 * time.Second,
-		})
-		if cerr == nil && checkRes.ExitCode == 0 {
+	if (in.cl.reused || in.cl.started.Resumed) && (!row.HandoffPending || in.isSide || staysAway) {
+		if folderCopyIn(ctx, in.cl.exec, sandboxDir) {
 			rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, "skipped: folder already in sandbox", "", "")
 			in.repoPath = sandboxDir
 			in.folderMode = true
@@ -200,6 +194,10 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 			in.folderBrief = buildFolderBrief(sandboxDir, proj.Name, deviceName, row.BaseSummary, row.BaseUploadedAt, false)
 			return true, nil
 		}
+	}
+	if staysAway {
+		in.stayAsItIs(ctx, sandboxRoot)
+		return true, nil
 	}
 
 	now := time.Now().UTC()
@@ -479,9 +477,10 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 	workdir := firstNonEmptyStr(in.worktree, in.repoPath)
 	branch := strings.TrimSpace(owner.Branch)
 	deviceName := firstNonEmptyStr(row.HandoffSourceDeviceName, "your device")
+	staysAway := folderStaysAway(in.cl.project, row)
 
 	// Reused or resumed sandbox: only skip applying when the overlay marker actually exists on disk.
-	if (in.cl.reused || in.cl.started.Resumed) && (!row.HandoffPending || in.isSide) {
+	if (in.cl.reused || in.cl.started.Resumed) && (!row.HandoffPending || in.isSide || staysAway) {
 		checkRes, cerr := in.cl.exec.ExecOnce(ctx, target.ExecRequest{
 			Command: `d=$(git -C ` + target.ShellQuote(workdir) + ` rev-parse --git-dir 2>/dev/null) && case "$d" in /*) ;; *) d=` + target.ShellQuote(workdir) + `/"$d" ;; esac && test -f "$d/cloud-overlay.json"`,
 			Shell:   true,
@@ -492,6 +491,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			in.gitBaseSHA = firstNonEmptyStr(row.ChangesetSummary.Base, row.HandoffSummary.Base)
 			return nil
 		}
+	}
+	if staysAway { // the checkout stays as it is
+		return nil
 	}
 
 	now := time.Now().UTC()

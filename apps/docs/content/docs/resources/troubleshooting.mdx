@@ -44,6 +44,7 @@ The message in the thread says why:
 - `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up, or change the out-of-credits policy.
 - `limit_reached`: too much runs at once, or Cloud is full. A turn first pauses your own idle sandbox, or waits up to 30 minutes for a place. This error comes after that. Try again when one of your threads is done.
 - `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.
+- `project_device_only`: the project is a [folder on one computer](/docs/workspace/projects#folders), so it can't run in Cloud. The line says why. Give the project a Git address on GitHub, or start a thread on that computer.
 
 `ton cloud show <thread>` lists every step of the sandbox with its request id. Quote that id when you ask for help.
 

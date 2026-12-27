@@ -26,6 +26,8 @@ type Project struct {
 	// LocalFolder: it has no address on the server's code provider (TON-534), so it is a folder on one computer. Set on every
 	// read (db.DB.SetOnProvider).
 	LocalFolder bool `json:"localFolder,omitempty"`
+	// ComputerRemoved: the computer in TargetID was removed from ton618. Pairing it again takes that back. Set on every read.
+	ComputerRemoved bool `json:"-"`
 	// RunsOn is Places(), set on every read: every place that offers a computer or the cloud goes by it.
 	RunsOn *ProjectPlaces `json:"runsOn,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting
