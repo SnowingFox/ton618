@@ -434,6 +434,7 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
       )
     );
   }
+  if (o.pendingProof) lines.push(p.yellow(`  Waiting for the owner: new proof: ${o.pendingProof.proof}`));
   if (o.pendingCompletion) lines.push(p.yellow(`  Completion proposed: ${o.pendingCompletion.summary}`));
   if (o.tasks.length > 0) {
     lines.push('', 'Plan:');
@@ -757,7 +758,12 @@ export const runOutcomesCommand = async (
       if (Object.keys(clean).length === 0 && !optString(options.summary)) {
         throw new SilentError('Nothing to change. Pass --title, --unit, --kind, --cadence, --target… (plan changes: set-tasks --summary)');
       }
-      return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, clean)), 'Updated');
+      const o = await withApiHints(hints(ref), () => client.updateOutcome(ref, clean));
+      const code = print(o, 'Updated');
+      if (clean.proof && o.pendingProof && !isJsonMode(options)) {
+        writeLine(runtime, `The new proof waits for an approval in the app: ${client.baseUrl}/captains/outcomes/${o.code}. Until then checks use the current one.`);
+      }
+      return code;
     }
 
     case 'track':

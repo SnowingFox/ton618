@@ -23,6 +23,8 @@ type ThreadDetailOptions struct {
 	IncludeTasks bool
 	// IncludeOpen fills OpenBlocks, TotalBlocks and TotalTasks, for a caller that shows only the last turns.
 	IncludeOpen bool
+	// ShortOutput leaves out what a page shows only when somebody opens a step (ShortenToolCalls).
+	ShortOutput bool
 }
 
 const (
@@ -56,6 +58,9 @@ func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts Th
 	}
 	if opts.CompactAttachments {
 		compactInlineAttachments(threadID, out.Turns, out.Blocks)
+	}
+	if opts.ShortOutput {
+		ShortenToolCalls(out.Blocks)
 	}
 	if opts.IncludeTasks {
 		for _, b := range out.Blocks {
@@ -121,11 +126,15 @@ func threadDetailWindow(ctx context.Context, q rowQuerier, threadID string, opts
 	if out.LatestSeq, err = getThreadLatestSeq(ctx, q, threadID, thread.LastSeq); err != nil {
 		return out, err
 	}
+	stored := len(out.Blocks)
 	if out.Blocks, err = withUnstoredEvents(ctx, q, out.Turns, out.Blocks); err != nil {
 		return out, err
 	}
 	attachTurnUsageAndSteers(out.Turns, usages, steerEvents)
 	out.Blocks = synthesizeSteerBlocks(threadID, out.Blocks, steerEvents)
+	if opts.IncludeOpen {
+		out.TotalBlocks += len(out.Blocks) - stored // Some of these turns' blocks are only in the event log yet.
+	}
 	return out, nil
 }
 

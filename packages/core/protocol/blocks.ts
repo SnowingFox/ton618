@@ -153,6 +153,8 @@ export interface ToolCallBlock extends ChatBlockBase {
   status: ToolCallStatus;
   input: Record<string, unknown>;
   output?: unknown;
+  /** `output` is only the beginning of this many bytes. */
+  outputBytes?: number;
   error?: string;
   startedAt: string;
   completedAt?: string;

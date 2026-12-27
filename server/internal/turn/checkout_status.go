@@ -496,6 +496,9 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
+	if last.Intent == protocol.TurnIntentReadWaiting && input.CausedDirectly { // only a person reads now (TON-541)
+		input.Intent = last.Intent
+	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 

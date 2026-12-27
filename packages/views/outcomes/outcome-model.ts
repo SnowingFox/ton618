@@ -86,6 +86,7 @@ export function outcomeNeedsYou(outcome: Outcome): boolean {
     Boolean(outcome.pendingApproval) ||
     Boolean(outcome.budget.pendingRequest) ||
     Boolean(outcome.pendingPlan) ||
+    Boolean(outcome.pendingProof) ||
     Boolean(outcome.pendingCompletion)
   );
 }

@@ -218,6 +218,8 @@ type TurnIntent string
 const (
 	// TurnIntentOutcomeNew: the New outcome dialog or `/outcomes new <goal>`.
 	TurnIntentOutcomeNew TurnIntent = "outcome_new"
+	// TurnIntentReadWaiting: "Read now". The person takes in everything that waits for them, in a turn of its own (TON-541).
+	TurnIntentReadWaiting TurnIntent = "read_waiting"
 )
 
 // NormalizeTurnIntent keeps known intents and drops anything else (a client cannot store
@@ -226,6 +228,8 @@ func NormalizeTurnIntent(v string) TurnIntent {
 	switch TurnIntent(strings.TrimSpace(v)) {
 	case TurnIntentOutcomeNew:
 		return TurnIntentOutcomeNew
+	case TurnIntentReadWaiting:
+		return TurnIntentReadWaiting
 	}
 	return ""
 }

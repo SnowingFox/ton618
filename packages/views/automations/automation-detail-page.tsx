@@ -864,10 +864,10 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
               <div data-slot="automation-approval" className="-my-3 flex min-h-8 flex-wrap items-center gap-2 text-caption text-muted-foreground-1">
                 <ShieldCheck className="size-(--icon-sm) shrink-0 text-muted-foreground-2" aria-hidden />
                 <span className="min-w-0 flex-1">
-                  {automation.captainTitle || "The captain"} drafted this ·{" "}
+                  {automation.createdByThreadId ? `${automation.captainTitle || "The captain"} drafted this` : "Made or changed outside of the app"} ·{" "}
                   {automation.canEdit
                     ? "it stays off and runs as you once approved"
-                    : "it stays off until its owner or an admin approves it"}
+                    : "it stays off until its owner approves it"}
                 </span>
                 {automation.canEdit && (
                   <>

@@ -13,4 +13,10 @@ test("one line says what waits for the captain's owner", () => {
   expect(waitsForOwnerText([{ id: "n", kind: "outcome" }])).toStartWith("An update that another person set off is waiting.");
   expect(waitsForOwnerText([update(), update({ threadCode: "TH-13" })])).toBe("2 updates from Bob's crew are waiting. They are read with your next message.");
   expect(waitsForOwnerText([update(), update({ personName: "Ana" })])).toStartWith("2 updates from crew that other people set to work are waiting.");
+  // The next message leaves these behind, so the line doesn't say that it reads them (TON-541).
+  const readNow = true;
+  expect(waitsForOwnerText([update({ readNow })])).toBe("Bob's crew TH-12 is done.");
+  expect(waitsForOwnerText([{ id: "n", kind: "outcome", readNow }])).toBe("An update is waiting.");
+  expect(waitsForOwnerText([update({ readNow }), update({ readNow, personName: undefined })])).toBe("2 updates are waiting.");
+  expect(waitsForOwnerText([update({ readNow }), update()])).toBe("2 updates from Bob's crew are waiting.");
 });

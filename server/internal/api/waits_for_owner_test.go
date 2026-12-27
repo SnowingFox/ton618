@@ -55,7 +55,7 @@ func TestOnlyTheOwnerSeesWhatWaitsForThem(t *testing.T) {
 			t.Errorf("%d: %+v, want %+v", i, got[i], want)
 		}
 	}
-	if _, err := f.store.TakeNotes(f.ctx, captain.ID, "tu-read", f.creator.ID, nil); err != nil {
+	if _, err := f.store.TakeNotes(f.ctx, captain.ID, "tu-read", f.creator.ID, nil, db.NoteChoice{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.NotesRead(f.ctx, captain.ID, "tu-read"); err != nil {

@@ -118,8 +118,8 @@ func (s *Service) roomToShare(ctx context.Context, r db.CloudSandboxRow) (pct fl
 	switch {
 	case r.State != protocol.CloudSandboxRunning:
 		return 0, "the sandbox is not running"
-	case r.SettingsVersion < 1:
-		return 0, "the sandbox was created before sandboxes could be shared"
+	case r.SettingsVersion < db.CloudSettingsNow:
+		return 0, "the sandbox was created before sandboxes could be shared, so a new one is needed"
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

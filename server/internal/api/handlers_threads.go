@@ -198,6 +198,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	// The top-level tasks list duplicates every task block; only send it on request.
 	opts.IncludeTasks = parseBoolQuery(q, "includeTasks")
 	opts.IncludeOpen = parseBoolQuery(q, "includeOpen")
+	opts.ShortOutput = parseBoolQuery(q, "shortOutput")
 
 	detail, err := s.db.GetThreadDetailWindow(r.Context(), id, opts)
 	if err != nil {
@@ -211,11 +212,9 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			detail.Thread.Unread = unread[id]
 		}
 		detail.OnlyViewer = s.threadOnlyViewer(r.Context(), detail.Thread, uid)
-		if th.IsCaptain && !protocol.IsWorkstream(th) && th.CreatedByUserID == uid {
-			if detail.WaitsForOwner, err = s.db.WaitsForOwner(r.Context(), id); err != nil {
-				handleDBError(w, err, "waiting messages lookup failed")
-				return
-			}
+		if detail.WaitsForOwner, err = s.waitsForReader(r, th, uid); err != nil {
+			handleDBError(w, err, "waiting messages lookup failed")
+			return
 		}
 	}
 	if s.coordinator != nil {
@@ -308,6 +307,9 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		handleDBError(w, err, "thread history lookup failed")
 		return
+	}
+	if parseBoolQuery(q, "shortOutput") {
+		db.ShortenToolCalls(page.Blocks)
 	}
 	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
 		fillTurnSenders(page.Turns)

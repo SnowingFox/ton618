@@ -375,9 +375,10 @@ func (d *DB) ListAutomations(ctx context.Context, f AutomationFilter) ([]Automat
 	return out, nil
 }
 
-// UpdateAutomation writes every column of a (the caller merged its patch) and, when triggers
-// is non-nil, replaces the trigger list.
-func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, triggers []AutomationTriggerRow) (AutomationRecord, error) {
+// UpdateAutomation writes every column of a (the caller merged its patch) and, when triggers is non-nil, replaces the trigger
+// list. read is AutomationRecord.UpdatedAt of what the patch was merged into: when that isn't the stored state any more, it is
+// refused with ErrConflict, so that an older copy never brings back what somebody has changed or switched off.
+func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, read time.Time, triggers []AutomationTriggerRow) (AutomationRecord, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return AutomationRecord{}, err
@@ -386,14 +387,18 @@ func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, triggers []A
 	var oldEnabled bool
 	var oldApproval string
 	var oldVia protocol.SignIn
-	if err := tx.QueryRow(ctx, `SELECT enabled, approval, caused_via FROM automations WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		a.WorkspaceID, a.ID).Scan(&oldEnabled, &oldApproval, &oldVia); err != nil {
+	var stored time.Time
+	if err := tx.QueryRow(ctx, `SELECT enabled, approval, caused_via, updated_at FROM automations WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		a.WorkspaceID, a.ID).Scan(&oldEnabled, &oldApproval, &oldVia, &stored); err != nil {
 		return AutomationRecord{}, mapNotFound(err)
+	}
+	if !stored.Equal(read) {
+		return AutomationRecord{}, ErrConflict
 	}
 	a.CausedVia = oldVia.Weaker(a.CausedVia) // it only gets weaker, also beside another change
 	stateChanged := !a.Enabled || oldEnabled != a.Enabled || oldApproval != a.Approval ||
 		(a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved))
-	updatedAtExpr := `NOW()`
+	updatedAtExpr := `GREATEST(NOW(), updated_at + interval '1 microsecond')` // every change has its own
 	if stateChanged {
 		// Advance updated_at strictly past every existing run's created_at so an in-flight run
 		// from before a disable / re-enable / unapprove can never re-arm retry_at after commit.
