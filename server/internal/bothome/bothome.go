@@ -199,7 +199,8 @@ var (
 // seeds SOUL.md, MEMORY.md, CREW.md and NOTES.md once (never overwriting them), regenerates
 // AGENTS.md and CLAUDE.md when they differ, and returns the absolute folder with the current
 // seeded files (bounded at MaxWorkspaceFileBytes each and rejecting symlinks). It is safe to
-// repeat and costs one ExecOnce.
+// repeat and costs one ExecOnce. A seeded file that can't be read is an error, never an empty text:
+// callers import, save and overwrite these files by what they get here.
 func Ensure(ctx context.Context, tgt target.ExecutionTarget, spec Spec) (Files, error) {
 	if tgt == nil {
 		return Files{}, errors.New("execution target is required")
@@ -285,19 +286,26 @@ func writeGenerated(sb *strings.Builder, name, text string) {
 
 // printFileFn prints the first $2 bytes of the file $1 in base64, and a line with a dot behind it. A paired computer sends
 // output as JSON, which puts "\ufffd" for each byte of half a character, so a number of bytes in front of a file that was cut
-// is wrong when it arrives. A file that can't be read is empty.
-const printFileFn = `print_file() { { head -c "$2" <&3 | base64; } 3< "$1" || :; printf '\n.\n'; }
+// is wrong when it arrives. When the file can't be read or encoded, a word stands behind the dot: it is not an empty file.
+const printFileFn = `print_file() {
+  { failed=$({ { head -c "$2" <&3 || printf 'read ' >&4; } | base64 >&5 || printf 'encode ' >&4; } 4>&1); } 5>&1 3< "$1" || failed=open
+  printf '\n.%s\n' "$failed"
+}
 `
 
 // takeFile reads what print_file printed with this cap from the start of out.
 func takeFile(out string, limit int) (text, rest string, err error) {
-	encoded, rest, ok := strings.Cut(out, "\n.\n")
-	if !ok {
-		return "", "", errors.New("truncated file")
+	encoded, rest, ok := strings.Cut(out, "\n.")
+	failed, rest, ended := strings.Cut(rest, "\n")
+	if !ok || !ended {
+		return "", "", errors.New("the output ends too early")
+	}
+	if failed != "" {
+		return "", "", fmt.Errorf("the file can't be read (%s)", truncate(strings.TrimSpace(failed), 40))
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded)) // it skips the line breaks
 	if err != nil {
-		return "", "", fmt.Errorf("unreadable file: %w", err)
+		return "", "", fmt.Errorf("unreadable output: %w", err)
 	}
 	if len(raw) >= limit {
 		raw = textcut.Whole(raw)
@@ -325,9 +333,12 @@ func parseEnsureOutput(out string) (Files, error) {
 	}
 	f.Dir = dir
 	var err error
-	for _, text := range []*string{&f.Soul, &f.Memory, &f.CrewRules, &f.Notes} {
-		if *text, rest, err = takeFile(rest, MaxWorkspaceFileBytes); err != nil {
-			return f, fmt.Errorf("prepare bot home: %w", err)
+	for _, file := range []struct {
+		name string
+		text *string
+	}{{SoulFile, &f.Soul}, {MemoryFile, &f.Memory}, {CrewRulesFile, &f.CrewRules}, {NotesFile, &f.Notes}} {
+		if *file.text, rest, err = takeFile(rest, MaxWorkspaceFileBytes); err != nil {
+			return Files{}, fmt.Errorf("prepare bot home: %s: %w", file.name, err)
 		}
 	}
 	return f, nil
@@ -335,7 +346,7 @@ func parseEnsureOutput(out string) (Files, error) {
 
 // ReadFile reads a regular non-symlink file in the home (rel is relative to dir), rejecting
 // symlinks along the path and capping reads at MaxWorkspaceFileBytes (256 KB). Missing files
-// return ("", false, nil).
+// return ("", false, nil). A file or a home that can't be read is an error.
 func ReadFile(ctx context.Context, tgt target.ExecutionTarget, dir, rel string) (string, bool, error) {
 	if tgt == nil {
 		return "", false, errors.New("execution target is required")
@@ -354,6 +365,7 @@ func ReadFile(ctx context.Context, tgt target.ExecutionTarget, dir, rel string) 
 	cmd := printFileFn + `for check in ` + prefixes + `; do
 	if [ -L "$check" ]; then printf 'symlink\n'; exit 0; fi
 done
+if [ ! -d ` + target.ShellQuote(cleanDir) + ` ] || [ ! -x ` + target.ShellQuote(cleanDir) + ` ]; then printf 'no home\n'; exit 0; fi
 if [ ! -f ` + q + ` ] || [ -L ` + q + ` ]; then printf 'missing\n'; exit 0; fi
 printf 'ok\n'
 print_file ` + q + ` ` + strconv.Itoa(MaxWorkspaceFileBytes)
@@ -373,6 +385,8 @@ print_file ` + q + ` ` + strconv.Itoa(MaxWorkspaceFileBytes)
 	switch strings.TrimSpace(status) {
 	case "symlink":
 		return "", false, ErrSymlinkRejected
+	case "no home":
+		return "", false, fmt.Errorf("read %s: the bot's home can't be opened", rel)
 	case "missing":
 		return "", false, nil
 	case "ok":
@@ -471,7 +485,7 @@ func parseNotes(out string) ([]Note, error) {
 		}
 		text, after, err := takeFile(after, maxNoteBytes)
 		if err != nil {
-			return notes, fmt.Errorf("list memory notes: %w", err)
+			return notes, fmt.Errorf("list memory notes: %s: %w", name, err)
 		}
 		notes = append(notes, Note{
 			Name:      path.Base(name),

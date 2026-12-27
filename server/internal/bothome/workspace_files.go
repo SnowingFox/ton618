@@ -104,6 +104,7 @@ func ListWorkspaceFiles(ctx context.Context, tgt target.ExecutionTarget, dir str
 	cmd := printFileFn + `if [ -L ` + q + ` ]; then printf 'symlink\n' >&2; exit 42; fi
 [ -d ` + q + ` ] || exit 0
 cd ` + q + ` || exit 0
+if stat -c %Y . >/dev/null 2>&1; then set -- -c %Y; else set -- -f %m; fi
 count=0
 find . -maxdepth 3 ! -path . \( -name '.*' -prune \) -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do
 	[ "$count" -lt ` + strconv.Itoa(maxWorkspaceFiles) + ` ] || break
@@ -114,7 +115,7 @@ find . -maxdepth 3 ! -path . \( -name '.*' -prune \) -o -type f -print | LC_ALL=
 		*) continue ;;
 	esac
 	n=$(wc -c < "$f")
-	m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || printf '0')
+	m=$(stat "$@" "$f" 2>/dev/null || printf '0')
 	printf '%s\n%s\n%s\n' "$rel" "$n" "$m"
 	print_file "$f" ` + strconv.Itoa(maxWorkspaceExcerptBytes) + `
 	count=$((count + 1))
@@ -158,7 +159,7 @@ func parseWorkspaceFiles(out string) ([]WorkspaceFile, error) {
 		}
 		excerptRaw, after, err := takeFile(after, maxWorkspaceExcerptBytes)
 		if err != nil {
-			return files, fmt.Errorf("list workspace files: %w", err)
+			return files, fmt.Errorf("list workspace files: %s: %w", rel, err)
 		}
 		rest = after
 

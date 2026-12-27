@@ -131,7 +131,7 @@ func (c *Coordinator) prepareIntegrationTurn(
 	if err != nil {
 		in.Home = persona.BotHome
 		in.FilesErr = err.Error()
-		if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, ""); ok {
+		if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, nil); ok {
 			in.Memory = dbMem
 			in.HasStructuredMemory = true
 		}
@@ -141,7 +141,7 @@ func (c *Coordinator) prepareIntegrationTurn(
 	in.Home = files.Dir
 	in.Soul = files.Soul
 	in.Memory = files.Memory
-	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, files.Memory); ok {
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, &files.Memory); ok {
 		in.Memory = dbMem
 		in.HasStructuredMemory = true
 	}
@@ -168,7 +168,7 @@ func (c *Coordinator) absorbIntegrationFiles(thread, persona protocol.Thread, ex
 		return
 	}
 	memoryText := files.Memory
-	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, files.Memory); ok {
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, &files.Memory); ok {
 		memoryText = dbMem
 	}
 	c.botFiles.absorbAll(thread.ID, files.Soul, memoryText, files.CrewRules, files.Notes)
