@@ -178,7 +178,12 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 				req = req.WithContext(turn.WithSender(req.Context(), sender[0]))
 			}
 			if cause := req.Header[PeerCauseHeader]; len(cause) > 0 {
-				req = req.WithContext(auth.WithCause(req.Context(), cause[0]))
+				c := protocol.Cause{By: cause[0]}
+				if how := req.Header.Get(PeerCauseHowHeader); how != "" { // an older server doesn't say
+					via, direct := strings.CutSuffix(how, peerCauseDirectly)
+					c.Via, c.Directly = protocol.SignIn(via), direct
+				}
+				req = req.WithContext(auth.WithCauseOf(req.Context(), c))
 			}
 			next.ServeHTTP(w, req)
 		})
@@ -513,6 +518,12 @@ const PeerSenderHeader = "X-Ton618-Peer-Sender"
 
 // PeerCauseHeader carries who is confirmed to have caused it (auth.CauseFrom, "" = not known).
 const PeerCauseHeader = "X-Ton618-Peer-Cause"
+
+// PeerCauseHowHeader carries the rest of auth.CauseOf: the sign-in, then peerCauseDirectly when it is the person's own.
+const (
+	PeerCauseHowHeader = "X-Ton618-Peer-Cause-How"
+	peerCauseDirectly  = ";directly"
+)
 
 func writePeerTurnErr(w http.ResponseWriter, err error) {
 	switch {

@@ -79,7 +79,7 @@ func TestOneCheckMakesAtMostTwoTokens(t *testing.T) {
 				switch {
 				case a.Token != "" && (err != nil || last[a.Token] != http.StatusOK || f.gh.Owner(a.Token) != "ada-gh"):
 					t.Errorf("%s: handed out a token GitHub answered with %d (%v)", name, last[a.Token], err)
-				case a.Token == "" && (a.usable() || message == ""):
+				case a.Token == "" && (a.Usable() || message == ""):
 					t.Errorf("%s: no token, state %q, says %q", name, a.State, message)
 				case a.Token == "" && len(seq) < 2:
 					t.Errorf("%s: one refusal ended it: %s", name, message)

@@ -42,7 +42,7 @@ func requestedRepo(raw string) (githost.RepoRef, bool) {
 		if strings.Count(strings.Trim(raw, "/"), "/") != 1 || strings.HasPrefix(raw, "git@") {
 			return githost.RepoRef{}, false
 		}
-		raw = "https://github.com/" + strings.Trim(raw, "/")
+		raw = githost.Address(strings.Trim(raw, "/"))
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -55,7 +55,7 @@ func requestedRepo(raw string) (githost.RepoRef, bool) {
 		}
 	}
 	ref, err := githost.ParseURL(raw)
-	if err != nil || (ref.HostKind == githost.HostGitHub && len(segments) != 2) {
+	if err != nil || strings.Count(ref.RepoPath, "/")+1 != len(segments) {
 		return githost.RepoRef{}, false
 	}
 	return ref, true
@@ -118,7 +118,12 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusTooManyRequests, "rate_limited", "too many credential requests from this turn; wait a minute", repo)
 		return
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.turnGitOwner(ctx, th, turnID), RepoURL: proj.RepoURL, Write: write, Shared: true})
+	if !s.gitHostRegistry().Can(own).TokenTravels {
+		deny(http.StatusConflict, "git_credential_stays", credentialStays(own.Host), repo)
+		return
+	}
+	owner, cause := s.turnGitOwner(ctx, th, turnID)
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: owner, CausedBy: cause, TurnID: turnID, RepoURL: proj.RepoURL, Write: write, Shared: true})
 	if err != nil {
 		status, code := http.StatusBadGateway, "github_error"
 		switch {
@@ -136,7 +141,7 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	if a.State != gitAccessOK {
 		repo["state"] = string(a.State)
 		msg, _ := s.gitAccessHelp(ctx, a)
-		deny(http.StatusConflict, gitAccessErrorCode(a), msg, repo)
+		deny(http.StatusConflict, a.About.Code(a.State), msg, repo)
 		return
 	}
 	repo["via"] = "user:" + a.Login
@@ -147,30 +152,6 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
-}
-
-// gitAccessErrorCode is the API error code for missing access. github_app_missing is the one that
-// CLIs from before TON-371 know.
-func gitAccessErrorCode(a gitAccess) string {
-	switch a.State {
-	case gitAccessNotConnected, gitAccessReconnect:
-		if a.Ref.HostKind == githost.HostGitHub {
-			return "github_not_connected"
-		}
-		return "git_host_auth_missing"
-	case gitAccessNotForShared:
-		return "sandbox_token_disallowed"
-	case gitAccessPersonLeft:
-		return "git_person_left"
-	case gitAccessNone:
-		if a.Ref.HostKind != githost.HostGitHub {
-			return "git_repo_unavailable"
-		}
-	}
-	if a.Ref.HostKind == githost.HostGitHub {
-		return "github_app_missing"
-	}
-	return "git_host_auth_missing"
 }
 
 // GET /api/github/identity?repo=owner/name → who commits, pushes and opens pull requests for the

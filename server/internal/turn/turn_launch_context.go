@@ -36,6 +36,7 @@ type launchPromptAndEnv struct {
 	extraEnv           map[string]string
 	mode               string
 	readOnly           bool
+	git                GitSettings // what the Git host hands to git for this turn
 }
 
 // resolveLaunchRoute resolves model routing metadata for the acting user, runs preflight,
@@ -85,7 +86,10 @@ func (c *Coordinator) resolveLaunchRoute(
 	// The turn token acts as the turn's user: the gateway serves only that user's personal
 	// routes, and the `ton` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
-		ctx := auth.WithCause(ctx, l.turnRecord.CausedBy)
+		// Held until the token is there: what joins the turn meanwhile weakens it too (letCauseJoin).
+		l.m.causeMu.Lock()
+		defer l.m.causeMu.Unlock()
+		ctx := auth.WithCauseOf(ctx, l.m.cause)
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
 			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 		}
@@ -332,14 +336,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			c.failLaunch(l, rerr.Code, rerr)
 			return launchPromptAndEnv{}, false
 		}
-		for k, v := range cloudHarnessLock(thread.Harness, rc.routeInfo) {
+		for k, v := range cloudHarnessLock(thread.Harness) {
 			extraEnv[k] = v
-		}
-		if thread.Harness == protocol.HarnessOpenCode {
-			// opencode selects "<provider>/<model>": the gateway provider, the route's full id.
-			if m := cloudOpenCodeModel(rc.routeInfo); m != "" {
-				rc.routeInfo.Meta.ProviderModelID = m
-			}
 		}
 	}
 	actsForOther := rc.ownerUserID != "" && rc.actingUserID != rc.ownerUserID
@@ -361,13 +359,16 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		extraEnv["TON618_TOKEN"] = res.token
 	}
 	// Git acts as the turn's person (TON-371). A side thread is read-only but reads as them too.
-	pushID := c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: l.gitTarget, PersonID: gitperson.From(ctx)})
-	if !readOnly { // a side thread never gets a credential
+	pushID := c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: l.gitTarget, PersonID: gitperson.From(ctx), Turn: gitTurnFrom(ctx)})
+	if readOnly {
+		pushID.Git = GitSettings{}
+	} else { // a side thread never gets a credential
 		var ok bool
 		if pushID, ok = c.checkGitHelper(ctx, l, thread, pushID, extraEnv["PATH"], res); !ok {
 			return launchPromptAndEnv{}, false
 		}
 	}
+	hostGit := pushID.Git
 	pushID = withHelperToken(pushID, res, rc.issueTurnTok, tokens)
 	for k, v := range gitEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
 		extraEnv[k] = v
@@ -449,6 +450,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	return launchPromptAndEnv{
 		workstreamPrefix:   workstreamPrefix,
 		botPromptPrefix:    botPromptPrefix,
+		git:                hostGit,
 		briefNote:          briefNote,
 		systemInstructions: systemInstructions,
 		extraEnv:           extraEnv,

@@ -2,11 +2,13 @@ import * as React from "react";
 import {
   useCompleteOutcome,
   useDecideOutcomeBudget,
+  useLinkOutcome,
   useOutcomeAction,
   useRequestOutcomeBudget,
   useUpdateOutcome,
   type Outcome,
   type OutcomeBudgetPeriod,
+  type OutcomeLink,
 } from "@ton618/core";
 import {
   Button,
@@ -34,12 +36,15 @@ import { formatMetricValue } from "./outcome-model";
 export function useOutcomeActionHandler(outcome: Outcome | undefined): {
   /** Resolves true once the server confirmed the action, false on failure or when it only opened a dialog. */
   onAction: (action: OutcomeDetailAction) => Promise<boolean>;
+  /** Takes a thread or an issue out of the outcome. Resolves true once the server confirmed it. */
+  onUnlink: (link: OutcomeLink) => Promise<boolean>;
   pending: OutcomeDetailAction | null;
   dialogs: React.ReactNode;
 } {
   const act = useOutcomeAction();
   const decide = useDecideOutcomeBudget();
   const complete = useCompleteOutcome();
+  const { mutateAsync: link } = useLinkOutcome();
   const [pending, setPending] = React.useState<OutcomeDetailAction | null>(null);
   /** Set by a confirm dialog right before it re-runs complete / stop. */
   const confirmedRef = React.useRef(false);
@@ -111,6 +116,21 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
     [outcome, act, decide, complete, run, nav],
   );
 
+  const outcomeId = outcome?.id;
+  const onUnlink = React.useCallback(
+    async ({ kind, id }: OutcomeLink): Promise<boolean> => {
+      if (!outcomeId) return false;
+      try {
+        await link({ id: outcomeId, input: { [kind]: id, unlink: true } });
+        return true;
+      } catch (err) {
+        toast.error((err as Error).message || "That didn't work");
+        return false;
+      }
+    },
+    [outcomeId, link],
+  );
+
   const confirm = React.useCallback(
     (action: "complete" | "stop") => {
       confirmedRef.current = true;
@@ -152,7 +172,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
     </>
   ) : null;
 
-  return { onAction, pending, dialogs };
+  return { onAction, onUnlink, pending, dialogs };
 }
 
 function parseAmount(raw: string): number | null {

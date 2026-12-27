@@ -30,29 +30,56 @@ our_hold() {
   [ "$(db_line "SELECT turn_hold_on(h) AND h.started_by = '$HOLD_BY' AND h.held_until > clock_timestamp() + make_interval(secs => $1) FROM turn_hold h WHERE h.id")" = t ]
 }
 
+# whose_hold <started>: ours = this run's hold is on, for as long as a deploy needs it; other = somebody else holds new
+# turns; none = nobody does; short = ours, but its time is too short by now. Nothing after five questions without an answer. started is empty when turn_hold_start gave no
+# answer either: it may still be at work, so "none" is asked again too.
+whose_hold() {
+  local answer="" _
+  for _ in 1 2 3 4 5; do
+    answer="$(db_line "SELECT CASE WHEN NOT turn_hold_on(h) THEN 'none' WHEN h.started_by <> '$HOLD_BY' THEN 'other' WHEN h.held_until > clock_timestamp() + make_interval(secs => 1380) THEN 'ours' ELSE 'short' END FROM turn_hold h WHERE h.id")" || answer=""
+    [ -n "$answer" ] && [ "$answer$1" != none ] && break
+    sleep 2
+  done
+  echo "$answer"
+}
+
+# END_OUR_HOLD ends the hold only if it is this run's. The row is locked before its owner is read: turn_hold_end ends whatever
+# hold is on, and somebody else could take one between the look and the end (TH-2784's review of TON-438).
+END_OUR_HOLD="SELECT CASE WHEN turn_hold_on(h) AND h.started_by = '$HOLD_BY' THEN (SELECT 'ended, '||e.waiting_messages||' message(s) waited' FROM turn_hold_end('$HOLD_BY') e WHERE NOT e.active) ELSE 'over already' END FROM (SELECT * FROM turn_hold WHERE id FOR UPDATE) h"
+
 # end_hold: gives new turns free again, if the hold is this run's. Fails when it could not. Safe to call twice.
 end_hold() {
   local answer="" _
   [ -n "$HELD" ] || return 0
   for _ in 1 2 3 4 5; do
-    answer="$(db_line "SELECT CASE WHEN turn_hold_on(h) AND h.started_by = '$HOLD_BY' THEN (SELECT 'ended, '||e.waiting_messages||' message(s) waited' FROM turn_hold_end('$HOLD_BY') e WHERE NOT e.active) ELSE 'over already' END FROM turn_hold h WHERE h.id")" || answer=""
+    answer="$(db_line "$END_OUR_HOLD")" || answer=""
     [ -n "$answer" ] && { HELD=""; log "hold on new turns: $answer"; return 0; }
     sleep 2
   done
-  log "ERROR: could not end the hold on new turns; it ends by itself within 25 minutes, or: SELECT * FROM turn_hold_end('$HOLD_BY')"
+  log "ERROR: could not end the hold on new turns; it ends by itself within 25 minutes, or with this, which leaves any other hold alone: $END_OUR_HOLD"
   return 1
 }
 
 # hold_and_drain: holds new turns and returns when nothing runs. After TON618_DEPLOY_IDLE_WAIT (default 20 minutes, at
 # most 22) it ends the hold and fails: nothing was restarted and no turn was cut. A hold that is on already belongs to
-# somebody else: it is left alone, and nothing is restarted.
+# somebody else: it is left alone, and nothing is restarted. When the database doesn't say whose it is, end_hold asks once
+# more and ends it only if it is this run's (TON-438).
 hold_and_drain() {
-  local max="${TON618_DEPLOY_IDLE_WAIT:-1200}" begun now a r last=""
+  local max="${TON618_DEPLOY_IDLE_WAIT:-1200}" begun now a r last="" started=1
   [ "$max" -le 1320 ] || max=1320 # the hold lasts 25 minutes, and the restart needs some of them
   begun="$(date +%s)"
-  db_line "SELECT active FROM turn_hold_start('$HOLD_BY', 25, 'update')" >/dev/null || { log "ERROR: could not hold new turns; nothing was restarted"; return 1; }
-  our_hold 1380 || { log "ERROR: somebody else holds new turns; nothing was restarted"; return 1; }
-  HELD=1
+  db_line "SELECT active FROM turn_hold_start('$HOLD_BY', 25, 'update')" >/dev/null || started=""
+  case "$(whose_hold "$started")" in
+  ours) HELD=1 ;;
+  other) log "ERROR: somebody else holds new turns; nothing was restarted"; return 1 ;;
+  none) log "ERROR: could not hold new turns; nothing was restarted"; return 1 ;;
+  *)
+    log "ERROR: the database didn't say in time who holds new turns; nothing was restarted"
+    HELD=1
+    end_hold || true
+    return 1
+    ;;
+  esac
   while :; do
     a="$(server_health | { json_field activeTurns || true; })"
     r="$(db_line "SELECT ready, running_turns, (SELECT COUNT(*) FROM cloud_sandboxes WHERE state NOT IN ('killed','failed','paused','running')) FROM turn_hold_status")" || r="no answer"

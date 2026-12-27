@@ -185,7 +185,7 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 		// The socket's commands name the signed-in person as their cause (TON-499). An agent that uses a person's sign-in
 		// names its thread. Its turn can end while the socket stays open, so then nobody is confirmed.
 		if strings.TrimSpace(r.Header.Get(ActingThreadHeader)) == "" {
-			ctx = auth.WithCause(ctx, s.causedBy(r.WithContext(ctx)))
+			ctx = auth.WithCauseOf(ctx, s.cause(r.WithContext(ctx)))
 		}
 		if viewOnly {
 			ctx = realtime.WithViewOnly(ctx)

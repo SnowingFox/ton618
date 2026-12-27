@@ -86,6 +86,6 @@ func (c *Coordinator) keepCutCrew(ctx context.Context, bot protocol.Thread, part
 		return &other, err
 	}
 	news.Report = crewReport(news.Items, []string{""}) // never the end of a batch
-	_, err = ns.PutNote(ctx, db.Note{ThreadID: bot.ID, WorkspaceID: bot.WorkspaceID, UserID: waitsFor(bot), CausedBy: part.causedBy, Message: formatCrewWakeMessage(crewWakeEvents(news)), Source: news})
+	_, err = ns.PutNote(ctx, db.Note{ThreadID: bot.ID, WorkspaceID: bot.WorkspaceID, UserID: waitsFor(bot), CausedBy: part.cause.By, CausedVia: part.cause.Via, Message: formatCrewWakeMessage(crewWakeEvents(news)), Source: news})
 	return &other, err
 }

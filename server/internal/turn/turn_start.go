@@ -102,6 +102,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		startedAt:      time.Now(),
 		actingUser:     TurnActingUser(thread, input.UserID),
 		causedBy:       strings.TrimSpace(input.CausedBy),
+		cause:          input.Cause().Checked(),
 		needsPerson:    needsPerson,
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
@@ -242,7 +243,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 			return protocol.TurnRecord{}, nerr
 		}
 		if nerr != nil && !c.expectsDevice(ctx, thread, tgtCfg.NodeID) {
-			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
+			return protocol.TurnRecord{}, fmt.Errorf("node %s %w", tgtCfg.NodeID, ErrComputerOffline)
 		}
 		if nerr == nil { // else launchTurn waits for it
 			if execTarget, err = rt.Target(tgtCfg); err != nil {
@@ -262,22 +263,24 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		settings = &thread
 	}
 	next := protocol.TurnRecord{
-		ID:          uuid.NewString(),
-		ThreadID:    thread.ID,
-		UserID:      input.UserID,
-		CausedBy:    strings.TrimSpace(input.CausedBy),
-		UserMessage: input.Message,
-		Attachments: input.Attachments,
-		Source:      input.Source,
-		Intent:      input.Intent,
-		ReplyTo:     cloneTurnReplyRef(input.ReplyTo),
-		Harness:     thread.Harness,
-		ModelKey:    thread.ModelKey,
-		RouteID:     thread.RouteID,
-		Effort:      thread.Effort,
-		FastMode:    thread.FastMode,
-		PlanMode:    thread.PlanMode,
-		Status:      protocol.TurnStatusRunning,
+		ID:             uuid.NewString(),
+		ThreadID:       thread.ID,
+		UserID:         input.UserID,
+		CausedBy:       placeholder.cause.By,
+		CausedVia:      placeholder.cause.Via,
+		CausedDirectly: placeholder.cause.Directly,
+		UserMessage:    input.Message,
+		Attachments:    input.Attachments,
+		Source:         input.Source,
+		Intent:         input.Intent,
+		ReplyTo:        cloneTurnReplyRef(input.ReplyTo),
+		Harness:        thread.Harness,
+		ModelKey:       thread.ModelKey,
+		RouteID:        thread.RouteID,
+		Effort:         thread.Effort,
+		FastMode:       thread.FastMode,
+		PlanMode:       thread.PlanMode,
+		Status:         protocol.TurnStatusRunning,
 	}
 	turnRecord, err := c.store.StartThreadTurn(ctx, next, queued, settings)
 	ctx = context.WithoutCancel(ctx) // from here on the turn may be stored, and then it runs, whoever leaves

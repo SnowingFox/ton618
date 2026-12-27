@@ -36,6 +36,9 @@ func saveOutcome(why error, fullDays int) db.CloudSaveOutcome {
 	if errors.Is(why, ErrNotCopied) {
 		return db.CloudSaveNoResult
 	}
+	if errors.Is(why, ErrWaitsForPerson) {
+		return db.CloudSaveWaits
+	}
 	for _, final := range []error{ErrInTheWork, ErrNoAccess, ErrProtectedBranch, ErrNothingToPushTo} {
 		if errors.Is(why, final) {
 			return db.CloudSaveRefused
@@ -135,6 +138,8 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 				return out, db.ErrCloudStateConflict
 			case out.SaveRuns:
 				return out, errSaving
+			case why == nil && out.SaveOutcome == db.CloudSaveWaits:
+				why = waitsForPerson{out.Error}
 			case why == nil && out.SaveFailedAt != nil:
 				why = errors.New(savedText(out)) // no try is left: the row says why
 			case why == nil:
@@ -212,6 +217,12 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 		return r
 	}
 	if r.State == protocol.CloudSandboxPaused {
+		// After another failure there can be something that a save can still do, as copying files to Drive.
+		if r.StateReason != protocol.CloudStateNotPushed {
+			if why := s.waits(ctx, r); errors.Is(why, ErrWaitsForPerson) {
+				return s.noteWaits(ctx, r, why)
+			}
+		}
 		st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID}, r)
 		if err != nil {
 			return later(err)

@@ -16,6 +16,7 @@ const (
 	CloudSaveSaved    CloudSaveOutcome = "saved"    // there is a proof that everything is saved
 	CloudSaveUnproven CloudSaveOutcome = "unproven" // it worked, but nothing proves that this is everything
 	CloudSaveRefused  CloudSaveOutcome = "refused"  // something is not saved, and no other try changes that by itself
+	CloudSaveWaits    CloudSaveOutcome = "waits"    // only the person can push it: no failure, and no other try changes that
 	CloudSavePushed   CloudSaveOutcome = "pushed"   // only commits were pushed, at the end of a turn: no save of the work
 )
 
@@ -37,7 +38,7 @@ func (d *DB) BeginCloudSave(ctx context.Context, id string, version, use int64, 
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND use_count = $2 AND state = 'running' AND ($6::bigint < 0 OR state_version = $6) AND (save_use <> use_count OR (
 			NOT COALESCE(save_until > clock_timestamp() AND ($3::boolean OR save_until <= clock_timestamp() + make_interval(secs => $4::float8)), FALSE)
-			AND CASE WHEN $3::boolean THEN save_outcome = '' OR `+cloudRefusalOld+` ELSE save_outcome <> 'refused' AND (save_tries < $5 OR save_failed_at IS NULL) END))`,
+			AND CASE WHEN $3::boolean THEN save_outcome = '' OR `+cloudRefusalOld+` ELSE save_outcome NOT IN ('refused', 'waits') AND (save_tries < $5 OR save_failed_at IS NULL) END))`,
 		id, use, last, takes.Seconds(), CloudSaveTries, version)
 	if err != nil {
 		return r, false, fmt.Errorf("begin cloud save: %w", err)
@@ -51,6 +52,7 @@ type CloudSaveResult struct {
 	Use      int64
 	Outcome  CloudSaveOutcome
 	Why      string        // for the person, when something is not saved or nothing proves that it is
+	Waits    bool          // Why is that only the person can push it: no alarm. Always so for CloudSaveWaits
 	LeftOut  bool          // the save itself worked, and Why is what it left out: no reason for an alarm
 	Complete bool          // nothing is left that exists only in the sandbox
 	Pulls    []int         // of a full save: CloudSandboxRow.SavedPulls
@@ -68,9 +70,12 @@ type CloudSaveResult struct {
 // sandbox since: an old result says nothing about new work. Once the end is permitted, no result changes anything.
 func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) (CloudSandboxRow, error) {
 	reason := "" // of a failure
-	if r.Outcome == CloudSaveNoResult || r.Outcome == CloudSaveRefused {
-		if reason = protocol.CloudStateNotPushed; r.LeftOut {
+	if r.Outcome == CloudSaveNoResult || r.Outcome == CloudSaveRefused || r.Outcome == CloudSaveWaits {
+		switch reason = protocol.CloudStateNotPushed; {
+		case r.LeftOut:
 			reason = protocol.CloudStateLeftOut
+		case r.Waits || r.Outcome == CloudSaveWaits:
+			reason = protocol.CloudStateWaits
 		}
 	}
 	settles, note := r.Complete || r.Outcome == CloudSaveUnproven, "" // what failed before works now
@@ -95,6 +100,25 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
 	}
 	return d.GetCloudSandbox(ctx, id)
+}
+
+// SaveMayWork sets back that a save waits for its person: the Git host lets ton618 push by now, so the usual last save looks.
+// The date and the warning stay.
+func (d *DB) SaveMayWork(ctx context.Context, id string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET save_outcome = '', state_version = state_version + 1, updated_at = NOW()
+		WHERE id = $1 AND save_outcome = 'waits' AND state NOT IN ('killing', 'killed', 'failed')`, id); err != nil {
+		return fmt.Errorf("a cloud save may work now: %w", err)
+	}
+	return nil
+}
+
+// CloudKeptAt counts the sandboxes that a service keeps, as its limit does.
+func (d *DB) CloudKeptAt(ctx context.Context, serviceID string) (n int, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes s WHERE s.service_id = $1 AND s.state NOT IN ('killed', 'failed')`, serviceID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count kept sandboxes: %w", err)
+	}
+	return n, nil
 }
 
 // DelayCloudSave postpones the last save, which could not even begin. That is no failed save: the date stays, and

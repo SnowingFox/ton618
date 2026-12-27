@@ -66,6 +66,11 @@ export interface ThreadStreamState {
    */
   hydratedFromSnapshot?: boolean;
   /**
+   * The thread's log no longer has every event since `lastAppliedSeq`: this state can't catch up.
+   * It stays on screen until a server answer that was asked for after that replaces all of it.
+   */
+  tooOldToCatchUp?: boolean;
+  /**
    * The thread record of the detail (server or snapshot) this state was last hydrated from.
    * A transcript can paint before its detail query answers (a reload over a snapshot, or a
    * retained stream whose detail was garbage-collected); the page reads this to draw a
@@ -105,6 +110,7 @@ export interface ThreadStreamStore {
     events: ReadonlyArray<{ seq: number; ts: string; event: StreamEvent }>,
   ) => void;
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
+  markTooOldToCatchUp: (threadId: string) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
   removeOptimisticTurn: (

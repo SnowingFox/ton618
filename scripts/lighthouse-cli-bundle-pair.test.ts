@@ -79,6 +79,7 @@ docker() {
   case "\${!#}" in
   *"FROM cloud_services"*) echo ${r.cloud ? 1 : 0} ;;
   *turn_hold_start*) if fails hold; then return 1; fi; step held; echo t ;;
+  *"THEN 'ours'"*) if fails hold; then echo none; else echo ours; fi ;;
   *"FROM turn_hold_status"*) echo "t 0 0" ;;
   *turn_hold_end*) step freed; echo "ended, 0 message(s) waited" ;;
   *"FROM cloud_sandboxes"*) echo 0 ;;

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -190,43 +189,4 @@ func (s *Server) hasActiveSideThreadTurn(ctx context.Context, workspaceID string
 		}
 	}
 	return false
-}
-
-// cleanGitHubCredentialRepo validates a git credential path for github.com, rejecting path
-// traversal segments ("." / "..") and returning its canonical "repo:owner/name" resource.
-func cleanGitHubCredentialRepo(reqPath string) (string, error) {
-	if strings.ContainsAny(reqPath, "\r\n\x00") {
-		return "", errors.New("invalid repository path")
-	}
-	trimmed := strings.Trim(strings.TrimSpace(reqPath), "/")
-	if trimmed == "" {
-		return "", errors.New("empty repository path")
-	}
-	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return "", errors.New("invalid repository path")
-		}
-	}
-	repo := node.RepoFromCredentialPath(trimmed)
-	if repo == "" {
-		return "", errors.New("missing repository path")
-	}
-	return grants.ParseGitHubResource("repo:" + repo)
-}
-
-// projectGitHubResource canonicalizes a project's RepoURL as a GitHub "repo:owner/name" resource.
-// Non-GitHub URLs (e.g. GitLab or self-hosted hosts) are rejected.
-func projectGitHubResource(repoURL string) (string, error) {
-	raw := strings.TrimSpace(repoURL)
-	if raw == "" {
-		return "", errors.New("project has no repository URL")
-	}
-	if res, err := grants.ParseGitHubResource(raw); err == nil {
-		return res, nil
-	}
-	ref, err := githost.ParseURL(raw)
-	if err != nil || ref.HostKind != githost.HostGitHub {
-		return "", errors.New("project repository is not a GitHub repository")
-	}
-	return grants.ParseGitHubResource("repo:" + ref.RepoPath)
 }

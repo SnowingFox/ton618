@@ -198,6 +198,8 @@ const (
 	CloudStateNotPushed = "not_pushed"
 	// CloudStateLeftOut: everything is saved except files that ton618 never saves, like .env. The error names them.
 	CloudStateLeftOut = "left_out"
+	// CloudStateWaits: only the person can push the work to its Git host. That is no failure. The error says what is known.
+	CloudStateWaits = "waits_for_person"
 	// CloudStateUnproven: the last save worked, but nothing proves that it was everything. The error says why.
 	CloudStateUnproven = "unproven"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
@@ -517,6 +519,8 @@ type CloudSandbox struct {
 	PauseError string `json:"pauseError,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`
+	// RoomRunsOut: its work waits for its person, and its service keeps almost as many sandboxes as it may.
+	RoomRunsOut bool `json:"roomRunsOut,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`
@@ -546,6 +550,7 @@ type CloudSandboxEvent struct {
 	ActorID   string `json:"actorId,omitempty"`
 	ActorName string `json:"actorName,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
+	TurnNo    int    `json:"turnNo,omitempty"` // which turn of the sandbox it is, from 1
 	// Thread is that of a turn that started, when the reader can open it: a shared sandbox has several.
 	Thread *CloudThreadRef `json:"thread,omitempty"`
 	Run    int             `json:"run,omitempty"`
@@ -560,11 +565,12 @@ type CloudSandboxEvent struct {
 	At                string         `json:"at"`
 }
 
-// CloudSandboxDetail is GET /api/cloud/sandboxes/{id}: the record, its newest events (oldest
-// first, up to 200) and whether the caller may act on it.
+// CloudSandboxDetail is GET /api/cloud/sandboxes/{id}: the record, its newest 50 events (oldest
+// first; 200 for an operator) and whether the caller may act on it.
 type CloudSandboxDetail struct {
 	Sandbox   CloudSandbox        `json:"sandbox"`
 	Events    []CloudSandboxEvent `json:"events"`
+	Older     string              `json:"older,omitempty"` // events?before= for those before them, "" = none
 	CanManage bool                `json:"canManage"`
 	// Capabilities of its provider (logs/metrics panels, Pause action).
 	Provider *CloudProviderInfo `json:"provider,omitempty"`
@@ -593,6 +599,13 @@ type CloudEndSeen struct {
 	NoSave bool `json:"noSave,omitempty"`
 }
 
+// CloudKeptLimit is how many sandboxes a service keeps, and how many it may (TON618_CLOUD_MAX_KEPT_SERVICE).
+type CloudKeptLimit struct {
+	ServiceName string `json:"serviceName"`
+	Kept        int    `json:"kept"`
+	Limit       int    `json:"limit"`
+}
+
 // CloudKept is what a server operator should know about kept sandboxes (GET /api/admin/cloud/kept).
 type CloudKept struct {
 	// CantPause: running sandboxes whose last pause the provider refused.
@@ -602,6 +615,10 @@ type CloudKept struct {
 	// Waiting is how many are past their date and wait for their person: they have not been warned long enough, or
 	// nothing proves that their work is saved.
 	Waiting int `json:"waiting"`
+	// ForPerson is how many wait until their person pushes the work or lets it go, before their date too.
+	ForPerson int `json:"forPerson,omitempty"`
+	// NearLimit: services that keep almost as many sandboxes as they may. At the limit nobody gets a new one there.
+	NearLimit []CloudKeptLimit `json:"nearLimit,omitempty"`
 	// Leftovers: disks that no thread uses any more and that may have work. Only an operator ends them.
 	Leftovers []CloudSandbox `json:"leftovers"`
 	// Copies: why disks that wait for a copy get none now.

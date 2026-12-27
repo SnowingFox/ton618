@@ -178,4 +178,13 @@ export interface BootstrapResponse {
   captains?: CaptainCard[];
   jobs?: BackgroundJob[];
   gatewayStatus?: GatewayRelayStatus;
+  /** Where this server takes repositories from. null: nowhere, a project is a folder on a computer. Missing: a server from before this, so GitHub. */
+  codeProvider?: ServerCodeProvider | null;
+}
+
+export interface ServerCodeProvider {
+  /** Also its id in GET /api/integrations and in the lists of the pages. */
+  id: string;
+  name: string;
+  connect: { label: string; page: string };
 }

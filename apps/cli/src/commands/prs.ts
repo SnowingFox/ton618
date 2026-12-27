@@ -76,6 +76,7 @@ export const runPRsCommand = async (
         return 0;
       }
       writeLine(runtime, formatPRListText(scope.pullRequests, colorize));
+      if (scope.raw.missing?.length) writeLine(runtime, `No answer from the Git host of: ${scope.raw.missing.join(', ')}`);
       return 0;
     }
 

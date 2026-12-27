@@ -412,8 +412,8 @@ func (s *Server) cachedBranchPR(ctx context.Context, th protocol.Thread) *protoc
 	projCwd := ""
 	if th.ProjectID != "" {
 		if proj, err := s.db.GetProject(ctx, th.ProjectID); err == nil {
-			projCwd = proj.Cwd
-			if slug := projectRepoSlug(proj); slug != "" {
+			projCwd = s.projectFolderFor(ctx, th, proj)
+			if slug := s.projectRepoSlug(proj); slug != "" {
 				keys = append(keys, "app\x00"+proj.WorkspaceID+"\x00"+strings.ToLower(slug))
 			}
 		}

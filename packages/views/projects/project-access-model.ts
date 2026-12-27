@@ -1,6 +1,7 @@
 import {
   projectPlaceProblem,
   type CheckoutFix,
+  type FixButton,
   type ExecutionTarget,
   type Project,
   type ProjectFolderCheck,
@@ -96,6 +97,7 @@ export interface FolderAccessView {
   /** Why it stays on its device, and why it can't be a workspace project. */
   reason?: string;
   fix?: CheckoutFix;
+  fixButton?: FixButton;
   canRecheck: boolean;
   /** Why it can only be personal. */
   workspaceOff?: string;
@@ -136,7 +138,7 @@ export function folderAccessView(input: {
     const runsOn = cloudEnabled === undefined ? undefined : cloudEnabled ? "Devices and the cloud" : "Devices";
     return { runsOn, canRecheck: false, canCreate: true };
   }
-  const { status, fix } = check.check;
+  const { status, fix, fixButton } = check.check;
   // A silent host says nothing about the person's access, so this must not sound like it.
   const silent = status === "no_answer" && !check.refused;
   const host = detectGitHostFromUrl(check.detected ?? "")?.host ?? "the Git host";
@@ -147,6 +149,7 @@ export function folderAccessView(input: {
     runsOn: scope === "workspace" && !check.onlyYou ? "This shared device" : "Only this device",
     reason: `${why}.${instead}`,
     fix,
+    ...(fixButton ? { fixButton } : {}),
     canRecheck: true,
     canCreate: !check.refused,
     ...(check.onlyYou ? { workspaceOff: ONLY_PERSONAL } : {}),

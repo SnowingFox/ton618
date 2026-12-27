@@ -6,6 +6,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,11 @@ func (s *Server) cloudCallerOf(r *http.Request) cloudCaller {
 		c.turnThread = p.ThreadID
 	}
 	return c
+}
+
+// askedBy is c as the one who asks for an action on a sandbox.
+func (s *Server) askedBy(r *http.Request, c cloudCaller) sandbox.Actor {
+	return sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID, Confirmed: c.userID != "" && s.causedBy(r) == c.userID}
 }
 
 // cloudSandboxOwnerThread resolves which thread owns the cloud sandbox for th (TON-217):
@@ -358,15 +364,14 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 50)
-	if err == nil {
-		out.Events = s.eventViews(r.Context(), c, events)
+	if events, older, err := s.newestEvents(r.Context(), c, row.ID, 0, 50); err == nil {
+		out.Events, out.Older = events, older
 	}
 	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	writeJSON(w, http.StatusOK, out)
 }
 
-// GET /api/cloud/sandboxes/{id}/events?cursor=&limit=
+// GET /api/cloud/sandboxes/{id}/events?cursor=&limit= (the oldest first), or ?before=&limit= (sandbox_events.go)
 func (s *Server) handleCloudSandboxEvents(w http.ResponseWriter, r *http.Request) {
 	row, c, ok, full, _ := s.loadCloudSandbox(w, r)
 	if !ok {
@@ -376,11 +381,15 @@ func (s *Server) handleCloudSandboxEvents(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 		return
 	}
-	after, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("cursor")), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
+	if r.URL.Query().Has("before") {
+		s.writeEventsBefore(w, r, c, row.ID, limit)
+		return
+	}
+	after, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("cursor")), 10, 64)
 	events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, after, limit+1)
 	if err != nil {
 		handleDBError(w, err, "could not list events")
@@ -465,7 +474,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "only the sandbox's owner or a workspace admin can do this")
 			return
 		}
-		actor := sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID}
+		actor := s.askedBy(r, c)
 		ctx := r.Context()
 		var out db.CloudSandboxRow
 		var err error
@@ -489,6 +498,10 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			}
 		case "kill":
 			out, err = s.endSandboxOnRequest(r, row.ID, actor)
+			if errors.Is(err, errPersonEndsIt) {
+				s.requirePerson(w, r, appAction{"end a sandbox with work that isn't saved", "End it", "/settings/usage?sandbox=" + url.QueryEscape(row.ID) + "#sandboxes"})
+				return
+			}
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`

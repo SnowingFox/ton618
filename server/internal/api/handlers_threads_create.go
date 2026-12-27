@@ -530,31 +530,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// survives); it upserts the assignee's thread link and records one assignee_changed event
 	// (no separate linked event); the explicit link is only a fallback. A crew's issue without a
 	// captain becomes the bot's, so the bot sees it in its panel and `ton issues list`.
+	var link *db.IssueLinkUndo
 	if linkedIssue != nil {
-		issueCtx := s.issueActorContext(r)
-		crewID, botID := created.ID, ""
+		botID := ""
 		if owningBot != nil {
 			botID = owningBot.ID
 		}
-		updatedIss, issErr := s.db.UpdateIssueWith(issueCtx, wsID, linkedIssue.ID, func(cur protocol.Issue) db.IssuePatch {
-			p := db.IssuePatch{AssignedThreadID: &crewID}
-			if cur.Status == protocol.IssueStatusTodo {
-				inProgress := protocol.IssueStatusInProgress
-				p.Status = &inProgress
-			}
-			if botID != "" && cur.CaptainID == "" {
-				p.CaptainID = &botID
-			}
-			return p
-		})
-		if issErr == nil {
-			s.broadcastIssueEvent("issue.updated", updatedIss.ID, &updatedIss)
-		} else {
-			_, _ = s.db.AddIssueLink(issueCtx, protocol.IssueLink{
-				IssueID:  linkedIssue.ID,
-				Kind:     protocol.IssueLinkThread,
-				ThreadID: created.ID,
-			})
+		var updatedIss *protocol.Issue
+		if updatedIss, link = s.db.LinkIssueToNewThread(s.issueActorContext(r), wsID, linkedIssue.ID, created.ID, botID); updatedIss != nil {
+			s.broadcastIssueEvent("issue.updated", updatedIss.ID, updatedIss)
 		}
 	}
 
@@ -581,31 +565,29 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// TON-77: a thread on a device whose project isn't checked out there yet starts cloning now
 	// (with its cloning / preparing status), so the first message rarely waits on it.
 	if s.coordinator != nil && foreignCheckout && strings.TrimSpace(in.InitialMessage) == "" && len(in.Attachments)+len(shared) == 0 {
-		go s.coordinator.PrepareThreadCheckout(context.WithoutCancel(ctx), created.ID)
+		go s.coordinator.PrepareThreadCheckout(auth.WithCause(context.WithoutCancel(ctx), s.causedBy(r)), created.ID)
 	}
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
+	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments)+len(shared) > 0) && s.coordinator != nil {
-		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
-		if status == 0 {
-			boundAtts = append(s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts), shared...)
+		var ok bool
+		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssue, link, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage, len(shared) > 0)
-			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
+			return turn.StartTurnInput{
 				Message:     msg,
-				Attachments: boundAtts,
+				Attachments: append(s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), shared...),
 				UserID:      callerUserID,
-				CausedBy:    s.causedBy(r),
 				Source:      src,
-			}); err == nil {
-				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
-					created = refreshed
-				}
-			}
+			}.CausedAs(s.cause(r))
+		})
+		if !ok {
+			return
 		}
 	}
 
-	writeCreatedCrew(w, created, crewSandbox, running)
+	writeCreatedCrew(w, created, first, crewSandbox, running)
 }
 
 func slugifyBranchSegment(raw string, maxLen int) string {

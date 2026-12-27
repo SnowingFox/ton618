@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 		ev.Data["not_saved_count"] = n
 	}
 	switch {
+	case errors.Is(err, ErrWaitsForPerson) && !errors.Is(err, ErrNotCopied): // nothing was tried
+		return
 	case err != nil:
 		ev.Type = protocol.CloudEventWIPFailed
 		ev.Data["error"] = err.Error()

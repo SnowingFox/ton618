@@ -386,6 +386,7 @@ function OutcomeDetailRoute({
         readings={detail.data.readings}
         events={detail.data.events}
         onAction={actions.onAction}
+        onUnlink={actions.onUnlink}
         pendingAction={actions.pending}
         showCaptain
         range={range}

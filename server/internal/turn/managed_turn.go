@@ -102,6 +102,9 @@ type managedTurn struct {
 	// one, so nothing with another cause joins it (route_needs_person.go). Neither is ever changed.
 	causedBy    string
 	needsPerson bool
+	// cause is causedBy with how: letCauseJoin makes it weaker. causeMu is also held while a token of the turn is issued.
+	causeMu sync.Mutex
+	cause   protocol.Cause
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
 	steerMu          sync.Mutex

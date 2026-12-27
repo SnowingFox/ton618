@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
@@ -16,7 +15,7 @@ type gitHubMentions struct{ s *Server }
 // decides: a login can be renamed and taken by someone else.
 func (g gitHubMentions) MentionAuthor(ctx context.Context, workspaceID string, githubID int64) (string, error) {
 	s := g.s
-	if s.db == nil || s.github == nil || githubID <= 0 {
+	if s.db == nil || s.github == nil || githubID <= 0 || !s.hasGitHub() {
 		return "", nil
 	}
 	ids, err := s.db.UserIDsWithGitHubAccount(ctx, githubID)
@@ -70,8 +69,7 @@ func (g gitHubMentions) PullRequestThread(ctx context.Context, workspaceID, repo
 		return "", err
 	}
 	for _, proj := range projects {
-		ref, err := githost.ParseURL(proj.RepoURL)
-		if err != nil || ref.HostKind != githost.HostGitHub || !strings.EqualFold(ref.RepoPath, repo) || branch == proj.DefaultBranch {
+		if !githost.SameRepository(proj.RepoURL, githost.Address(repo)) || branch == proj.DefaultBranch {
 			continue
 		}
 		threads, err := g.s.db.ListThreadsOnBranch(ctx, workspaceID, proj.ID, "", branch, "", 20)

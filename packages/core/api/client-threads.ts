@@ -29,6 +29,7 @@ import {
   notifyApiRequestListeners,
 } from "./request-listeners";
 import type { CrewSandbox } from "../protocol/cloud";
+import type { FirstMessage } from "../protocol/first-message";
 import type { CloudRunning } from "../protocol/cloud-memory";
 import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 import {
@@ -52,6 +53,8 @@ export interface GetThreadOptions {
    * block (a large share of a big window), so the web app derives tasks from blocks.
    */
   includeTasks?: boolean;
+  /** With `limitTurns`: also return what still waits or runs in older turns, and how many blocks and tasks there are. */
+  includeOpen?: boolean;
 }
 
 export interface GetThreadHistoryParams {
@@ -141,7 +144,7 @@ export interface CreateThreadInput {
 }
 
 /** A created thread; `crewSandbox` answers `sandbox`. `ownRunning` of Cloud crew counts what ran before its own sandbox. */
-export type CreatedThread = Thread & { crewSandbox?: CrewSandbox; ownRunning?: CloudRunning };
+export type CreatedThread = Thread & { crewSandbox?: CrewSandbox; ownRunning?: CloudRunning; firstMessage?: FirstMessage };
 
 export interface UpdateThreadInput {
   title?: string;
@@ -267,6 +270,9 @@ export const threadClientMethods = {
     }
     if (opts?.includeTasks) {
       query.includeTasks = "1";
+    }
+    if (opts?.includeOpen) {
+      query.includeOpen = "1";
     }
     const detail = await this.request<ThreadDetail>(`/api/threads/${enc(id)}`, {
       signal,

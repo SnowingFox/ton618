@@ -31,9 +31,9 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId, before } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
-  const posts = [], asked = [], errors = [];
+  const posts = [], asked = [], answered = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
   await context.routeWebSocket(/.*/, () => undefined);
   await context.route("**/*", async (route) => {
@@ -50,6 +50,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
     asked.push(p + url.search);
     if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
     if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
+    if (p in answers && answers[p] !== api[p]) return route.fulfill({ status: 503, json: { code: "internal_error", error: "The database is away" } }); // changed since
     if (api[p]) return route.fulfill({ json: api[p] });
     if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
@@ -57,8 +58,10 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", (r) => { const u = new URL(r.url()); answered.push(u.pathname + u.search); });
+  await before?.(page);
   await page.goto(`https://fixture.invalid${path}`);
-  return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+  return { page, posts, asked, answered, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
 describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
@@ -153,7 +156,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 40_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
-    const now = sandbox("sbx_0", { state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
+    const now = sandbox("sbx_0", { threadId: "th-0", thread: { id: "th-0", code: "TH-0", title: TITLES[0] }, state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
     const t = await open("/settings/usage#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_0": { sandbox: now, events: [], canManage: true } } });
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
     expect(await t.page.getByRole("menuitem", { name: /Pause/ }).getAttribute("aria-disabled")).toBe("true");
@@ -162,6 +165,55 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.page.getByRole("menuitem", { name: "Confirm: end" }).click();
     await t.page.waitForFunction(() => !document.querySelector('[role="menu"]'));
     expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 4, failure: 0, noSave: false }]]);
+    await t.close();
+  }, 30_000);
+
+  // Nothing else names it: an ended sandbox is not in the memory list.
+  for (const [what, patch, stays] of [
+    ["is hidden", {}, false],
+    ["is hidden and another one, too", { sharedHidden: 1 }, false],
+    ["is another one now", { threadId: "th-9", thread: { id: "th-9", code: "TH-9", title: "Release" } }, true],
+    ["is gone from it", { noThread: true }, true],
+  ]) {
+    test(`an ended sandbox that was shared: when its thread ${what}, the usage by thread ${stays ? "keeps" : "drops"} the name`, async () => {
+      const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1", { threadId: undefined, thread: undefined, wasShared: true, ...patch }), events: [], canManage: true, provider: CONFIG.provider } };
+      const t = await open("/settings/usage#sandboxes", { answers });
+      const name = t.section.locator('a[href="/threads/th-1"]'); // by its address: roles are hidden behind the open drawer
+      await name.waitFor();
+      const reads = () => t.asked.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
+      const before = reads();
+      if (!stays) answers["/api/usage/sandboxes"] = null;
+      await t.section.getByRole("button", { name: "Details of the last sandbox of Checkout" }).click();
+      await t.page.getByRole("dialog").locator('[data-slot="cloud-sandbox-detail"]').waitFor();
+      await t.page.waitForTimeout(400);
+      expect([await name.count(), reads() - before]).toEqual(stays ? [1, 0] : [0, 1]);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
+
+  test("the first usage report was asked for before the history hid a thread: its name never shows", async () => {
+    const wait = Promise.withResolvers();
+    const hidden = sandbox("sbx_1", { threadId: undefined, thread: undefined });
+    const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes": { sandboxes: [hidden] } };
+    const t = await open("/settings/usage#sandboxes", { answers, before: async (page) => {
+      let reads = 0;
+      await page.route("**/api/usage/sandboxes?*", async (route) => {
+        const first = ++reads === 1;
+        if (first) await wait.promise;
+        await route.fulfill({ json: first ? USAGE : { ...USAGE, threads: [{ seconds: 3900, unitSeconds: 7800, sandboxes: 5, micros: 0 }] } });
+      });
+    } });
+    const reads = () => t.answered.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
+    await t.section.getByRole("button", { name: "History" }).click();
+    await t.page.locator('[data-slot="sandbox-history-row"]').getByText("A thread you can't open").waitFor();
+    await t.page.keyboard.press("Escape");
+    await t.page.evaluate(() => { window.named = 0; new MutationObserver(() => { if (document.querySelector('a[href="/threads/th-1"]')) window.named++; }).observe(document.body, { childList: true, subtree: true }); });
+    wait.resolve();
+    await t.section.getByText("Your other threads").waitFor();
+    await t.page.waitForTimeout(300);
+    expect([await t.page.evaluate(() => window.named), reads()]).toEqual([0, 2]);
+    expect(t.errors).toEqual([]);
     await t.close();
   }, 30_000);
 

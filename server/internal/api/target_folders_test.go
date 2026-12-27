@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -734,6 +735,37 @@ func TestAPathOnAnotherComputerOpensNothingHere(t *testing.T) {
 		}
 		if status, _, body := (folderCall{method: "GET", path: "/file?path=env"}).in(f, f.viewerTok, tgt, th.ID, disk.outside); status != http.StatusNotFound || strings.Contains(body, madeUp) {
 			t.Errorf("%s: a file outside of the project: %d %s", name, status, body)
+		}
+	}
+}
+
+// The lists of pull requests look into a project's folder only for a thread that works there (TON-509).
+func TestTheStoredFolderOfAProjectInTheCloud(t *testing.T) {
+	f := newSharingFixture(t)
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", Cwd: "/Users/ada/web", CreatedByUserID: f.editor.ID, RepoURL: "https://github.com/acme/widgets.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgt := "tgt-" + f.teamWS.ID
+	for name, c := range map[string]struct {
+		worked string
+		want   string
+	}{"a thread that worked there": {"/Users/ada/web", "/Users/ada/web"}, "one that worked below it": {"/Users/ada/web/sub", ""}, "every other one": {}} {
+		th, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, TargetID: tgt, Title: "t", Branch: "feat/x", Harness: protocol.HarnessClaudeCode, CreatedByUserID: f.editor.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.worked != "" {
+			if err := f.store.PutThreadSessionOrigin(f.ctx, th.ID, protocol.SessionOrigin{Harness: th.Harness, SessionID: "s", TargetID: tgt, Cwd: c.worked}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := f.srv.projectFolderFor(f.ctx, th, proj); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		f.srv.storePRCache(tgt+"\x00/Users/ada/web", "acme/widgets", []protocol.PullRequestInfo{{Number: 7, HeadBranch: "feat/x", State: "open"}}, time.Minute)
+		if pr := f.srv.cachedBranchPR(f.ctx, th); (pr != nil) != (c.want != "") {
+			t.Errorf("%s shows %+v", name, pr)
 		}
 	}
 }

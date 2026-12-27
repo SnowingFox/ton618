@@ -36,6 +36,9 @@ func (r *CodexRunner) ID() protocol.HarnessID {
 }
 
 func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
+	if err := codexKnowsModel(req); err != nil {
+		return nil, err
+	}
 	if err := req.checkComputer(protocol.HarnessCodex); err != nil {
 		return nil, err
 	}
@@ -78,6 +81,14 @@ func codexRouteProviderArgs(req TurnRequest) []string {
 		"-c", `model_providers.ton618_relay.env_key="OPENAI_API_KEY"`,
 		"-c", `model_providers.ton618_relay.wire_api="responses"`,
 	}
+}
+
+// codexKnowsModel refuses a model of another maker on Codex's own sign-in. Codex got no model at all then and used its default.
+func codexKnowsModel(req TurnRequest) error {
+	if model := EffectiveModelID(req); model != "" && codexEffectiveModelID(req) == "" {
+		return &UnknownModelError{Program: "Codex", Model: model}
+	}
+	return nil
 }
 
 func codexEffectiveModelID(req TurnRequest) string {
@@ -163,7 +174,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 
 	// Start or resume thread.
 	sessionID := strings.TrimSpace(req.ProviderSessionID)
-	sessionFallback := false
+	sessionFallback, forked := false, false
 	var threadRaw json.RawMessage
 	var threadErr error
 	if sessionID != "" {
@@ -189,6 +200,15 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		if threadErr != nil && (tooSlow || !conn.Alive()) {
 			_ = conn.Close()
 			return nil, fmt.Errorf("codex thread/resume: %w", threadErr)
+		}
+		if threadErr != nil && codexSessionOpenElsewhere(threadErr) {
+			// The ChatGPT app on the same computer opens our sessions too. A fork only reads the
+			// session and has the whole conversation (TON-435).
+			logStepFailed(req, "a fork of the codex thread", threadErr)
+			forkCtx, cancelFork := context.WithTimeout(ctx, r.resumeTimeout)
+			threadRaw, threadErr = conn.Call(forkCtx, "thread/fork", resumeParams)
+			cancelFork()
+			forked = threadErr == nil
 		}
 		if threadErr != nil {
 			// Fall back to starting a fresh thread if resume failed; it gets the prior
@@ -260,8 +280,8 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		toolInputs:      make(map[string]map[string]any),
 		activeTasks:     make(map[string]*protocol.BackgroundTask),
 		tempCleanups:    []func(){cleanupImgs},
-		// A Codex thread that this turn started has used nothing before.
-		mainUsage: codexMeter{known: sessionID != strings.TrimSpace(req.ProviderSessionID)},
+		// A Codex thread that this turn started has used nothing before; a fork keeps the old total.
+		mainUsage: codexMeter{known: !forked && sessionID != strings.TrimSpace(req.ProviderSessionID)},
 	}
 
 	conn.SetHandlers(active.handleNotification, active.handleServerRequest)
@@ -330,6 +350,12 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 
 	go active.waitLoop()
 	return active, nil
+}
+
+// codexSessionOpenElsewhere: Codex lets only one program write to a session at a time.
+func codexSessionOpenElsewhere(err error) bool {
+	var refused *rpcError
+	return errors.As(err, &refused) && strings.Contains(refused.Message, "already has an active writer")
 }
 
 func buildCodexUserInput(ctx context.Context, execTarget target.ExecutionTarget, text string, attachments []protocol.TurnAttachment) ([]map[string]any, func(), error) {

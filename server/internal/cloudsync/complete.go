@@ -24,12 +24,41 @@ type Proof struct {
 func (p Proof) Complete() bool { return p.Doubt == "" && len(p.Left) == 0 }
 
 // Complete is the proof that a push saved everything that a person or an agent made: the remote has the checkout's commit in
-// this branch or the default one, or GitHub has it as the last one of a pull request, no worktree has a change or an unfinished git operation, there is no stash and no other
-// local commit that the remote lacks, and root has no file outside the repository except ton618's own. Files that the
-// project ignores don't count, except secret ones. An error: the check itself did not work, so another try can.
+// this branch or the default one, or GitHub has it as the last one of a pull request, no worktree has a change or an unfinished
+// git operation, there is no stash and no other local commit that the remote lacks, no submodule was ever checked out, and root
+// has no file outside the repository except ton618's own. Files that the project ignores don't count, except secret ones. An
+// error: the check itself did not work, so another try can.
 func (p BranchPush) Complete(ctx context.Context, root string) (Proof, error) {
 	return p.complete(ctx, root, nil, false)
 }
+
+// KnownPushed is Complete as far as the checkout knows: with what the remote had when git last pushed or fetched here. The
+// remote isn't asked, so this proves nothing about now. It is for a host that only the person may talk to (TON-505).
+func (p BranchPush) KnownPushed(ctx context.Context, root string) (Proof, error) {
+	p.Remote = lastKnown{p}
+	return p.complete(ctx, root, nil, false)
+}
+
+// lastKnown is the remote as the checkout remembers it.
+type lastKnown struct{ p BranchPush }
+
+func (k lastKnown) Heads(ctx context.Context, _ string, _ []string) ([]byte, error) {
+	out, err := k.p.run(ctx, lastKnownScript, nil)
+	return []byte(out), err
+}
+func (lastKnown) Refresh(context.Context) error { return nil }
+func (lastKnown) Publish(context.Context, string) error {
+	return errors.New("nothing is pushed to a remote that isn't asked")
+}
+
+const lastKnownScript = `at() { git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" || :; }
+there=$(at "$cur"); main=$(at "$default")
+if [ -n "$there" ]; then printf '%s\trefs/heads/%s\n' "$there" "$cur"; fi
+for id in $there $main; do
+  if [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$id"; then printf '%s\tcontained\n' "$sha"; break; fi
+done
+git for-each-ref --format='%(objectname) known' refs/remotes/origin
+`
 
 // Checkout is the worktree of another thread in the same clone, and the branch that is its own.
 type Checkout struct{ Dir, Branch string }
@@ -153,7 +182,9 @@ if [ -z "$sha" ]; then no "nothing is committed"; fi
 reads git worktree list --porcelain > "$tmp/list"
 sed -n 's/^worktree //p' "$tmp/list" > "$tmp/trees"
 # theirs: branches of other threads whose worktree git has at exactly their folder, on exactly their branch.
+# theirdirs: the .git folders of those worktrees, when that is really what lies in the folder now.
 : > "$tmp/theirs"
+: > "$tmp/theirdirs"
 : > "$tmp/skip"
 printf '%s' "$others" > "$tmp/others.in"
 tab=$(printf '\t')
@@ -167,6 +198,9 @@ while IFS="$tab" read -r obranch odir; do
   if [ "$real" = "$odir" ] && [ "$real" != "$top" ]; then
     printf '%s\n' "$obranch" >> "$tmp/theirs"
     printf '%s\n' "$at" >> "$tmp/skip"
+    if [ "$(git -C "$real" rev-parse --show-toplevel 2> /dev/null)" = "$real" ] && [ "$(git -C "$real" symbolic-ref -q HEAD)" = "refs/heads/$obranch" ]; then
+      git -C "$real" rev-parse --absolute-git-dir >> "$tmp/theirdirs"
+    fi
   fi
 done < "$tmp/others.in"
 grep -vxF -f "$tmp/skip" "$tmp/trees" > "$tmp/scan" || :
@@ -177,27 +211,56 @@ grep -vxF -f "$tmp/skip" "$tmp/trees" > "$tmp/scan" || :
 : > "$tmp/repositories"
 : > "$tmp/roots"
 : > "$tmp/headshas"
+common=$(git rev-parse --path-format=absolute --git-common-dir)
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then
     if grep -qxF -e "$tree" "$tmp/skip"; then continue; fi
     no "a worktree is missing"
   fi
   tree=$(cd "$tree" && pwd -P)
+  # Git goes by the path. Another clone can be there by now, or an empty folder, in which git finds the repository around it.
+  if [ "$(git -C "$tree" rev-parse --show-toplevel 2> /dev/null)" != "$tree" ] || [ "$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)" != "$common" ]; then
+    no "something else is in the folder of a worktree"
+  fi
   printf '%s\n' "$tree" >> "$tmp/roots"
   printf '%s\n' "$tree/.git" >> "$tmp/own"
 done < "$tmp/trees"
+# A checkout of a submodule leaves its repository in the .git folder of its worktree, also after the submodule's folder was
+# emptied, its entry removed, or the worktree itself is gone and git doesn't list it any more. So this doesn't go by the list.
+# Its name there can be any, so every one counts (TON-548).
+printf '%s\n' "$common" > "$tmp/dirs"
+if [ -e "$common/worktrees" ] || [ -L "$common/worktrees" ]; then
+  reads find -L "$common/worktrees" -mindepth 1 -maxdepth 1 -type d -print >> "$tmp/dirs"
+fi
+while IFS= read -r dir; do
+  if [ "$dir" != "$common" ] && [ ! -s "$dir/gitdir" ]; then no "git doesn't know where a worktree is"; fi
+  if grep -qxF -e "$dir" "$tmp/theirdirs"; then continue; fi
+  if [ -e "$dir/modules" ] || [ -L "$dir/modules" ]; then
+    reads find "$dir/modules" ! -type d -print > "$tmp/inner"
+    if [ -s "$tmp/inner" ]; then no "a submodule was checked out, and what was made in it may be only here"; fi
+  fi
+done < "$tmp/dirs"
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then no "a worktree is missing"; fi
   tree=$(cd "$tree" && pwd -P)
   if ! git -C "$tree" symbolic-ref -q HEAD > /dev/null; then git -C "$tree" rev-parse -q --verify HEAD >> "$tmp/headshas" || :; fi
+  reads git -C "$tree" -c core.quotePath=false ls-files --stage -v > "$tmp/index"
+  # A submodule that was never checked out is an entry like any other, and git status shows when it changed. But git says
+  # nothing about what lies in its empty folder.
+  { grep '^. 160000 ' "$tmp/index" || :; } | cut -f 2- > "$tmp/submodules"
+  while IFS= read -r name; do
+    case "$name" in \"*) no "there is a submodule with a name that can't be read" ;; esac # git has quoted it
+    if [ -L "$tree/$name" ]; then no "there is a link in the place of the submodule $name"; fi
+    if [ ! -d "$tree/$name" ]; then continue; fi # git status shows it
+    reads ls -A "$tree/$name" > "$tmp/inner"
+    if [ -s "$tmp/inner" ]; then no "there are files in the folder of the submodule $name"; fi
+  done < "$tmp/submodules"
   reads git -C "$tree" -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
   done
   reads git -C "$tree" ls-files -z --others --ignored --exclude-standard >> "$tmp/ignored"
   reads git -C "$tree" ls-files -z --others --exclude-per-directory=.gitignore >> "$tmp/hidden"
-  reads git -C "$tree" -c core.quotePath=false ls-files --stage -v > "$tmp/index"
-  if grep -q '^. 160000 ' "$tmp/index"; then no "there are submodules"; fi
   { grep '^[a-zS] ' "$tmp/index" || :; } | cut -f 2- | tr '\n' '\000' >> "$tmp/hidden"
   reads find "$tree" -name .git -prune -print >> "$tmp/repositories"
 done < "$tmp/scan"

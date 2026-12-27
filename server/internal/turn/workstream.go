@@ -65,7 +65,7 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if isPlanInput(input) {
 		return SendResult{}, ErrPlanNeedsIdle // a plan never joins a running turn (H2)
 	}
-	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCauseOf(WithSender(ctx, input.UserID), input.Cause()), input.Intent), input.ReplyTo), input)
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	wait, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()

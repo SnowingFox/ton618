@@ -114,9 +114,9 @@ func TestGitAccessAnswerSaysYouToThePersonThemself(t *testing.T) {
 	}
 	for _, c := range []struct{ person, name, repo, want string }{
 		{f.dan, "Dan", gitHubPrivate, "Connect GitHub to use acme/api: Settings → Account → Integrations → GitHub"},
-		{f.dan, "Dan", gitLabPrivate, "Connect gitlab.example.com to use team/app: Settings → Account → Integrations → GitLab"},
+		{f.dan, "Dan", gitLabPrivate, "Connect gitlab.example.com to use team/app: Settings → Account → Integrations"},
 		{f.eve, "Eve", gitHubPrivate, "You can't use acme/api: the ton618 GitHub App isn't installed on acme, or your GitHub account (@eve-gh) has no access to it"},
-		{f.ada, "Ada", gitLabPrivate, "Your gitlab.example.com token may only be used on your own computer. Allow it for the cloud and shared computers in Settings → Account → Integrations → GitLab"},
+		{f.ada, "Ada", gitLabPrivate, "Your gitlab.example.com token may only be used on your own computer. Allow it for the cloud and shared computers in Settings → Account → Integrations"},
 	} {
 		if got := ask(f.session(c.person), c.person, c.repo); got != c.want {
 			t.Errorf("%s reads %q, want %q", c.name, got, c.want)

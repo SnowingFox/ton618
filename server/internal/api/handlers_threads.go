@@ -163,6 +163,11 @@ func parseBoolQuery(q url.Values, key string) bool {
 	return v == "1" || strings.EqualFold(v, "true")
 }
 
+// attachmentsAsReferences: a picture is answered as the address of its bytes. compactAttachments=0 asks for the bytes themselves.
+func attachmentsAsReferences(q url.Values) bool {
+	return strings.TrimSpace(q.Get("compactAttachments")) == "" || parseBoolQuery(q, "compactAttachments")
+}
+
 // allowedAttachmentImageMIME restricts served thread attachment bytes to safe raster image types
 // (explicitly excluding SVG and non-image types to prevent stored XSS).
 var allowedAttachmentImageMIME = map[string]bool{
@@ -189,9 +194,10 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			opts.LimitTurns = n
 		}
 	}
-	opts.CompactAttachments = parseBoolQuery(q, "compactAttachments")
+	opts.CompactAttachments = attachmentsAsReferences(q)
 	// The top-level tasks list duplicates every task block; only send it on request.
 	opts.IncludeTasks = parseBoolQuery(q, "includeTasks")
+	opts.IncludeOpen = parseBoolQuery(q, "includeOpen")
 
 	detail, err := s.db.GetThreadDetailWindow(r.Context(), id, opts)
 	if err != nil {
@@ -298,9 +304,7 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 			limit = n
 		}
 	}
-	compactAttachments := parseBoolQuery(q, "compactAttachments")
-
-	page, err := s.db.ListThreadHistoryPage(r.Context(), id, beforeTurnIndex, limit, compactAttachments)
+	page, err := s.db.ListThreadHistoryPage(r.Context(), id, beforeTurnIndex, limit, attachmentsAsReferences(q))
 	if err != nil {
 		handleDBError(w, err, "thread history lookup failed")
 		return

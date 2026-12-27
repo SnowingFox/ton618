@@ -65,6 +65,8 @@ type Store interface {
 	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration, woke bool) error
 	CloudFailedSaveDays(ctx context.Context, id, why string) (int, error)
 	LookAtCloudWorkAgain(ctx context.Context, id string) error
+	SaveMayWork(ctx context.Context, id string) error
+	CloudKeptAt(ctx context.Context, serviceID string) (int, error)
 	LookAgainAfterOlderServers(ctx context.Context) (int64, error)
 	CloudPersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error)
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)

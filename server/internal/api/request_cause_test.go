@@ -75,3 +75,53 @@ func TestWhoCausedARequest(t *testing.T) {
 		t.Fatalf("timer = %+v, %v", w, err)
 	}
 }
+
+// How the person was signed in (TON-528). An agent on their computer uses their sign-in and names its turn: that is never
+// their own message, and no better than their sign-in or that turn.
+func TestHowTheCauseOfARequestWasSignedIn(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store})
+	me := db.DefaultUserID
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "t", Harness: protocol.HarnessClaudeCode, CreatedByUserID: me})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+	turnVia := func(via protocol.SignIn) string {
+		tr, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: me, CausedBy: me, CausedVia: via, CausedDirectly: true, UserMessage: "x", Status: protocol.TurnStatusCompleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr.ID
+	}
+	signedIn := func(kind string) auth.Principal {
+		return auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: db.DefaultWorkspaceID, UserID: me, SessionID: "s", ClientKind: kind}
+	}
+	token := auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, UserID: me, ThreadID: th.ID, CausedBy: me, CausedVia: protocol.SignInWeb, CausedDirectly: true}
+	mine := func(via protocol.SignIn, directly bool) protocol.Cause {
+		return protocol.Cause{By: me, Via: via, Directly: directly}
+	}
+	for name, tc := range map[string]struct {
+		p    auth.Principal
+		turn string // the caller says that it is an agent in this turn
+		want protocol.Cause
+	}{
+		"a browser":                         {signedIn("web"), "", mine(protocol.SignInWeb, true)},
+		"a CLI":                             {signedIn("cli"), "", mine(protocol.SignInCLI, true)},
+		"the local owner":                   {auth.Principal{Kind: auth.PrincipalLocalOwner, WorkspaceID: db.DefaultWorkspaceID, UserID: me}, "", mine("", true)},
+		"a turn token":                      {token, "", mine(protocol.SignInWeb, false)},
+		"an agent's CLI, a turn from there": {signedIn("cli"), turnVia(protocol.SignInWeb), mine(protocol.SignInCLI, false)},
+		"an agent's CLI, a turn by a key":   {signedIn("cli"), turnVia(protocol.SignInAPIKey), mine(protocol.SignInAPIKey, false)},
+		"an agent with a browser's sign-in": {signedIn("web"), turnVia(protocol.SignInWeb), mine(protocol.SignInWeb, false)},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(auth.WithPrincipal(ctx, tc.p))
+		if tc.turn != "" {
+			r.Header.Set(ActingThreadHeader, th.ID)
+			r.Header.Set(ActingTurnHeader, tc.turn)
+		}
+		if got := srv.cause(r); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}

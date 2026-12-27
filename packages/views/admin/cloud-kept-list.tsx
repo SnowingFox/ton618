@@ -15,7 +15,7 @@ import { copyLimitText } from "./copy-limit-text";
 export function CloudKeptSection(): React.JSX.Element {
   const kept = useCloudKept();
   const now = useNow(60_000);
-  const { cantPause = [], cantSave = [], leftovers = [], waiting = 0, copies = [] } = kept.data ?? {};
+  const { cantPause = [], cantSave = [], leftovers = [], waiting = 0, forPerson = 0, nearLimit = [], copies = [] } = kept.data ?? {};
   return (
     <SettingsSection
       title="Sandboxes to look at"
@@ -67,7 +67,17 @@ export function CloudKeptSection(): React.JSX.Element {
                   : `${waiting} more are past their dates. They stay until their owners have seen what isn't saved, or end them.`}
               </Note>
             )}
-            {cantPause.length + cantSave.length + leftovers.length + waiting === 0 && <Note>None.</Note>}
+            {forPerson > 0 && (
+              <Note>
+                {forPerson === 1 ? "The work in 1 sandbox waits until its owner pushes it." : `The work in ${forPerson} sandboxes waits until their owners push it.`} ton618 can't do that on these Git hosts.
+              </Note>
+            )}
+            {nearLimit.map((l) => (
+              <Note key={l.serviceName}>
+                {l.serviceName} keeps {l.kept} of at most {l.limit} sandboxes. At the limit nobody gets a new one there.
+              </Note>
+            ))}
+            {cantPause.length + cantSave.length + leftovers.length + waiting + forPerson + nearLimit.length === 0 && <Note>None.</Note>}
             {copies.map((limit) => (
               <Note key={`${limit.serviceName} ${limit.reason}`}>{copyLimitText(limit)}</Note>
             ))}

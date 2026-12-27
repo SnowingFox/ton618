@@ -75,6 +75,7 @@ type Server struct {
 
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
+	priceRefreshes map[string]chan struct{} // by discoveryKey, closed at the end (usage_prices.go)
 
 	disconnectedMu        sync.RWMutex
 	disconnectedProviders map[string]bool
@@ -133,7 +134,8 @@ type Server struct {
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
 	github         *githubapp.Platform
 	gitHostsMu     sync.RWMutex
-	gitHosts       *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
+	gitHosts       *githost.Registry // TON-505: every Git host
+	moreGitHosts   []githost.Host
 	probeLimiterMu sync.Mutex
 	probeLimiter   *gitProbeLimiter
 	googleOAuth    *auth.GoogleOAuth
@@ -178,6 +180,8 @@ type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
 	disc  *provider.AggregatedDiscovery
 	at    time.Time
+	// outdated: something changed since (invalidateDiscoveryCache).
+	outdated bool
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -224,6 +228,8 @@ type Dependencies struct {
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
 	GitHub     *githubapp.Platform
 	Connectors *connectors.Manager
+	// GitHosts are the Git hosts besides GitHub that TON618_CODE_PROVIDER can name (TON-505, TON-534).
+	GitHosts []githost.Host
 	// BrowserHost bridges the desktop app's built-in browser (`/ws/browser-host`, `/api/browser/*`).
 	BrowserHost  *browserhost.Hub
 	ReloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
@@ -298,6 +304,7 @@ func NewServer(deps Dependencies) *Server {
 		}
 	}
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
+	s.moreGitHosts = deps.GitHosts
 	s.wireCloneTokenSources()
 	if s.connectors != nil {
 		s.connectors.SetGitHubMentions(gitHubMentions{s})

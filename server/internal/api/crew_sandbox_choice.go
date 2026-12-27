@@ -101,16 +101,17 @@ func (s *Server) runningBeforeCrew(ctx context.Context, c cloudCaller, crew prot
 }
 
 // writeCreatedCrew answers a create. What it says about sandboxes stands beside the thread's own fields.
-func writeCreatedCrew(w http.ResponseWriter, created protocol.Thread, choice *protocol.CrewSandbox, running *protocol.CloudRunning) {
-	if choice == nil && running == nil {
+func writeCreatedCrew(w http.ResponseWriter, created protocol.Thread, first *protocol.FirstMessage, choice *protocol.CrewSandbox, running *protocol.CloudRunning) {
+	if first == nil && choice == nil && running == nil {
 		writeJSON(w, http.StatusCreated, created)
 		return
 	}
 	writeJSON(w, http.StatusCreated, struct {
 		protocol.Thread
-		Sandbox    *protocol.CrewSandbox  `json:"crewSandbox,omitempty"`
-		OwnRunning *protocol.CloudRunning `json:"ownRunning,omitempty"`
-	}{created, choice, running})
+		FirstMessage *protocol.FirstMessage `json:"firstMessage,omitempty"`
+		Sandbox      *protocol.CrewSandbox  `json:"crewSandbox,omitempty"`
+		OwnRunning   *protocol.CloudRunning `json:"ownRunning,omitempty"`
+	}{created, first, choice, running})
 }
 
 // PATCH /api/cloud/crew-per-sandbox {crew}: how many crew threads may work in one sandbox (owners and admins; 0 = unset).

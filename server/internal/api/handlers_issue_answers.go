@@ -165,7 +165,7 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
-	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, withResultIssues(asks, results))
+	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.cause(r), s.callerUserID(r), actor, withResultIssues(asks, results))
 }
 
 // withResultIssues pairs each closed question with its issue after the answer.
@@ -286,14 +286,14 @@ func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submiss
 }
 
 // wakeOnIssueAskAnswers tells each thread that asked, once, what a person just answered or skipped.
-func (s *Server) wakeOnIssueAskAnswers(p auth.Principal, senderUserID string, actor db.IssueActor, resolved []turn.ResolvedIssueAsk) {
+func (s *Server) wakeOnIssueAskAnswers(p auth.Principal, cause protocol.Cause, senderUserID string, actor db.IssueActor, resolved []turn.ResolvedIssueAsk) {
 	senderUserID = strings.TrimSpace(senderUserID)
 	if s.coordinator == nil || s.db == nil || len(resolved) == 0 || actor.Kind != protocol.IssueActorUser ||
 		senderUserID == "" || senderUserID != strings.TrimSpace(actor.ID) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(auth.WithCauseOf(context.Background(), cause), 30*time.Second)
 		defer cancel()
 		var targets []string
 		perTarget := make(map[string][]turn.ResolvedIssueAsk)

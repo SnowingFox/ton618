@@ -266,8 +266,11 @@ type TurnRecord struct {
 	UserID   string `json:"-"`
 	// CausedBy is the person who is confirmed to have caused the turn, "" = not known (turns.caused_by, TON-499). It
 	// says nothing about UserID, the person the turn acts for.
-	CausedBy  string `json:"-"`
-	TurnIndex int    `json:"turnIndex,omitempty"`
+	CausedBy string `json:"-"`
+	// CausedVia and CausedDirectly: see Cause. They only get weaker while the turn runs (TON-528).
+	CausedVia      SignIn `json:"-"`
+	CausedDirectly bool   `json:"-"`
+	TurnIndex      int    `json:"turnIndex,omitempty"`
 	// SenderUserID is the person who sent the turn's message (turns.user_id), shown on
 	// workstream chats as their avatar and name (TON-228). Empty for system turns (crew updates,
 	// wakes) and in single-user local mode. Only set on workstream threads (see
@@ -346,6 +349,10 @@ type ThreadDetail struct {
 	HasMoreTurns    bool                `json:"hasMoreTurns,omitempty"`
 	OldestTurnIndex int                 `json:"oldestTurnIndex,omitempty"`
 	UsageTotals     *ThreadUsageSummary `json:"usageTotals,omitempty"`
+	// OpenBlocks: what still waits or runs in turns older than those above. It and the totals only with includeOpen.
+	OpenBlocks  []ChatBlock `json:"openBlocks,omitempty"`
+	TotalBlocks int         `json:"totalBlocks,omitempty"`
+	TotalTasks  int         `json:"totalTasks,omitempty"`
 	// QueuedMessages: what members sent while another member's turn ran (workstreams, TON-228),
 	// oldest first. They are sent when the turn ends.
 	QueuedMessages []QueuedMessage `json:"queuedMessages,omitempty"`

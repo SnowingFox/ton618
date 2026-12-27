@@ -99,7 +99,10 @@ func (c *Coordinator) waitForDevice(ctx context.Context, l *turnLaunch, conns de
 	delay := c.reconnectNotice
 	c.cfgMu.RUnlock()
 	m.device.set(true, delay, m.showDeviceState)
-	defer m.device.set(false, 0, m.showDeviceState)
+	defer func() {
+		m.device.set(false, 0, func() {})
+		m.showDeviceState() // now, not beside the turn: a short one could end before the chat says that the computer is back
+	}()
 	look := time.NewTicker(deviceWaitLook)
 	defer look.Stop()
 	for {
@@ -153,7 +156,11 @@ func (c *Coordinator) failBeforeAgent(ctx context.Context, l turnLaunch, err err
 	}
 	var away *deviceAwayError
 	var denied *gitAccessError // whoever sent it lost access while the turn waited
+	var unknown *harness.UnknownModelError
 	switch {
+	case errors.As(err, &unknown):
+		rerr := RouteMismatch(unknown.Error())
+		c.failLaunch(l, rerr.Code, rerr)
 	case errors.As(err, &away):
 		c.failLaunch(l, ErrorCodeDeviceOffline, away)
 	case errors.As(err, &denied):

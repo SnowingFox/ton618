@@ -419,9 +419,9 @@ func (s *Service) afterCopies(ctx context.Context) bool {
 	return true
 }
 
-// copiesMadeRoom is afterCopies for a refusal: a copy never has the place of its person.
+// copiesMadeRoom is afterCopies for a refusal: a copy never has the place of its person, and its end frees no disk.
 func (s *Service) copiesMadeRoom(ctx context.Context, full *db.CloudPlace) bool {
-	return (full == nil || full.Scope != protocol.CloudPlacePerson) && s.afterCopies(ctx)
+	return (full == nil || full.Scope != protocol.CloudPlacePerson && full.PauseHelps()) && s.afterCopies(ctx)
 }
 
 // admitWake asks for the place of a wake.

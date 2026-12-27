@@ -10,7 +10,7 @@ import (
 
 // cloudResultCounts: this result could permit the end. A refusal does so only when a save repeated it after the 72 hours
 // of its warning. An earlier one is looked at again anyway (cloudRefusalOld).
-const cloudResultCounts = `(save_outcome = 'saved' OR (save_outcome = 'refused' AND COALESCE(save_until >= warned_at + INTERVAL '72 hours', FALSE)))`
+const cloudResultCounts = `(save_outcome IN ('saved', 'waits') OR (save_outcome = 'refused' AND COALESCE(save_until >= warned_at + INTERVAL '72 hours', FALSE)))`
 
 // cloudLookAgain sets the result of a save back, so that another save looks before the end, and takes the reservation from
 // a save that runs now, so its result won't count. The warning stays: when the next save finds the same reason, it still

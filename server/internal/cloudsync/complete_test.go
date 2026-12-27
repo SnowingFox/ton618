@@ -274,3 +274,42 @@ func squash(r *pushRig) {
 	r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
 	r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
 }
+
+// What the checkout knows by itself. The remote isn't asked: it may only be reached by the person (TON-505).
+func TestKnownPushedAsksNobody(t *testing.T) {
+	r := newPushRig(t)
+	root := filepath.Dir(r.work) + "/root"
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("app.txt", "v2\n")
+	r.commit("fix")
+	r.git(r.work, "push", "-q", "-u", "origin", "HEAD")
+	r.git(r.work, "remote", "set-url", "origin", "https://nobody.example.test/team/app.git")
+	look := func() cloudsync.Proof {
+		t.Helper()
+		p, err := r.push().KnownPushed(context.Background(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := look(); !p.Complete() {
+		t.Errorf("all is pushed: %+v", p)
+	}
+	r.write(".env", "x")
+	if p := look(); p.Doubt != "" || len(p.Left) != 1 {
+		t.Errorf("beside a secret file: %+v", p)
+	}
+	if err := os.Remove(filepath.Join(r.work, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	r.write("app.txt", "v3\n")
+	if p := look(); p.Doubt == "" {
+		t.Errorf("a changed file: %+v", p)
+	}
+	r.commit("more")
+	if p := look(); p.Doubt == "" {
+		t.Errorf("a commit that isn't pushed: %+v", p)
+	}
+}

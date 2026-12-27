@@ -6,6 +6,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
 } from "../protocol/targets";
+import type { ProjectDeletion } from "../protocol/project-deletion";
 import type { MemberProject, ProjectFolderCheck, ProjectGitAddress, ProjectScope } from "../protocol/project-git";
 import type {
   Environment,
@@ -268,6 +269,10 @@ export const projectClientMethods = {
       `/api/projects/${enc(projectId)}/folders/${enc(folderId)}/paths/${enc(targetId)}`,
       { method: "DELETE" },
     );
+  },
+
+  getProjectDeletion(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<ProjectDeletion> {
+    return this.request<ProjectDeletion>(`/api/projects/${enc(id)}/deletion`, { signal });
   },
 
   deleteProject(this: Ton618ApiTransport, id: string, options?: Pick<DeletionChoice, "save">): Promise<void> {

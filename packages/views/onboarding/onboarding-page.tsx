@@ -22,7 +22,7 @@ const S = ONBOARDING_STEPS;
 
 /**
  * /onboarding: 7-step monochrome TON 618 onboarding wizard covering Workspace,
- * Profile, Device, Subscriptions/BYOK, Local Skills & MCP import, GitHub & essentials, and Plan.
+ * Profile, Device, Subscriptions/BYOK, Local Skills & MCP import, Essentials (with the Git host), and Plan.
  */
 export function OnboardingPage(): React.JSX.Element {
   const w = useOnboardingWizard();
@@ -139,6 +139,7 @@ export function OnboardingPage(): React.JSX.Element {
 
             {w.step === S.github && (
               <OnboardingGitHubStep
+                codeProvider={w.codeProvider}
                 githubConnected={w.githubConnected}
                 githubAvailable={w.githubAvailable}
                 githubLogin={w.githubLogin}

@@ -608,7 +608,15 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 	}
 	// Header map key set directly so an empty sender (the system) is forwarded as such.
 	req.Header[PeerSenderHeader] = []string{turn.SenderFrom(ctx)}
-	req.Header[PeerCauseHeader] = []string{auth.CauseFrom(ctx)}
+	cause := auth.CauseOf(ctx)
+	req.Header[PeerCauseHeader] = []string{cause.By}
+	how := string(cause.Via)
+	if cause.Directly {
+		how += peerCauseDirectly
+	}
+	if how != "" {
+		req.Header.Set(PeerCauseHowHeader, how)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
