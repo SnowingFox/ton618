@@ -102,16 +102,18 @@ func (w *PlaceWait) First() bool {
 }
 
 // before is somebody who came before the turn of req and waits for a place that it would take. service is where the turn
-// has to run ("" = not decided). kept: it waits itself until a service may keep another sandbox.
-func (q *placeQueue) before(req StartRequest, service string, kept bool) *PlaceWait {
+// has to run ("" = not decided), kept where it waits itself for the next sandbox that may be kept.
+func (q *placeQueue) before(req StartRequest, service string, kept []string) *PlaceWait {
 	for _, o := range q.line {
 		switch {
 		case o.req.TurnID == req.TurnID:
 			return nil // the rest came later
 		case o.place.Account: // when that ends, there is room for all of them
-		case o.place.Kept: // keptTaken
-			if kept {
-				return o
+		case len(o.place.Kept) > 0: // it holds up only who waits for nothing else (keptTaken)
+			if left := slices.DeleteFunc(slices.Clone(kept), func(id string) bool { return slices.Contains(o.place.Kept, id) }); len(left) < len(kept) {
+				if kept = left; len(kept) == 0 {
+					return o
+				}
 			}
 		case o.place.Scope == protocol.CloudPlacePerson && o.req.OwnerUserID == req.OwnerUserID,
 			o.place.Scope == protocol.CloudPlaceWorkspace && o.req.WorkspaceID == req.WorkspaceID,
@@ -122,20 +124,21 @@ func (q *placeQueue) before(req StartRequest, service string, kept bool) *PlaceW
 	return nil
 }
 
-// keptTaken: somebody who came before the turn of req waits until a service may keep another sandbox. A wake needs no such place,
-// and the admission tells somebody with own sandboxes that ending one helps.
-func (s *Service) keptTaken(req StartRequest) bool {
+// keptTaken are the services where somebody who came before the turn of req waits for the next sandbox that may be kept. A wake
+// needs no such place, and the admission tells somebody with own sandboxes that ending one helps.
+func (s *Service) keptTaken(req StartRequest) (taken []string) {
+	if !req.Waits {
+		return nil
+	}
 	s.places.mu.Lock()
 	defer s.places.mu.Unlock()
 	for _, o := range s.places.line {
 		if o.req.TurnID == req.TurnID {
 			break // the rest came later
 		}
-		if o.place.Kept {
-			return req.Waits
-		}
+		taken = append(taken, o.place.Kept...)
 	}
-	return false
+	return taken
 }
 
 // notItsTurn refuses a turn that would overtake somebody who waits.
@@ -145,7 +148,7 @@ func (s *Service) notItsTurn(req StartRequest, r db.CloudSandboxRow) error {
 	}
 	s.places.mu.Lock()
 	defer s.places.mu.Unlock()
-	if o := s.places.before(req, r.ServiceID, false); o != nil {
+	if o := s.places.before(req, r.ServiceID, nil); o != nil {
 		p := o.place
 		return placeErr(&p, r)
 	}
@@ -175,18 +178,15 @@ func (w *PlaceWait) MakeRoom(ctx context.Context) bool {
 func (w *PlaceWait) makeRoom(ctx context.Context) bool {
 	s := w.s
 	person := strings.TrimSpace(w.req.OwnerUserID)
-	if person == "" {
+	s.places.mu.Lock()
+	place := w.place
+	s.places.mu.Unlock()
+	if person == "" || !place.PauseHelps() {
 		return false
 	}
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
 		s.logf("cloud: make room: %v", err)
-		return false
-	}
-	s.places.mu.Lock()
-	place := w.place
-	s.places.mu.Unlock()
-	if !place.PauseHelps() {
 		return false
 	}
 	rows = slices.DeleteFunc(rows, func(r db.CloudSandboxRow) bool {

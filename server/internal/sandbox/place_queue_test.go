@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -159,7 +160,7 @@ func TestMemoryLimitPerPerson(t *testing.T) {
 		t.Fatalf("somebody else: %v", err)
 	}
 	_, err := e.svc.Ensure(ctx, e.req("usr-a", "trn_third"))
-	if p := sandbox.FullPlace(err); p == nil || *p != (db.CloudPlace{Scope: "person", Unit: "memory", Used: 8192, Limit: 8192, Need: 4096}) {
+	if p := sandbox.FullPlace(err); p == nil || !reflect.DeepEqual(*p, db.CloudPlace{Scope: "person", Unit: "memory", Used: 8192, Limit: 8192, Need: 4096}) {
 		t.Fatalf("what is full: %+v (%v)", p, err)
 	}
 	e.svc.Hold(ctx, in[0], "t", "t")(ctx)
@@ -559,6 +560,147 @@ func TestATurnWaitsWhenCloudIsFull(t *testing.T) {
 			var failed int
 			if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1 AND state = 'failed' AND owner_user_id IN ('usr-c', 'usr-d')`, e.ws).Scan(&failed); err != nil || failed != 0 {
 				t.Errorf("%d rows of tries that only waited, %v", failed, err)
+			}
+		})
+	}
+}
+
+// No service may keep another sandbox: then a pause makes no room, whatever other limit is reached as well, and the person's
+// idle sandbox runs on (TON-561). When one service may, the pause helps and the new sandbox starts there.
+func TestNoPauseThatMakesNoRoom(t *testing.T) {
+	ctx := context.Background()
+	limits := map[string]func(*sandbox.Config){
+		"running":   func(c *sandbox.Config) { c.Person.Running = 1 },
+		"memory":    func(c *sandbox.Config) { c.Person.MemoryMB = 4096 },
+		"workspace": func(c *sandbox.Config) { c.MaxRunning = 1 },
+	}
+	for name, limit := range limits {
+		for _, services := range [][]string{{"a"}, {"a", "b"}} {
+			t.Run(fmt.Sprintf("%s, %d", name, len(services)), func(t *testing.T) {
+				e := &placeEnv{env: newEnv(t, func(c *sandbox.Config) {
+					c.IdleAfter, c.PausedRetention, c.MaxRunning, c.MaxKeptService = time.Hour, time.Hour, 0, 1
+					c.Sizes, c.DefaultSize = []sandbox.Size{{ID: "small", VCPU: 2, MemoryMB: 4096, DiskMB: 8192}}, "small"
+					limit(c)
+				}, services...)}
+				e.svc.SetWorkSaver(proven)
+				old, end := e.used("usr-a", "old")
+				end()
+				req := e.req("usr-a", "new")
+				_, err := e.svc.Ensure(ctx, req)
+				p := sandbox.FullPlace(err)
+				if len(services) == 1 {
+					if code, text := codeAndText(err); code != protocol.CloudErrKeptLimitReached || p != nil || !strings.Contains(text, "End one of yours") {
+						t.Errorf("%s %q, to wait for %+v", code, text, p)
+					}
+					if got := e.get(old.ID); got.State != protocol.CloudSandboxRunning {
+						t.Errorf("the idle one is %s", got.State)
+					}
+					return
+				}
+				if p == nil || p.Scope == "service" {
+					t.Fatalf("to wait for %+v (%v)", p, err)
+				}
+				w := e.svc.WaitForPlace(req, *p)
+				defer w.Leave()
+				if !w.MakeRoom(ctx) || e.get(old.ID).State != protocol.CloudSandboxPaused {
+					t.Errorf("the idle one is %s", e.get(old.ID).State)
+				}
+				if st, err := e.svc.Ensure(ctx, req); err != nil || st.Row.ServiceID == old.ServiceID {
+					t.Errorf("with room: %+v, %v", st, err)
+				}
+			})
+		}
+	}
+}
+
+// A sandbox that never fits doesn't wait until a service may keep another one.
+func TestTooLargeWhileNoServiceKeepsAnother(t *testing.T) {
+	ctx := context.Background()
+	e := newPlaceEnv(t, func(c *sandbox.Config) { c.Person.MemoryMB, c.MaxKeptService = 8192, 1 })
+	if _, err := e.svc.Ensure(ctx, e.req("usr-a", "one")); err != nil {
+		t.Fatal(err)
+	}
+	req := e.req("usr-b", "big")
+	if _, err := e.svc.Ensure(ctx, req); sandbox.FullPlace(err) == nil || len(sandbox.FullPlace(err).Kept) != 1 {
+		t.Errorf("one that fits: %v", err)
+	}
+	req.Size = "big"
+	_, err := e.svc.Ensure(ctx, req)
+	if code, text := codeAndText(err); code != protocol.CloudErrLimitReached || sandbox.FullPlace(err) != nil || !strings.Contains(text, "Pick a smaller size") {
+		t.Errorf("one that never fits: %s %q", code, text)
+	}
+}
+
+// Two services: "a" keeps as many sandboxes as it may, "b" has room, but the large size never fits there. Whoever wants the large
+// one waits only when "a" can run it one day, and leaves "b" to everybody else (TH-2784).
+func TestAWaitForAKeptPlaceLeavesTheOtherServices(t *testing.T) {
+	ctx := context.Background()
+	for name, account := range map[string]int{"it fits at a": 16384, "it fits nowhere": 4096} {
+		t.Run(name, func(t *testing.T) {
+			e := &placeEnv{env: newEnv(t, func(c *sandbox.Config) {
+				c.IdleAfter, c.PausedRetention, c.MaxRunning, c.MaxKeptService, c.Person.MemoryMB = time.Hour, time.Hour, 0, 1, 8192
+				c.Sizes, c.DefaultSize = []sandbox.Size{{ID: "small", VCPU: 2, MemoryMB: 4096, DiskMB: 8192}, {ID: "big", VCPU: 4, MemoryMB: 8192, DiskMB: 8192}}, "small"
+			}, "a", "b")}
+			rows, err := e.store.ListCloudServices(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var a, b string
+			for _, r := range rows {
+				switch {
+				case e.drivers[r.ID] == nil:
+				case r.Priority == 0:
+					a = r.ID
+				default:
+					b, r.Sizes = r.ID, []protocol.CloudSize{{ID: "big", Label: "Big", VCPU: 4, MemoryMB: 16384, DiskMB: 8192}}
+					if _, err := e.store.UpsertCloudService(ctx, r, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Scope: e.svc.Scope(), Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes",
+				Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+					if e.drivers[r.ID] == nil {
+						return nil, errors.New("not this test's service")
+					}
+					return &accountDriver{Driver: e.drivers[r.ID], usd: 100, memoryMB: map[string]int{a: account, b: 16384}[r.ID], inside: map[string]string{}}, nil
+				}}})
+			if err := e.svc.LoadServices(ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.svc.SetWorkSaver(proven)
+			old, end := e.used("usr-a", "old")
+			end()
+			if old.ServiceID != a {
+				t.Fatalf("the first one is at %s", old.ServiceID)
+			}
+
+			large := e.req("usr-b", "large")
+			large.Size = "big"
+			_, err = e.svc.Ensure(ctx, large)
+			p := sandbox.FullPlace(err)
+			if account < 8192 {
+				if code, text := codeAndText(err); p != nil || code != protocol.CloudErrLimitReached || !strings.Contains(text, "Pick a smaller size") {
+					t.Fatalf("%s %q, to wait for %+v", code, text, p)
+				}
+				return
+			}
+			if p == nil || !reflect.DeepEqual(p.Kept, []string{a}) {
+				t.Fatalf("to wait for %+v (%v)", p, err)
+			}
+			w := e.svc.WaitForPlace(large, *p)
+			defer w.Leave()
+			if st, err := e.svc.Ensure(ctx, e.req("usr-c", "small")); err != nil || st.Row.ServiceID != b {
+				t.Fatalf("a small one: %+v, %v", st, err)
+			}
+			if _, err := e.svc.Kill(ctx, old.ID, seenNow(t, e.store, old.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr-a"}, protocol.CloudEndRequest); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.svc.Ensure(ctx, e.req("usr-d", "late")); sandbox.FullPlace(err) == nil {
+				t.Errorf("a later one took the place at a: %v", err)
+			}
+			if st, err := e.svc.Ensure(ctx, large); !w.First() || err != nil || st.Row.ServiceID != a {
+				t.Errorf("first %v: %+v, %v", w.First(), st, err)
 			}
 		})
 	}
