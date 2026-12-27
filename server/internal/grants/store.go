@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -72,6 +73,8 @@ type Store struct {
 	box  *SecretBox
 	sink telemetry.Sink
 	now  func() time.Time
+	// known are the knownConnectors that this server offers.
+	known []ConnectorInfo
 
 	mu         sync.RWMutex
 	connectors map[ConnectorID]Connector
@@ -80,6 +83,8 @@ type Store struct {
 
 // StoreOptions configures a Store. Everything is optional.
 type StoreOptions struct {
+	// Without are connectors that this server doesn't offer.
+	Without []ConnectorID
 	// Secrets seals stored connector secrets; without it SetAccountSecret/AccountSecret fail.
 	Secrets   *SecretBox
 	Telemetry telemetry.Sink
@@ -89,6 +94,7 @@ type StoreOptions struct {
 // NewStore builds a Store over the main database.
 func NewStore(store *db.DB, opts StoreOptions) *Store {
 	s := &Store{db: store, box: opts.Secrets, sink: opts.Telemetry, now: opts.Now, connectors: map[ConnectorID]Connector{}}
+	s.known = slices.DeleteFunc(slices.Clone(knownConnectors), func(k ConnectorInfo) bool { return slices.Contains(opts.Without, k.ID) })
 	if s.sink == nil {
 		s.sink = telemetry.NoopSink{}
 	}
@@ -124,7 +130,7 @@ func (s *Store) KnownConnector(id ConnectorID) bool {
 	if _, ok := s.Connector(id); ok {
 		return true
 	}
-	for _, k := range knownConnectors {
+	for _, k := range s.known {
 		if k.ID == id {
 			return true
 		}
@@ -145,7 +151,7 @@ func (s *Store) Connectors(ctx context.Context, workspaceID string) ([]Connector
 	}
 
 	s.mu.RLock()
-	infos := make([]ConnectorInfo, 0, len(knownConnectors)+len(s.order))
+	infos := make([]ConnectorInfo, 0, len(s.known)+len(s.order))
 	seen := map[ConnectorID]bool{}
 	add := func(info ConnectorInfo) {
 		if c, ok := s.connectors[info.ID]; ok {
@@ -160,7 +166,7 @@ func (s *Store) Connectors(ctx context.Context, workspaceID string) ([]Connector
 		seen[info.ID] = true
 		infos = append(infos, info)
 	}
-	for _, k := range knownConnectors {
+	for _, k := range s.known {
 		add(k)
 	}
 	for _, id := range s.order {

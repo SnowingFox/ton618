@@ -75,8 +75,8 @@ const (
 var crewCreateLocks sync.Map // bot id -> *sync.Mutex
 
 // crewLimitAllows enforces BotConfig.MaxConcurrentCrew (> 0) on a new crew thread of bot when
-// an agent asks for it: a turn token, or the local `ton` CLI acting as the bot or one of its
-// crew (ActingThreadHeader). The owner's own requests are never limited. Running and awaiting_*
+// an agent asks for it: a turn token, or the `ton` CLI acting as the bot or one of its crew
+// (ActingThreadHeader). The owner's own requests are never limited. Running and awaiting_*
 // crew count; idle, error and archived ones do not. On refusal it writes 429 and returns false;
 // otherwise the returned unlock must be called once the thread (and its first turn) is started.
 func (s *Server) crewLimitAllows(w http.ResponseWriter, r *http.Request, bot protocol.Thread) (func(), bool) {
@@ -116,14 +116,14 @@ func (s *Server) crewLimitAllowsExcluding(w http.ResponseWriter, r *http.Request
 	return mu.Unlock, true
 }
 
-// isAgentRequestFor reports whether r comes from an agent of bot rather than its owner: any
-// turn token, or a local-owner caller whose ActingThreadHeader names the bot or one of its crew.
+// isAgentRequestFor reports whether r comes from an agent of bot rather than its owner: any turn token, or a caller with a
+// person's sign-in or the local secret whose ActingThreadHeader names the bot or one of its crew.
 func (s *Server) isAgentRequestFor(r *http.Request, bot protocol.Thread) bool {
 	p := auth.FromContext(r.Context())
 	switch p.Kind {
 	case auth.PrincipalTurn:
 		return true
-	case auth.PrincipalLocalOwner:
+	case auth.PrincipalLocalOwner, auth.PrincipalUser:
 		acting := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
 		if acting == "" {
 			return false

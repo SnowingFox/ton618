@@ -250,7 +250,10 @@ export const runWorkstreamsCommand = async (
         else writeLine(runtime, `Created ${detail.title} (${detail.id}), but it couldn't start: ${detail.startError}`);
         return 1;
       }
-      return printDetail(detail, goal ? 'Started' : 'Created');
+      const waits = detail.firstMessage?.waits;
+      const code = await printDetail(detail, goal && !waits ? 'Started' : 'Created');
+      if (waits && !isJsonMode(options)) writeLine(runtime, `Its goal waits: ${waits}.`);
+      return code;
     }
     case 'invite':
     case 'add':

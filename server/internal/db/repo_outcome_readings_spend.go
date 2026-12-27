@@ -217,7 +217,7 @@ func (d *DB) ListOutcomeEvents(ctx context.Context, outcomeID string) ([]protoco
 	return out, rows.Err()
 }
 
-// LinkOutcome links a thread or issue (via started|linked). Unlink removes it.
+// LinkOutcome links a thread or issue (via started|linked). Unlink removes it, with what the outcome has kept of the thread's cost.
 func (d *DB) LinkOutcome(ctx context.Context, outcomeID, threadID, issueID, via string, unlink bool) error {
 	if threadID == "" && issueID == "" {
 		return outcomeInvalid("link a thread or an issue")
@@ -226,9 +226,20 @@ func (d *DB) LinkOutcome(ctx context.Context, outcomeID, threadID, issueID, via 
 		via = "linked"
 	}
 	if unlink {
-		_, err := d.pool.Exec(ctx, `DELETE FROM outcome_links WHERE outcome_id = $1 AND
-			(($2 <> '' AND thread_id = $2) OR ($3 <> '' AND issue_id = $3))`, outcomeID, threadID, issueID)
-		return err
+		return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+			// First, so that what is being kept of this thread right now is there (keep_thread_usage).
+			if err := lockThread(ctx, tx, threadID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM outcome_links WHERE outcome_id = $1 AND
+				(($2 <> '' AND thread_id = $2) OR ($3 <> '' AND issue_id = $3))`, outcomeID, threadID, issueID); err != nil {
+				return err
+			}
+			// A thread that the plan names too still works for the outcome.
+			_, err := tx.Exec(ctx, `DELETE FROM outcome_kept_usage WHERE outcome_id = $1 AND thread_id = $2
+				AND NOT EXISTS (SELECT 1 FROM outcomes_of_thread($2) w WHERE w.outcome_id = $1)`, outcomeID, threadID)
+			return err
+		})
 	}
 	kind := "thread"
 	if issueID != "" {
@@ -338,11 +349,9 @@ type OutcomeUsageRow struct {
 
 // OutcomeUsageSince reads turn_usage rows of the threads since `from` with exact timestamps and
 // resolved model keys so zero-cost rows can be priced accurately and bucketed against exact
-// cycle boundaries without hour truncation (TON-288).
-func (d *DB) OutcomeUsageSince(ctx context.Context, ids []string, from time.Time) ([]OutcomeUsageRow, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
+// cycle boundaries without hour truncation (TON-288). With them comes what the outcome has kept of work that is gone or no longer
+// belongs to it (outcome_kept_usage).
+func (d *DB) OutcomeUsageSince(ctx context.Context, outcomeID string, ids []string, from time.Time) ([]OutcomeUsageRow, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT u.thread_id,
 			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), NULLIF(TRIM(th.model_key), ''), ''),
@@ -354,7 +363,12 @@ func (d *DB) OutcomeUsageSince(ctx context.Context, ids []string, from time.Time
 		JOIN turns t ON t.id = u.turn_id
 		JOIN threads th ON th.id = u.thread_id
 		WHERE u.thread_id = ANY($1) AND u.created_at >= $2
-		ORDER BY u.created_at ASC`, ids, from)
+		UNION ALL
+		SELECT k.thread_id, k.model_key, k.created_at, k.input_tokens, k.output_tokens, k.cache_read_tokens, k.cache_write_tokens, k.cost_usd
+		FROM outcome_kept_usage k
+		WHERE k.outcome_id = $3 AND k.created_at >= $2
+			AND NOT EXISTS (SELECT 1 FROM turn_usage u WHERE u.id = k.usage_id AND u.thread_id = ANY($1))
+		ORDER BY 3 ASC`, ids, from, outcomeID)
 	if err != nil {
 		return nil, fmt.Errorf("outcome usage: %w", err)
 	}

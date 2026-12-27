@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -698,6 +699,9 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 		}
 		if a.Approval != string(protocol.AutomationApprovalPending) {
 			writeError(w, http.StatusConflict, "not_pending", "this automation is not waiting for approval")
+			return
+		}
+		if approve && !s.requirePerson(w, r, appAction{"approve an automation", "Approve it", "/automations/" + url.PathEscape(a.ID)}) {
 			return
 		}
 		row := a.AutomationRow

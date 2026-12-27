@@ -81,7 +81,7 @@ func TestARefusedTokenIsReplacedOnce(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if line, fix := describeCheckoutError("acme/web", proj.RepoURL, err, false); err == nil || !strings.Contains(line, c.says) || fix == "" {
+			} else if line, fix := (&Coordinator{}).describeCheckoutError("acme/web", proj.RepoURL, err, false); err == nil || !strings.Contains(line, c.says) || fix == "" {
 				t.Errorf("says %q with fix %q (%v), want %q", line, fix, err, c.says)
 			}
 			if got := strings.Join(refused, ","); got != "token-1" {

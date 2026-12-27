@@ -26,7 +26,7 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--session", sid)
 	}
-	if model := EffectiveModelID(req); model != "" {
+	if model := openCodeModel(req); model != "" {
 		if req.Effort != "" && !strings.Contains(model, "#") {
 			model = model + "#" + string(req.Effort)
 		}
@@ -201,10 +201,7 @@ func (t *openCodeRunTurn) parseLine(line string) {
 				} `json:"cache"`
 			} `json:"tokens"`
 		} `json:"part"`
-		Error *struct {
-			Name    string `json:"name"`
-			Message string `json:"message"`
-		} `json:"error"`
+		Error *openCodeError `json:"error"`
 	}
 	if json.Unmarshal([]byte(line), &ev) != nil {
 		return
@@ -403,10 +400,6 @@ func (t *openCodeRunTurn) parseLine(line string) {
 
 	case "error":
 		t.errCode = "opencode_error"
-		if ev.Error != nil && ev.Error.Message != "" {
-			t.errMessage = ev.Error.Message
-		} else {
-			t.errMessage = "OpenCode turn failed"
-		}
+		t.errMessage = firstNonEmpty(ev.Error.text(), "OpenCode turn failed")
 	}
 }

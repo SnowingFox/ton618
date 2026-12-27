@@ -283,6 +283,7 @@ func TestThreadAndCaptainDeleteCleansAttachmentsAndWorkspaceQuota(t *testing.T) 
 		t.Helper()
 		req := httptest.NewRequest(http.MethodDelete, path, nil)
 		req.Header.Set(WorkspaceHeader, ws.ID)
+		req.Header.Set("Origin", "http://127.0.0.1:8618") // a person in the browser
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec

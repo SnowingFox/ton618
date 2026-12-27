@@ -175,21 +175,7 @@ func listBlocks(ctx context.Context, q rowQuerier, threadID string) ([]protocol.
 	if err != nil {
 		return nil, fmt.Errorf("list blocks: %w", err)
 	}
-	defer rows.Close()
-
-	out := make([]protocol.ChatBlock, 0)
-	for rows.Next() {
-		var id, tid, kind string
-		var turnID *string
-		var seq int64
-		var rawPayload []byte
-		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&id, &tid, &turnID, &kind, &seq, &rawPayload, &createdAt, &updatedAt); err != nil {
-			return nil, fmt.Errorf("scan block: %w", err)
-		}
-		out = append(out, decodeChatBlock(id, tid, derefString(turnID), kind, seq, rawPayload, createdAt, updatedAt))
-	}
-	return out, rows.Err()
+	return scanBlocks(rows)
 }
 
 // ListBlocksForTurn returns persisted chat blocks belonging to a single turn in threadID.
@@ -235,6 +221,10 @@ func listBlocksForTurns(ctx context.Context, q rowQuerier, threadID string, turn
 	if err != nil {
 		return nil, fmt.Errorf("list blocks for turns: %w", err)
 	}
+	return scanBlocks(rows)
+}
+
+func scanBlocks(rows pgx.Rows) ([]protocol.ChatBlock, error) {
 	defer rows.Close()
 
 	out := make([]protocol.ChatBlock, 0)

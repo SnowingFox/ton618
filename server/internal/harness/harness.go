@@ -455,6 +455,9 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 				env["ANTHROPIC_API_KEY"] = "magpie"
 			}
 		}
+		if openCodeOwnEntry(req) {
+			env["OPENCODE_CONFIG_CONTENT"] = withOpenCodeEntry(env["OPENCODE_CONFIG_CONTENT"], req)
+		}
 	}
 
 	return env

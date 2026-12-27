@@ -297,7 +297,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className="text-foreground"
+        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
       />
     </MaybeAnswerBubble>
   );

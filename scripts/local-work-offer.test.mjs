@@ -36,7 +36,7 @@ async function open(place, { refuse, work = WORK, projects = [project("p", "Note
     "/api/machines/config": { enabled: false },
     "/api/cloud": { enabled: true },
     "/api/projects": projects,
-    "/api/threads": { id: "thread" },
+    "/api/threads": { id: "thread", firstMessage: { stored: true } },
     "/api/workstreams": { id: "stream" },
   };
   await context.routeWebSocket("**/*", (socket) => socket.close());

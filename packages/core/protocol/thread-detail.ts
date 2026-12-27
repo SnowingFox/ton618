@@ -59,6 +59,10 @@ export interface ThreadDetail {
   hasMoreTurns?: boolean;
   oldestTurnIndex?: number;
   usageTotals?: ThreadUsageSummary;
+  /** What still waits or runs in turns older than `turns`. It and the two totals only with `includeOpen`. */
+  openBlocks?: ChatBlock[];
+  totalBlocks?: number;
+  totalTasks?: number;
   /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
   queuedMessages?: QueuedMessage[];
   /** What waits here for the reader (TON-499, TON-541). */

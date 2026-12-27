@@ -75,6 +75,7 @@ type Server struct {
 
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
+	priceRefreshes map[string]chan struct{} // by discoveryKey, closed at the end (usage_prices.go)
 
 	disconnectedMu        sync.RWMutex
 	disconnectedProviders map[string]bool
@@ -149,6 +150,7 @@ type Server struct {
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
+	prReads   map[*pullRead]struct{} // lists that are being read from their hosts
 	// credentialMints caps App push-credential mints per turn (TON-348).
 	credentialMints credentialMintLimiter
 	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
@@ -179,6 +181,8 @@ type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
 	disc  *provider.AggregatedDiscovery
 	at    time.Time
+	// outdated: something changed since (invalidateDiscoveryCache).
+	outdated bool
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -225,7 +229,7 @@ type Dependencies struct {
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
 	GitHub     *githubapp.Platform
 	Connectors *connectors.Manager
-	// GitHosts are Git hosts besides GitHub, GitLab and those with a saved token (TON-505). They are asked first.
+	// GitHosts are the Git hosts besides GitHub that TON618_CODE_PROVIDER can name (TON-505, TON-534).
 	GitHosts []githost.Host
 	// BrowserHost bridges the desktop app's built-in browser (`/ws/browser-host`, `/api/browser/*`).
 	BrowserHost  *browserhost.Hub
@@ -259,6 +263,7 @@ func NewServer(deps Dependencies) *Server {
 		disconnectedProviders: make(map[string]bool),
 		ctxCache:              make(map[string]contextCacheEntry),
 		prCache:               make(map[string]prCacheEntry),
+		prReads:               make(map[*pullRead]struct{}),
 		connectors:            deps.Connectors,
 		auth:                  deps.Auth,
 		telemetry:             deps.Telemetry,

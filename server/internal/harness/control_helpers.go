@@ -109,6 +109,9 @@ func RewindCodexThread(
 
 // AskCodexSideQuestion answers a /btw question using an ephemeral forked Codex session (or read-only exec).
 func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, question string) (string, error) {
+	if err := codexKnowsModel(req); err != nil {
+		return "", err
+	}
 	if execTarget == nil {
 		return "", errors.New("execution target is required")
 	}

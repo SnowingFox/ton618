@@ -307,22 +307,32 @@ func BucketStarts(from, to time.Time, bucket string, loc *time.Location) []time.
 		loc = time.UTC
 	}
 	l := from.In(loc)
-	var cur time.Time
-	if bucket == SummaryBucketHour {
-		cur = time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, loc)
-	} else {
-		cur = time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
-	}
 	out := make([]time.Time, 0, 64)
-	for cur.Before(to) {
-		out = append(out, cur.UTC())
-		if bucket == SummaryBucketHour {
-			cur = cur.Add(time.Hour)
-		} else {
-			cur = time.Date(cur.Year(), cur.Month(), cur.Day()+1, 0, 0, 0, 0, loc)
+	if bucket == SummaryBucketHour {
+		for cur := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, loc); cur.Before(to); cur = cur.Add(time.Hour) {
+			out = append(out, cur.UTC())
+		}
+		return out
+	}
+	// The dates are counted without a clock, so every step is one day, whatever the clocks do in loc.
+	for day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.UTC); ; day = day.AddDate(0, 0, 1) {
+		start := startOfDay(day, loc)
+		if !start.Before(to) {
+			return out
+		}
+		if len(out) == 0 || start.After(out[len(out)-1]) { // a date that loc left out has no start of its own
+			out = append(out, start.UTC())
 		}
 	}
-	return out
+}
+
+// startOfDay is the first moment of a date in loc. It isn't midnight where the clocks go from midnight to one o'clock.
+func startOfDay(date time.Time, loc *time.Location) time.Time {
+	t := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
+	if t.Day() != date.Day() { // time.Date gave an hour of the day before: this day begins when the clocks change
+		_, t = t.ZoneBounds()
+	}
+	return t
 }
 
 // bucketIndex finds t's bucket, or -1 when t falls before the first start.

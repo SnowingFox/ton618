@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -81,6 +82,14 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 		activeTurnID = actions.ActiveTurnID(threadID)
 	}
 
+	allEvents, shortened, err := h.eventsAfter(ctx, threadID, afterSeq)
+	if err != nil {
+		// Nobody knows what is missing. The page opens a new socket and asks again; without a first message it waits longer
+		// each time.
+		client.closeWithReason(websocket.CloseTryAgainLater, "the server can't read the thread right now")
+		return
+	}
+
 	latestCopy := latestSeq
 	_ = client.sendJSON(protocol.WSServerMessage{
 		Type:         "hello",
@@ -91,58 +100,77 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 	})
 
 	replayedUpTo := afterSeq
-	if h.store != nil {
-		var allEvents []protocol.ThreadEventRecord
-		cursor := afterSeq
-		for {
-			batch, err := h.store.ListEventsAfterSeq(ctx, threadID, cursor, replayPageLimit)
-			if err != nil || len(batch) == 0 {
-				break
-			}
-			allEvents = append(allEvents, batch...)
-			cursor = batch[len(batch)-1].Seq
-			if len(batch) < replayPageLimit {
-				break
-			}
-		}
-
-		if len(allEvents) > 0 {
-			h.replayRoutes(ctx, allEvents, client.userID)
-			fromSeq := allEvents[0].Seq
-			toSeq := allEvents[len(allEvents)-1].Seq
+	if shortened {
+		_ = client.sendJSON(protocol.WSServerMessage{Type: "error", ThreadID: threadID, Code: "events_shortened", Message: "load the thread again: its log no longer has every event since then"})
+	}
+	if len(allEvents) > 0 {
+		h.replayRoutes(ctx, allEvents, client.userID)
+		fromSeq := allEvents[0].Seq
+		toSeq := allEvents[len(allEvents)-1].Seq
+		_ = client.sendJSON(protocol.WSServerMessage{
+			Type:     "replay_start",
+			ThreadID: threadID,
+			FromSeq:  &fromSeq,
+			ToSeq:    &toSeq,
+		})
+		for _, rec := range allEvents {
+			seq := rec.Seq
+			ev := rec.Event
 			_ = client.sendJSON(protocol.WSServerMessage{
-				Type:     "replay_start",
+				Type:     "event",
 				ThreadID: threadID,
-				FromSeq:  &fromSeq,
-				ToSeq:    &toSeq,
+				Seq:      &seq,
+				TS:       rec.TS,
+				Event:    &ev,
 			})
-			for _, rec := range allEvents {
-				seq := rec.Seq
-				ev := rec.Event
-				_ = client.sendJSON(protocol.WSServerMessage{
-					Type:     "event",
-					ThreadID: threadID,
-					Seq:      &seq,
-					TS:       rec.TS,
-					Event:    &ev,
-				})
-				if rec.Seq > replayedUpTo {
-					replayedUpTo = rec.Seq
-				}
+			if rec.Seq > replayedUpTo {
+				replayedUpTo = rec.Seq
 			}
-			if toSeq > latestSeq {
-				latestSeq = toSeq
-			}
-			endSeq := latestSeq
-			_ = client.sendJSON(protocol.WSServerMessage{
-				Type:      "replay_end",
-				ThreadID:  threadID,
-				LatestSeq: &endSeq,
-			})
 		}
+		if toSeq > latestSeq {
+			latestSeq = toSeq
+		}
+		endSeq := latestSeq
+		_ = client.sendJSON(protocol.WSServerMessage{
+			Type:      "replay_end",
+			ThreadID:  threadID,
+			LatestSeq: &endSeq,
+		})
 	}
 
 	client.endReplay(replayedUpTo)
+}
+
+// eventsAfter reads the thread's events after afterSeq. shortened: the log no longer has all of them, so nobody can catch up
+// from there.
+func (h *Hub) eventsAfter(ctx context.Context, threadID string, afterSeq int64) (events []protocol.ThreadEventRecord, shortened bool, err error) {
+	if h.store == nil {
+		return nil, false, nil
+	}
+	for cursor := afterSeq; ; {
+		batch, err := h.store.ListEventsAfterSeq(ctx, threadID, cursor, replayPageLimit)
+		if err != nil {
+			return nil, false, err
+		}
+		events = append(events, batch...)
+		if len(batch) < replayPageLimit {
+			break
+		}
+		cursor = batch[len(batch)-1].Seq
+	}
+	// Asked last: events that left the log while it was read would be missing without a word.
+	if st, ok := h.store.(interface {
+		EventsShortenedThrough(ctx context.Context, threadID string) (int64, error)
+	}); ok {
+		through, err := st.EventsShortenedThrough(ctx, threadID)
+		if err != nil {
+			return nil, false, err
+		}
+		if afterSeq < through {
+			return nil, true, nil
+		}
+	}
+	return events, false, nil
 }
 
 func (h *Hub) registerThreadClient(threadID string, client *wsClient) {

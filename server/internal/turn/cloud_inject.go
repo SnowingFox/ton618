@@ -150,7 +150,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		path := co.path
 		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
-			line, fix := describeCheckoutError(repoName, proj.RepoURL, err, true)
+			line, fix := c.describeCheckoutError(repoName, proj.RepoURL, err, true)
 			rep.buttonOf(err)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			missing := &codeMissingError{line: line, fix: fix}
@@ -299,7 +299,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
 		// lost them with its memory (the agent is gone then too), or a fallback injection that just checked
 		// out the repo. An agent that was only slow to come back leaves them running (TON-488).
-		programsGone := cl.started.RestartedAgent && cl.started.MemoryLost
+		programsGone := cl.started.RestartedAgent && cl.started.MemoryLost || cl.started.CommandsStopped
 		if (cl.reused && !in.freshCheckout) || (cl.started.Resumed && !programsGone && !in.freshCheckout) {
 			return skip(protocol.CheckoutStepStartup, "Startup", "processes are still running")
 		}

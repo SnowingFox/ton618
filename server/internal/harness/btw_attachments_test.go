@@ -30,6 +30,7 @@ type btwExecRecorder struct {
 	imgSeen     []bool
 	stagedPaths []string
 	response    string
+	stderr      string
 	servers     map[string]any                              // the MCP servers of the person's Codex
 	once        func(target.ExecRequest) *target.ExecResult // instead of response
 }
