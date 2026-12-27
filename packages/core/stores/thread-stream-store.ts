@@ -262,6 +262,12 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       };
     }),
 
+  replaceWithNextAnswer: (threadId) =>
+    set((store) => {
+      const stream = store.threads[threadId];
+      return stream ? { threads: { ...store.threads, [threadId]: { ...stream, hydratedFromSnapshot: true } } } : store;
+    }),
+
   applyServerMessage: (threadId, message) => {
     if (message.type === "event") {
       useThreadStreamStore

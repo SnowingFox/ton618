@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -66,6 +67,13 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 	// Detach any previous subscription first if client switched threads via `subscribe` message.
 	h.unsubscribeThread(client)
 
+	shortened, err := h.logShortenedAfter(ctx, threadID, afterSeq)
+	if err != nil {
+		// Nobody knows whether events are missing. The page opens a new socket later and asks again.
+		client.closeWithReason(websocket.CloseTryAgainLater, "the server can't read the thread right now")
+		return
+	}
+
 	// Buffer live broadcasts while replaying from PostgreSQL to prevent gaps or duplicates.
 	client.beginReplay()
 	h.registerThreadClient(threadID, client)
@@ -94,7 +102,7 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 	if h.store != nil {
 		var allEvents []protocol.ThreadEventRecord
 		cursor := afterSeq
-		for {
+		for !shortened {
 			batch, err := h.store.ListEventsAfterSeq(ctx, threadID, cursor, replayPageLimit)
 			if err != nil || len(batch) == 0 {
 				break
@@ -104,6 +112,15 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 			if len(batch) < replayPageLimit {
 				break
 			}
+		}
+
+		if !shortened {
+			// Asked again: events that were taken out while these were read would be missing without a word.
+			shortened, err = h.logShortenedAfter(ctx, threadID, afterSeq)
+		}
+		if shortened || err != nil { // Loading again is right in any case.
+			allEvents = nil
+			_ = client.sendJSON(protocol.WSServerMessage{Type: "error", ThreadID: threadID, Code: "events_shortened", Message: "load the thread again: its log no longer has every event since then"})
 		}
 
 		if len(allEvents) > 0 {
@@ -143,6 +160,18 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 	}
 
 	client.endReplay(replayedUpTo)
+}
+
+// logShortenedAfter reports whether the thread's log lacks events after afterSeq, so nobody can catch up from there.
+func (h *Hub) logShortenedAfter(ctx context.Context, threadID string, afterSeq int64) (bool, error) {
+	st, ok := h.store.(interface {
+		EventsShortenedThrough(ctx context.Context, threadID string) (int64, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	through, err := st.EventsShortenedThrough(ctx, threadID)
+	return afterSeq < through, err
 }
 
 func (h *Hub) registerThreadClient(threadID string, client *wsClient) {
