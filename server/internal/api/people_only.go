@@ -62,6 +62,24 @@ func demoteCaptain(id string) appAction {
 	return appAction{"make a captain a plain thread", "Change it", captainPage(id)}
 }
 
+func automationPage(id string) string { return "/automations/" + url.PathEscape(id) }
+
+func switchOnAutomation(id string) appAction {
+	return appAction{"switch on an automation", "Switch it on", automationPage(id)}
+}
+
+// draftingCaptain is the captain's thread that a request outside of the app names, "" when there is none. A draft shows its card
+// there, and the decision goes back to it.
+func (s *Server) draftingCaptain(r *http.Request) string {
+	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn || decidesInApp(r) {
+		return ""
+	}
+	if th, ok := s.steerAgentThread(r); ok && (th.IsCaptain || th.IntegrationBotID != "") {
+		return th.ID
+	}
+	return ""
+}
+
 // changeCreditsPolicy: what happens when the credits are used up.
 var changeCreditsPolicy = appAction{"change what happens without credits", "Change it", "/settings/billing"}
 

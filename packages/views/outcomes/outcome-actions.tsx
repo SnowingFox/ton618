@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   useCompleteOutcome,
   useDecideOutcomeBudget,
+  useDecideOutcomeProof,
   useLinkOutcome,
   useOutcomeAction,
   useRequestOutcomeBudget,
@@ -43,6 +44,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
 } {
   const act = useOutcomeAction();
   const decide = useDecideOutcomeBudget();
+  const decideProof = useDecideOutcomeProof();
   const complete = useCompleteOutcome();
   const { mutateAsync: link } = useLinkOutcome();
   const [pending, setPending] = React.useState<OutcomeDetailAction | null>(null);
@@ -78,6 +80,10 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
         case "approve-plan":
         case "reject-plan":
           return run(action, act.mutateAsync({ id, action }));
+        case "approve-proof":
+        case "reject-proof":
+          if (!outcome.pendingProof) return false;
+          return run(action, decideProof.mutateAsync({ id, input: { requestId: outcome.pendingProof.id, approve: action === "approve-proof" } }));
         case "approve-budget":
           return run(action, decide.mutateAsync({ id, input: { approve: true } }));
         case "reject-budget":
@@ -113,7 +119,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
       }
       return false;
     },
-    [outcome, act, decide, complete, run, nav],
+    [outcome, act, decide, decideProof, complete, run, nav],
   );
 
   const outcomeId = outcome?.id;

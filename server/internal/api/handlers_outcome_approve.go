@@ -287,7 +287,7 @@ func (s *Server) handleApproveOutcome(w http.ResponseWriter, r *http.Request) {
 		wake = "The owner approved " + o.Code + " (" + o.Metric + "), which already meets its target. Keep monitoring it on schedule and act only if it drifts."
 	}
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
-		s.syncOutcomeCheck(r.Context(), r, out)
+		s.syncOutcomeCheck(r.Context(), r, out, nil)
 		if wake != "" {
 			s.wakeCaptainForOutcome(r, out, wake)
 		}

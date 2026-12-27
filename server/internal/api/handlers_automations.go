@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -332,6 +331,9 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 		approval = protocol.AutomationApprovalPending
 		createdByThread = th.ID
 		enabled = false
+	} else if !decidesInApp(r) {
+		approval, enabled = protocol.AutomationApprovalPending, false
+		createdByThread = s.draftingCaptain(r)
 	}
 	if runAs == "" && s.cfg.AuthMode != "jwt" {
 		runAs = s.userID
@@ -433,7 +435,7 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 			row := a.AutomationRow
 			row.Enabled = false
 			row.DisabledReason = ""
-			rec, err := s.db.UpdateAutomation(r.Context(), row, nil)
+			rec, err := s.db.UpdateAutomation(r.Context(), row, a.UpdatedAt, nil)
 			if err != nil {
 				handleDBError(w, err, "update automation failed")
 				return
@@ -553,6 +555,9 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 		}
 		triggers = t
 	}
+	if in.Enabled != nil && *in.Enabled && !row.Enabled && p.Kind != auth.PrincipalTurn && !s.requirePerson(w, r, switchOnAutomation(a.ID)) {
+		return
+	}
 	if in.Enabled != nil && *in.Enabled != row.Enabled {
 		if *in.Enabled && row.Approval == string(protocol.AutomationApprovalPending) {
 			writeError(w, http.StatusConflict, "approval_pending", "approve this automation before turning it on")
@@ -569,10 +574,9 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 			triggers = automations.RescheduleFrom(a.Triggers, now)
 		}
 	}
-	// A captain's turn may refine its own draft, but anything it changes about what runs, when,
-	// where or on which model goes back to its owner: the automation returns to pending and off,
-	// whatever was approved before (review: approved drafts must not be re-armed by the agent).
-	if p.Kind == auth.PrincipalTurn && automationSubstanceChanged(a.AutomationRow, row, in) {
+	// Whatever isn't changed in the app goes back to its owner when it says what runs, when, where or on which model: the
+	// automation returns to pending and off, whatever was approved before (review: approved drafts must not be re-armed).
+	if !decidesInApp(r) && automationSubstanceChanged(a.AutomationRow, row, in) {
 		row.Approval = string(protocol.AutomationApprovalPending)
 		row.Enabled = false
 		row.DisabledReason = ""
@@ -587,7 +591,7 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	row.CausedVia = row.CausedVia.Weaker(s.automationSignIn(r, row.RunAsUserID)) // whatever it changes: the name is in the message too
-	rec, err := s.db.UpdateAutomation(r.Context(), row, triggers)
+	rec, err := s.db.UpdateAutomation(r.Context(), row, a.UpdatedAt, triggers)
 	if err != nil {
 		handleDBError(w, err, "update automation failed")
 		return
@@ -701,7 +705,7 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 			writeError(w, http.StatusConflict, "not_pending", "this automation is not waiting for approval")
 			return
 		}
-		if approve && !s.requirePerson(w, r, appAction{"approve an automation", "Approve it", "/automations/" + url.PathEscape(a.ID)}) {
+		if approve && !s.requirePerson(w, r, appAction{"approve an automation", "Approve it", automationPage(a.ID)}) {
 			return
 		}
 		row := a.AutomationRow
@@ -730,7 +734,7 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 			row.Approval = string(protocol.AutomationApprovalRejected)
 			row.Enabled = false
 		}
-		rec, err := s.db.UpdateAutomation(r.Context(), row, triggers)
+		rec, err := s.db.UpdateAutomation(r.Context(), row, a.UpdatedAt, triggers)
 		if err != nil {
 			handleDBError(w, err, "update automation failed")
 			return
@@ -814,7 +818,12 @@ func (s *Server) handleDuplicateAutomation(w http.ResponseWriter, r *http.Reques
 			harness, modelKey, routeID = "", "", ""
 		}
 	}
+	approval := protocol.AutomationApprovalNone
+	if !decidesInApp(r) {
+		approval = protocol.AutomationApprovalPending
+	}
 	rec, _, err := s.db.CreateAutomation(r.Context(), db.AutomationRow{
+		Approval: string(approval), CreatedByThreadID: s.draftingCaptain(r),
 		WorkspaceID: a.WorkspaceID, Name: name, Description: a.Description, Instructions: a.Instructions,
 		TargetKind: string(k), CaptainID: c, ProjectID: p, ThreadMode: a.ThreadMode, RunAsUserID: uid,
 		CreatedByUserID: uid, Enabled: false, Harness: harness, ModelKey: modelKey, RouteID: routeID,

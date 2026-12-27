@@ -241,6 +241,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/outcomes/{id}/readings/{rid}", s.handleEditOutcomeReading(true))
 		api.Post("/outcomes/{id}/budget/request", s.handleRequestOutcomeBudget)
 		api.Post("/outcomes/{id}/budget/decide", s.handleDecideOutcomeBudget)
+		api.Post("/outcomes/{id}/proof/decide", s.handleDecideOutcomeProof)
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision

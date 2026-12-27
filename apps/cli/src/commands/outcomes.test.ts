@@ -315,6 +315,24 @@ describe('ton outcomes', () => {
     expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'x', '--kind', 'sometimes', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
+  test('update and show say when a new proof waits for an approval', async () => {
+    const waits = { ...OUTCOME, pendingProof: { id: 'pr-1', proof: 'p90 of the last 14 days', requestedAt: '2026-12-27T10:00:00Z' } };
+    const run = async (body: unknown, ...args: string[]) => {
+      const { runtime, output } = createTestRuntime(({ method, path }) => {
+        if (method === 'PATCH' && path === '/api/outcomes/OC-1') return { status: 200, body };
+        if (method === 'GET' && path === '/api/outcomes/OC-1') return { status: 200, body: { outcome: body, readings: [], events: [] } };
+        return { status: 404, body: { message: 'not found' } };
+      });
+      expect(await runCli(['node', 'ton', 'outcomes', ...args, '--ai'], '/repo', runtime)).toBe(0);
+      return stripAnsi(output.stdout);
+    };
+    const says = 'waits for an approval in the app: http://127.0.0.1:8618/captains/outcomes/OC-1.';
+    expect(await run(waits, 'update', 'OC-1', '--proof', 'p90 of the last 14 days')).toContain(says);
+    expect(await run(waits, 'update', 'OC-1', '--cadence', 'hourly')).not.toContain(says);
+    expect(await run(OUTCOME, 'update', 'OC-1', '--proof', 'p90 of the last 14 days')).not.toContain(says);
+    expect(await run(waits, 'show', 'OC-1')).toContain('Waiting for the owner: new proof: p90 of the last 14 days');
+  });
+
   test('measure records a value with a note; a bare number is OC-n', async () => {
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'POST' && path === '/api/outcomes/OC-1/readings') return { status: 201, body: { id: 'r9', value: 6.4, note: 'gh run list', measuredAt: '2026-12-16T10:00:00Z' } };

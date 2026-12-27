@@ -93,7 +93,9 @@ export type OutcomeDetailAction =
   | "adjust"
   | "edit-in-chat"
   | "approve-plan"
-  | "reject-plan";
+  | "reject-plan"
+  | "approve-proof"
+  | "reject-proof";
 
 export interface OutcomeDetailViewProps {
   outcome: Outcome;
@@ -643,6 +645,12 @@ export function activityRows(
           return { ...base, icon: FileText, text: <>{who(ev)} updated the plan</> };
         case "plan_change":
           return { ...base, icon: FileText, text: <>{who(ev)} proposed a plan change{ev.summary ? ` · ${ev.summary}` : ""}</> };
+        case "proof_change":
+          return { ...base, icon: FileText, text: <>{who(ev)} proposed a new proof{ev.summary ? ` · ${ev.summary}` : ""}</> };
+        case "proof_set":
+          return { ...base, icon: FileText, text: <>{who(ev)} approved the new proof</> };
+        case "proof_rejected":
+          return { ...base, icon: CircleX, text: <>{who(ev)} kept the current proof</> };
         case "met":
           return {
             ...base,

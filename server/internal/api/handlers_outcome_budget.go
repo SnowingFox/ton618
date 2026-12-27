@@ -325,7 +325,7 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		wake = budgetDecisionWake(o.Code, true, *req, oneTime, rec, note)
 	}
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
-		s.syncOutcomeCheck(r.Context(), r, out)
+		s.syncOutcomeCheck(r.Context(), r, out, nil)
 		if wake != "" {
 			s.wakeCaptainForOutcome(r, out, wake)
 		}

@@ -22,7 +22,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     ["outcomes complete <OC-n> --report '...' [--evidence <url|path> ...]", 'Captain: the acceptance report (fills the completion card of a one-time goal at its target; the owner confirms)'],
     ['outcomes readings <OC-n> [--edit <id> <value>] [--delete <id> [--yes]]', 'List, edit or delete readings'],
     ['outcomes link|unlink <OC-n> --thread <TH-n> | --issue <code>', 'Attach work done for it outside the plan. Only a person can unlink, on the outcome\'s page in the web or the desktop app'],
-    ['outcomes update <OC-n> [--title] [--unit] [--kind] [--cadence] [--target] [--proof] [--machine] [--models]', 'Adjust the goal or measuring method'],
+    ['outcomes update <OC-n> [--title] [--unit] [--kind] [--cadence] [--target] [--proof] [--machine] [--models]', 'Adjust the goal or measuring method (once the goal is approved, a new --proof waits for the owner in the app)'],
     ['outcomes dismiss|pause|resume|stop <OC-n>', 'Owner decisions (the cards do the same); stop keeps the history. Only a person can resume, in the web or the desktop app'],
     ['outcomes events <OC-n>', 'Activity: readings, budget, plan, decisions'],
   ],

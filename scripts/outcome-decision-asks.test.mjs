@@ -273,6 +273,32 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         expect(await card.locator('[data-slot="outcome-ask-resolved"]').count()).toBe(0);
         await page.close();
       }
+
+      // ── New proof (TON-565): each choice answers the request that is on the card; a replaced one stays open ──
+      for (const [label, approve, answer] of [["Approve", true, "Approved"], ["Keep current", false, "Kept the current proof"], ["Approve", true, null]]) {
+        const waits = outcome("o2", "OC-2", { status: "running", pendingProof: { id: "pr-1", proof: "p90 of the last 14 days", requestedByName: "Nora", requestedAt: NOW } }, { approved: true });
+        const state = {
+          outcomes: [outcome("o1", "OC-1", { status: "running" }, { approved: true }), waits],
+          reply: () => {
+            if (!answer) return { status: 409, json: { code: "request_stale", error: "replaced", message: "replaced" } };
+            state.outcomes[1] = outcome("o2", "OC-2", { status: "running" }, { approved: true });
+            return null;
+          },
+        };
+        const { page, posts } = await mount(browser, script, state);
+        const card = page.locator('section[data-outcome="OC-2"]');
+        await card.getByText("p90 of the last 14 days", { exact: true }).waitFor();
+        await card.getByText(label, { exact: true }).click();
+        await waitFor(page, () => posts.length > 0);
+        expect(posts).toEqual([{ path: "/api/outcomes/o2/proof/decide", body: { requestId: "pr-1", approve } }]);
+        if (answer) expect(await card.locator('[data-slot="outcome-ask-resolved"]').innerText()).toContain(answer);
+        else {
+          await page.waitForTimeout(300);
+          expect(await card.locator('[data-slot="outcome-ask"]').count()).toBe(1);
+          expect(await card.locator('[data-slot="outcome-ask-resolved"]').count()).toBe(0);
+        }
+        await page.close();
+      }
     } finally {
       await browser.close();
     }

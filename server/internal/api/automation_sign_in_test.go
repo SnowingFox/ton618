@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -72,11 +74,13 @@ func TestAnAutomationKeepsHowItWasMade(t *testing.T) {
 	}
 	do(key.Secret, "PATCH", "/"+id, map[string]any{"instructions": "with a key"}, http.StatusOK)
 	via("changed with a key", id, protocol.SignInAPIKey)
+	do(web, "POST", "/"+id+"/approve", nil, http.StatusOK)
+	via("changed with a key, approved in the browser", id, protocol.SignInAPIKey)
 	// An older copy of it, stored by somebody who read it before that, doesn't bring the stronger one back.
-	if _, err := f.store.UpdateAutomation(f.ctx, a.AutomationRow, nil); err != nil {
-		t.Fatal(err)
+	if _, err := f.store.UpdateAutomation(f.ctx, a.AutomationRow, a.UpdatedAt, nil); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("stored from an older copy: %v", err)
 	}
-	via("stored from an older copy", id, protocol.SignInAPIKey)
+	via("after an older copy", id, protocol.SignInAPIKey)
 	via("made with a key", made(key.Secret), protocol.SignInAPIKey)
 
 	creator := func(v protocol.SignIn, directly bool) protocol.Cause {
