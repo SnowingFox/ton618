@@ -347,7 +347,7 @@ func matchBranchPR(prs []protocol.PullRequestInfo, branch string) *protocol.Pull
 
 func (s *Server) fetchRepoPRs(ctx context.Context, personID, targetID, cwd string, refresh bool) ([]protocol.PullRequestInfo, string) {
 	cwd = strings.TrimSpace(cwd)
-	if cwd == "" || !s.mayUseGitLogin(ctx, targetID, personID) {
+	if cwd == "" || !s.hasGitHub() || !s.mayUseGitLogin(ctx, targetID, personID) {
 		return []protocol.PullRequestInfo{}, ""
 	}
 	cacheKey := targetID + "\x00" + cwd

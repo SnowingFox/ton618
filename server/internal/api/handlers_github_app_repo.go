@@ -26,9 +26,9 @@ func (s *Server) mountGitHubRepoRoutes(api chi.Router) {
 	api.Post("/github/pulls", s.handleCreateChangeRequest)
 	api.Post("/github/pulls/{number}/merge", s.handleMergeChangeRequest)
 	api.Patch("/github/pulls/{number}", s.handleUpdateChangeRequest)
-	api.Get("/github/status", s.handleGitHubStatus)
-	api.Get("/github/repos", s.handleListGitHubRepos)
-	api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
+	api.Get("/github/status", s.withGitHub(s.handleGitHubStatus))
+	api.Get("/github/repos", s.withGitHub(s.handleListGitHubRepos))
+	api.Get("/github/repos/{owner}/{repo}/branches", s.withGitHub(s.handleListGitHubRepoBranches))
 }
 
 // errNoRepoAccess: the person's GitHub account can't be used for the repository.
@@ -55,7 +55,7 @@ func (s *Server) repoAccessMessage(r *http.Request, err error) string {
 
 // repoReader is personID on GitHub, for reading ownerRepo (nobody when it is only public).
 func (s *Server) repoReader(ctx context.Context, workspaceID, personID, ownerRepo string) (*githubapp.Person, error) {
-	if s.github == nil || s.db == nil || ownerRepo == "" {
+	if s.github == nil || s.db == nil || ownerRepo == "" || !s.hasGitHub() {
 		return nil, errNoRepoAccess
 	}
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: personID, RepoURL: githost.Address(ownerRepo), API: true})
@@ -91,8 +91,11 @@ func (s *Server) withGitPerson(r *http.Request) context.Context {
 	return gitperson.With(r.Context(), s.requestGitPerson(r))
 }
 
-// projectRepoSlug is the project's GitHub "owner/name" from its repo URL ("" when none).
-func projectRepoSlug(proj protocol.Project) string {
+// projectRepoSlug is the project's GitHub "owner/name" from its repo URL ("" when none, or on a server without GitHub).
+func (s *Server) projectRepoSlug(proj protocol.Project) string {
+	if !s.hasGitHub() {
+		return ""
+	}
 	return githubapp.RepoSlugFromURL(proj.RepoURL)
 }
 

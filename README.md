@@ -357,7 +357,7 @@ ton outcomes propose --metric "PR required-CI p90" --unit min --direction lower 
   --baseline 7.9 --target 5 --kind ongoing --cadence daily \
   --budget-tiers "20:Pilot,60:Full:suggested,150:Extended" \
   --machine cloud:medium --proof "p90 over 14 days, n>=30"
-ton outcomes approve OC-1 --tier 2
+# Then approve the goal and its budget on the card, in the web or the desktop app.
 ```
 
 See [Captain Drive](https://docs-ton618.ai-skills.sh/docs/workspace/drive), [Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) and [Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes) for the UI and lifecycle.

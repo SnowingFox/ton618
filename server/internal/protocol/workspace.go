@@ -73,4 +73,15 @@ type BootstrapResponse struct {
 	Captains      []CaptainCard       `json:"captains"`
 	Jobs          []BackgroundJob     `json:"jobs"`
 	GatewayStatus *GatewayRelayStatus `json:"gatewayStatus,omitempty"`
+	// CodeProvider is null on a server without one: projects are folders on people's own computers there.
+	CodeProvider *CodeProvider `json:"codeProvider"`
+}
+
+// CodeProvider is the one Git host a server works with (TON-534). Whether the person is connected says the entry with the same
+// id in GET /api/integrations.
+type CodeProvider struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Connect is the button that connects the person's account.
+	Connect FixButton `json:"connect"`
 }

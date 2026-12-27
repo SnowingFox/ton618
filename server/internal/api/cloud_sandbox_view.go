@@ -268,6 +268,9 @@ func (s *Server) handleAdminCloudEnd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such sandbox without a thread")
 		return
 	}
+	if row.UseCount > 0 && !s.requirePerson(w, r, appAction{"end a sandbox with work that isn't saved", "End it", "/admin/cloud"}) {
+		return
+	}
 	all, err := s.operatorSees(r, row)
 	if err != nil {
 		handleDBError(w, err, "could not read the sandbox")

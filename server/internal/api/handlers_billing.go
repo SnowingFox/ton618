@@ -360,7 +360,7 @@ func (s *Server) handleChangeBillingPlan(w http.ResponseWriter, r *http.Request)
 
 // PATCH /api/billing/policy { outOfCreditsPolicy?, creditsFallback? } (workspace admin)
 func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) || !s.requirePerson(w, r, changeCreditsPolicy) {
 		return
 	}
 	var in struct {

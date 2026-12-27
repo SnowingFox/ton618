@@ -326,20 +326,28 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	// Goal is optional: only fire an initial turn when the caller supplied one.
+	var first *protocol.FirstMessage
 	if goal != "" && s.coordinator != nil {
-		if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}.CausedAs(s.cause(r))); err != nil {
+		ctx = context.WithoutCancel(ctx) // the workstream is there: its goal goes in too, whoever leaves
+		res, why, err := s.coordinator.StartOrKeep(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}.CausedAs(s.cause(r)))
+		if err != nil { // the goal itself is kept with the workstream
 			log.Printf("workstream %s: first turn not started: %s", created.ID, errkind.Of(err))
 			writeJSON(w, http.StatusCreated, struct {
 				protocol.WorkstreamDetail
-				StartError string `json:"startError"`
-			}{s.workstreamDetail(r, created), err.Error()})
+				StartError   string                 `json:"startError"`
+				FirstMessage *protocol.FirstMessage `json:"firstMessage"`
+			}{s.workstreamDetail(r, created), err.Error(), &protocol.FirstMessage{}})
 			return
 		}
+		first = firstMessageOf(res, why)
 		if fresh, err := s.db.GetThread(ctx, created.ID); err == nil {
 			created = fresh
 		}
 	}
-	writeJSON(w, http.StatusCreated, s.workstreamDetail(r, created))
+	writeJSON(w, http.StatusCreated, struct {
+		protocol.WorkstreamDetail
+		FirstMessage *protocol.FirstMessage `json:"firstMessage,omitempty"`
+	}{s.workstreamDetail(r, created), first})
 }
 
 // collapseGoal is the captain description shown in lists: the goal's first line, capped.

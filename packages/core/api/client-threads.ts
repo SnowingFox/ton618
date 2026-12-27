@@ -29,6 +29,7 @@ import {
   notifyApiRequestListeners,
 } from "./request-listeners";
 import type { CrewSandbox } from "../protocol/cloud";
+import type { FirstMessage } from "../protocol/first-message";
 import type { CloudRunning } from "../protocol/cloud-memory";
 import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 import {
@@ -146,7 +147,7 @@ export interface CreateThreadInput {
 }
 
 /** A created thread; `crewSandbox` answers `sandbox`. `ownRunning` of Cloud crew counts what ran before its own sandbox. */
-export type CreatedThread = Thread & { crewSandbox?: CrewSandbox; ownRunning?: CloudRunning };
+export type CreatedThread = Thread & { crewSandbox?: CrewSandbox; ownRunning?: CloudRunning; firstMessage?: FirstMessage };
 
 export interface UpdateThreadInput {
   title?: string;

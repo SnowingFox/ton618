@@ -213,16 +213,16 @@ func (s *Server) mayMoveProject(w http.ResponseWriter, r *http.Request, before, 
 }
 
 // cloudProjectOverviewError returns provider-appropriate preview guidance for targetless repo projects (L1).
-func cloudProjectOverviewError(proj protocol.Project) string {
-	if projectRepoSlug(proj) == "" {
+func (s *Server) cloudProjectOverviewError(proj protocol.Project) string {
+	if s.projectRepoSlug(proj) == "" {
 		return "Repository preview isn't available without a checkout for this Git host; threads check it out on Cloud or a device on demand."
 	}
 	return "Connect GitHub to preview this repository; threads check it out on a cloud machine."
 }
 
 // writeCloudProjectFilesUnavailable writes provider-appropriate 409 guidance for /file and /files (L1).
-func writeCloudProjectFilesUnavailable(w http.ResponseWriter, proj protocol.Project, verb string) {
-	if projectRepoSlug(proj) == "" {
+func (s *Server) writeCloudProjectFilesUnavailable(w http.ResponseWriter, proj protocol.Project, verb string) {
+	if s.projectRepoSlug(proj) == "" {
 		writeError(w, http.StatusConflict, "checkout_required", "Files for this Git host can be "+verb+" from a thread or a local device checkout.")
 		return
 	}

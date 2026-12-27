@@ -19,7 +19,7 @@ func (s *Server) handleApproveOutcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok || !s.requirePerson(w, r, approveBudget(st.Outcome)) {
 		return
 	}
 	var in protocol.ApproveOutcomeRequest

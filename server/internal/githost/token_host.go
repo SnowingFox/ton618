@@ -29,6 +29,8 @@ var (
 	_ LoginHost  = (*tokenHosts)(nil)
 )
 
+func (t *tokenHosts) ID() string { return "git_hosts" }
+
 func (t *tokenHosts) Match(RepoRef) bool { return true }
 
 func (t *tokenHosts) About(ref RepoRef) Integration {

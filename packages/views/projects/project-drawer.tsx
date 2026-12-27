@@ -7,7 +7,7 @@ import {
   type MemberProject,
   type Project,
 } from "@ton618/core";
-import { Button, Pressable, SettingsRow, Tooltip, TooltipContent, TooltipTrigger, cn, toast } from "@ton618/ui";
+import { Button, Pressable, SettingsRow, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { compactPath, formatRelativeTimeAgo } from "../common/format";
 import { FactRow, SettingsDrawer, SettingsDrawerFooter, SettingsDrawerHeader, SettingsGroup } from "../common/settings-drawer";
@@ -19,6 +19,7 @@ import { DEVICE_ONLY_HINT } from "./project-access-model";
 import { ProjectStatus, type ProjectActions } from "./project-row";
 import { projectSourceText, type ProjectStats } from "./projects-list-model";
 import { ProjectGlyph } from "./project-ui";
+import { projectNotices } from "./project-notices";
 
 const badge = (icon: React.ReactNode): React.JSX.Element => (
   <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">{icon}</span>
@@ -138,11 +139,12 @@ function ProjectMachines({
       return;
     }
     setConfirm(null);
+    const notice = projectNotices();
     removeLocation.mutate(
       { projectId: project.id, targetId },
       {
-        onSuccess: () => toast.success(`Forgot ${project.name} on ${targetsById.get(targetId)?.name ?? "that machine"}`),
-        onError: (err) => toast.error(err.message),
+        onSuccess: () => notice.success(`Forgot ${project.name} on ${targetsById.get(targetId)?.name ?? "that machine"}`),
+        onError: notice.failed,
       },
     );
   };

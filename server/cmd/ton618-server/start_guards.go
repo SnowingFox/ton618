@@ -26,6 +26,7 @@ required (` + "`make server`" + ` sets the local one).
   password-user <command>         accounts for username + password sign-in
   storage <command>               check or move the file storage
   codex-usage [--turns] [--write] list Codex turns stored with a running total; --write corrects them
+  event-log [--days n] [--turns]  what the pieces of ended turns take up, and which of them their blocks hold; only reads
   help                            print this
 `
 
@@ -48,7 +49,7 @@ func checkStart(args []string, getenv func(string) string, stdout, stderr io.Wri
 		needsDatabase, rest = len(rest) > 0 && !asksForHelp(rest), nil // it reads its own arguments
 	case command == "storage":
 		needsDatabase, rest = false, nil
-	case command == "codex-usage":
+	case command == "codex-usage", command == "event-log":
 		needsDatabase, rest = !asksForHelp(rest), nil
 	case command == "seal-secrets" || command == "unseal-secrets":
 	default:

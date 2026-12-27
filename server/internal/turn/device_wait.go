@@ -156,7 +156,11 @@ func (c *Coordinator) failBeforeAgent(ctx context.Context, l turnLaunch, err err
 	}
 	var away *deviceAwayError
 	var denied *gitAccessError // whoever sent it lost access while the turn waited
+	var unknown *harness.UnknownModelError
 	switch {
+	case errors.As(err, &unknown):
+		rerr := RouteMismatch(unknown.Error())
+		c.failLaunch(l, rerr.Code, rerr)
 	case errors.As(err, &away):
 		c.failLaunch(l, ErrorCodeDeviceOffline, away)
 	case errors.As(err, &denied):

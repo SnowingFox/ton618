@@ -6,12 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 func TestSanitizeSetupDetailScrubsSecretsAndPathsM10(t *testing.T) {
 	const envCanary = "super-secret-env-value-98765"
-	const tokCanary = "ghp_secretCanaryToken1234567890"
+	const tokCanary = "ghp_secretCanaryToken1234567890123456789012"
 
 	// 1. Secret env value, bearer header, URL creds, known token prefix, and local home path.
 	raw := "curl https://alice:mypass@git.example.org -H 'Authorization: Bearer " + envCanary + "' failed in /Users/alice/dev/secret-repo with " + tokCanary + "\nline2"
@@ -40,6 +41,23 @@ func TestSanitizeSetupDetailScrubsSecretsAndPathsM10(t *testing.T) {
 	}
 	if !strings.Contains(syncMsg, "permission denied") {
 		t.Fatalf("expected safe category in %q", syncMsg)
+	}
+}
+
+// Every token format that is hidden elsewhere is hidden here (TON-543), and those of other services still are.
+func TestSanitizeSetupDetailHidesKnownTokens(t *testing.T) {
+	const rest = "Zq8Yw3Xe5Rt7Uv1Io9Pa2Sd4Fg6Hj8Kl0Zx3Cv5Bn7M"
+	for _, prefix := range []string{auth.APIKeyPrefix, auth.NodeTokenPrefix, auth.TurnTokenPrefix, auth.SessionPrefix, auth.LocalSecretPrefix,
+		"ghp_", "ghs_", "glpat-", "sk-", "xoxb-"} {
+		for _, text := range []string{"refused " + prefix + rest + ", again", "TON_TOKEN=" + prefix + rest + " ton fleet"} {
+			got := sanitizeSetupDetail(text)
+			if strings.Contains(got, rest[:6]) {
+				t.Errorf("%q shows a token: %q", prefix, got)
+			}
+			if !strings.Contains(got, "again") && !strings.HasSuffix(got, "[REDACTED] ton fleet") {
+				t.Errorf("%q: the rest of the text is damaged: %q", prefix, got)
+			}
+		}
 	}
 }
 

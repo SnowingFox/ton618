@@ -10,7 +10,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     ['cloud list [--state running,paused,ended,failed] [--thread TH-n] [--project <p>] [--since 7d]', 'Sandboxes, newest first: state, thread, service, size, time ran, cost, request id'],
     ['cloud show <sbx_id|req_id|TH-n>', 'One sandbox and its lifecycle timeline, with the request id of every call'],
     ['cloud wake|pause|restart <sbx_id|req_id|TH-n>', 'Wake a paused sandbox, pause it, or restart it. A captain can do this with its crew\'s; pause and restart are refused while a turn runs in it'],
-    ['cloud kill <sbx_id|req_id|TH-n> [--yes]', 'End a sandbox now; the thread and anything pushed stay, the next message starts a fresh one'],
+    ['cloud kill <sbx_id|req_id|TH-n> [--yes]', 'End a sandbox now, after its work is saved. The thread and anything pushed stay, the next message starts a fresh one. When something can\'t be saved, only a person can end it, in the web or the desktop app'],
     ['cloud extend <sbx_id|req_id|TH-n> [--minutes 60]', 'Restart a running sandbox\'s idle timer (1-240 minutes)'],
     ['cloud logs <sbx_id|req_id|TH-n> [-f] [--level warn]', 'The sandbox\'s logs; -f keeps printing until it ends'],
     ['cloud snapshot [<project>] [--branch <b>]', 'A project\'s snapshots per branch: status, commit, last used, expiry, build log tail'],

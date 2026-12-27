@@ -15,7 +15,7 @@ type gitHubMentions struct{ s *Server }
 // decides: a login can be renamed and taken by someone else.
 func (g gitHubMentions) MentionAuthor(ctx context.Context, workspaceID string, githubID int64) (string, error) {
 	s := g.s
-	if s.db == nil || s.github == nil || githubID <= 0 {
+	if s.db == nil || s.github == nil || githubID <= 0 || !s.hasGitHub() {
 		return "", nil
 	}
 	ids, err := s.db.UserIDsWithGitHubAccount(ctx, githubID)

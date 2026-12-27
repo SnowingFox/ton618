@@ -42,7 +42,8 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 	if err == nil {
 		return turn, nil
 	}
-	if ctx.Err() != nil || req.computerProvider() != "" || !mayUseFallback(err) {
+	var unknown *UnknownModelError
+	if ctx.Err() != nil || req.computerProvider() != "" || !mayUseFallback(err) || errors.As(err, &unknown) {
 		return nil, err
 	}
 
@@ -118,20 +119,24 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 		cb.sessionID(sessionID)
 	}
 
-	// Apply best-effort session configuration options (model, effort, agent: plan|build).
-	cfgCtx, cancelCfg := context.WithTimeout(ctx, 4*time.Second)
-	if model := EffectiveModelID(req); model != "" {
-		_, modelErr := conn.Call(cfgCtx, "session/set_config_option", map[string]any{
+	if model := openCodeModel(req); model != "" {
+		modelCtx, cancelModel := context.WithTimeout(ctx, r.handshakeTimeout)
+		raw, modelErr := conn.Call(modelCtx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
 			"configId":  "model",
 			"value":     model,
 		})
-		if modelErr != nil && req.computerProvider() == "grok" {
-			cancelCfg()
+		cancelModel()
+		if modelErr = openCodeModelSet(req, model, raw, modelErr); modelErr != nil {
 			_ = conn.Close()
-			return nil, errors.New("OpenCode couldn’t select this Grok model. Check Settings > Models.")
+			if req.computerProvider() == "grok" {
+				return nil, errors.New("OpenCode couldn’t select this Grok model. Check Settings > Models.")
+			}
+			return nil, modelErr
 		}
 	}
+	// The effort and the agent (plan or build) are best effort.
+	cfgCtx, cancelCfg := context.WithTimeout(ctx, 4*time.Second)
 	if req.Effort != "" {
 		_, _ = conn.Call(cfgCtx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
