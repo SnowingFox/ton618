@@ -291,7 +291,7 @@ func newDriveRetireAPIFixture(t *testing.T) *driveRetireAPIFixture {
 		t.Fatal(err)
 	}
 	tokens := map[string]auth.Principal{
-		"tok_alice": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: alice.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+		"tok_alice": {Kind: auth.PrincipalUser, SessionID: "s-alice", ClientKind: "web", WorkspaceID: ws.ID, UserID: alice.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
 		"tok_bob":   {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: bob.ID, Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}},
 	}
 	cfg := config.Load()

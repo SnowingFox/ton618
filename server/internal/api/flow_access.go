@@ -185,7 +185,7 @@ func (s *Server) runningOutcomePlanFlow(ctx context.Context, flowID string) (str
 // on a running/paused/closed outcome's plan flow (TON-255). Returns true when the response was
 // already written and the caller must abort.
 func (s *Server) denyLockedOutcomePlanForAgent(w http.ResponseWriter, r *http.Request, flowID string) bool {
-	if !s.isFlowAgent(r) {
+	if !s.planChangeWaits(r) {
 		return false
 	}
 	code, locked, err := s.runningOutcomePlanFlow(r.Context(), flowID)
@@ -197,7 +197,7 @@ func (s *Server) denyLockedOutcomePlanForAgent(w http.ResponseWriter, r *http.Re
 		return false
 	}
 	s.auditDenied(r, auth.FromContext(r.Context()), "agent attempted to mutate running outcome plan flow "+flowID)
-	writeError(w, http.StatusForbidden, "forbidden", "plan changes on outcome "+code+" require owner approval; agents cannot directly edit or self-approve its plan flow")
+	writeError(w, http.StatusForbidden, "forbidden", "plan changes on outcome "+code+" require owner approval; agents cannot directly edit or self-approve its plan flow. A person does it in the app")
 	return true
 }
 

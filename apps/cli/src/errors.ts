@@ -20,6 +20,7 @@ export class SilentError extends Error {
  */
 export const formatError = (error: unknown, apiUrl?: string): string => {
   if (error instanceof Ton618ApiError) {
+    if (error.code === 'people_only') return `${error.message[0]?.toUpperCase() ?? ''}${error.message.slice(1)}`; // ends with the address of the page
     const codePart = error.code ? ` (${error.code})` : '';
     return `API error ${error.status}${codePart}: ${error.message}`;
   }

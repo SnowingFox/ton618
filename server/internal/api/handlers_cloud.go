@@ -6,6 +6,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -497,6 +498,10 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			}
 		case "kill":
 			out, err = s.endSandboxOnRequest(r, row.ID, actor)
+			if errors.Is(err, errPersonEndsIt) {
+				s.requirePerson(w, r, appAction{"end a sandbox with work that isn't saved", "End it", "/settings/usage?sandbox=" + url.QueryEscape(row.ID) + "#sandboxes"})
+				return
+			}
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`

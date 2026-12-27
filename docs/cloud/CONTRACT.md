@@ -171,7 +171,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
 | `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/resume` | owner / admin | **no** | `CloudSandbox` |
-| `POST /cloud/sandboxes/{id}/kill {use, failure?, noSave?}` | owner / admin | **no** | `CloudSandbox`, or 409 `sandbox_has_work` when that is not what it is any more |
+| `POST /cloud/sandboxes/{id}/kill {use, failure?, noSave?}` | owner / admin | **no** | `CloudSandbox`, or 409 `sandbox_has_work` when that is not what it is any more. With `noSave` from the web or the desktop app only, else 403 `people_only` |
 | `POST /cloud/sandboxes/{id}/warned {use, failure}` | its owner only | **no** | 204: they had this warning on the screen. 409 `sandbox_changed` when it is not true any more, or was only the quiet line |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |

@@ -396,6 +396,9 @@ func (s *Server) handleDeleteFlow(w http.ResponseWriter, r *http.Request) {
 		writeReadOnly(w)
 		return
 	}
+	if s.denyLockedOutcomePlanForAgent(w, r, f.ID) {
+		return
+	}
 	if err := s.db.DeleteFlow(r.Context(), f.ID); err != nil {
 		handleDBError(w, err, "flow not found")
 		return
@@ -444,7 +447,7 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 	if exists {
 		err = s.db.UpdateFlowStep(ctx, f.ID, key, patch, nil, nil)
 	} else {
-		if s.isFlowAgent(r) {
+		if s.planChangeWaits(r) {
 			if _, locked, lErr := s.runningOutcomePlanFlow(ctx, f.ID); lErr != nil || locked {
 				return
 			}

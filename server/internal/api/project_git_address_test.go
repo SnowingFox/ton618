@@ -79,7 +79,7 @@ func (f *gitFolders) as(person, method, path string, body any) *httptest.Respons
 		b, _ := json.Marshal(body)
 		raw = string(b)
 	}
-	return f.call(method, path, f.session(person), raw)
+	return f.call(method, path, f.signedIn(person, "web"), raw)
 }
 
 func (f *gitFolders) read(rec *httptest.ResponseRecorder, status int) protocol.Project {
