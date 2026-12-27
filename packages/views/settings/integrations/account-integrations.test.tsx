@@ -6,19 +6,18 @@ import {
   CoreProvider,
   createDefaultQueryClient,
   integrationKeys,
-  type GitHostToken,
+  queryKeys,
   type GitHubIntegration,
 } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../../navigation/web";
 import { GitHubIntegrationPage } from "./github-integration-page";
-import { GitLabIntegrationPage } from "./gitlab-integration-page";
 import { AccountIntegrationsPage, IntegrationsPage } from "./integrations-page";
 
-function render(page: React.ReactNode, data: { github?: GitHubIntegration; hosts?: GitHostToken[] } = {}): string {
+function render(page: React.ReactNode, data: { github?: GitHubIntegration; provider?: null } = {}): string {
   const queryClient = createDefaultQueryClient();
   if (data.github) queryClient.setQueryData(integrationKeys.github(), data.github);
-  if (data.hosts) queryClient.setQueryData(integrationKeys.gitHostTokens(), data.hosts);
+  queryClient.setQueryData(queryKeys.bootstrap(), { workspace: { id: "w" }, ...(data.provider === null ? { codeProvider: null } : {}) });
   queryClient.setQueryData(integrationKeys.list(), []);
   queryClient.setQueryData(integrationKeys.githubRepos("", undefined), []);
   return renderToStaticMarkup(
@@ -48,15 +47,14 @@ const acme = {
 };
 
 describe("Settings → Account → Integrations", () => {
-  test("the account lists GitHub and GitLab; the workspace keeps Lark and points to them", () => {
+  test("the account has the code provider of the server, the workspace has Lark, and neither explains itself", () => {
     const account = render(<AccountIntegrationsPage />);
     expect(account).toContain('href="/settings/account/integrations/github"');
-    expect(account).toContain('href="/settings/account/integrations/gitlab"');
-    expect(account).not.toContain("Lark");
+    expect(account).not.toMatch(/Lark|GitLab|<p[ >]/);
     const workspace = render(<IntegrationsPage />);
     expect(workspace).toContain('href="/settings/integrations/lark"');
-    expect(workspace).toContain('href="/settings/account/integrations"');
-    expect(workspace).not.toContain('href="/settings/account/integrations/github"');
+    expect(workspace).not.toMatch(/github|<p[ >]/);
+    expect(render(<AccountIntegrationsPage />, { provider: null })).not.toContain("integration-row");
   });
 
   test("GitHub, not connected: one main action, and nothing about anybody else", () => {
@@ -104,24 +102,5 @@ describe("Settings → Account → Integrations", () => {
     const down = render(<GitHubIntegrationPage />, { github: { ...connected, installationsError: "GitHub didn't answer." } });
     expect(down).toContain("Try again");
     expect(down).not.toContain("Not installed on any");
-  });
-
-  test("GitLab, per host: the account, what the token can do, expiry, and where it may be used", () => {
-    const host = (over: Partial<GitHostToken>): GitHostToken => ({
-      id: "t1", host: "gitlab.example.com", hostKind: "gitlab", tokenKind: "pat", accountLogin: "ada", scopes: ["api"],
-      createdAt: "", updatedAt: "", ...over,
-    });
-    expect(render(<GitLabIntegrationPage />, { hosts: [] })).toContain("Connect GitLab");
-    const html = render(<GitLabIntegrationPage />, {
-      hosts: [host({}), host({ id: "t2", host: "gitlab.com", scopes: ["read_repository"], expiresAt: "2020-01-01T00:00:00Z", allowSandbox: true })],
-    });
-    expect(html).toContain("gitlab.example.com");
-    expect(html).toContain("@ada");
-    expect(html).toContain("Clone, push and merge requests");
-    expect(html).toContain("Clone only");
-    expect(html).toContain("The token expired");
-    expect(html).toContain("Replace token");
-    expect(html).toContain("Use in the cloud and on shared computers");
-    expect(html).toContain("Only your own computers use it");
   });
 });

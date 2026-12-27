@@ -3,9 +3,6 @@ import { formatRetention } from "../cloud/cloud-model";
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** The row in the settings. */
-export const DELETE_PROJECT_HINT = "Its issues, automations and settings are deleted for everyone. Threads and files on computers stay.";
-
 /**
  * What the question before a deletion says. It always names everything that goes: more can be added while it is open. `now`
  * is the answer to a read that began with the question, and only adds numbers. `keptSeconds`: how long a paused cloud

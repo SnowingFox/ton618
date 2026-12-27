@@ -12,7 +12,6 @@ import { NewThreadPalette, openNewThreadPalette } from "../../threads/new-thread
 import { NewWorkstreamDialogHost } from "../../workstreams/new-workstream-dialog";
 import { openNewWorkstreamDialog } from "../../workstreams/workstream-dialog-store";
 import { SetupRuntimeCard } from "../../workspace-panel/setup-runtime-card";
-import { NewProjectDialog } from "../new-project-dialog";
 import { ProjectGitAddressRow } from "../project-git-address-row";
 
 // Every place that starts work in a project, on the real hooks: scripts/only-you-projects.test.mjs
@@ -55,15 +54,6 @@ function Footer(): React.JSX.Element {
   );
 }
 
-function Folder(): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <Opened open={() => setOpen(true)}>
-      <NewProjectDialog open={open} onOpenChange={setOpen} />
-    </Opened>
-  );
-}
-
 function Settings(): React.JSX.Element | null {
   const project = useProjects().data?.find((p) => p.id === "p");
   return project ? <ProjectGitAddressRow project={project} /> : null;
@@ -92,7 +82,7 @@ function Page(): React.JSX.Element {
     case "footer":
       return <Footer />;
     default:
-      return <Folder />;
+      return <HomePage />;
   }
 }
 

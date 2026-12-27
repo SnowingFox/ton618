@@ -10,53 +10,23 @@ import { compactPath } from "../common/format";
 /* Steps                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** The id of a source (project-sources.tsx). */
-export type NewProjectSource = "github" | "folder" | "git-url" | "empty" | (string & {});
+/** A tab of New project: "folder", or the id of a code provider (project-sources.tsx). */
+export type NewProjectSource = "github" | "folder" | (string & {});
 
-/** The Projects page with the New project dialog at a source, for example for somebody who comes back from connecting an account. */
+/** The Projects page with the New project dialog at a tab, for example for somebody who comes back from connecting an account. */
 export function newProjectPath(source: NewProjectSource): string {
   return `/projects?new=${encodeURIComponent(source)}`;
 }
 
-/** Why the machine chooser is open: what picking a machine leads to. */
-export type MachinePurpose =
-  /** Folder on a machine: next is the folder browser. */
-  | "folder"
-  /** Git URL / Empty project: next is the Create sheet. */
-  | "git-url"
-  | "empty"
-  /** Change where a GitHub project lives (Cloud or a machine), back to the Create sheet. */
-  | "location"
-  /** Add one more machine to an existing project. */
-  | "add-location";
+/** The steps that add a computer or folders to a project. */
+export type AddToProjectStep = { kind: "machine" } | { kind: "folder" | "clone-to"; targetId: string };
 
-export type NewProjectStep =
-  | { kind: "source" }
-  /** The own step of a source. */
-  | { kind: "from"; source: NewProjectSource }
-  | { kind: "machine"; purpose: MachinePurpose }
-  | { kind: "folder"; targetId: string; addLocation?: boolean }
-  | { kind: "clone-to"; targetId: string }
-  | { kind: "branch" }
-  | { kind: "create" };
-
-export function stepKey(step: NewProjectStep): string {
-  switch (step.kind) {
-    case "from":
-      return `from:${step.source}`;
-    case "machine":
-      return `machine:${step.purpose}`;
-    case "folder":
-      return `folder:${step.targetId}${step.addLocation ? ":add" : ""}`;
-    case "clone-to":
-      return `clone-to:${step.targetId}`;
-    default:
-      return step.kind;
-  }
+export function stepKey(step: AddToProjectStep): string {
+  return step.kind === "machine" ? step.kind : `${step.kind}:${step.targetId}`;
 }
 
 /** Opening a step pushes it; Esc pops. Re-opening a step already on the stack returns to it. */
-export function pushStep(stack: readonly NewProjectStep[], step: NewProjectStep): NewProjectStep[] {
+export function pushStep(stack: readonly AddToProjectStep[], step: AddToProjectStep): AddToProjectStep[] {
   const key = stepKey(step);
   const existing = stack.findIndex((s) => stepKey(s) === key);
   if (existing >= 0) return [...stack.slice(0, existing), step];
@@ -64,48 +34,9 @@ export function pushStep(stack: readonly NewProjectStep[], step: NewProjectStep)
 }
 
 /** Esc: one step back; null at the first step (close the dialog). */
-export function popStep(stack: readonly NewProjectStep[]): NewProjectStep[] | null {
+export function popStep(stack: readonly AddToProjectStep[]): AddToProjectStep[] | null {
   if (stack.length <= 1) return null;
   return stack.slice(0, -1);
-}
-
-/** Back to the Create sheet if it is on the stack (after changing the location or branch). */
-export function popToCreate(stack: readonly NewProjectStep[]): NewProjectStep[] {
-  const idx = stack.findIndex((s) => s.kind === "create");
-  return idx >= 0 ? stack.slice(0, idx + 1) : [...stack];
-}
-
-/* -------------------------------------------------------------------------- */
-/* Hints of the source rows                                                    */
-/* -------------------------------------------------------------------------- */
-
-export type GitHubSourceState =
-  | { kind: "loading" }
-  | { kind: "unavailable" }
-  | { kind: "connect" }
-  | { kind: "install"; login?: string }
-  | { kind: "ready"; login?: string; repoCount?: number };
-
-export function gitHubSourceHint(g: GitHubSourceState): string {
-  switch (g.kind) {
-    case "ready":
-      return [g.login, g.repoCount !== undefined ? `${g.repoCount} ${g.repoCount === 1 ? "repo" : "repos"}` : ""]
-        .filter(Boolean)
-        .join(" · ");
-    case "connect":
-      return "Connect";
-    case "install":
-      return "Add repositories";
-    case "unavailable":
-      return "Not set up";
-    case "loading":
-      return "";
-  }
-}
-
-export function machinesHint(machines: readonly Pick<ExecutionTarget, "name">[]): string {
-  if (machines.length === 0) return "No machine yet";
-  return machines.length === 1 ? machines[0]!.name : `${machines.length} machines`;
 }
 
 export function filterByLabel<T extends { label: string }>(rows: readonly T[], query: string): T[] {
@@ -205,50 +136,6 @@ function parseGitUrlForDisplay(raw: string): { host: string; path: string } | nu
   return null;
 }
 
-/**
- * A clone URL we accept for new project creation and probing: https://… (without credentials,
- * query, or fragment), ssh://… (without password), or git@host:path. Returns trimmed URL or null.
- */
-export function validateGitUrl(raw: string): string | null {
-  return parseGitUrlStrict(raw) ? raw.trim() : null;
-}
-
-/** Explain locally why a typed Git URL was rejected before any network probe runs (M4). */
-export function gitUrlValidationError(raw: string): string | null {
-  const text = raw.trim();
-  if (!text) return null;
-  if (validateGitUrl(text)) return null;
-  if (/^http:\/\//i.test(text)) {
-    return "Plain http:// URLs are not supported — use https://, ssh://, or git@host:owner/repo.";
-  }
-  if (/^https?:\/\/[^/\s]*@/i.test(text) || /^ssh:\/\/[^/\s]*:[^/\s]*@/i.test(text)) {
-    return "Remove embedded credentials from the URL — configure tokens securely below instead.";
-  }
-  if (/[?#]/.test(text)) {
-    return "Remove query parameters or fragments from the repository URL.";
-  }
-  return "That doesn’t look like a valid https://, ssh://, or git@host:owner/repo URL.";
-}
-
-/**
- * Canonical origin (`scheme://host[:port]`) for scoping credential drafts and probe results (H2).
- * Always includes any non-default port so switching `host:443` ↔ `host:8443` clears draft secrets.
- */
-export function canonicalGitOrigin(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const parsed = parseGitUrlStrict(raw);
-  if (!parsed) return null;
-  if (parsed.scheme === "https") {
-    return `https://${parsed.host}`;
-  }
-  if (parsed.scheme === "ssh") {
-    return parsed.port && parsed.port !== "22"
-      ? `ssh://${parsed.host}:${parsed.port}`
-      : `ssh://${parsed.host}`;
-  }
-  return `scp://${parsed.host}`;
-}
-
 /** Repository name from a clone URL ("…/acme/web.git" → "web"). */
 export function repoNameFromUrl(raw: string): string {
   const parsed = parseGitUrlForDisplay(raw);
@@ -275,40 +162,20 @@ export function shortRemote(raw: string | undefined): string {
   return parsed.host === "github.com" ? parsed.path : `${parsed.host}/${parsed.path}`;
 }
 
-/** Detect the hosting family from a parsed Git URL host (matches server githost.DetectHostKind). */
-export function detectGitHostFromUrl(raw: string | undefined): {
-  kind: "github" | "gitlab" | "git";
-  host: string;
-  path: string;
-} | null {
-  if (!raw) return null;
-  const parsed = parseGitUrlForDisplay(raw);
+/** The host of a Git address, "github.com" or another one. */
+export function detectGitHostFromUrl(raw: string | undefined): { kind: "github" | "git"; host: string; path: string } | null {
+  const parsed = raw ? parseGitUrlForDisplay(raw) : null;
   if (!parsed) return null;
-  const hostNoPort = parsed.host.replace(/:\d+$/, "");
-  if (hostNoPort === "github.com" || hostNoPort === "www.github.com") {
-    return { kind: "github", host: parsed.host === "www.github.com" ? "github.com" : parsed.host, path: parsed.path };
-  }
-  if (
-    hostNoPort === "gitlab.com" ||
-    hostNoPort === "www.gitlab.com" ||
-    hostNoPort.startsWith("gitlab.") ||
-    hostNoPort.startsWith("gitlab-") ||
-    hostNoPort.includes(".gitlab.") ||
-    hostNoPort.includes(".gitlab-")
-  ) {
-    return { kind: "gitlab", host: parsed.host, path: parsed.path };
-  }
-  return { kind: "git", host: parsed.host, path: parsed.path };
+  const github = /^(www\.)?github\.com(:\d+)?$/.test(parsed.host);
+  return { kind: github ? "github" : "git", host: parsed.host === "www.github.com" ? "github.com" : parsed.host, path: parsed.path };
 }
 
-/** "GitHub", "GitLab" or the host, for a project's source label. */
-export function projectSourceLabel(project: Pick<Project, "repoUrl">): { kind: "github" | "gitlab" | "git" | "folder"; text: string } {
+/** "acme/web" on GitHub, else with its host, or "Folder". */
+export function projectSourceLabel(project: Pick<Project, "repoUrl">): { kind: "github" | "git" | "folder"; text: string } {
   const url = project.repoUrl?.trim();
   if (!url) return { kind: "folder", text: "Folder" };
   const detected = detectGitHostFromUrl(url);
-  if (detected?.kind === "github") return { kind: "github", text: detected.path };
-  if (detected?.kind === "gitlab") return { kind: "gitlab", text: shortRemote(url) };
-  return { kind: "git", text: shortRemote(url) };
+  return detected?.kind === "github" ? { kind: "github", text: detected.path } : { kind: "git", text: shortRemote(url) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -379,17 +246,6 @@ export function filterFolders<T extends { name: string }>(entries: readonly T[],
 
 export function basenameOfPath(path: string): string {
   return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
-}
-
-/** Where an empty project is created on a device: ~/.ton618/workbench/<slug>. */
-export function emptyProjectDir(name: string): string {
-  const slug =
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "project";
-  return `~/.ton618/workbench/${slug}`;
 }
 
 /* -------------------------------------------------------------------------- */

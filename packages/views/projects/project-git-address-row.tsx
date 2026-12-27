@@ -1,6 +1,6 @@
 import * as React from "react";
-import { ADMIN_ONLY_HINT, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
-import { Button, DotGridLoader, Input, SettingsRow, Skeleton, cn } from "@ton618/ui";
+import { isLocalFolder, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
+import { AutoHeight, Button, DotGridLoader, Input, SettingsRow, cn } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { GitFixButton } from "./git-fix-button";
@@ -33,6 +33,8 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
   const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
   const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
   const busy = update.isPending;
+  // A folder without a remote has nothing to check, so nothing is said. Every other answer that isn't good is.
+  const quiet = isLocalFolder(project) && !state.error && state.data?.check.status === "no_remote" && !state.data.detected; // detected: another of its folders has none
   const save = (address: string) => {
     if (busy) return;
     setDraft(address);
@@ -60,15 +62,9 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     <SettingsRow
       data-slot="project-git-address"
       title="Git address"
-      description={
-        <>
-          The repository cloud threads clone.
-          {state.data?.canEdit === false && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
-        </>
-      }
       stacked
       control={
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col">
           <div className="flex items-center gap-2">
             <Input
               id="proj-git-address"
@@ -98,29 +94,27 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
               </Button>
             )}
           </div>
-          <div id="proj-git-address-state" role="status" className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-            {view.line === undefined ? (
-              <Skeleton className="h-3 w-64 max-w-full rounded-[3px]" />
-            ) : (
-              <span className={cn("min-w-0 break-words text-caption", view.problem ? "text-foreground" : "text-muted-foreground-2")}>
-                {view.line}
-              </span>
+          <AutoHeight id="proj-git-address-state" role="status">
+            {(view.line || view.offer) && !(quiet && !dirtyRef.current) && (
+              <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 pt-2">
+                <span className={cn("min-w-0 break-words text-caption", view.problem ? "text-foreground" : "text-muted-foreground-2")}>{view.line}</span>
+                <span className="flex items-center gap-1">
+                  {view.offer && !busy && (
+                    <Button type="button" variant="outline" size="xs" title={view.offer} onClick={() => save(view.offer!)}>
+                      Use the folder's remote
+                    </Button>
+                  )}
+                  {view.fix && canEdit && <GitFixButton fix={view.fix} button={view.fixButton} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
+                  {view.canRecheck && (
+                    <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
+                      {state.isFetching && <DotGridLoader size={8} label="Checking" />}
+                      Check again
+                    </Button>
+                  )}
+                </span>
+              </div>
             )}
-            <span className="flex items-center gap-1">
-              {view.offer && !busy && (
-                <Button type="button" variant="outline" size="xs" title={view.offer} onClick={() => save(view.offer!)}>
-                  Use the folder's remote
-                </Button>
-              )}
-              {view.fix && canEdit && <GitFixButton fix={view.fix} button={view.fixButton} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
-              {view.canRecheck && (
-                <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
-                  {state.isFetching && <DotGridLoader size={8} label="Checking" />}
-                  Check again
-                </Button>
-              )}
-            </span>
-          </div>
+          </AutoHeight>
         </div>
       }
     />

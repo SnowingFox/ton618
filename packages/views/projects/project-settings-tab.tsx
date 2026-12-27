@@ -6,6 +6,7 @@ import {
   useAskAboutSharedWork,
   useAuthMe,
   useCanChangeWorkspaceConfig,
+  useCodeProvider,
   useCloudConfig,
   useDeleteProject,
   useProjectDeletion,
@@ -27,7 +28,6 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
-  Skeleton,
   Textarea,
   cn,
 } from "@ton618/ui";
@@ -35,7 +35,7 @@ import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
 import { ProjectAccessRow } from "./project-access-row";
-import { DELETE_PROJECT_HINT, whatGoesWithProject } from "./project-deletion-model";
+import { whatGoesWithProject } from "./project-deletion-model";
 import { ProjectGitAddressRow } from "./project-git-address-row";
 import { projectNotice, projectNotices } from "./project-notices";
 
@@ -67,6 +67,7 @@ export function ProjectSettingsTab({
   onDeleted,
 }: ProjectSettingsTabProps): React.JSX.Element {
   const updateProject = useUpdateProject();
+  const codeProvider = useCodeProvider();
   const deleteProject = useDeleteProject();
   const askAboutSharedWork = useAskAboutSharedWork();
   const startDeletion = useStartDeletion();
@@ -148,14 +149,10 @@ export function ProjectSettingsTab({
   return (
     <div className="flex flex-col gap-6">
       <form onSubmit={handleSave} className="flex flex-col gap-6">
-        <SettingsSection
-          title="General"
-          description="Identity, repository branch, and default coding agent."
-        >
+        <SettingsSection title="General">
           <SettingsCard>
             <SettingsRow
               title="Name"
-              description="Displayed in navigation, project cards, and thread headers."
               className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
               control={
                 <Input
@@ -167,11 +164,10 @@ export function ProjectSettingsTab({
                 />
               }
             />
-            <ProjectGitAddressRow project={project} />
+            {(codeProvider.loading || codeProvider.failed || codeProvider.provider) && <ProjectGitAddressRow project={project} />}
             <ProjectAccessRow project={project} />
             <SettingsRow
               title="Default branch"
-              description="Base branch used when creating new threads or worktrees."
               className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
               control={
                 <Input
@@ -186,7 +182,6 @@ export function ProjectSettingsTab({
             />
             <SettingsRow
               title="Description"
-              description="Short summary shown in project cards and hover previews."
               stacked
               control={
                 <Input
@@ -194,17 +189,12 @@ export function ProjectSettingsTab({
                   aria-label="Description"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Short summary shown in project cards and hover previews"
                 />
               }
             />
             <SettingsRow
               title="Default harness"
-              description={
-                isAdmin
-                  ? "Pre-selected coding agent for new threads in this project."
-                  : <>Pre-selected coding agent for new threads in this project. <span className="text-muted-foreground-3">{ADMIN_ONLY_HINT}.</span></>
-              }
+              hint={isAdmin ? undefined : ADMIN_ONLY_HINT}
               className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
               control={
                 <div className="inline-flex w-fit rounded-md bg-secondary p-0.5">
@@ -237,7 +227,7 @@ export function ProjectSettingsTab({
             />
             <SettingsRow
               title="Monogram accent"
-              description="Subtle tint applied to the project badge."
+              hint="The color of the project's badge"
               control={
                 <div className="flex items-center gap-2">
                   {ACCENT_SWATCHES.map((swatch) => {
@@ -266,14 +256,10 @@ export function ProjectSettingsTab({
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection
-          title="Context & environment"
-          description="Instructions and bootstrap commands applied to new threads."
-        >
+        <SettingsSection title="Context & environment">
           <SettingsCard>
             <SettingsRow
               title="System instructions"
-              description="Optional conventions injected into every thread in this project."
               stacked
               control={
                 <Textarea
@@ -284,13 +270,12 @@ export function ProjectSettingsTab({
                   disabled={!isAdmin}
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
-                  placeholder="Optional conventions injected into every thread in this project..."
                 />
               }
             />
             <SettingsRow
               title="Setup script"
-              description="Optional shell command run when initializing a new worktree."
+              hint="Runs in every new worktree"
               stacked
               control={
                 <Textarea
@@ -301,7 +286,7 @@ export function ProjectSettingsTab({
                   disabled={!isAdmin}
                   value={setupScript}
                   onChange={(e) => setSetupScript(e.target.value)}
-                  placeholder="Optional shell command run when initializing a new worktree..."
+                  placeholder="npm install"
                   className="font-mono text-caption"
                 />
               }
@@ -321,14 +306,9 @@ export function ProjectSettingsTab({
           <SettingsCard>
             <SettingsRow
               title="Delete project"
-              description={canDelete ? DELETE_PROJECT_HINT : (
-                <div className="grid grid-cols-[minmax(0,1fr)] *:col-start-1 *:row-start-1">
-                  <span aria-hidden className="invisible">{DELETE_PROJECT_HINT}</span>
-                  {deletionUnknown
-                    ? <Skeleton className="my-1 h-3 w-full max-w-80 rounded-[3px]" />
-                    : <span>{deletion.data?.reason ?? "Couldn't check whether other people use this project"}.</span>}
-                </div>
-              )}
+              // The question says what goes. Here only why it can't be deleted; room for that is kept until it is known.
+              className={always ? undefined : "min-h-16"}
+              description={canDelete || deletionUnknown ? undefined : `${deletion.data?.reason ?? "Couldn't check whether other people use this project"}.`}
               control={
                 <Button
                   type="button"
