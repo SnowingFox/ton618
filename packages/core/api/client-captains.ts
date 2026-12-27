@@ -167,11 +167,13 @@ export const captainClientMethods = {
     botId: string,
     refresh = false,
     signal?: AbortSignal,
+    /** Only what the server knows already, at once (`stale` when that is old or not everything). */
+    known = false,
   ): Promise<BotPullRequestsResponse> {
     return this.request<BotPullRequestsResponse>(
       `/api/bots/${enc(botId)}/prs`,
       {
-        query: { refresh: refresh ? "1" : undefined },
+        query: { refresh: refresh ? "1" : undefined, known: known ? "1" : undefined },
         signal,
       },
     );

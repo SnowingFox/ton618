@@ -5,10 +5,12 @@ import {
   useQueryClient,
   type QueryKey,
   type UseQueryOptions,
+  type QueryClient,
 } from "@tanstack/react-query";
 import type {
   ImportGitHubIssuesInput,
   IssueCommentAuthor,
+  Ton618ApiClient,
 } from "../api/client";
 import { useApi } from "../platform/context";
 import type {
@@ -434,6 +436,22 @@ export function useImportGitHubIssues() {
 
 // ==================== Bot PRs, Files & Deletion ====================
 
+/** The Git hosts take seconds: the first read shows what the server knows already while it asks them. */
+export async function readBotPRs(
+  api: Pick<Ton618ApiClient, "getBotPRs">,
+  queryClient: QueryClient,
+  botId: string,
+  signal?: AbortSignal,
+): Promise<BotPullRequestsResponse> {
+  const key = queryKeys.bots.prs(botId);
+  if (queryClient.getQueryData(key) === undefined) {
+    const known = await api.getBotPRs(botId, false, signal, true);
+    if (!known.stale) return known;
+    if (known.pullRequests.length > 0 && !signal?.aborted) queryClient.setQueryData(key, known);
+  }
+  return api.getBotPRs(botId, false, signal);
+}
+
 export function useBotPRs(
   botId: string | null | undefined,
   options?: QueryOptionOverrides<
@@ -442,13 +460,14 @@ export function useBotPRs(
   >,
 ) {
   const api = useApi();
+  const queryClient = useQueryClient();
   return useQuery({
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,
     ...options,
     queryKey: queryKeys.bots.prs(botId ?? ""),
-    queryFn: ({ signal }) => api.getBotPRs(botId!, false, signal),
+    queryFn: ({ signal }) => readBotPRs(api, queryClient, botId!, signal),
     enabled: combineEnabled(Boolean(botId), options?.enabled),
   });
 }

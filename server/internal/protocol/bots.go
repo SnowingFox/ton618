@@ -112,6 +112,8 @@ type BotPullRequestsResponse struct {
 	PullRequests []PullRequestInfo `json:"pullRequests"`
 	// Missing: repositories whose Git host gave no answer in time. Nobody knows what is there.
 	Missing []string `json:"missing,omitempty"`
+	// Stale: only what was known already, asked for with known=1. A request without it reads the lists again.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // BranchLayer is one branch's place in a stacked-diff chain, read from git metadata

@@ -30,6 +30,7 @@ function isAffected(query: Query, threadId: string | undefined): boolean {
   // A pull request list covers the whole repository, so any thread can change it.
   if (kind === "list" || kind === "side" || kind === "prs") return true;
   if (threadId === undefined) return false;
+  if (kind === "output") return false; // What a finished step printed doesn't change.
   // An open thread's sharing follows its parent, and its crew label its captain. Anybody else's
   // changes don't touch it: a captain's page would re-read its whole chat for every crew update.
   const thread = kind === "detail" ? (query.state.data as ThreadDetail | undefined)?.thread : undefined;

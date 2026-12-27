@@ -55,12 +55,15 @@ export interface GetThreadOptions {
   includeTasks?: boolean;
   /** With `limitTurns`: also return what still waits or runs in older turns, and how many blocks and tasks there are. */
   includeOpen?: boolean;
+  /** Only the beginning of long outputs of finished commands (`outputBytes` is then set); `getToolOutput` has the rest. */
+  shortOutput?: boolean;
 }
 
 export interface GetThreadHistoryParams {
   beforeTurnIndex: number;
   limit?: number;
   compactAttachments?: boolean;
+  shortOutput?: boolean;
 }
 
 export interface ListThreadsParams {
@@ -265,8 +268,8 @@ export const threadClientMethods = {
     if (opts?.limitTurns !== undefined && opts.limitTurns > 0) {
       query.limitTurns = opts.limitTurns;
     }
-    if (opts?.compactAttachments) {
-      query.compactAttachments = "1";
+    if (opts?.compactAttachments !== undefined) {
+      query.compactAttachments = opts.compactAttachments ? "1" : "0";
     }
     if (opts?.includeTasks) {
       query.includeTasks = "1";
@@ -274,12 +277,21 @@ export const threadClientMethods = {
     if (opts?.includeOpen) {
       query.includeOpen = "1";
     }
+    if (opts?.shortOutput) {
+      query.shortOutput = "1";
+    }
     const detail = await this.request<ThreadDetail>(`/api/threads/${enc(id)}`, {
       signal,
       query,
     });
     resolveAttachmentDataUrls(this.baseUrl, detail.turns, detail.blocks);
     return detail;
+  },
+
+  /** All that a tool call printed. */
+  async getToolOutput(this: Ton618ApiTransport, threadId: string, turnId: string, blockId: string, signal?: AbortSignal): Promise<unknown> {
+    const path = `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/blocks/${enc(blockId)}/output`;
+    return (await this.request<{ output?: unknown }>(path, { signal })).output;
   },
 
   async getThreadHistory(
@@ -292,8 +304,11 @@ export const threadClientMethods = {
       beforeTurnIndex: params.beforeTurnIndex,
       limit: params.limit,
     };
-    if (params.compactAttachments) {
-      query.compactAttachments = "1";
+    if (params.compactAttachments !== undefined) {
+      query.compactAttachments = params.compactAttachments ? "1" : "0";
+    }
+    if (params.shortOutput) {
+      query.shortOutput = "1";
     }
     const page = await this.request<ThreadHistoryPage>(
       `/api/threads/${enc(id)}/history`,
