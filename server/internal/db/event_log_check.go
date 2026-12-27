@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
@@ -60,18 +61,18 @@ func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Tim
 		}
 		checks := map[string]*turnCheck{}
 		for _, turn := range turns {
-			if ended, err := time.Parse(time.RFC3339Nano, turn.CompletedAt); err == nil && ended.Before(before) && turn.Status != protocol.TurnStatusRunning && turn.Status != protocol.TurnStatusQueued {
-				checks[turn.ID] = &turnCheck{turn: turn, texts: map[string]*strings.Builder{}, inputs: map[string]*strings.Builder{}, kinds: map[string]protocol.BlockKind{}, grown: map[string]bool{}}
+			if endedBefore(turn, before) {
+				checks[turn.ID] = newTurnCheck(turn)
 			}
 		}
-		if err := readTurnEvents(ctx, tx, threadID, checks); err != nil {
+		if err := readTurnEvents(ctx, tx, threadID, 0, math.MaxInt64, checks); err != nil {
 			return err
 		}
 		blocks, err := listBlocks(ctx, tx, threadID)
 		if err != nil {
 			return err
 		}
-		inputs, err := storedInputs(ctx, tx, threadID)
+		inputs, err := storedInputs(ctx, tx, threadID, "")
 		if err != nil {
 			return err
 		}
@@ -80,8 +81,8 @@ func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Tim
 			stored[b.ID] = b
 		}
 		for _, turn := range turns {
-			if c := checks[turn.ID]; c != nil && c.pieces > 0 {
-				out = append(out, EventPieces{TurnID: turn.ID, Index: turn.TurnIndex, Pieces: c.pieces, Bytes: c.bytes, Differs: c.differs(stored, inputs)})
+			if c := checks[turn.ID]; c != nil && len(c.pieces) > 0 {
+				out = append(out, EventPieces{TurnID: turn.ID, Index: turn.TurnIndex, Pieces: int64(len(c.pieces)), Bytes: c.bytes, Differs: c.differs(stored, inputs)})
 			}
 		}
 		return nil
@@ -96,11 +97,20 @@ type turnCheck struct {
 	inputs map[string]*strings.Builder // inputs of tools
 	kinds  map[string]protocol.BlockKind
 	grown  map[string]bool // blocks that pieces were added to
-	pieces int64
+	pieces []int64         // their seqs
 	bytes  int64
 }
 
-func (c *turnCheck) add(ev protocol.StreamEvent, bare bool, size int64) {
+func newTurnCheck(turn protocol.TurnRecord) *turnCheck {
+	return &turnCheck{turn: turn, texts: map[string]*strings.Builder{}, inputs: map[string]*strings.Builder{}, kinds: map[string]protocol.BlockKind{}, grown: map[string]bool{}}
+}
+
+func endedBefore(turn protocol.TurnRecord, before time.Time) bool {
+	ended, err := time.Parse(time.RFC3339Nano, turn.CompletedAt)
+	return err == nil && ended.Before(before) && turn.Status != protocol.TurnStatusRunning && turn.Status != protocol.TurnStatusQueued
+}
+
+func (c *turnCheck) add(ev protocol.StreamEvent, bare bool, seq, size int64) {
 	into, kind, text := c.texts, protocol.BlockKindText, ev.Delta
 	switch ev.Type {
 	case "text_delta":
@@ -120,19 +130,19 @@ func (c *turnCheck) add(ev protocol.StreamEvent, bare bool, size int64) {
 	into[ev.BlockID].WriteString(text)
 	c.kinds[ev.BlockID] = kind
 	if bare {
-		c.pieces, c.bytes, c.grown[ev.BlockID] = c.pieces+1, c.bytes+size, true
+		c.pieces, c.bytes, c.grown[ev.BlockID] = append(c.pieces, seq), c.bytes+size, true
 	}
 }
 
-// readTurnEvents reads the thread's log once, however many turns it has. An event is a piece when it has nothing but the text
+// readTurnEvents reads the thread's log from one seq to another once, however many turns it has. An event is a piece when it has nothing but the text
 // it adds; anything more, such as a title or what a tool printed, keeps it in the log.
-func readTurnEvents(ctx context.Context, q rowQuerier, threadID string, checks map[string]*turnCheck) error {
+func readTurnEvents(ctx context.Context, q rowQuerier, threadID string, from, to int64, checks map[string]*turnCheck) error {
 	rows, err := q.Query(ctx, `
 		SELECT seq, turn_id, event_type, created_at, payload, pg_column_size(e.*),
 			payload - ARRAY['type', 'turnId', 'blockId', 'callId', CASE event_type WHEN 'tool_call_delta' THEN 'inputDelta' ELSE 'delta' END] = '{}'
 		FROM thread_events e
-		WHERE thread_id = $1 AND turn_id IS NOT NULL AND event_type IN ('text_delta', 'thinking_delta', 'tool_call_delta')
-		ORDER BY seq`, threadID)
+		WHERE thread_id = $1 AND seq BETWEEN $2 AND $3 AND turn_id IS NOT NULL AND event_type IN ('text_delta', 'thinking_delta', 'tool_call_delta')
+		ORDER BY seq`, threadID, from, to)
 	if err != nil {
 		return fmt.Errorf("read the event log: %w", err)
 	}
@@ -147,7 +157,7 @@ func readTurnEvents(ctx context.Context, q rowQuerier, threadID string, checks m
 			return fmt.Errorf("read the event log: %w", err)
 		}
 		if c := checks[turnID]; c != nil {
-			c.add(decodeThreadEvent(seq, threadID, turnID, eventType, createdAt, payload).Event, bare, size)
+			c.add(decodeThreadEvent(seq, threadID, turnID, eventType, createdAt, payload).Event, bare, seq, size)
 		}
 	}
 	return rows.Err()
@@ -296,9 +306,9 @@ func sameNumber(a, b string) bool {
 	return okX && okY && x.Cmp(y) == 0
 }
 
-// storedInputs are the inputs of the thread's tool calls by block, as they are stored.
-func storedInputs(ctx context.Context, q rowQuerier, threadID string) (map[string]json.RawMessage, error) {
-	rows, err := q.Query(ctx, `SELECT id, COALESCE(payload->'input', 'null') FROM thread_blocks WHERE thread_id = $1 AND kind = 'tool_call'`, threadID)
+// storedInputs are the inputs of tool calls by block, as they are stored: of one turn, or of the whole thread ("").
+func storedInputs(ctx context.Context, q rowQuerier, threadID, turnID string) (map[string]json.RawMessage, error) {
+	rows, err := q.Query(ctx, `SELECT id, COALESCE(payload->'input', 'null') FROM thread_blocks WHERE thread_id = $1 AND kind = 'tool_call' AND ($2 = '' OR turn_id = $2)`, threadID, turnID)
 	if err != nil {
 		return nil, fmt.Errorf("read the inputs of tools: %w", err)
 	}
