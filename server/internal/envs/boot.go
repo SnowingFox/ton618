@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Boot paths inside a machine.
@@ -246,7 +247,7 @@ func (b *booter) exec(ctx context.Context, cwd, script string, timeout time.Dura
 		out = append(out, line...)
 		out = append(out, '\n')
 		if len(out) > outputTail {
-			out = append([]byte(nil), out[len(out)-outputTail:]...)
+			out = append([]byte(nil), textcut.End(out, outputTail)...)
 		}
 		mu.Unlock()
 		if logged && b.log != nil {

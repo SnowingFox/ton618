@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Tokens are hidden before a text is cut: half a token would have no format any more.
@@ -13,7 +14,7 @@ func truncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return strings.TrimSpace(s[:maxLen]) + "..."
+	return strings.TrimSpace(textcut.Start(s, maxLen)) + "..."
 }
 
 func truncateRunesWordBoundary(s string, maxChars int) string {

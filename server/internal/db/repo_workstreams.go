@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Workstreams (TON-228): queued member messages and the cloud captain home snapshot.
@@ -317,9 +318,7 @@ func FitBotHomeSnapshot(snap BotHomeSnapshot) BotHomeSnapshot {
 		return snap
 	}
 	snap.Memory = ""
-	if len(snap.Soul) > MaxBotHomeSnapshotBytes {
-		snap.Soul = snap.Soul[:MaxBotHomeSnapshotBytes]
-	}
+	snap.Soul = textcut.Start(snap.Soul, MaxBotHomeSnapshotBytes)
 	return snap
 }
 

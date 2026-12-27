@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // StartTurn validates and launches a new turn on threadID, returning the created TurnRecord immediately
@@ -405,7 +406,7 @@ func (c *Coordinator) dropMainCheckoutWorktree(ctx context.Context, thread proto
 func deriveThreadTitle(msg string) string {
 	line := strings.TrimSpace(strings.Split(strings.ReplaceAll(hiddentoken.Hide(msg), "\r\n", "\n"), "\n")[0])
 	if len(line) > 72 {
-		return strings.TrimSpace(line[:72]) + "..."
+		return strings.TrimSpace(textcut.Start(line, 72)) + "..."
 	}
 	if line == "" {
 		return "New Thread"

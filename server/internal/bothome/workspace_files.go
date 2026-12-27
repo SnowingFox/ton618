@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -102,7 +101,7 @@ func ListWorkspaceFiles(ctx context.Context, tgt target.ExecutionTarget, dir str
 		return nil, err
 	}
 	q := target.ShellQuote(cleanDir)
-	cmd := `if [ -L ` + q + ` ]; then printf 'symlink\n' >&2; exit 42; fi
+	cmd := printFileFn + `if [ -L ` + q + ` ]; then printf 'symlink\n' >&2; exit 42; fi
 [ -d ` + q + ` ] || exit 0
 cd ` + q + ` || exit 0
 count=0
@@ -114,13 +113,10 @@ find . -maxdepth 3 ! -path . \( -name '.*' -prune \) -o -type f -print | LC_ALL=
 		*.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN]|*.[tT][xX][tT]|*.[sS][vV][gG]|*.[hH][tT][mM][lL]|*.[hH][tT][mM]|*.[jJ][sS][oO][nN]|*.[yY][aA][mM][lL]|*.[yY][mM][lL]) ;;
 		*) continue ;;
 	esac
-	n=$(wc -c < "$f" | tr -d ' ')
+	n=$(wc -c < "$f")
 	m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || printf '0')
-	shown=$n
-	if [ "$shown" -gt ` + strconv.Itoa(maxWorkspaceExcerptBytes) + ` ]; then shown=` + strconv.Itoa(maxWorkspaceExcerptBytes) + `; fi
-	printf '%s\n%s\n%s\n%s\n' "$rel" "$n" "$m" "$shown"
-	if [ "$shown" -gt 0 ]; then head -c "$shown" "$f"; fi
-	printf '\n'
+	printf '%s\n%s\n%s\n' "$rel" "$n" "$m"
+	print_file "$f" ` + strconv.Itoa(maxWorkspaceExcerptBytes) + `
 	count=$((count + 1))
 done`
 
@@ -156,23 +152,15 @@ func parseWorkspaceFiles(out string) ([]WorkspaceFile, error) {
 		if !ok {
 			return files, errors.New("list workspace files: truncated mtime")
 		}
-		shownLine, after, ok := strings.Cut(after, "\n")
-		if !ok {
-			return files, errors.New("list workspace files: truncated excerpt length")
-		}
 		size, err := strconv.Atoi(strings.TrimSpace(sizeLine))
 		if err != nil {
 			return files, fmt.Errorf("list workspace files: bad size %q", truncate(sizeLine, 40))
 		}
-		shown, err := strconv.Atoi(strings.TrimSpace(shownLine))
-		if err != nil || shown < 0 || shown > maxWorkspaceExcerptBytes {
-			return files, fmt.Errorf("list workspace files: bad excerpt size %q", truncate(shownLine, 40))
+		excerptRaw, after, err := takeFile(after, maxWorkspaceExcerptBytes)
+		if err != nil {
+			return files, fmt.Errorf("list workspace files: %w", err)
 		}
-		if shown+1 > len(after) {
-			return files, errors.New("list workspace files: truncated excerpt")
-		}
-		excerptRaw := after[:shown]
-		rest = after[shown+1:]
+		rest = after
 
 		cleanRel, err := ValidateRelPath(rel, false)
 		if err != nil {
@@ -196,10 +184,6 @@ func parseWorkspaceFiles(out string) ([]WorkspaceFile, error) {
 }
 
 func cleanExcerpt(raw string) string {
-	// Trim up to 3 trailing bytes if byte-based truncation cut inside a multi-byte UTF-8 rune.
-	for i := 0; i < 3 && len(raw) > 0 && !utf8.ValidString(raw); i++ {
-		raw = raw[:len(raw)-1]
-	}
 	raw = strings.ToValidUTF8(raw, "")
 	return strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 }
@@ -222,13 +206,13 @@ func ReadWorkspaceFile(ctx context.Context, tgt target.ExecutionTarget, dir, rel
 	prefixes := quotedRelPrefixes(cleanDir, cleanRel)
 	fullPath := cleanDir + "/" + cleanRel
 	q := target.ShellQuote(fullPath)
-	cmd := `for check in ` + prefixes + `; do
+	cmd := printFileFn + `for check in ` + prefixes + `; do
 	if [ -L "$check" ]; then printf 'symlink\n'; exit 0; fi
 done
 if [ ! -f ` + q + ` ] || [ -L ` + q + ` ]; then printf 'missing\n'; exit 0; fi
 n=$(wc -c < ` + q + ` | tr -d ' ')
 printf 'ok\n%s\n' "$n"
-head -c ` + strconv.Itoa(MaxWorkspaceFileBytes) + ` ` + q
+print_file ` + q + ` ` + strconv.Itoa(MaxWorkspaceFileBytes)
 
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: cmd, Shell: true, Timeout: execTimeout})
 	if err != nil {
@@ -253,8 +237,11 @@ head -c ` + strconv.Itoa(MaxWorkspaceFileBytes) + ` ` + q
 		if err != nil || size < 0 {
 			return "", 0, false, false, fmt.Errorf("read workspace file %s: bad size %q", cleanRel, truncate(sizeLine, 40))
 		}
-		truncated := size > len(body)
-		return body, size, truncated, true, nil
+		text, _, err := takeFile(body, MaxWorkspaceFileBytes)
+		if err != nil {
+			return "", 0, false, false, fmt.Errorf("read workspace file %s: %w", cleanRel, err)
+		}
+		return text, size, size > MaxWorkspaceFileBytes, true, nil
 	default:
 		return "", 0, false, false, fmt.Errorf("read workspace file %s: unexpected status %q", cleanRel, truncate(status, 40))
 	}

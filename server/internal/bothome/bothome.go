@@ -8,6 +8,7 @@ package bothome
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // File and directory names inside a bot's home.
@@ -220,7 +222,7 @@ func Ensure(ctx context.Context, tgt target.ExecutionTarget, spec Spec) (Files, 
 	}
 
 	var sb strings.Builder
-	sb.WriteString("set -e\n")
+	sb.WriteString("set -e\n" + printFileFn)
 	if dir != "" {
 		sb.WriteString("d=" + target.ShellQuote(dir) + "\n")
 	} else {
@@ -281,12 +283,33 @@ func writeGenerated(sb *strings.Builder, name, text string) {
 	sb.WriteString(`trap - EXIT INT TERM` + "\n")
 }
 
-// emitFile prints `<byte length>\n<bytes>` for a regular non-symlink file capped at MaxWorkspaceFileBytes,
-// or `-1\n` when it is missing. Symlinks abort Ensure with exit code 42 (ErrSymlinkRejected).
+// printFileFn prints the first $2 bytes of the file $1 in base64, and a line with a dot behind it. A paired computer sends
+// output as JSON, which puts "\ufffd" for each byte of half a character, so a number of bytes in front of a file that was cut
+// is wrong when it arrives. A file that can't be read is empty.
+const printFileFn = `print_file() { { head -c "$2" <&3 | base64; } 3< "$1" || :; printf '\n.\n'; }
+`
+
+// takeFile reads what print_file printed with this cap from the start of out.
+func takeFile(out string, limit int) (text, rest string, err error) {
+	encoded, rest, ok := strings.Cut(out, "\n.\n")
+	if !ok {
+		return "", "", errors.New("truncated file")
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded)) // it skips the line breaks
+	if err != nil {
+		return "", "", fmt.Errorf("unreadable file: %w", err)
+	}
+	if len(raw) >= limit {
+		raw = textcut.Whole(raw)
+	}
+	return string(raw), rest, nil
+}
+
+// emitFile prints a regular non-symlink file capped at MaxWorkspaceFileBytes, or an empty one when it is missing. Symlinks
+// abort Ensure with exit code 42 (ErrSymlinkRejected).
 func emitFile(sb *strings.Builder, name string) {
-	capStr := strconv.Itoa(MaxWorkspaceFileBytes)
 	sb.WriteString(`if [ -L "$d/` + name + `" ]; then printf 'symlink\n' >&2; exit 42; fi` + "\n")
-	sb.WriteString(`if [ -f "$d/` + name + `" ]; then n=$(head -c ` + capStr + ` "$d/` + name + `" | wc -c | tr -d ' '); printf '%s\n' "$n"; if [ "$n" -gt 0 ]; then head -c "$n" "$d/` + name + `"; fi; else printf '%s\n' -1; fi` + "\n")
+	sb.WriteString(`if [ -f "$d/` + name + `" ]; then print_file "$d/` + name + `" ` + strconv.Itoa(MaxWorkspaceFileBytes) + `; else printf '\n.\n'; fi` + "\n")
 }
 
 func parseEnsureOutput(out string) (Files, error) {
@@ -302,37 +325,12 @@ func parseEnsureOutput(out string) (Files, error) {
 	}
 	f.Dir = dir
 	var err error
-	if f.Soul, rest, err = takeSized(rest); err != nil {
-		return f, err
-	}
-	if f.Memory, rest, err = takeSized(rest); err != nil {
-		return f, err
-	}
-	if f.CrewRules, rest, err = takeSized(rest); err != nil {
-		return f, err
-	}
-	if f.Notes, _, err = takeSized(rest); err != nil {
-		return f, err
+	for _, text := range []*string{&f.Soul, &f.Memory, &f.CrewRules, &f.Notes} {
+		if *text, rest, err = takeFile(rest, MaxWorkspaceFileBytes); err != nil {
+			return f, fmt.Errorf("prepare bot home: %w", err)
+		}
 	}
 	return f, nil
-}
-
-func takeSized(s string) (string, string, error) {
-	head, rest, ok := strings.Cut(s, "\n")
-	if !ok {
-		return "", "", errors.New("prepare bot home: truncated output")
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(head))
-	if err != nil {
-		return "", "", fmt.Errorf("prepare bot home: bad size %q", truncate(head, 40))
-	}
-	if n < 0 {
-		return "", rest, nil
-	}
-	if n > len(rest) {
-		return "", "", errors.New("prepare bot home: truncated file")
-	}
-	return rest[:n], rest[n:], nil
 }
 
 // ReadFile reads a regular non-symlink file in the home (rel is relative to dir), rejecting
@@ -353,12 +351,12 @@ func ReadFile(ctx context.Context, tgt target.ExecutionTarget, dir, rel string) 
 	cleanRel := strings.TrimPrefix(p, cleanDir+"/")
 	prefixes := quotedRelPrefixes(cleanDir, cleanRel)
 	q := target.ShellQuote(p)
-	cmd := `for check in ` + prefixes + `; do
+	cmd := printFileFn + `for check in ` + prefixes + `; do
 	if [ -L "$check" ]; then printf 'symlink\n'; exit 0; fi
 done
 if [ ! -f ` + q + ` ] || [ -L ` + q + ` ]; then printf 'missing\n'; exit 0; fi
 printf 'ok\n'
-head -c ` + strconv.Itoa(MaxWorkspaceFileBytes) + ` ` + q
+print_file ` + q + ` ` + strconv.Itoa(MaxWorkspaceFileBytes)
 
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
 		Command: cmd,
@@ -378,7 +376,11 @@ head -c ` + strconv.Itoa(MaxWorkspaceFileBytes) + ` ` + q
 	case "missing":
 		return "", false, nil
 	case "ok":
-		return body, true, nil
+		text, _, err := takeFile(body, MaxWorkspaceFileBytes)
+		if err != nil {
+			return "", false, fmt.Errorf("read %s: %w", rel, err)
+		}
+		return text, true, nil
 	default:
 		return "", false, fmt.Errorf("read %s: unexpected status %q", rel, truncate(status, 40))
 	}
@@ -432,9 +434,9 @@ func ListNotes(ctx context.Context, tgt target.ExecutionTarget, dir string) ([]N
 	}
 	qDir := target.ShellQuote(cleanDir)
 	q := target.ShellQuote(p)
-	cmd := `if [ -L ` + qDir + ` ] || [ -L ` + q + ` ]; then printf 'symlink\n' >&2; exit 42; fi
+	cmd := printFileFn + `if [ -L ` + qDir + ` ] || [ -L ` + q + ` ]; then printf 'symlink\n' >&2; exit 42; fi
 [ -d ` + q + ` ] || exit 0; cd ` + q + ` && find . -maxdepth 2 -type f -name '*.md' | LC_ALL=C sort | head -n ` + strconv.Itoa(maxNotes) +
-		` | while IFS= read -r f; do [ -f "$f" ] && [ ! -L "$f" ] || continue; n=$(wc -c < "$f" | tr -d ' '); printf '%s\n%s\n' "${f#./}" "$n"; head -c ` + strconv.Itoa(maxNoteBytes) + ` "$f"; printf '\n'; done`
+		` | while IFS= read -r f; do [ -f "$f" ] && [ ! -L "$f" ] || continue; n=$(wc -c < "$f"); printf '%s\n%s\n' "${f#./}" "$n"; print_file "$f" ` + strconv.Itoa(maxNoteBytes) + `; done`
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: cmd, Shell: true, Timeout: execTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("list memory notes: %w", err)
@@ -467,21 +469,18 @@ func parseNotes(out string) ([]Note, error) {
 		if err != nil {
 			return notes, fmt.Errorf("list memory notes: bad size %q", truncate(sizeLine, 40))
 		}
-		shown := size
-		if shown > maxNoteBytes {
-			shown = maxNoteBytes
-		}
-		if shown+1 > len(after) {
-			return notes, errors.New("list memory notes: truncated file")
+		text, after, err := takeFile(after, maxNoteBytes)
+		if err != nil {
+			return notes, fmt.Errorf("list memory notes: %w", err)
 		}
 		notes = append(notes, Note{
 			Name:      path.Base(name),
 			Path:      path.Join(MemoryDir, name),
 			Size:      size,
-			Content:   after[:shown],
-			Truncated: size > shown,
+			Content:   text,
+			Truncated: size > maxNoteBytes,
 		})
-		rest = after[shown+1:]
+		rest = after
 	}
 	return notes, nil
 }
@@ -523,5 +522,5 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return textcut.Start(s, n) + "..."
 }

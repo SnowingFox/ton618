@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Remote is asked instead of the checkout's origin (BranchPush.Remote).
@@ -143,10 +145,7 @@ func (s *ServerPush) gitTo(ctx context.Context, in bool, stdin io.Reader, out io
 			return ctx.Err()
 		}
 		text := strings.ReplaceAll(strings.TrimSpace(problem.String()), s.relay.url, "the repository")
-		if len(text) > 600 {
-			text = text[:600]
-		}
-		return s.relay.why(fmt.Errorf("git %s: %w: %s", args[0], err, text))
+		return s.relay.why(fmt.Errorf("git %s: %w: %s", args[0], err, textcut.Start(text, 600)))
 	}
 	return nil
 }
