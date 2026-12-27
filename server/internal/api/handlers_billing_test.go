@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/machines"
@@ -32,6 +33,21 @@ func withPrincipal(h http.Handler, p *auth.Principal) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// signedInOnTheWeb makes p a member of its workspace with a session of the web app.
+func signedInOnTheWeb(t *testing.T, store *db.DB, p *auth.Principal) *auth.Principal {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := store.Pool().Exec(ctx, `INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $1 || '@test', $1) ON CONFLICT (id) DO NOTHING`, p.UserID, p.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, p.UserID) })
+	if err := store.AddWorkspaceMember(ctx, p.WorkspaceID, p.UserID, string(p.Role)); err != nil {
+		t.Fatal(err)
+	}
+	p.SessionID, p.ClientKind = "s-"+p.UserID, "web"
+	return p
 }
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -84,8 +100,8 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Billing: ledger, Ledger: ledger, Grants: broker, GrantStore: gstore})
 	router := srv.Router()
 
-	operator := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-operator", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
-	admin := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-admin", Role: auth.RoleAdmin, Scopes: []auth.Scope{auth.ScopeAll}}
+	operator := signedInOnTheWeb(t, store, &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-operator", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}})
+	admin := signedInOnTheWeb(t, store, &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-admin", Role: auth.RoleAdmin, Scopes: []auth.Scope{auth.ScopeAll}})
 	member := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-member", Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}}
 	do := func(p *auth.Principal, method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()

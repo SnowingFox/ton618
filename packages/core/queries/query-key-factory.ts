@@ -126,6 +126,7 @@ export const queryKeys = {
     detail: (id: string) => ["threads", "detail", id] as const,
     context: (id: string) => ["threads", "context", id] as const,
     git: (id: string) => ["threads", "git", id] as const,
+    output: (id: string, blockId: string) => ["threads", "output", id, blockId] as const,
     prs: (id: string) => ["threads", "prs", id] as const,
     sideThreads: (id: string) => ["threads", "side", id] as const,
   },

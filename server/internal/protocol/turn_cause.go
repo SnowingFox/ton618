@@ -75,6 +75,11 @@ func (c Cause) With(o Cause) Cause {
 	return Cause{By: c.By, Via: c.Via.Weaker(o.Via), Directly: c.Directly && o.Directly}
 }
 
+// Backs reports whether c confirms the person of o, with a sign-in that is at least as good.
+func (c Cause) Backs(o Cause) bool {
+	return o.By != "" && c.By == o.By && c.Via.strength() >= o.Via.strength()
+}
+
 // Cause is who caused the turn, and how.
 func (t TurnRecord) Cause() Cause {
 	return Cause{By: t.CausedBy, Via: t.CausedVia, Directly: t.CausedDirectly}

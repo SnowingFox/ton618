@@ -462,7 +462,8 @@ func (s *Server) handleDeleteOutcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok ||
+		!s.requirePerson(w, r, appAction{"delete an outcome", "Stop it", outcomePage(st.Outcome)}) {
 		return
 	}
 	s.removeOutcomeCheck(r.Context(), st.Outcome)

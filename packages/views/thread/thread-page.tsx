@@ -381,7 +381,7 @@ function ThreadPageContent({
                                 )}
                                 <WaitsForOwnerLine
                                   items={waitsForOwner}
-                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true })}
+                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true, intent: "read_waiting" })}
                                 />
                               </>
                             ) : undefined

@@ -94,8 +94,8 @@ func TestWhatAnOlderServerWritesStillWaitsForTheOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if waits, err := e.store.WaitsForOwner(ctx, e.bot.ID); err != nil || len(waits) != 1 || waits[0].ThreadCode != "TH-7" {
-		t.Fatalf("Alice sees %+v, %v, want his", waits, err)
+	if waits := e.forOwner(); len(waits) != 1 || waits[0].Shown.ThreadCode != "TH-7" {
+		t.Fatalf("Alice sees %+v, want his", waits)
 	}
 	e.budget() // of unknown cause, like both notes
 	id := e.waitStarted()

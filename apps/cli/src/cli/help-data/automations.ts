@@ -19,7 +19,7 @@ export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
     ['automations test <id>', 'A test run in a fresh thread, ignoring the daily cap'],
     ['automations enable|disable|restore <id>', 'Turn it on or off (turning on restarts the schedule from now)'],
     ['automations runs <id> [--limit N]', 'Run history: ran, skipped + reason, failed + reason, folded runs, thread, cost'],
-    ['automations approve|reject <id>', "Decide a captain's draft (people only)"],
+    ['automations approve|reject <id>', "Decide a captain's draft. Only a person can approve it, in the web or the desktop app"],
     ['automations delete <id> [--yes]', 'Delete it and its run history (people only)'],
   ],
   optionGroups: [

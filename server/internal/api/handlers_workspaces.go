@@ -107,6 +107,9 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if in.CreditsFallback != nil && !s.requirePerson(w, r, changeCreditsPolicy) {
+		return
+	}
 	patch := db.WorkspacePatch{
 		AllowPrivateThreads: in.AllowPrivateThreads,
 	}

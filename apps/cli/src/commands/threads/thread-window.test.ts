@@ -68,6 +68,28 @@ describe('commands on a long thread ask for its last turns (TON-540)', () => {
     for (const s of [watch, whoami, tasks]) expect(s.asked.every((q) => q.includes('limitTurns='))).toBe(true);
   });
 
+  test('watch finds the last text in an older turn', async () => {
+    const pages: string[] = [];
+    const turn = (n: number) => ({ id: `turn-${n}`, threadId: ID, turnIndex: n, userMessage: 'Go', status: 'failed' });
+    const { runtime, output } = createTestRuntime(({ path, query: q }) => {
+      if (path === '/api/threads') return { body: [thread] };
+      if (path === `/api/threads/${ID}`) return { body: { thread, turns: [turn(94)], blocks: [], latestSeq: 9, totalTurns: 100, totalBlocks: 2, hasMoreTurns: true, oldestTurnIndex: 94 } };
+      const before = Number(q.get('beforeTurnIndex'));
+      pages.push(`${before}`);
+      return { body: { turns: [turn(before - 50)], blocks: before === 44 ? [text(1)] : [], totalTurns: 100, hasMoreTurns: before !== 44, oldestTurnIndex: before - 50 } };
+    });
+    expect(await runCli(['node', 'ton', 'threads', 'watch', ID, '--json'], '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ lastTextPreview: 'Answer 1' });
+    expect(pages).toEqual(['94', '44']);
+  });
+
+  test('pictures: true, false and no choice are three requests', async () => {
+    const s = server();
+    const client = s.runtime.createClient({});
+    for (const compactAttachments of [true, false, undefined]) await client.getThread(ID, undefined, { compactAttachments });
+    expect(s.asked.map((q) => new URLSearchParams(q).get('compactAttachments'))).toEqual(['1', '0', null]);
+  });
+
   test('a server that does not know what older turns hold is asked for all of them', async () => {
     const s = server(true);
     expect(await ton(s, 'tasks', 'list', '--thread', ID, '--json')).toBe(0);

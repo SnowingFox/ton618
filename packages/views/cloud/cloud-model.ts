@@ -258,6 +258,7 @@ const END_REASON: Record<string, string> = {
   max_run: "Reached the longest run",
   thread_deleted: "Thread deleted",
   moved: "Thread moved",
+  replaced: "Replaced by a new sandbox",
   template_outdated: "Agent version outdated",
   lost: "Lost by the provider",
   orphan: "Cleaned up",
