@@ -175,18 +175,15 @@ func (w *PlaceWait) MakeRoom(ctx context.Context) bool {
 func (w *PlaceWait) makeRoom(ctx context.Context) bool {
 	s := w.s
 	person := strings.TrimSpace(w.req.OwnerUserID)
-	if person == "" {
+	s.places.mu.Lock()
+	place := w.place
+	s.places.mu.Unlock()
+	if person == "" || !place.PauseHelps() {
 		return false
 	}
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
 		s.logf("cloud: make room: %v", err)
-		return false
-	}
-	s.places.mu.Lock()
-	place := w.place
-	s.places.mu.Unlock()
-	if !place.PauseHelps() {
 		return false
 	}
 	rows = slices.DeleteFunc(rows, func(r db.CloudSandboxRow) bool {

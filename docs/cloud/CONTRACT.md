@@ -317,7 +317,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 3. Stop ends the wait. After 30 minutes the turn fails with `limit_reached`. A restart, a hand-over or a hold of new turns ends it like any turn that a server update cut, with Retry.
 4. A captain hears how many run. Its instructions name the limit. `GET /api/cloud` has `ownRunning` (`running`, `allowed`) for a person and for a captain's turn, not for other agents. The answer to a create of Cloud crew has the same `ownRunning` for the same callers, counted before that crew's own sandbox starts. Both leave it out where a person has no limit. `GET /api/cloud/memory` has `running` and `allowedRunning` for Settings > Usage > Sandboxes.
 
-Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes of a person or a workspace never waits.
+Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes of a person or a workspace never waits. The limits of kept sandboxes are checked first, those of the services too: nobody's sandbox is paused when no service could keep a new one.
 
 **When Cloud is full** (`cloud_full`: every service keeps as many sandboxes as it may, or a provider's disk or our balance there is too low), a turn waits in the same way, with `scope` `service`. No sandbox is paused for it, because that makes no room. Whoever waits for a kept place goes before later new sandboxes, and holds up nobody who only wakes one. Everything that is no turn gets `cloud_full` at once.
 

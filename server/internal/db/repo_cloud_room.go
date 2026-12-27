@@ -143,6 +143,7 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	}
 	// Each service is asked by itself: the same size can have more memory at the next one.
 	workspace := fullPlace(protocol.CloudPlaceWorkspace, running, limits.WorkspaceRunning, 0, 0, 0)
+	keptFull := false    // a service would do once it may keep another one
 	var full *CloudPlace // the one to wait for: the first that can have room again
 	waitFor := func(p *CloudPlace) {
 		if full == nil || (full.Never() && !p.Never()) {
@@ -151,6 +152,21 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	}
 	for i := range candidates {
 		c := &candidates[i]
+		var live, all, liveMB int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state NOT IN ('paused','killing')), COUNT(*),
+				COALESCE(SUM(memory_mb) FILTER (WHERE state NOT IN ('paused','killing')), 0)
+			FROM cloud_sandboxes WHERE service_id = $1 AND state NOT IN ('killed','failed')`, c.ServiceID).Scan(&live, &all, &liveMB); err != nil {
+			return nil, nil, fmt.Errorf("count cloud places at a service: %w", err)
+		}
+		if limits.ServiceKept > 0 && (limits.KeptTaken || all >= limits.ServiceKept) {
+			// Before the limits below: a pause makes room there, and still nothing could start here (TON-561).
+			if never := (CloudPlace{Scope: protocol.CloudPlacePerson, Unit: protocol.CloudPlaceMemory, Used: ownMB, Limit: limits.PersonMemoryMB, Need: c.MemoryMB}); person != "" && never.Never() {
+				waitFor(&never)
+			} else {
+				keptFull = true
+			}
+			continue
+		}
 		if person != "" {
 			if p := fullPlace(protocol.CloudPlacePerson, ownRunning, limits.PersonRunning, ownMB, limits.PersonMemoryMB, c.MemoryMB); p != nil {
 				waitFor(p)
@@ -161,15 +177,6 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 			waitFor(workspace)
 			continue
 		}
-		var live, all, liveMB int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state NOT IN ('paused','killing')), COUNT(*),
-				COALESCE(SUM(memory_mb) FILTER (WHERE state NOT IN ('paused','killing')), 0)
-			FROM cloud_sandboxes WHERE service_id = $1 AND state NOT IN ('killed','failed')`, c.ServiceID).Scan(&live, &all, &liveMB); err != nil {
-			return nil, nil, fmt.Errorf("count cloud places at a service: %w", err)
-		}
-		if limits.ServiceKept > 0 && (limits.KeptTaken || all >= limits.ServiceKept) {
-			continue
-		}
 		busy := fullPlace(protocol.CloudPlaceService, live, c.MaxRunning, liveMB, c.MaxMemoryMB, c.MemoryMB)
 		if busy == nil {
 			return c, nil, nil
@@ -178,7 +185,7 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 		waitFor(busy)
 	}
 	switch {
-	case full != nil:
+	case full != nil && !(full.Never() && keptFull):
 	case own > 0: // every service keeps as many as it may: ending one of theirs is what helps
 		return tooMany("Cloud can't keep more sandboxes right now. End one of yours to start a new one", own)
 	default:

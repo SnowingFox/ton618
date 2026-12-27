@@ -563,3 +563,69 @@ func TestATurnWaitsWhenCloudIsFull(t *testing.T) {
 		})
 	}
 }
+
+// No service may keep another sandbox: then a pause makes no room, whatever other limit is reached as well, and the person's
+// idle sandbox runs on (TON-561). When one service may, the pause helps and the new sandbox starts there.
+func TestNoPauseThatMakesNoRoom(t *testing.T) {
+	ctx := context.Background()
+	limits := map[string]func(*sandbox.Config){
+		"running":   func(c *sandbox.Config) { c.Person.Running = 1 },
+		"memory":    func(c *sandbox.Config) { c.Person.MemoryMB = 4096 },
+		"workspace": func(c *sandbox.Config) { c.MaxRunning = 1 },
+	}
+	for name, limit := range limits {
+		for _, services := range [][]string{{"a"}, {"a", "b"}} {
+			t.Run(fmt.Sprintf("%s, %d", name, len(services)), func(t *testing.T) {
+				e := &placeEnv{env: newEnv(t, func(c *sandbox.Config) {
+					c.IdleAfter, c.PausedRetention, c.MaxRunning, c.MaxKeptService = time.Hour, time.Hour, 0, 1
+					c.Sizes, c.DefaultSize = []sandbox.Size{{ID: "small", VCPU: 2, MemoryMB: 4096, DiskMB: 8192}}, "small"
+					limit(c)
+				}, services...)}
+				e.svc.SetWorkSaver(proven)
+				old, end := e.used("usr-a", "old")
+				end()
+				req := e.req("usr-a", "new")
+				_, err := e.svc.Ensure(ctx, req)
+				p := sandbox.FullPlace(err)
+				if len(services) == 1 {
+					if code, text := codeAndText(err); code != protocol.CloudErrKeptLimitReached || p != nil || !strings.Contains(text, "End one of yours") {
+						t.Errorf("%s %q, to wait for %+v", code, text, p)
+					}
+					if got := e.get(old.ID); got.State != protocol.CloudSandboxRunning {
+						t.Errorf("the idle one is %s", got.State)
+					}
+					return
+				}
+				if p == nil || p.Scope == "service" {
+					t.Fatalf("to wait for %+v (%v)", p, err)
+				}
+				w := e.svc.WaitForPlace(req, *p)
+				defer w.Leave()
+				if !w.MakeRoom(ctx) || e.get(old.ID).State != protocol.CloudSandboxPaused {
+					t.Errorf("the idle one is %s", e.get(old.ID).State)
+				}
+				if st, err := e.svc.Ensure(ctx, req); err != nil || st.Row.ServiceID == old.ServiceID {
+					t.Errorf("with room: %+v, %v", st, err)
+				}
+			})
+		}
+	}
+}
+
+// A sandbox that never fits doesn't wait until a service may keep another one.
+func TestTooLargeWhileNoServiceKeepsAnother(t *testing.T) {
+	ctx := context.Background()
+	e := newPlaceEnv(t, func(c *sandbox.Config) { c.Person.MemoryMB, c.MaxKeptService = 8192, 1 })
+	if _, err := e.svc.Ensure(ctx, e.req("usr-a", "one")); err != nil {
+		t.Fatal(err)
+	}
+	req := e.req("usr-b", "big")
+	if _, err := e.svc.Ensure(ctx, req); sandbox.FullPlace(err) == nil || !sandbox.FullPlace(err).Kept {
+		t.Errorf("one that fits: %v", err)
+	}
+	req.Size = "big"
+	_, err := e.svc.Ensure(ctx, req)
+	if code, text := codeAndText(err); code != protocol.CloudErrLimitReached || sandbox.FullPlace(err) != nil || !strings.Contains(text, "Pick a smaller size") {
+		t.Errorf("one that never fits: %s %q", code, text)
+	}
+}

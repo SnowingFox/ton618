@@ -274,3 +274,13 @@ func TestATurnWaitsWhileCloudIsFull(t *testing.T) {
 		})
 	}
 }
+
+// The wait ends at the time that the page shows, also when the next try would come later (TON-561).
+func TestTheWaitForAPlaceEndsOnTime(t *testing.T) {
+	e := newPlaceWaitEnv(t, time.Minute)
+	t.Cleanup(turn.SetPlaceWaitForTest(time.Minute, 500*time.Millisecond))
+	tr := e.start(e.c)
+	if got, _ := e.ends(e.c, tr.ID); got.Status != protocol.TurnStatusFailed || got.ErrorCode != protocol.CloudErrLimitReached {
+		t.Errorf("turn %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+	}
+}
