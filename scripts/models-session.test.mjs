@@ -277,3 +277,24 @@ describe.skipIf(!hasChromium())("Subscriptions on a computer", () => {
     }
   }, 20_000);
 });
+
+test.skipIf(!hasChromium())("what somebody has chosen or typed on Usage goes with them", async () => {
+  const data = account("Ada", "admin", "ws");
+  const cost = () => (data["/api/auth/me"].userId === "Bo" ? 22 : 77);
+  const t = await openPage(browser, { script, css, path: "/settings/usage", data, onRequest: async ({ path }) => (path === "/api/usage" ? { json: { totals: { totalTokens: 10, inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalCostUsd: cost(), turnCount: 1, threadCount: 1 }, byModel: [], byHarness: [], turns: [], daily: [] } } : path === "/api/usage/summary" ? { body: "null", contentType: "application/json" } : undefined) });
+  try {
+    const field = t.page.getByPlaceholder("200"), range = (name) => t.page.getByRole("tab", { name, exact: true });
+    await t.page.getByText("$77.00", { exact: true }).first().waitFor();
+    await range("7d").click();
+    await t.page.getByRole("button", { name: "Set budget" }).click();
+    await field.fill("379.35");
+    Object.assign(data, account("Bo", "member", "ws"));
+    await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+    await t.page.getByText("$22.00", { exact: true }).first().waitFor();
+    expect([await field.count(), await range("30d").getAttribute("aria-selected")]).toEqual([0, "true"]);
+    expect(await t.page.locator("body").innerText()).not.toMatch(/379\.35|\$77/);
+    expect(t.errors).toEqual([]);
+  } finally {
+    await t.close();
+  }
+}, 20_000);

@@ -45,7 +45,7 @@ async function open(label) {
     }
     return json(p.endsWith("s") ? [] : {});
   });
-  await page.goto("https://fixture.invalid/settings/usage");
+  await page.goto("https://fixture.invalid/settings/usage#sandboxes");
   const heading = page.locator('[data-slot="cloud-sandbox-detail"] h2').first();
   const title = async () => ((await heading.count()) ? heading.innerText() : "");
   await page.getByRole("heading", { name: "Readme" }).waitFor();

@@ -15,7 +15,7 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { BillingSettings } from "../settings/billing-settings";
-import { UsageSummarySections } from "../settings/usage/usage-summary-sections";
+import { CloudTimeLeft, UsageSummarySections } from "../settings/usage/usage-summary-sections";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import { FALLBACK_PLANS } from "./billing-shared";
 
@@ -169,7 +169,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    const usageHtml = renderWithClient(qc, <UsageSummarySections />);
+    const usageHtml = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>);
     expect(usageHtml).toContain("Workspace credits");
     expect(usageHtml).toContain("Cloud time");
     expect(usageHtml).toContain("Your plan has no Cloud time");
@@ -205,7 +205,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).not.toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    const usageHtml = renderWithClient(qc, <UsageSummarySections />);
+    const usageHtml = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>);
     expect(usageHtml).toContain("Cloud time");
     expect(usageHtml).toContain("300,000 minutes left");
     expect(usageHtml).toContain("Cloud charges");

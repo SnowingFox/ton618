@@ -171,6 +171,7 @@ export const queryKeys = {
         q.to ?? "",
         q.harness ?? "all",
         q.limit ?? 0,
+        q.tz ?? "",
       ] as const,
   },
   workstreams: {

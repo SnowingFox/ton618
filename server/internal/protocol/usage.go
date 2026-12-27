@@ -115,7 +115,7 @@ type UsageBreakdownRow struct {
 	CostUSD      float64 `json:"costUsd"`
 }
 
-// UsageDailyPoint represents a single UTC calendar day in the usage timeline / heatmap.
+// UsageDailyPoint represents a single calendar day in the usage timeline / heatmap, in UsageAnalyticsResponse.TimeZone.
 type UsageDailyPoint struct {
 	Day          string  `json:"day"` // YYYY-MM-DD
 	TotalTokens  int64   `json:"totalTokens"`
@@ -150,6 +150,7 @@ type UsageAnalyticsResponse struct {
 	Range     string              `json:"range"`
 	From      string              `json:"from,omitempty"`
 	To        string              `json:"to,omitempty"`
+	TimeZone  string              `json:"timeZone"` // the days of Daily are those of this zone
 	Harness   string              `json:"harness,omitempty"`
 	Totals    UsageTotals         `json:"totals"`
 	ByHarness []UsageBreakdownRow `json:"byHarness"`

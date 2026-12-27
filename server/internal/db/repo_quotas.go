@@ -536,17 +536,18 @@ func (d *DB) QueryUsageAnalytics(
 	harnessFilter string,
 	limit int,
 ) (protocol.UsageAnalyticsResponse, error) {
-	return d.QueryUsageAnalyticsForUser(ctx, workspaceID, "", fromTime, toTime, harnessFilter, limit)
+	return d.QueryUsageAnalyticsForUser(ctx, workspaceID, "", fromTime, toTime, harnessFilter, limit, time.UTC)
 }
 
 // QueryUsageAnalyticsForUser scopes per-turn rows (and thread titles) so other users' private
-// threads are never exposed to viewerUserID (even workspace admins).
+// threads are never exposed to viewerUserID (even workspace admins). Its days are those of loc.
 func (d *DB) QueryUsageAnalyticsForUser(
 	ctx context.Context,
 	workspaceID, viewerUserID string,
 	fromTime, toTime *time.Time,
 	harnessFilter string,
 	limit int,
+	loc *time.Location,
 ) (protocol.UsageAnalyticsResponse, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
@@ -563,6 +564,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	}
 
 	res := protocol.UsageAnalyticsResponse{
+		TimeZone:  loc.String(),
 		Harness:   harnessFilter,
 		ByHarness: make([]protocol.UsageBreakdownRow, 0),
 		ByModel:   make([]protocol.UsageBreakdownRow, 0),
@@ -696,80 +698,9 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	}
 	mRows.Close()
 
-	// 4. Daily buckets (UTC YYYY-MM-DD)
-	dRows, err := d.pool.Query(ctx, `
-		SELECT
-			TO_CHAR(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-			COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
-			COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
-			COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
-			COALESCE(SUM(u.cache_read_tokens + u.cache_write_tokens), 0) AS cache_tokens,
-			COALESCE(SUM(u.cost_usd), 0) AS cost_usd,
-			COUNT(DISTINCT u.turn_id) AS turns
-		FROM turn_usage u
-		INNER JOIN turns tr ON tr.id = u.turn_id
-		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
-			AND `+visibleUsageSQL("$5")+`
-			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
-		GROUP BY day
-		ORDER BY day ASC
-	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
-	if err != nil {
-		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query daily usage: %w", err)
-	}
-	dayMap := make(map[string]protocol.UsageDailyPoint)
-	rawDays := make([]protocol.UsageDailyPoint, 0)
-	var maxDailyTokens int64
-	for dRows.Next() {
-		var pt protocol.UsageDailyPoint
-		if err := dRows.Scan(
-			&pt.Day, &pt.TotalTokens, &pt.InputTokens, &pt.OutputTokens,
-			&pt.CacheTokens, &pt.CostUSD, &pt.Turns,
-		); err != nil {
-			dRows.Close()
-			return protocol.UsageAnalyticsResponse{}, fmt.Errorf("scan daily usage: %w", err)
-		}
-		if pt.TotalTokens > maxDailyTokens {
-			maxDailyTokens = pt.TotalTokens
-		}
-		dayMap[pt.Day] = pt
-		rawDays = append(rawDays, pt)
-	}
-	if err := dRows.Err(); err != nil {
-		dRows.Close()
-		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("iterate daily usage: %w", err)
-	}
-	dRows.Close()
-
-	// Gap-fill continuous UTC calendar days when a bounded range <= 366 days is queried.
-	if fromTime != nil && toTime != nil {
-		startDay := time.Date(fromTime.UTC().Year(), fromTime.UTC().Month(), fromTime.UTC().Day(), 0, 0, 0, 0, time.UTC)
-		endDay := time.Date(toTime.UTC().Year(), toTime.UTC().Month(), toTime.UTC().Day(), 0, 0, 0, 0, time.UTC)
-		spanDays := int(endDay.Sub(startDay)/(24*time.Hour)) + 1
-		if spanDays > 0 && spanDays <= 366 {
-			for cur := startDay; !cur.After(endDay); cur = cur.AddDate(0, 0, 1) {
-				key := cur.Format("2006-01-02")
-				if pt, ok := dayMap[key]; ok {
-					pt.Intensity = computeUsageIntensity(pt.TotalTokens, maxDailyTokens)
-					res.Daily = append(res.Daily, pt)
-				} else {
-					res.Daily = append(res.Daily, protocol.UsageDailyPoint{Day: key, Intensity: 0})
-				}
-			}
-		} else {
-			for _, pt := range rawDays {
-				pt.Intensity = computeUsageIntensity(pt.TotalTokens, maxDailyTokens)
-				res.Daily = append(res.Daily, pt)
-			}
-		}
-	} else {
-		for _, pt := range rawDays {
-			pt.Intensity = computeUsageIntensity(pt.TotalTokens, maxDailyTokens)
-			res.Daily = append(res.Daily, pt)
-		}
+	// 4. Days
+	if res.Daily, err = d.usageByDay(ctx, workspaceID, viewerUserID, fromTime, toTime, harnessFilter, loc); err != nil {
+		return protocol.UsageAnalyticsResponse{}, err
 	}
 
 	// 5. Recent per-turn rows

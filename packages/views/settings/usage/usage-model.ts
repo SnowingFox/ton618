@@ -4,6 +4,7 @@ import type {
   UsageRange,
   UsageTotals,
 } from "@ton618/core";
+import { localTimeZone } from "./usage-summary-model";
 
 // ---------------------------------------------------------------------------
 // Range selection
@@ -71,6 +72,7 @@ export function buildUsageQuery(
 ): UsageQuery {
   const base: UsageQuery = {
     harness: harness === "all" ? "all" : (harness as UsageQuery["harness"]),
+    tz: localTimeZone(),
     limit,
   };
   if (state.range === "custom" && state.from && state.to) {

@@ -9,6 +9,17 @@ import { formatRunningTime } from "./usage-model";
 
 export const monthDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
+/** Not "sandboxes": that is the tab in the address, and a browser would scroll past the tabs to it. */
+export const SANDBOXES_SECTION = "sandboxes-section";
+
+/** The section is below, in the same tab. */
+function showSection(event: React.MouseEvent): void {
+  const section = document.getElementById(SANDBOXES_SECTION);
+  if (!section || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  section.scrollIntoView({ block: "start" });
+}
+
 /** Where the period's Cloud time went: one quiet line that opens the list by thread. */
 export function CloudPeriodLines({ cloud, showFree }: { cloud: CloudPeriodUsage; showFree: boolean }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
@@ -48,7 +59,7 @@ export function CloudPeriodLines({ cloud, showFree }: { cloud: CloudPeriodUsage;
             </li>
           ))}
           <li>
-            <AppLink to={sandboxesPath()} className="transition-colors hover:text-foreground">
+            <AppLink to={sandboxesPath()} onClick={showSection} className="transition-colors hover:text-foreground">
               More under Sandboxes
             </AppLink>
           </li>

@@ -739,6 +739,8 @@ export type CloudTurnErrorCode =
 export interface CloudSandboxUsage {
   from: string;
   to: string;
+  /** Of `days`: the one that was asked for, or UTC when the server doesn't know it. Older servers leave it out. */
+  timeZone?: string;
   seconds: number;
   unitSeconds: number;
   freeUnitSeconds: number;

@@ -5,6 +5,7 @@ package protocol
 type CloudSandboxUsage struct {
 	From        string `json:"from"`
 	To          string `json:"to"`
+	TimeZone    string `json:"timeZone"` // of Days
 	Seconds     int64  `json:"seconds"`
 	UnitSeconds int64  `json:"unitSeconds"`
 	// The parts of UnitSeconds: a person's free time, the plan's minutes, and the plan's credits or the balance.
