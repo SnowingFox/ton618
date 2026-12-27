@@ -10,11 +10,11 @@ import {
   homeFromEntries,
   locationOnTarget,
   locationSummary,
-  machineSubtitleForProject,
   parentDir,
   popStep,
   popToCreate,
   projectCwdOnTarget,
+  projectFolderLabel,
   projectLocations,
   projectSourceLabel,
   pushStep,
@@ -273,12 +273,12 @@ describe("composer project ↔ machine", () => {
     expect(threadCreateCwd(null, "tgt-a", "")).toBeUndefined();
   });
 
-  test("machine menu subtitle: the path where it lives, else Clones on first run for repos", () => {
-    expect(machineSubtitleForProject(repo, "tgt-b")).toBe("~/.ton618/workbench/acme/web");
-    expect(machineSubtitleForProject(repo, "tgt-a")).toBe("~/dev/web");
-    expect(machineSubtitleForProject(repo, "tgt-c")).toBe("Clones on first run");
-    expect(machineSubtitleForProject(folder, "tgt-c")).toBeNull();
-    expect(machineSubtitleForProject(null, "tgt-a")).toBeNull();
+  test("the folder on a computer: its path where the project lives, else that a repository is cloned", () => {
+    expect(projectFolderLabel(repo, "tgt-b")).toBe("~/.ton618/workbench/acme/web");
+    expect(projectFolderLabel(repo, "tgt-a")).toBe("~/dev/web");
+    expect(projectFolderLabel(repo, "tgt-c")).toBe("Clones on first run");
+    expect(projectFolderLabel(folder, "tgt-c")).toBeNull();
+    expect(projectFolderLabel(null, "tgt-a")).toBeNull();
   });
 
   test("project search matches names first, then repo or path", () => {

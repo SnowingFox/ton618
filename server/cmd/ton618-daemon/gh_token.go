@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // realGHEnv names the real gh binary for the shim (default: the first `gh` on PATH that is
@@ -207,14 +208,14 @@ func normalizeRepoArg(raw string) string {
 
 // repoFromGitRemote returns owner/name of the github.com `origin` of the checkout at dir.
 func repoFromGitRemote(dir string) string {
-	cmd := exec.Command("git", "remote", "get-url", "origin")
+	cmd := exec.Command("sh", "-c", target.RemoteAddressShellFn+"remote_address . origin")
 	cmd.Dir = dir
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
-	return node.RepoFromRemoteURL(strings.TrimSpace(string(out)))
+	return node.RepoFromRemoteURL(target.ParseRemoteAddress(string(out)))
 }
 
 // findRealGH locates the real gh: $TON618_REAL_GH, else the first gh on PATH that isn't this

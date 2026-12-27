@@ -3,8 +3,8 @@ export { ApproveGoalCard, OutcomeActionCard, PendingOutcomeApprovalCard } from "
 export { OutcomeCard, OutcomeCardSkeleton, StatusDot } from "./outcome-card";
 export { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 export { OutcomeDecisionCards } from "./outcome-decision-asks";
+export { ConfirmButton } from "./confirm-button";
 export {
-  ConfirmButton,
   OutcomeDetailSkeleton,
   OutcomeDetailView,
   OutcomeHeaderActions,

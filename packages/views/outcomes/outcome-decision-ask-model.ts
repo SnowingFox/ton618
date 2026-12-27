@@ -28,6 +28,8 @@ export type OutcomeAskChoice =
   | "add-budget"
   | "approve-plan"
   | "reject-plan"
+  | "approve-proof"
+  | "reject-proof"
   | "complete"
   /** Keep monitoring instead of completing. */
   | "resume";
@@ -41,7 +43,7 @@ export interface OutcomeAskOption {
 }
 
 export interface OutcomeAsk {
-  kind: "budget" | "paused" | "plan" | "complete";
+  kind: "budget" | "paused" | "plan" | "proof" | "complete";
   /** Stable per decision (budget: the request id), so a new request is a new question. */
   key: string;
   title: string;
@@ -115,6 +117,21 @@ export function outcomeDecisionAsks(outcome: Outcome): OutcomeAsk[] {
       options: [
         { choice: "approve-plan", label: "Approve", description: "Switch to the new plan", answer: "Approved" },
         { choice: "reject-plan", label: "Keep current", description: "Stay on the running plan", answer: "Kept the current plan" },
+      ],
+    });
+  }
+  if (outcome.pendingProof) {
+    asks.push({
+      kind: "proof",
+      key: `proof:${outcome.pendingProof.id}`,
+      title: "New proof",
+      prompt: outcome.pendingProof.proof,
+      context: "Checks use the current proof until you decide.",
+      askedBy: outcome.pendingProof.requestedByName?.trim() || captain,
+      askedAt: outcome.pendingProof.requestedAt,
+      options: [
+        { choice: "approve-proof", label: "Approve", description: "Measure this way from now on", answer: "Approved" },
+        { choice: "reject-proof", label: "Keep current", description: "Go on measuring as before", answer: "Kept the current proof" },
       ],
     });
   }

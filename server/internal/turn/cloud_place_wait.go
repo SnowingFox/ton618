@@ -32,7 +32,7 @@ func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *check
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pause):
+		case <-time.After(min(pause, time.Until(until))): // the page shows until
 		}
 		pause = placeWaitTry
 		if c.startsNoTurns(ctx) {
@@ -57,7 +57,7 @@ func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *check
 		if now == nil || ctx.Err() != nil {
 			return err
 		}
-		if errors.Is(err, sandbox.ErrNoRoom) {
+		if errors.Is(err, sandbox.ErrNoRoom) || now.Account {
 			pause = placeWaitNoRoom
 		}
 		full = now

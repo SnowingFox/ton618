@@ -56,7 +56,7 @@ export function answers({ role = "member", empty = false, projects = PROJECTS, c
     "/api/targets": TARGETS,
     "/api/devices": DEVICES,
     "/api/nodes": DEVICES.map((d) => ({ id: d.nodeId, kind: "device", status: d.online ? "online" : "offline", name: d.name })),
-    "/api/cloud": { enabled: true, running: 0, provider: { available: true } },
+    "/api/cloud": { enabled: true, running: 0, provider: { available: true }, limits: { pausedRetentionSeconds: 7 * 86400 } },
     "/api/machines/config": { enabled: true },
     "/api/targets/mac/dirs": ["storefront", "notes", "design"].map((name) => ({ path: `/Users/lee/${name}`, name, isGitRepo: true, branch: "main" })),
     "/api/targets/mac/branches": { current: "main", defaultBranch: "main", branches: ["main"] },

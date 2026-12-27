@@ -21,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Workspace is the machine's persistent workspace (the docker volume / CF disk).
@@ -273,7 +274,7 @@ func (t *tailBuffer) WriteLine(s string) {
 	t.b = append(t.b, s...)
 	t.b = append(t.b, '\n')
 	if len(t.b) > t.max {
-		t.b = append([]byte(nil), t.b[len(t.b)-t.max:]...)
+		t.b = append([]byte(nil), textcut.End(t.b, t.max)...)
 	}
 }
 

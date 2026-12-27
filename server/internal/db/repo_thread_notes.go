@@ -43,6 +43,71 @@ type Note struct {
 	Within time.Duration
 }
 
+// NoteFacts say whose doing a note is, for whoever decides which turn may read it.
+type NoteFacts struct {
+	Cause      protocol.Cause
+	ServerText protocol.ServerText
+	NoOthers   bool // MessageSource.NoOthers
+	ForOwner   bool
+	Due        bool // it starts a turn of its own soon, if none takes it before
+}
+
+// TakenNote is a note that a turn has claimed.
+type TakenNote struct {
+	protocol.QueuedMessage
+	ForOwner, Due bool
+}
+
+// Facts are the facts of the note.
+func (n TakenNote) Facts() NoteFacts {
+	f := NoteFacts{Cause: n.Cause(), ForOwner: n.ForOwner, Due: n.Due}
+	if n.Source != nil {
+		f.ServerText, f.NoOthers = n.Source.ServerText, n.Source.NoOthers
+	}
+	return f
+}
+
+// NoteChoice says which of the waiting notes a turn takes. The zero value: the oldest ones.
+type NoteChoice struct {
+	Stays func(NoteFacts) bool // it leaves these behind
+	First func(NoteFacts) bool // these come before the others when there are more than one turn takes
+}
+
+// of picks from notes, oldest first, at most maxNotesPerTurn, and keeps their order.
+func (c NoteChoice) of(notes []TakenNote) []TakenNote {
+	if c.Stays != nil {
+		notes = slices.DeleteFunc(notes, func(n TakenNote) bool { return c.Stays(n.Facts()) })
+	}
+	if len(notes) <= maxNotesPerTurn || c.First == nil {
+		return notes[:min(len(notes), maxNotesPerTurn)]
+	}
+	first := 0
+	for _, n := range notes {
+		if first < maxNotesPerTurn && c.First(n.Facts()) {
+			first++
+		}
+	}
+	others := maxNotesPerTurn - first
+	return slices.DeleteFunc(notes, func(n TakenNote) bool {
+		left := &others
+		if c.First(n.Facts()) {
+			left = &first
+		}
+		*left--
+		return *left < 0
+	})
+}
+
+// rowWithMore reads more columns behind those of a message.
+type rowWithMore struct {
+	pgx.CollectableRow
+	more []any
+}
+
+func (r rowWithMore) Scan(dest ...any) error {
+	return r.CollectableRow.Scan(append(dest, r.more...)...)
+}
+
 // WaitedNote is the last line of what another person set off and the owner reads later (TON-499). It is part of a
 // query, so it has no quote, % or _ in it.
 const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
@@ -156,15 +221,34 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 // TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
 // actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: the turn started by itself, so it
 // takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499).
-func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error) {
-	rows, err := d.pool.Query(ctx, `
-		WITH mine AS (UPDATE thread_notes SET turn_id = $5 WHERE id = ANY(ARRAY(
-			SELECT n.id FROM `+nextNotes+` FOR UPDATE SKIP LOCKED)) RETURNING *)
-		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, strings.TrimSpace(actingUser), cause, maxNotesPerTurn, turnID)
-	if err != nil {
-		return nil, fmt.Errorf("take notes: %w", err)
+func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, choice NoteChoice) (out []TakenNote, err error) {
+	most := maxNotesPerTurn
+	if choice.Stays != nil || choice.First != nil {
+		most = 2 * MaxNotesPerThread // all: the oldest ones must not keep those behind them out
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (protocol.QueuedMessage, error) { return scanQueuedMessage(row) })
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+noteCols+`, `+forOwnerNote+`, n.due_at IS NOT NULL FROM `+nextNotes+` FOR UPDATE SKIP LOCKED`, threadID, strings.TrimSpace(actingUser), cause, most)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (n TakenNote, err error) {
+			n.QueuedMessage, err = scanQueuedMessage(rowWithMore{row, []any{&n.ForOwner, &n.Due}})
+			return n, err
+		})
+		if err != nil {
+			return err
+		}
+		out = choice.of(out)
+		ids := make([]string, len(out))
+		for i, n := range out {
+			ids[i] = n.ID
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE thread_notes SET turn_id = $2 WHERE id = ANY($1)`, ids, turnID)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("take notes: %w", err)
 	}
@@ -301,7 +385,7 @@ func (d *DB) NoteAgain(ctx context.Context, threadID string, ids []string) (rest
 }
 
 // ReasonWaitsUnread is why an automation's run ends without a turn although its message is kept.
-const ReasonWaitsUnread = "It started no turn: it is read with the next message a person writes there"
+const ReasonWaitsUnread = "It started no turn: it waits in the thread until a person reads it"
 
 // PutAside takes messages out of the thread's queue, with their text and attachments as given: they start no turn, and
 // a later one of userID ("" = of anybody) reads them. forOwner: see Note. The automation runs and timers they stand for

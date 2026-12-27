@@ -66,6 +66,7 @@ type Coordinator struct {
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	needsPersonFn         RouteNeedsPerson                                                       // SetRouteNeedsPerson
+	hostNeedsPersonFn     HostNeedsPerson                                                        // SetHostNeedsPerson
 	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck

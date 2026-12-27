@@ -15,6 +15,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 const (
@@ -455,6 +456,9 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 				env["ANTHROPIC_API_KEY"] = "magpie"
 			}
 		}
+		if openCodeOwnEntry(req) {
+			env["OPENCODE_CONFIG_CONTENT"] = withOpenCodeEntry(env["OPENCODE_CONFIG_CONTENT"], req)
+		}
 	}
 
 	return env
@@ -686,7 +690,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 func (b *cappedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return strings.TrimSpace(b.buf.String())
+	return strings.TrimSpace(textcut.Whole(b.buf.String()))
 }
 
 // ReadOnlyDenyMessage is what a read-only turn's agent is told when it tries to change something.

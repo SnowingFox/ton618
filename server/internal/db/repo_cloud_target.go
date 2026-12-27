@@ -119,13 +119,18 @@ const CloudReconcileLockID int64 = 618000203
 // when another server holds it. The lock is a session lock on a dedicated connection, released
 // when fn returns.
 func (d *DB) WithCloudReconcileLock(ctx context.Context, fn func(context.Context)) (ran bool, err error) {
+	return d.asOnlyServer(ctx, CloudReconcileLockID, fn)
+}
+
+// asOnlyServer is WithCloudReconcileLock for any lock.
+func (d *DB) asOnlyServer(ctx context.Context, lockID int64, fn func(context.Context)) (ran bool, err error) {
 	conn, err := d.pool.Acquire(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer conn.Release()
 	var got bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, CloudReconcileLockID).Scan(&got); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&got); err != nil {
 		return false, err
 	}
 	if !got {
@@ -134,7 +139,7 @@ func (d *DB) WithCloudReconcileLock(ctx context.Context, fn func(context.Context
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, CloudReconcileLockID)
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, lockID)
 	}()
 	fn(ctx)
 	return true, nil

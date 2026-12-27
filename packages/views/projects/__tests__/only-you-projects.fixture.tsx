@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { applyWorkspaceEventToQueryClient, CoreProvider, createDefaultQueryClient, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
+import { applyWorkspaceEventToQueryClient, CoreProvider, createDefaultQueryClient, openPersonStorage, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
 import { Button, Toaster, TooltipProvider } from "@ton618/ui";
 import { CaptainDialogHost } from "../../captains/captain-dialog";
 import { openEditCaptainDialog, openNewCaptainDialog } from "../../captains/captain-dialog-store";
@@ -96,9 +96,12 @@ function Page(): React.JSX.Element {
   }
 }
 
+openPersonStorage("u", "u"); // the app does it before it shows any page: drafts are kept per person
 const queryClient = createDefaultQueryClient();
 /** A test calls it when it changed a project "in another tab": what the server's event does here. */
 (window as unknown as { projectsUpdated: () => void }).projectsUpdated = () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never);
+/** The same for a computer that goes offline or comes back. */
+(window as unknown as { computerChanged: (status: string) => void }).computerChanged = (status) => applyWorkspaceEventToQueryClient(queryClient, { type: "node.status", nodeId: "n-mac", status } as never);
 
 createRoot(document.getElementById("root")!).render(
   <MemoryRouter>

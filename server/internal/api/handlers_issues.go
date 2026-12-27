@@ -789,15 +789,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 	queryCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
-	fullRepo := ""
-	if remRes, rerr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
-		Command: "git",
-		Args:    []string{"remote", "get-url", "origin"},
-		Cwd:     cwd,
-		Timeout: 3 * time.Second,
-	}); rerr == nil && remRes != nil && remRes.ExitCode == 0 {
-		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
-	}
+	fullRepo, _ := parseGitHubRepoFromURL(target.OriginAddress(queryCtx, execTarget, cwd))
 
 	ghArgs := []string{
 		"issue", "list",

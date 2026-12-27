@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
@@ -63,7 +65,11 @@ func pushRefusal(res cloudsync.PushResult, err error) error {
 		return noAccess("the Git host refused the sign-in twice. The person this thread works for has to reconnect their account: Settings → Account → Integrations")
 	}
 	if noWriteRe.MatchString(text) {
-		return noAccess("the Git account this thread works with can't push to this repository. It needs write access there, and on GitHub the ton618 GitHub App has to be installed for it: Settings → Account → Integrations")
+		why := "the Git account this thread works with can't push to this repository. It needs write access there"
+		if (config.Config{}).CodeProvider() == githost.ProviderGitHub {
+			why += ", and on GitHub the ton618 GitHub App has to be installed for it: Settings → Account → Integrations"
+		}
+		return noAccess(why)
 	}
 	if noRepositoryRe.MatchString(text) {
 		return noAccess("the repository doesn't exist any more, or the Git account this thread works with can't see it")

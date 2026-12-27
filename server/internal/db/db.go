@@ -57,6 +57,13 @@ func Open(ctx context.Context, dsn string) (*DB, error) {
 	cfg.MinConns = 1
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
+	// Compiling a query (jit) pays off after seconds of work. Ours take milliseconds, and compiling one of them took 500.
+	if _, set := cfg.ConnConfig.RuntimeParams["jit"]; !set {
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET jit = off")
+			return err
+		}
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

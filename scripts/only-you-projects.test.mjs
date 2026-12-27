@@ -48,7 +48,7 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
     "/api/projects/p/git-address": { address: "", detected: "https://github.com/primary/story.git", canEdit: true,
       check: { ok: false, status: "no_access", message: "notes: the ton618 GitHub App on secondary doesn't include secondary/notes", fix: "add_repo_access", address: "https://github.com/secondary/notes.git" } },
     "/api/captains": [{ id: "c", title: "Review", workspaceId: "ws", visibility: "private", harness: "claude-code", modelKey: "m", routeId: "r", targetId: "mac", botConfig: { crewTargetId: "linux", branchPrefix: "lee" } }],
-    "/api/threads": { id: "thread" },
+    "/api/threads": { id: "thread", firstMessage: { stored: true } },
   };
   await context.routeWebSocket("**/*", (socket) => socket.close());
   await context.route("**/*", async (route) => {
@@ -289,18 +289,33 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await page.getByRole("option", { name: "Notes" }).click();
     await settle(page);
   };
-  for (const [place, label] of [["workstream", "Machine"], ["captain", "Runtime"]]) {
-    test(`a new ${place} runs only where the project may`, async () => {
-      const t = await open(place);
-      await pickNotes(t.page);
-      const runtime = t.page.getByRole("combobox", { name: label, exact: true });
-      expect(await runtime.innerText()).toContain("Mac");
-      await runtime.click();
-      expect(await t.page.getByRole("option", { name: "Mac", exact: true }).isEnabled()).toBe(true);
-      for (const name of ["Linux", place === "captain" ? "Hosted" : /Cloud/]) expect(await t.page.getByRole("option", { name }).isDisabled()).toBe(true);
-      await t.close();
-    }, 30_000);
-  }
+  test("a new captain runs only where the project may", async () => {
+    const t = await open("captain");
+    await pickNotes(t.page);
+    const runtime = t.page.getByRole("combobox", { name: "Runtime", exact: true });
+    expect(await runtime.innerText()).toContain("Mac");
+    await runtime.click();
+    expect(await t.page.getByRole("option", { name: "Mac", exact: true }).isEnabled()).toBe(true);
+    for (const name of ["Linux", "Hosted"]) expect(await t.page.getByRole("option", { name }).isDisabled()).toBe(true);
+    await t.close();
+  }, 30_000);
+
+  // A folder on one computer (TON-533): its computer and a lock, no choice and no sentence.
+  test("a new workstream of a folder project shows its computer and a lock, and nothing to choose", async () => {
+    const t = await open("workstream");
+    await t.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
+    await pickNotes(t.page);
+    const machine = t.page.locator('[data-slot="workstream-machine"]');
+    expect(await machine.innerText()).toBe("Mac");
+    expect(await machine.evaluate((el) => el.tagName)).toBe("SPAN");
+    expect(await t.page.locator('[data-slot="only-you"]').count()).toBe(1);
+    expect(await t.page.getByRole("textbox", { name: "Invite people" }).count()).toBe(0);
+    expect(await t.page.locator('[data-slot="new-workstream-form"]').innerText()).not.toContain(STAYS);
+    await t.page.getByRole("button", { name: "Create workstream" }).click();
+    await settle(t.page);
+    expect(t.posted("/api/workstreams")).toMatchObject([{ projectId: "p", targetId: "mac" }]);
+    await t.close();
+  }, 30_000);
 
   test("with an address a workstream may use the cloud, never a machine everybody sees or other people", async () => {
     const t = await open("workstream", { saved: true });
@@ -312,10 +327,11 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.page.getByText("Remove the others, or pick another project").waitFor();
     await t.page.getByRole("button", { name: "Remove Sam" }).click();
     expect(await t.page.getByRole("button", { name: "Create workstream" }).isEnabled()).toBe(true);
-    expect(await t.page.getByRole("textbox", { name: "Invite people" }).isDisabled()).toBe(true);
-    await t.page.getByRole("combobox", { name: "Machine", exact: true }).click();
-    expect(await t.page.getByRole("option", { name: /Cloud/ }).isEnabled()).toBe(true);
-    expect(await t.page.getByRole("option", { name: "Old machine" }).isDisabled()).toBe(true);
+    expect(await t.page.getByRole("textbox", { name: "Invite people" }).count()).toBe(0);
+    await t.page.locator('[data-slot="workstream-machine"]').click();
+    expect(await t.page.getByRole("menuitem", { name: /Cloud/ }).isEnabled()).toBe(true);
+    expect(await t.page.getByRole("menuitem", { name: /Linux/ }).isEnabled()).toBe(true);
+    expect(await t.page.getByRole("menuitem", { name: "Old machine" }).count()).toBe(0);
     await t.close();
   }, 30_000);
 
@@ -382,24 +398,15 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
 
   for (const place of ["resume", "home"]) {
     for (const device of ["linux", "__cloud_auto__"]) {
-      test(`${place}: a remembered ${device === "linux" ? "device" : "cloud"} that doesn't fit is shown and sends nothing`, async () => {
+      test(`${place}: a folder project takes its own computer, not the remembered ${device === "linux" ? "device" : "cloud"}`, async () => {
         const t = await open(place, { device });
-        const field = t.page.locator(place === "home" ? '[data-slot="composer-card"] textarea' : "textarea").first();
-        await t.page.locator('[data-slot="place-problem"]').getByText(`${STAYS}.`).waitFor();
-        const where = t.page.locator(place === "home" ? '[data-slot="target-select"]' : '[data-slot="palette-machine"]');
-        expect(await where.innerText()).toContain(device === "linux" ? "Linux" : "Cloud");
-        await field.fill("Review my notes");
-        await field.press("Enter");
-        await settle(t.page);
-        expect(t.posted("/api/threads")).toEqual([]);
-        expect(await field.inputValue()).toBe("Review my notes");
-        await where.click();
-        if (place === "home") await t.page.getByText("Other devices").click();
-        await t.page.getByRole("menuitem", { name: /^Mac/ }).click();
-        await t.page.locator('[data-slot="place-problem"]').waitFor({ state: "detached" });
-        await field.press("Enter");
-        await settle(t.page);
-        expect(t.posted("/api/threads")).toMatchObject([{ projectId: "p", targetId: "mac", runOn: "target" }]);
+        const composer = composerAt(t, place);
+        await composer.where.getByText("Mac").waitFor();
+        expect(await composer.where.evaluate((el) => el.tagName)).toBe("SPAN"); // nothing to choose
+        expect(await t.page.locator('[data-slot="only-you"]').count()).toBe(1);
+        expect(await t.page.locator("body").innerText()).not.toContain(STAYS);
+        await composer.field.fill("Review my notes");
+        expect(await composer.send()).toMatchObject([{ projectId: "p", targetId: "mac", runOn: "target" }]);
         await t.close();
       }, 30_000);
     }
@@ -462,12 +469,13 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     },
   });
   for (const place of ["resume", "home"]) {
-    test(`${place}: a device that doesn't fit is refused before the cloud setting is known`, async () => {
-      const t = await open(place, { device: "linux", slow: { "/api/cloud": gate() } });
+    test(`${place}: a folder project whose computer was removed sends nothing and keeps the text`, async () => {
+      const t = await open(place, { orphan: true, device: "linux" });
       const composer = composerAt(t, place);
       await composer.field.fill("Review my notes");
-      await t.page.locator('[data-slot="place-problem"]').getByText(`${STAYS}.`).waitFor();
+      await composer.where.getByText("No computer").waitFor();
       expect(await composer.send()).toEqual([]);
+      expect(await composer.field.inputValue()).toBe("Review my notes");
       await t.close();
     }, 30_000);
 
@@ -503,7 +511,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     slow["/api/targets"].resolve();
     await captain.page.getByText(`${STAYS}.`).waitFor();
     expect(captain.posted("/api/captains")).toEqual([]);
-    await stream.page.getByRole("combobox", { name: "Machine", exact: true }).getByText("Mac").waitFor();
+    await stream.page.locator('[data-slot="workstream-machine"]').getByText("Mac").waitFor();
     expect(await create.isEnabled()).toBe(true);
     await captain.close();
     await stream.close();

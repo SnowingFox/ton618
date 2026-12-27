@@ -13,7 +13,6 @@ import { Pressable,
   CollapsibleStep,
   DotGridLoader,
   EditToolView,
-  ShellToolView,
   StepGroupSummary,
   StreamingMarkdown,
   ThinkingLine,
@@ -29,6 +28,7 @@ import { Pressable,
 import { ResolvedApprovalPill } from "./approval-card";
 import { ResolvedPlanPill } from "./plan-tray";
 import { ResolvedQuestionPill } from "./question-tray";
+import { ShellStepRow } from "./shell-step-row";
 import { presentToolCall } from "./tool-presentation";
 import {
   describePeerToolCall,
@@ -40,7 +40,6 @@ import {
   isSubagentToolCall,
   isTaskActive,
   normalizeToolInput,
-  resolveShellExitCode,
   stringifyToolOutput,
 } from "./transcript-model";
 
@@ -455,20 +454,7 @@ export function CompactToolStepRow({
       getStringField(input, ["command", "cmd", "script", "description"]) ??
       block.toolName;
     const cwd = getStringField(input, ["cwd", "workdir"]);
-    const output = block.error || stringifyToolOutput(block.output);
-    const exitCode = resolveShellExitCode(block);
-    const shellStatus = block.status === "denied" ? "error" : block.status;
-
-    return (
-      <ShellToolView
-        variant="compact"
-        command={command}
-        cwd={cwd}
-        output={output}
-        status={shellStatus}
-        exitCode={exitCode}
-      />
-    );
+    return <ShellStepRow block={block} threadId={threadId} command={command} cwd={cwd} />;
   }
 
   const isRunning = block.status === "running";
