@@ -60,7 +60,7 @@ func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 		if err := json.Unmarshal(rawOptions, &opt); err != nil {
 			return protocol.QueuedMessage{}, fmt.Errorf("queued message options: %w", err)
 		}
-		q.Options = &opt
+		q.Options, q.PlanMode = &opt, opt.AsksForPlan()
 	}
 	q.Intent = protocol.TurnIntent(intent)
 	q.CreatedAt = formatTS(createdAt)
@@ -171,11 +171,26 @@ func (d *DB) DeleteThreadQueuedMessage(ctx context.Context, threadID, id, sender
 // QueuedRun is the head of an ordered queue that becomes one turn: the first message and the
 // messages right after it from the same sender with the same intent, source kind, and reply target.
 // A command (an intent) or a reply to a different message is never merged with unrelated chat.
+//
+// A plan is never merged into ordinary messages before it. What its sender wrote right after it belongs to
+// the plan, as it would if the plan already ran: as a turn of its own it would start working while the plan
+// still waits for the person's decision (TON-535).
 func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	if len(queue) == 0 {
 		return nil
 	}
 	head := queue[0]
+	behindPlan := head.Options.AsksForPlan()
+	settings := func(q protocol.QueuedMessage) (opt protocol.QueuedTurnOptions) {
+		if q.Options != nil {
+			opt = *q.Options
+		}
+		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
+		if behindPlan {
+			opt.PlanMode = nil // it runs in the plan, whatever it says
+		}
+		return opt
+	}
 	key := func(q protocol.QueuedMessage) string {
 		// Who sent it: the person (no source), or the agent thread / integration conversation that
 		// used their identity. A run never mixes a person with an agent, nor two agents (TON-332).
@@ -188,11 +203,10 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		if q.ReplyTo != nil {
 			replyKey = strings.TrimSpace(q.ReplyTo.TurnID) + "/" + strings.TrimSpace(q.ReplyTo.MessageKey)
 		}
-		var opt protocol.QueuedTurnOptions
-		if q.Options != nil {
-			opt = *q.Options
+		opt := settings(q)
+		if behindPlan && opt == (protocol.QueuedTurnOptions{}) { // it runs with the thread's settings, and then those are the plan's
+			opt = settings(head)
 		}
-		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
 		options, _ := queuedOptionsJSON(&opt)
 		return strings.TrimSpace(q.SenderUserID) + "|" + q.CausedBy + "|" + string(q.Intent) + "|" + kind + "|" + replyKey + "|" + string(options)
 	}

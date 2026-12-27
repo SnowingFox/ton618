@@ -135,24 +135,26 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
 
 ## Errors
 
-Two looks, by what the error is about (owner, 2026-12-23):
+Two looks, by what the error is about (owner, 2026-12-23 and 2026-12-27):
 
-- **Cloud and sandboxes: the quiet line**, `Notice` from `@ton618/ui`. Couldn't start, a limit, busy,
-  waiting, paused, ended, not saved, no model for Cloud, and repository access before a Cloud start;
-  in the transcript, the panel and the sandbox details. One sentence that says what happened and
-  what to do, a 6px dot and at most one action. `form="block"` stands in for a panel that couldn't
+- **What stopped a thread: the quiet line**, `Notice` from `@ton618/ui`. Cloud and sandboxes (couldn't
+  start, a limit, waiting, ended, not saved), a model or a sign-in that can't run
+  (`route-error-notice.tsx`), a computer that went offline and blocked permissions; in the transcript,
+  the panel and the sandbox details. One short sentence, a 6px dot and at most one action. What asks
+  for nothing goes into `hint`, a tooltip on the sentence with an "i" on a touch screen. What somebody
+  can lose stays in the sentence. `form="block"` stands in for a panel that couldn't
   load. No card, border, tint or red text. `tone="error"` only when something broke; limits,
   waiting and paused are `neutral`.
-- **Model calls, gateways, routes and permissions: the error card** (`llm-error-notice.tsx`,
-  `route-error-notice.tsx`, `bypass-permission-notice.tsx`), with the provider's own words in it and
-  Retry below. Fields and pages in Settings keep their own errors. A provider that only asks to
+- **Failed model calls and gateways: the error card** (`llm-error-notice.tsx`), with the provider's
+  own words in it and Retry below. Fields and pages in Settings keep their own errors. A provider that only asks to
   wait a minute or longer is no error: the turn goes on by itself, so it is the quiet line with the
   time and Stop (`model-wait-line.tsx`).
 
 For the quiet line:
 
-- Do: one event, one line. A turn that never started has no second line about its setup or its
-  paused sandbox.
+- Do: one event, one line. A turn that never started has no second line about its setup.
+- Do: put the action that sends the turn again into the line (`turn-notices.tsx`), and no Retry below.
+- Don't: a line for what needs nobody. A sandbox that sleeps has none until three days before its date.
 - Do: put the request id, the code and a raw message into `details`. They open in place and are
   copied together.
 - Do: add a new Cloud code to `packages/views/thread/cloud-problem.ts`, the one table of codes and

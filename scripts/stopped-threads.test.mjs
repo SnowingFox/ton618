@@ -1,0 +1,223 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
+
+// What a stopped thread says (TON-535), on the real thread page with HTTP and sockets mocked: one line, one action, and what
+// the action sends.
+let browser, script, css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/thread-tabs.fixture.tsx"), buildAppCss()]);
+  browser = await chromium.launch();
+}, 60_000);
+afterAll(() => browser?.close());
+
+const SHOTS = process.env.SHOTS; // a folder for pictures
+const at = new Date(Date.now() - 60_000).toISOString();
+const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString();
+const BLOCKED = ["bypass_permissions_disabled", "bypassPermissions mode is disabled by settings"];
+const LONGEST = ["run_limit_reached", "On free Cloud time a sandbox runs for at most 1 hour without a pause, so the agent stopped. The files are kept. Send a message to continue."];
+const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
+
+/** A thread whose last turn failed with this code, or went well without one. */
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, width = 1280, touch = false, dark = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
+  const sent = [], errors = [], lost = [];
+  let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
+  const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
+  await context.routeWebSocket(/.*/, () => undefined);
+  await context.route("**/*", async (route) => {
+    const request = route.request(), p = new URL(request.url()).pathname;
+    const json = (value, status = 200) => route.fulfill({ status, json: value });
+    if (p === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
+    if (p === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
+    if (request.method() !== "GET") {
+      if (!p.endsWith("/sandbox/wake")) sent.push([p.replace("/api/", ""), request.postDataJSON()]); // opening the thread does that
+      if (p.endsWith("/enable-bypass-permissions")) return json(await enable());
+      if (request.method() === "PATCH") return json(Object.assign(thread, request.postDataJSON()));
+      if (p.endsWith("/sandbox/wake")) return json((sandbox = { ...(sandbox ?? DISK), state: "running", display: "running" }));
+      if (p.endsWith("/retry")) {
+        if (retry) return json({ code: retry.code, error: retry.code, message: retry.code }, retry.status);
+        if (turn.id !== "turn-1") return json({ code: "not_last_turn", error: "something newer", message: "something newer" }, 409);
+      }
+      if (p.endsWith("/edit") && turn.id !== "turn-1") lost.push(turn.userMessage); // what the real server would remove
+      const message = p.endsWith("/retry") ? turn.userMessage : request.postDataJSON().message;
+      turn = { ...turn, id: "turn-2", userMessage: message, status: "running", errorCode: undefined, errorMessage: undefined, completedAt: undefined };
+      thread.planMode = turn.planMode = Boolean(request.postDataJSON()?.planMode);
+      return json(turn, 201);
+    }
+    if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
+    if (p === "/api/threads") return json([thread]);
+    if (p === "/api/threads/th-a") return json({ thread, turns: [turn], blocks: added && turn.id === "turn-1" ? [
+      { id: "steer-1", turnId: "turn-1", kind: "steer", seq: 2, steerId: "s1", text: added, steerText: added, fromPerson: true, createdAt: at, updatedAt: at },
+      { id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at },
+    ] : [], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
+    if (p === "/api/threads/th-a/sandbox") return json(sandbox);
+    if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
+    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
+    if (p === "/api/fleet/summary") return json({ threads: [], captains: [], totalThreads: 0, workingCount: 0 });
+    return p.endsWith("s") ? json([]) : json({ code: "not_found", error: "not found", message: "not found" }, 404);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("https://fixture.invalid/threads/th-a");
+  const chat = page.locator('[data-slot="conversation-column"]');
+  await chat.locator('[data-transcript-turn="turn-1"]').waitFor();
+  await page.waitForTimeout(300);
+  return {
+    page, chat, sent, errors, lost, line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
+    shot: (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${width}-${dark ? "dark" : "light"}.png` }),
+    close: () => context.close(),
+  };
+}
+
+describe.skipIf(!hasChromium())("a stopped thread", () => {
+  test("blocked permissions: Turn on changes the setting and sends the message again by itself", async () => {
+    const t = await open(BLOCKED, { enable: () => ({ enabled: true, configPath: "/Users/me/.claude/settings.json" }) });
+    expect(await t.line.innerText()).toMatch(/^Skip permissions is off on this computer\s+Turn on\s+Details$/);
+    await t.shot("permissions");
+    await t.box.fill("half a sentence");
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await t.page.waitForTimeout(400);
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", "threads/th-a/turns/turn-1/retry"]);
+    expect(await t.box.inputValue()).toBe("half a sentence");
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 20_000);
+
+  test("Turn on answered after another tab has sent something: that stays, also when Retry is clicked before the page knows", async () => {
+    const answer = Promise.withResolvers();
+    const t = await open(BLOCKED, { enable: () => answer.promise });
+    const other = await t.page.context().newPage();
+    await other.goto(t.page.url());
+    const box = other.locator('[data-slot="conversation-column"] textarea').first();
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await box.fill("New work");
+    const saved = other.waitForResponse((r) => r.url().endsWith("/threads/th-a/turns") && r.status() === 201);
+    await box.press("Enter");
+    await saved;
+    answer.resolve({ enabled: true });
+    await t.chat.getByText("New work").waitFor(); // the refused retry makes the page read the thread
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", "threads/th-a/turns", "threads/th-a/turns/turn-1/retry"]);
+    expect([t.lost, t.errors]).toEqual([[], []]);
+    await t.close();
+  }, 20_000);
+
+  test("a message added while the turn started stays, and nothing is sent again without it", async () => {
+    // The page may not have it yet. Then the server refuses, and the page says so without another try.
+    for (const known of [true, false]) {
+      const t = await open(BLOCKED, { enable: () => ({ enabled: true }), added: known ? "Keep all examples" : undefined, retry: { status: 409, code: "turn_has_more" } });
+      await t.page.getByRole("button", { name: "Turn on" }).click();
+      await t.page.getByText(known ? "Skip permissions is on. Send your messages again." : "Skip permissions is on. Send a message to go on.").waitFor();
+      await t.page.waitForTimeout(300);
+      expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", ...(known ? [] : ["threads/th-a/turns/turn-1/retry"])]);
+      expect(await t.page.getByRole("button", { name: "Retry" }).count()).toBe(0);
+      if (known) await t.chat.getByText("Keep all examples", { exact: true }).waitFor();
+      await t.shot(`permissions-added-${known}`);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
+  }, 20_000);
+
+  test("on a server without the careful retry nothing is sent by itself, and Retry is there for the person", async () => {
+    const t = await open(BLOCKED, { enable: () => ({ enabled: true }), retry: { status: 404, code: "not_found" } });
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await t.page.getByText("Skip permissions is on").waitFor();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.some(([path]) => path.endsWith("/edit"))).toBe(false);
+    await t.page.getByRole("button", { name: "Retry" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.at(-1)[0]).toBe("threads/th-a/turns/turn-1/edit");
+    await t.close();
+  }, 20_000);
+
+  test("what still blocks them is a second line, and nothing is sent again", async () => {
+    const t = await open(BLOCKED, { enable: () => ({ enabled: false, stillBlockedBy: "project", blockedPath: "/repo/.claude/settings.json" }) });
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    const second = t.chat.getByRole("alert").filter({ hasText: "The project settings still block it" });
+    await second.waitFor();
+    expect(await second.innerText()).toBe("The project settings still block it. Take permissions.disableBypassPermissionsMode out of /repo/.claude/settings.json, then turn it on.");
+    await t.shot("permissions-still-blocked");
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions"]);
+    expect(await t.page.getByRole("button", { name: "Turn on" }).count()).toBe(1);
+    await t.close();
+  }, 20_000);
+
+  test("Turn on answered after somebody left the thread: nothing is sent", async () => {
+    let answer;
+    const t = await open(BLOCKED, { enable: () => new Promise((resolve) => (answer = () => resolve({ enabled: true }))) });
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await t.page.locator('[data-slot="outside"]').getByText("TH-2").click();
+    await t.chat.locator('[data-transcript-turn="turn-1"]').waitFor({ state: "detached" });
+    answer();
+    await t.page.waitForTimeout(400);
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions"]);
+    await t.close();
+  }, 20_000);
+
+  test("the longest run: Continue sends a message, never the old one again, and leaves the draft alone", async () => {
+    const t = await open(LONGEST, { cloud: true });
+    expect(await t.line.innerText()).toMatch(/^Paused after 1 hour\s+Continue\s+Details$/);
+    await t.shot("longest-run");
+    await t.box.fill("half a sentence");
+    await t.page.getByRole("button", { name: "Continue", exact: true }).click();
+    await t.page.waitForTimeout(400);
+    expect(t.sent.map(([path, body]) => [path, body.message])).toEqual([["threads/th-a/turns", "Continue where you stopped."]]);
+    expect(await t.box.inputValue()).toBe("half a sentence");
+    expect(await t.page.getByRole("button", { name: "Continue", exact: true }).count()).toBe(0);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 20_000);
+
+  test("Continue leaves a /plan that somebody is writing a plan", async () => {
+    const t = await open(LONGEST, { cloud: true });
+    await t.box.fill("/plan my draft for later");
+    await t.page.waitForTimeout(500);
+    await t.page.getByRole("button", { name: "Continue", exact: true }).click();
+    await t.page.waitForTimeout(1200);
+    expect(t.sent.filter(([path]) => path.endsWith("/turns")).map(([, body]) => [body.message, body.planMode])).toEqual([["Continue where you stopped.", false]]);
+    expect(await t.box.inputValue()).toBe("/plan my draft for later");
+    await t.close();
+  }, 20_000);
+
+  test("a computer that went offline: Retry in the line, the rest behind a tap on a phone", async () => {
+    const t = await open(["device_offline", "demo-mac went offline before the agent started. Send again once it's back online."], { width: 390, touch: true });
+    expect(await t.line.innerText()).toMatch(/^demo-mac went offline\s+Retry$/);
+    const more = t.page.getByText("The agent had not started. Try again once it's back online.");
+    expect([await more.count(), await t.line.locator("svg").isVisible()]).toEqual([0, true]);
+    await t.line.locator('[data-slot="hint"]').tap();
+    await more.waitFor();
+    await t.shot("computer-offline");
+    await t.page.getByRole("button", { name: "Retry" }).tap();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.map(([path, body]) => [path, body.message])).toEqual([["threads/th-a/turns/turn-1/edit", "Fix the upload"]]);
+    await t.close();
+  }, 20_000);
+});
+
+describe.skipIf(!hasChromium())("a sandbox with a date", () => {
+  test("no line, the date is on the Cloud chip and in its popover", async () => {
+    const t = await open([], { cloud: true, sandbox: { ...DISK, keepUntil: inDays(20) } });
+    const chip = t.chat.locator('[data-slot="composer-target-footer"]');
+    await chip.waitFor();
+    await t.chat.locator('[data-cloud-state="Idle"]').waitFor(); // the open thread has woken it, and the date is the same
+    expect(await t.line.count()).toBe(0);
+    await chip.hover();
+    await t.page.locator('[data-slot="tooltip-content"]', { hasText: /^Kept at least until \w{3} \d+, \d\d:\d\d$/ }).waitFor();
+    await t.shot("sleeping");
+    await chip.click();
+    await t.page.locator('[data-slot="footer-kept-until"]').waitFor();
+    await t.page.locator('[data-slot="tooltip-content"]').waitFor({ state: "detached" });
+    await t.close();
+  }, 20_000);
+
+  test("in the last three days the line is back", async () => {
+    const t = await open([], { cloud: true, sandbox: { ...DISK, keepUntil: inDays(2) } });
+    await t.chat.locator('[data-cloud-state="Idle"]').waitFor();
+    expect(await t.line.innerText()).toMatch(/^This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/);
+    await t.shot("sleeping-last-days");
+    await t.close();
+  }, 20_000);
+});

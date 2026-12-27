@@ -126,8 +126,8 @@ for(const [code,message,action] of [
    await t.page.waitForTimeout(480);
    const line=t.page.locator('[data-slot="route-error-notice"]');
    const body=await t.page.locator("body").innerText();
-   expect(await line.count()).toBe(1);expect(await line.getAttribute("data-tone")).toBe("calm");
-   expect(await line.innerText()).toContain(message.split(". Pick")[0]);
+   expect(await line.count()).toBe(1);expect(await line.getAttribute("data-tone")).toBe("neutral");
+   expect(await line.innerText()).toContain(code==="free_models_too_little"?"This costs more than is left this month":message.split(". Pick")[0]);
    await line.getByRole("button",{name:action}).click();
    await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
    expect(t.errors).toEqual([]);expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);

@@ -3,10 +3,12 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, createDefaultQueryClient, type ChatBlock, type CheckoutPlace, type CloudSandbox, type PlatformAdapter, type ThreadCheckoutStatus, type TurnRecord } from "@ton618/core";
 import { NavigationProvider } from "../navigation";
-import { CloudPlaceNotice } from "./cloud-place-notice";
+import { ButtonSendContext } from "./button-send";
+import { CloudPlaceNotice, placeHint } from "./cloud-place-notice";
 import { cloudProblem, isCloudProblem } from "./cloud-problem";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { failedToStart, resolveSetupAnchor, setupEnvironmentView, waitsForPlace } from "./setup-environment-model";
+import { ThreadReadOnlyContext } from "./thread-read-only";
 import { TurnView } from "./turn-view";
 
 const PLATFORM = { isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1", openExternal: () => undefined } as PlatformAdapter;
@@ -42,7 +44,7 @@ describe("one event is one line (TON-425)", () => {
     expect(count(out, ">Retry<")).toBe(1);
     expect(out).not.toContain('data-slot="turn-retry"');
     expect(out).not.toContain('data-slot="setup-error-line"');
-    expect(plain(out)).toContain("Cloud has no room right now. Try again later.");
+    expect(plain(out)).toContain("Cloud is full");
   });
 
   test("the same without an error block, as after a reload of an old turn", () => {
@@ -64,7 +66,7 @@ describe("one event is one line (TON-425)", () => {
     const limit = at(3, "limit_reached", "Cloud stayed busy for 30 minutes, so this one didn't start. Try again later");
     const both = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "run_limit_reached", "It ran for 24 hours, so the agent stopped")]} setupView={view} />);
     expect(count(both, 'data-slot="notice"')).toBe(2);
-    expect(count(both, ">Retry<")).toBe(1);
+    expect(both).not.toContain(">Retry<"); // it would drop what the agent did
     expect(both.indexOf("stayed busy")).toBeLessThan(both.indexOf("Go on"));
     const other = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "limit_reached", "Your other cloud threads use all 200 GB")]} setupView={view} />);
     expect(count(other, 'data-slot="notice"')).toBe(2); // the same code, another event
@@ -95,8 +97,8 @@ describe("one event is one line (TON-425)", () => {
   test("the paused line says nothing beside a turn that never started", () => {
     const sandbox = { state: "paused", display: "paused", used: true } as CloudSandbox;
     expect(failedToStart(t)).toBe(true);
-    expect(html(<SandboxIdleLine sandbox={sandbox} startFailed />)).toBe("");
-    expect(plain(html(<SandboxIdleLine sandbox={sandbox} />))).toContain("The sandbox is paused");
+    expect(html(<SandboxIdleLine sandbox={{ ...sandbox, keepUntil: "2020-01-01T00:00:00Z" }} startFailed />)).toBe("");
+    expect(plain(html(<SandboxIdleLine sandbox={{ ...sandbox, keepUntil: "2020-01-01T00:00:00Z" }} />))).toContain("can be deleted soon");
   });
 });
 
@@ -119,9 +121,50 @@ describe("cloud codes", () => {
     expect(p.tone).toBe("neutral");
     expect(p.details.map((d) => d.label)).toEqual(["Code"]);
   });
+  test("the longest run: how long it was is the line, the rest its tooltip", () => {
+    const p = (message: string) => cloudProblem({ code: "run_limit_reached", message });
+    const free = p("On free Cloud time a sandbox runs for at most 1 hour without a pause, so the agent stopped. The files are kept. Send a message to continue.");
+    expect([free.text, free.hint, free.fix]).toEqual(["Paused after 1 hour", "On free Cloud time a sandbox runs for at most 1 hour without a pause. The files are kept.", "continue"]);
+    expect(p("A cloud sandbox runs for at most 24 hours without a pause, so the agent stopped.").text).toBe("Paused after 24 hours");
+    expect(p("Something else").text).toBe("Paused after the longest run");
+  });
   test("a code that machines share is Cloud's only in a cloud turn", () => {
     expect([isCloudProblem("out_of_credits", false), isCloudProblem("out_of_credits", true), isCloudProblem("cloud_full", false)]).toEqual([false, true, true]);
     for (const code of ["user_gateway_error", "device_offline", "toString", undefined]) expect(isCloudProblem(code, true)).toBe(false);
+  });
+});
+
+describe("Continue after the longest run (TON-535)", () => {
+  const t = turn({ errorCode: "run_limit_reached", errorMessage: "A cloud sandbox runs for at most 1 hour without a pause, so the agent stopped.", sandboxRequestId: "req_1" });
+  const view = (node: React.ReactElement, send: (() => void) | null = noop) => plain(html(<ButtonSendContext.Provider value={send}>{node}</ButtonSendContext.Provider>));
+  test("it is there instead of Retry, only under the last turn, and where a message can be sent", () => {
+    expect(view(<TurnView threadId="th" isCloud isLatestTurn turn={t} blocks={[errorBlock(t)]} />)).toContain("Paused after 1 hour Continue");
+    expect(view(<TurnView threadId="th" isCloud isLatestTurn turn={t} blocks={[errorBlock(t)]} />)).not.toContain("Retry");
+    for (const props of [{ isLatestTurn: false }, { isLatestTurn: true, threadBusy: true }]) {
+      expect(view(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} {...props} />)).not.toContain("Continue");
+    }
+    expect(view(<TurnView threadId="th" isCloud isLatestTurn turn={t} blocks={[errorBlock(t)]} />, null)).not.toContain("Continue");
+    expect(view(<ThreadReadOnlyContext.Provider value><TurnView threadId="th" isCloud isLatestTurn turn={t} blocks={[errorBlock(t)]} /></ThreadReadOnlyContext.Provider>)).not.toContain("Continue");
+  });
+  test("also when another thread's message started the turn: nobody has to send that one again", () => {
+    const crew = { ...t, source: { kind: "thread", threadId: "th-11", threadCode: "TH-11", title: "Sidebar" } } as TurnRecord;
+    expect(view(<TurnView threadId="th" isCloud isLatestTurn turn={crew} blocks={[errorBlock(crew)]} />)).toContain("Continue");
+  });
+});
+
+describe("a computer that went offline, and blocked permissions (TON-535)", () => {
+  test("one line with Retry in it, and no Retry below", () => {
+    const t = turn({ errorCode: "device_offline", errorMessage: "demo-mac went offline during this turn, so the agent stopped. Send again once it's back online." });
+    const out = html(<TurnView threadId="th" isLatestTurn turn={t} blocks={[errorBlock(t)]} />);
+    expect(plain(out)).toContain("demo-mac went offline Retry");
+    expect(count(out, ">Retry<")).toBe(1);
+    expect(out).not.toContain('data-slot="turn-retry"');
+  });
+  test("Turn on is the one action", () => {
+    const t = turn({ errorCode: "bypass_permissions_disabled", errorMessage: "bypassPermissions mode is disabled" });
+    const out = html(<TurnView threadId="th" targetId="local" isLatestTurn turn={t} blocks={[errorBlock(t)]} />);
+    expect(plain(out)).toContain("Skip permissions is off on this computer Turn on Details");
+    expect(out).not.toContain(">Retry<");
   });
 });
 
@@ -150,13 +193,14 @@ describe("what is not Cloud stays as it was", () => {
 });
 
 describe("a turn that waits for its place (TON-424)", () => {
-  const place = (p: Partial<CheckoutPlace>) => plain(html(<CloudPlaceNotice place={{ scope: "person", unit: "memory", until: "", ...p }} threadId="th" />));
-  test("says how much is in use, or only that Cloud is busy, and offers Stop", () => {
-    expect(place({ usedMb: 200_704, limitMb: 204_800 })).toBe("Your cloud threads use 196 of 200 GB. This one starts when one is done. Stop");
-    expect(place({ unit: "count", used: 16, limit: 16 })).toBe("16 of 16 sandboxes running. This one starts when one is done. Stop");
-    expect(place({ scope: "workspace", unit: "count", used: 5, limit: 5 })).toBe("5 of 5 sandboxes running in this workspace. This one starts when one is done. Stop");
-    expect(place({ unit: "count", limit: 3 })).toBe("Your cloud threads are all working. This one starts when one is done. Stop"); // an older server
-    expect(place({ scope: "service" })).toBe("Cloud is busy right now. This thread starts by itself when there is room. Stop");
+  const wait = (p: Partial<CheckoutPlace>): CheckoutPlace => ({ scope: "person", unit: "memory", until: "", ...p });
+  test("one short line with Stop; its tooltip says how much is in use, or only that Cloud is busy", () => {
+    expect(plain(html(<CloudPlaceNotice place={wait({ unit: "count", used: 16, limit: 16 })} threadId="th" />))).toBe("Waits for a free sandbox Stop");
+    expect(placeHint(wait({ usedMb: 200_704, limitMb: 204_800 }))).toBe("Your cloud threads use 196 of 200 GB. This one starts by itself when one is done.");
+    expect(placeHint(wait({ unit: "count", used: 16, limit: 16 }))).toBe("16 of 16 sandboxes are running. This one starts by itself when one is done.");
+    expect(placeHint(wait({ scope: "workspace", unit: "count", used: 5, limit: 5 }))).toBe("5 of 5 sandboxes are running in this workspace. This one starts by itself when one is done.");
+    expect(placeHint(wait({ unit: "count", limit: 3 }))).toBe("Your cloud threads are all working. This one starts by itself when one is done."); // an older server
+    expect(placeHint(wait({ scope: "service" }))).toBe("Cloud is busy right now. This thread starts by itself when there is room.");
   });
   test("it replaces the setup steps while it lasts", () => {
     const at = new Date().toISOString();

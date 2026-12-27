@@ -1,14 +1,14 @@
 import * as React from "react";
-import { AlertCircle, ArrowUpRight, KeyRound } from "lucide-react";
-import { Button, ModelName, cn, buttonVariants } from "@ton618/ui";
+import { Notice, NoticeAction } from "@ton618/ui";
 import { formatModelDisplayName } from "./thread-metrics";
 import { useOptionalNavigation } from "../navigation";
 import { openModelPicker } from "../model-picker/model-picker";
+import { useThreadReadOnly } from "./thread-read-only";
 
 /**
  * Route failures the server classifies (turn.RoutePreflight / classifyRouteFailure): the
- * model's route can't run. Pickers never gate on connection state, so this block is where the
- * user learns why and how to fix it.
+ * model's route can't run. Pickers never gate on connection state, so this line is where the
+ * person learns why and how to fix it: one sentence and one action (TON-535).
  */
 export const ROUTE_ERROR_CODES = [
   "subscription_not_connected",
@@ -29,38 +29,21 @@ export const ROUTE_ERROR_CODES = [
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
 export interface RouteErrorCopy {
+  /** The line. */
   title: string;
-  /** One sentence of why (the server's message, minus any "Details:" tail). */
-  body: string;
+  /** What is good to know but asks for nothing: a tooltip on the line. */
+  hint?: string;
   /** The provider's first error line, when the server kept one. */
   detail?: string;
-  /** A link (href) or, for Official, the composer's model picker (`pickModel`). */
-  action: { label: string; href?: string; pickModel?: boolean };
-  /** Other ways out, for somebody whom the first one doesn't help. */
-  also?: { label: string; href: string }[];
-  /**
-   * Nothing is broken, the user just has to choose (e.g. another member's personal key):
-   * neutral styling instead of the destructive tint.
-   */
+  /** A link (href), the composer's model picker (`pickModel`), or the turn sent again (`retry`). */
+  action: { label: string; href?: string; pickModel?: boolean; retry?: boolean };
+  /** Nothing is broken, the person just has to choose (e.g. another member's personal key). */
   calm?: boolean;
 }
-
-/** Official is ton618's own gateway: its failures never point at the user's own key. */
-export const OFFICIAL_UNAVAILABLE_BODY = "Official models are temporarily unavailable. Pick another model.";
-
-/** A member's message on a thread whose model is another member's personal key (TON-107). */
-export const PERSONAL_ROUTE_NOT_YOURS_BODY =
-  "This thread's model uses another member's personal API key, which only runs their own messages. Pick a model of your own to continue.";
 
 export function isRouteError(code?: string): code is RouteErrorCode {
   return (ROUTE_ERROR_CODES as readonly string[]).includes(code?.trim().toLowerCase() ?? "");
 }
-
-/** For somebody who has no model that runs in Cloud, the picker alone is no help. */
-const WITHOUT_CLOUD_MODEL = [
-  { label: "Add an API key", href: "/settings/models" },
-  { label: "Connect a computer", href: "/devices" },
-];
 
 function subscriptionProvider(message: string): "codex" | "claude" | undefined {
   const low = message.toLowerCase();
@@ -69,245 +52,137 @@ function subscriptionProvider(message: string): "codex" | "claude" | undefined {
   return undefined;
 }
 
-/** Title, body and fix action for a classified route error; undefined for other codes. */
+const PICK_MODEL = { label: "Pick a model", pickModel: true };
+const ADD_KEY = { label: "Add an API key", href: "/settings/models" };
+
+/** The line, its tooltip and its one action for a classified route error; undefined for other codes. */
 export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy | undefined {
   if (!isRouteError(code)) return undefined;
   const raw = (message ?? "").trim();
   const [head, ...rest] = raw.split(/\n\s*\nDetails:\s*/);
   const body = (head ?? "").trim();
   const detail = rest.join(" ").trim() || undefined;
-  const normalized = code.trim().toLowerCase() as RouteErrorCode;
-  // The title already says what failed; drop a leading sentence that only repeats it.
-  const why = body.replace(/^[^.]*\b(not connected|unavailable)\.\s+/i, "") || body;
-  switch (normalized) {
+  /** The server's first sentence says what happened. What to do then is the button. */
+  const first = body.split(/\.(?:\s|$)/)[0]!.trim();
+  switch (code.trim().toLowerCase() as RouteErrorCode) {
     case "subscription_not_connected": {
       if (body.startsWith("ChatGPT background use is off")) {
         return {
           title: "ChatGPT background use is off",
-          body: "Turn on Allow background use for captains, crew and scheduled tasks.",
+          hint: "Captains, crew and scheduled tasks need it.",
           action: { label: "Manage ChatGPT", href: "/settings/models?connect=codex" },
         };
       }
       const provider = subscriptionProvider(body);
-      const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
+      const name = provider === "codex" ? "Codex" : "Claude";
       // "Codex is signed out on owner-mac. Run `codex login` on that computer, or …" (TON-130):
       // the CLI on the turn's computer is signed out and there is no web sign-in.
-      const signedOut = /^(.+? is signed out on [^.]+)\.\s*([\s\S]*)$/.exec(body);
-      if (provider && signedOut) {
+      if (provider && /^.+? is signed out on /.test(body)) {
         return {
-          title: signedOut[1]!,
-          body: signedOut[2]?.trim() || `Sign in to ${name} to run this model.`,
+          title: first,
+          hint: body.slice(first.length + 1).replaceAll("`", "").trim() || undefined,
           action: { label: `Sign in to ${name}`, href: `/settings/models?connect=${provider}` },
         };
       }
-      return {
-        title: name ? `${name} subscription not connected` : "Subscription not connected",
-        body: why || "Connect the subscription to run this model.",
-        action: provider
-          ? { label: `Connect ${name}`, href: `/settings/models?connect=${provider}` }
-          : { label: "Open Settings > Models", href: "/settings/models" },
-      };
+      return provider
+        ? { title: `${name} isn't connected`, action: { label: `Connect ${name}`, href: `/settings/models?connect=${provider}` } }
+        : { title: "The subscription isn't connected", action: { label: "Open Settings > Models", href: "/settings/models" } };
     }
     case "official_unavailable":
-      // Always our copy, whatever the server sent (older turns persisted "add your own key").
-      return {
-        title: "Official models unavailable",
-        body: OFFICIAL_UNAVAILABLE_BODY,
-        action: { label: "Pick another model", pickModel: true },
-      };
+      // Always our copy, whatever the server sent (older turns persisted "add your own key"): Official is ton618's own
+      // gateway, so its failures never point at the person's own key.
+      return { title: "Official models are unavailable", action: { label: "Pick another model", pickModel: true } };
     case "personal_route_not_yours":
       if (body.startsWith("Only this computer’s owner")) {
-        return {
-          title: "This sign-in belongs to the computer’s owner",
-          body: "Use your own computer or choose another model.",
-          action: { label: "Pick a model", pickModel: true },
-          calm: true,
-        };
+        return { title: "This sign-in belongs to the computer’s owner", hint: "Use your own computer, or pick another model.", action: PICK_MODEL, calm: true };
       }
       // Always our copy: the server's text may predate it, and the key's owner stays unnamed.
-      return {
-        title: "Pick your own model",
-        body: PERSONAL_ROUTE_NOT_YOURS_BODY,
-        action: { label: "Pick a model", pickModel: true },
-        calm: true,
-      };
+      return { title: "This model uses somebody else's key", hint: "The key only runs their own messages.", action: PICK_MODEL, calm: true };
     case "route_mismatch":
       // "GPT-6.3 Astra isn't available on Claude Code here. Pick a model to continue." (TON-144)
-      return {
-        title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "This model isn't available here",
-        body: "Pick a model this harness can run.",
-        action: { label: "Pick model", pickModel: true },
-        calm: true,
-      };
+      return { title: first || "This model isn't available here", action: { label: "Pick model", pickModel: true }, calm: true };
     case "free_models_used_up":
       return {
         title: "Free models are used up for this month",
-        body: "No Official model runs until next month, also not with credits. Your own subscriptions and API keys keep working.",
+        hint: "No Official model runs until next month, also not with credits. Your own subscriptions and API keys keep working.",
         action: { label: "Pick another model", pickModel: true },
         calm: true,
       };
     case "free_models_too_little":
       return {
-        title: "This call costs more than what is left this month",
-        body: "A cheaper model may still fit. The picker shows the prices.",
+        title: "This costs more than is left this month",
+        hint: "A cheaper model may still fit. The picker shows the prices.",
         action: { label: "Pick a cheaper model", pickModel: true },
         calm: true,
       };
+    // Both have their line in Cloud (cloud-problem.ts). These are for a turn that nothing shows to be one there.
     case "cloud_subscription":
-      // This is a target restriction, not a failed sign-in. Older turns said “not yet”.
-      return {
-        title: "Subscription sign-ins aren't supported in Cloud",
-        body: "Subscription sign-ins work only on your own computer. For Cloud, add an API key, or connect a computer and run the thread there.",
-        action: { label: "Pick a model", pickModel: true },
-        also: WITHOUT_CLOUD_MODEL,
-        calm: true,
-      };
+      return { title: "Claude and Codex sign-ins don't work in Cloud", hint: "They work on your own computer.", action: ADD_KEY, calm: true };
     case "cloud_no_route":
-      // TON-209: a sandbox runs only on a model route of yours; the harness never falls back to
-      // its own login or built-in free models there.
-      return {
-        title: "Pick a model for this thread",
-        body: "Cloud has no model of its own for you. Add an API key, or connect a computer and run the thread there.",
-        action: { label: "Pick a model", pickModel: true },
-        also: WITHOUT_CLOUD_MODEL,
-        calm: true,
-      };
+      return { title: "This thread has no model that runs in Cloud", action: ADD_KEY, calm: true };
     case "magpie_unavailable":
       return {
         title: "Magpie isn't reachable",
-        body: body || "Start Magpie on your computer, or pick another model.",
+        hint: body || "It has to run on your computer.",
         action: { label: "Pick model", pickModel: true },
         calm: true,
       };
     case "device_offline":
-      return {
-        title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "The device went offline",
-        body: "Send again once it's back online.",
-        action: { label: "Open devices", href: "/devices" },
-        calm: true,
-      };
+      return { ...deviceAway(body), action: { label: "Retry", retry: true }, calm: true };
     case "missing_api_key":
-      return {
-        title: "API key missing",
-        body: body || "Add an API key to run this model.",
-        action: { label: "Add API key", href: "/settings/models" },
-      };
+      return { title: first || "The API key is missing", action: { label: "Add API key", href: "/settings/models" } };
     case "upstream_auth_failed": {
       const provider = subscriptionProvider(body);
       return {
-        title: "Sign-in rejected",
-        body: body || "The provider rejected the credential.",
+        // "Claude rejected the sign-in (expired or revoked)"
+        title: first.replace(/\s*\([^)]*\)$/, "") || "The sign-in was rejected",
+        hint: /\(expired or revoked\)/.test(first) ? "It has expired or was revoked." : undefined,
         detail,
         action: provider
-          ? {
-              label: `Reconnect ${provider === "codex" ? "Codex" : "Claude"}`,
-              href: `/settings/models?connect=${provider}`,
-            }
+          ? { label: "Reconnect", href: `/settings/models?connect=${provider}` }
           : { label: "Open Settings > Models", href: "/settings/models" },
       };
     }
   }
 }
 
-export function RouteErrorNotice({
-  code,
-  message,
-  model,
-}: {
+/** What the server says about a computer that went away (device_wait.go, device_connection.go). */
+function deviceAway(body: string): { title: string; hint?: string } {
+  const [, name, how, rest = ""] = /^(.+?) (went offline|lost its connection)\b([\s\S]*)$/.exec(body) ?? [];
+  if (!name) return { title: "The computer went offline", hint: "Try again once it's back online." };
+  const title = `${name === "this computer" ? "This computer" : name} ${how}`;
+  // The agent may be at work there, and a Retry would do it twice: only the person can look.
+  if (/may or may not have begun/.test(rest)) return { title: `${title}. The agent may have begun, so check the result first.` };
+  const started = /before the agent started/.test(rest) ? "The agent had not started." : "The agent stopped.";
+  return { title, hint: `${started} Try again once it's back online.` };
+}
+
+export function RouteErrorNotice({ code, message, model, onRetry, retrying = false }: {
   code?: string;
   message?: string;
-  /** The turn's model key; shown with its maker logo so the user sees which model failed. */
+  /** The turn's model key. The tooltip names it: the composer may have another one by now. */
   model?: string;
+  /** Only for a line that has Retry in it, and only when the turn can be sent again. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }): React.JSX.Element | null {
+  const nav = useOptionalNavigation();
+  const readOnly = useThreadReadOnly();
   const copy = routeErrorCopy(code, message);
   if (!copy) return null;
+  const { label, href, pickModel, retry } = copy.action;
+  const name = model?.trim() && !retry ? formatModelDisplayName(model) : "";
+  const act = retry ? onRetry : pickModel ? () => openModelPicker() : nav && href ? () => nav.push(href) : undefined;
   return (
-    <div
+    <Notice
       data-slot="route-error-notice"
       data-code={code}
-      data-tone={copy.calm ? "calm" : "error"}
-      className={cn(
-        "mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 px-3.5 py-2.5 text-caption",
-        copy.calm ? "bg-section/50" : "bg-destructive-soft/30",
-      )}
+      tone={copy.calm ? "neutral" : "error"}
+      hint={[copy.hint, name && !copy.title.includes(name) && `Model: ${name}`].filter(Boolean).join(" ") || undefined}
+      details={copy.detail ? [{ label: "Message", value: copy.detail }] : undefined}
+      action={act && !readOnly && <NoticeAction onClick={act} disabled={retry && retrying}>{retry && retrying ? "Retrying" : label}</NoticeAction>}
     >
-      {copy.calm ? (
-        <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
-      ) : (
-        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="flex flex-col gap-0.5">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className={cn("font-medium", copy.calm ? "text-foreground" : "text-destructive")}>{copy.title}</span>
-            {model?.trim() && <ErrorModelChip model={model} />}
-          </span>
-          <span className="text-foreground/85">{withInlineCode(copy.body)}</span>
-          {copy.detail && (
-            <span className="break-words font-mono text-micro text-muted-foreground-2">
-              {copy.detail}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {copy.action.pickModel ? (
-            <Button variant="outline" type="button" size="xs" onClick={() => openModelPicker()}>
-              {copy.action.label}
-            </Button>
-          ) : (
-            <LinkButton label={copy.action.label} href={copy.action.href ?? "/settings/models"} />
-          )}
-          {copy.also?.map((link) => <LinkButton key={link.href} {...link} />)}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function LinkButton({ label, href }: { label: string; href: string }): React.JSX.Element {
-  const nav = useOptionalNavigation();
-  const content = (
-    <>
-      {label}
-      <ArrowUpRight className="size-3" />
-    </>
-  );
-  return nav ? (
-    <Button variant="outline" type="button" size="xs" onClick={() => nav.push(href)}>
-      {content}
-    </Button>
-  ) : (
-    <a href={href} className={buttonVariants({ variant: "outline", size: "xs" })}>
-      {content}
-    </a>
-  );
-}
-
-/** Renders `backtick` spans (CLI commands in route copy) as inline code. */
-function withInlineCode(text: string): React.ReactNode {
-  const parts = text.split(/`([^`]+)`/);
-  if (parts.length === 1) return text;
-  return parts.map((part, i) =>
-    i % 2 === 1 ? (
-      <code key={i} className="rounded bg-secondary/80 px-1 py-px font-mono text-[0.92em]">
-        {part}
-      </code>
-    ) : (
-      part
-    ),
-  );
-}
-
-/** `[maker logo] Model name` beside an error title. */
-export function ErrorModelChip({ model }: { model: string }): React.JSX.Element {
-  return (
-    <ModelName
-      data-slot="error-model"
-      name={formatModelDisplayName(model)}
-      model={model}
-      size={11}
-      title={model}
-      className="max-w-[220px] text-micro text-muted-foreground-1"
-    />
+      {copy.title}
+    </Notice>
   );
 }

@@ -310,6 +310,10 @@ type TurnRecord struct {
 	// list turns. -1: the turn ended and its blocks are complete. nil: an older server ran it (TON-357).
 	BlocksThroughSeq *int64 `json:"-"`
 
+	// Replaces is the failed turn that this one runs again: it is removed in the transaction that stores this one, and
+	// only while it is the thread's last (db.ErrNotLastTurn). Never stored.
+	Replaces string `json:"-"`
+
 	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn
 	// so a failed start shows it after a reload (TON-203). Cloud error codes:
 	// sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable.

@@ -161,6 +161,7 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 		{"checkout retry", "POST", base + "/checkout/retry", nil},
 		{"get the code", "POST", base + "/checkout/code", nil},
 		{"edit turn", "POST", base + "/turns/x/edit", map[string]any{"message": "pwn"}},
+		{"retry turn", "POST", base + "/turns/x/retry", nil},
 		{"rewind", "POST", base + "/turns/x/rewind", map[string]any{"restoreFiles": true}},
 		{"compact", "POST", base + "/compact", nil},
 		{"image", "GET", base + "/image?path=/Users/alice/secret.png", nil},

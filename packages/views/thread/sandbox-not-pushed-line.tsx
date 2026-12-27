@@ -3,8 +3,13 @@ import { useApi, useSaveCloudSandbox, useWhoAmI, type CloudSandbox } from "@ton6
 import { Notice, NoticeAction, toast } from "@ton618/ui";
 import { sentence } from "./cloud-problem";
 
-/** How long before its date files that a save left out become a warning. The server only counts a look from then on. */
+/** How long before its date a sandbox gets a line again. The server only counts a look at a warning from then on. */
 const WARN_BEFORE_MS = 72 * 3_600_000;
+
+/** Its date is in the next days, or behind us. */
+export function endsSoon(keepUntil: string | undefined, now = Date.now()): boolean {
+  return Date.parse(keepUntil ?? "") - now <= WARN_BEFORE_MS;
+}
 
 /**
  * What this live sandbox has that is nowhere else. "waits": only its person can push it. "warn": a save failed, or files that are never saved, like .env, are only
@@ -18,7 +23,7 @@ export function unsavedWork(
   if (!sandbox || !["running", "pausing", "paused", "resuming"].includes(sandbox.state)) return null;
   if (sandbox.stateReason === "not_pushed") return "warn";
   if (sandbox.stateReason === "waits_for_person") return "waits";
-  if (sandbox.stateReason === "left_out") return Date.parse(sandbox.keepUntil ?? "") - now <= WARN_BEFORE_MS ? "warn" : "quiet";
+  if (sandbox.stateReason === "left_out") return endsSoon(sandbox.keepUntil, now) ? "warn" : "quiet";
   return sandbox.stateReason === "unproven" ? "unproven" : null;
 }
 

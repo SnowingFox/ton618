@@ -416,7 +416,7 @@ export function useThreadSend({
   );
 
   const handleSend = (text: string, meta?: ComposerSubmitMeta) => {
-    if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+    if (!meta?.planMode && questionRouting.answerAsOther && questionRouting.submitText(text)) {
       if (threadId) {
         clearDraft(threadId);
         clearReplyTo(threadId);

@@ -35,7 +35,10 @@ describe.skipIf(!hasChromium())("what waits for the captain's owner (TON-499)", 
         expect(await line.count()).toBe(0);
         await page.evaluate((items) => window.fixture.waits(items), [bobs]);
         await line.waitFor();
-        expect(await line.innerText()).toMatch(/^Bob's crew TH-12 is done\. It is read with your next message\.\s*Read now$/);
+        expect(await line.innerText()).toMatch(/^1 update waiting\s*Read now$/);
+        await line.locator('[data-slot="hint"]').hover();
+        await page.getByText("Bob's crew TH-12 is done. It is read with your next message.").waitFor();
+        await page.mouse.move(0, 0);
         const box = await line.boundingBox();
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(width);

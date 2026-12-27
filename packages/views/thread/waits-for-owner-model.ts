@@ -11,8 +11,10 @@ const DID: Record<string, string> = {
   plan_proposed: "proposed a plan",
 };
 
-/** One line for all of it (TON-499): the update itself when it is one, else how many. */
-export function waitsForOwnerText(items: readonly WaitsForOwner[]): string | null {
+const hint = (...sentences: (string | false)[]) => sentences.filter(Boolean).join(" ") || undefined;
+
+/** One line for all of it (TON-499): how many. Whose they are is its tooltip (TON-535). */
+export function waitsForOwnerText(items: readonly WaitsForOwner[]): { text: string; hint?: string } | null {
   const first = items[0];
   if (!first) return null;
   // It doesn't come along with their next message.
@@ -20,10 +22,10 @@ export function waitsForOwnerText(items: readonly WaitsForOwner[]): string | nul
   const names = new Set(items.map((i) => i.personName ?? ""));
   const whose = names.size === 1 && first.personName ? `${first.personName}'s crew` : null;
   if (items.length > 1) {
-    if (readNow) return `${items.length} updates${whose ? ` from ${whose}` : ""} are waiting.`;
-    return `${items.length} updates from ${whose ?? "crew that other people set to work"} are waiting. They are read with your next message.`;
+    return { text: `${items.length} updates waiting`, hint: hint(whose ? `From ${whose}.` : !readNow && "From crew that other people set to work.", !readNow && "They are read with your next message.") };
   }
-  if (!first.threadCode) return readNow ? "An update is waiting." : "An update that another person set off is waiting. It is read with your next message.";
+  const text = "1 update waiting", then = !readNow && "It is read with your next message.";
+  if (!first.threadCode) return { text, hint: hint(!readNow && "Another person set it off.", then) };
   const did = first.kind === "crew_update" ? (DID[first.status ?? ""] ?? "has an update") : "sent a message";
-  return `${whose ?? "Crew"} ${first.threadCode} ${did}.${readNow ? "" : " It is read with your next message."}`;
+  return { text, hint: hint(`${whose ?? "Crew"} ${first.threadCode} ${did}.`, then) };
 }

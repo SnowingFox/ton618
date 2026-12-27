@@ -102,21 +102,27 @@ describe("files that ton618 never saves (TH-74's rule)", () => {
   });
 });
 
-test("an ended sandbox says which pull request has its commits when no branch does (TON-469)", () => {
+/** The line, and what its tooltip says. */
+const both = (sandbox: Partial<CloudSandbox>) => {
+  const line = SandboxIdleLine({ sandbox: sandbox as CloudSandbox, retentionSeconds: 7 * 86_400 })?.props as { children?: string; hint?: string } | undefined;
+  return [line?.children, line?.hint];
+};
+
+test("an ended sandbox says in its tooltip which pull request has its commits when no branch does (TON-469)", () => {
   const ended: Partial<CloudSandbox> = { state: "killed", display: "ended", used: true, endReason: "request" };
-  expect(text(ended)).toBe("The sandbox ended. Your next message starts a fresh one from the snapshot.");
-  expect(text({ ...ended, savedPulls: [7] })).toBe(
-    "The sandbox ended. Its commits are kept on GitHub in pull request #7. Your next message starts a fresh one from the snapshot.",
-  );
-  expect(text({ ...ended, savedPulls: [7, 9, 7] })).toContain("kept on GitHub in pull requests #7 and #9.");
+  expect(both(ended)).toEqual(["The sandbox ended", "Your next message starts a fresh one."]);
+  expect(both({ ...ended, endReason: "retention" })).toEqual(["The sandbox ended", "It was paused for 7 days. Your next message starts a fresh one."]);
+  expect(both({ ...ended, savedPulls: [7] })).toEqual([
+    "The sandbox ended",
+    "Its commits are kept on GitHub in pull request #7. Your next message starts a fresh one.",
+  ]);
+  expect(both({ ...ended, savedPulls: [7, 9, 7] })[1]).toContain("kept on GitHub in pull requests #7 and #9.");
 });
 
 test("an ended sandbox says until when a copy of its files is kept (TON-362)", () => {
   const ended: Partial<CloudSandbox> = { state: "killed", display: "ended", used: true, endReason: "request" };
-  expect(text({ ...ended, copyUntil: DATE })).toBe(
-    "The sandbox ended. A copy of its files is kept until Dec 29, 14:02. Your next message starts a fresh one from the snapshot.",
-  );
-  expect(text({ ...ended, copyUntil: "2020-01-01T00:00:00Z" })).not.toContain("copy");
+  expect(both({ ...ended, copyUntil: DATE })[1]).toBe("A copy of its files is kept until Dec 29, 14:02. Your next message starts a fresh one.");
+  expect(both({ ...ended, copyUntil: "2020-01-01T00:00:00Z" })[1]).not.toContain("copy");
 });
 
 describe("after its date", () => {
@@ -124,12 +130,12 @@ describe("after its date", () => {
   test("a message still goes on in it, and nothing asks to delete it", () => {
     const warning = text({ ...KEPT, keepUntil: passed });
     expect(warning).toContain("It is still there, but can be deleted soon. The next message in Cloud goes on in it and keeps it longer.");
-    expect(text({ state: "paused", display: "paused", used: true, keepUntil: passed })).toBe("The sandbox is paused and goes on with your next message.");
+    expect(text({ state: "paused", display: "paused", used: true, keepUntil: passed })).toBe("This sandbox can be deleted soon. A message keeps it longer.");
     expect(warning).not.toContain("End it");
   });
   test("one whose save has no proof stays until its person ends it", () => {
     expect(text({ state: "paused", display: "paused", used: true, stateReason: "unproven", keepUntil: passed })).toBe(
-      "The sandbox is paused and goes on with your next message. It stays until you end it, because maybe not everything in it is saved.",
+      "Maybe not everything in this sandbox is saved. It stays until you end it.",
     );
   });
   test("an ended one reads as before", () => {
@@ -138,25 +144,29 @@ describe("after its date", () => {
 });
 
 describe("the idle line", () => {
-  test("a paused sandbox shows its date", () => {
-    expect(text({ state: "paused", display: "paused", used: true, keepUntil: DATE })).toBe(
-      "The sandbox is paused and goes on with your next message. It is kept at least until Dec 29, 14:02.",
-    );
-    expect(text({ state: "paused", display: "paused" })).toBe("The sandbox is paused and goes on with your next message.");
+  test("a paused sandbox has a line only in the last three days before its date (TON-535)", () => {
+    const paused: Partial<CloudSandbox> = { state: "paused", display: "paused", used: true };
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    for (const keepUntil of [DATE, inDays(3.1), undefined]) expect(text({ ...paused, keepUntil })).toBe("");
+    expect(text({ ...paused, keepUntil: inDays(2.9) })).toMatch(/^This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/);
+    // Opening the thread wakes it and moves no date, so the line stays. A turn moves the date.
+    expect(text({ ...paused, state: "running", display: "running", keepUntil: inDays(2) })).toStartWith("This sandbox can be deleted from ");
+    expect(text({ ...paused, state: "running", display: "running", busy: true, keepUntil: inDays(2) })).toBe("");
+    expect(text({ ...paused, used: false, keepUntil: inDays(1) })).toBe(""); // there is nothing in it
   });
   test("a used sandbox whose service is down is waited for, an unused one is replaced", () => {
     const down: Partial<CloudSandbox> = { state: "paused", display: "unavailable", unavailable: true };
-    expect(text({ ...down, used: true, keepUntil: DATE })).toBe(
-      "The sandbox's service doesn't answer. The work in it is kept at least until Dec 29, 14:02.",
-    );
-    expect(text(down)).toBe("The sandbox isn't available. Your next message starts a fresh one.");
+    expect(both({ ...down, used: true, keepUntil: DATE })).toEqual(["The sandbox's service doesn't answer", "The work in it is kept at least until Dec 29, 14:02."]);
+    expect(both(down)).toEqual(["The sandbox isn't available", "Your next message starts a fresh one."]);
   });
   test("one that can't be paused says until when it runs on", () => {
     const running: Partial<CloudSandbox> = { state: "running", display: "running", used: true };
-    expect(text({ ...running, keepUntil: DATE, pauseError: "too many paused" })).toBe(
-      "The sandbox can't be paused now. It runs on and is kept at least until Dec 29, 14:02.",
-    );
+    expect(both({ ...running, keepUntil: DATE, pauseError: "too many paused" })).toEqual(["The sandbox can't be paused now, so it runs on", "It is kept at least until Dec 29, 14:02."]);
     expect(text(running)).toBe("");
+    // Near its date both things matter, so both stand there.
+    expect(text({ ...running, keepUntil: new Date(Date.now() + 2 * 86_400_000).toISOString(), pauseError: "too many paused" })).toMatch(
+      /^The sandbox can't be paused now, so it runs on\. This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/,
+    );
   });
   test("an ended sandbox reads as before", () => {
     expect(text({ ...KEPT, state: "killed", display: "ended" })).toStartWith("The sandbox ended");

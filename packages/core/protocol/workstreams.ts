@@ -49,6 +49,8 @@ export interface QueuedMessage {
   intent?: TurnIntent;
   replyTo?: TurnReplyRef;
   createdAt: string;
+  /** It asks for a plan, and is one when its turn starts (TON-535). */
+  planMode?: boolean;
   /** It waits because an operator holds new turns while an update is installed (TON-386). */
   held?: boolean;
   /** Why it could not start afterwards. It stays until its sender withdraws it. */

@@ -25,6 +25,7 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { useButtonSend } from "../thread/button-send";
 import { planRefusedMessage } from "../thread/plan-send-refusal";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
@@ -132,6 +133,10 @@ export function useSideThreadSend({
       const returnedReply = (err: unknown) =>
         errorCode(err) === "invalid_reply_to" ? undefined : replyTo;
 
+      const giveBack: typeof returnMessage = (...message) => {
+        if (!options.fromButton) returnMessage(...message);
+      };
+
       if (options.fromComposer) {
         clearDraft(sideThreadId);
         clearAttachments(sideThreadId);
@@ -224,7 +229,7 @@ export function useSideThreadSend({
             // A refused plan request comes back as it was written, `/plan` included (TON-349 H2):
             // it is never queued or steered.
             if (planMode) {
-              returnMessage(sideThreadId, written, outgoing, returnedReply(err));
+              giveBack(sideThreadId, written, outgoing, returnedReply(err));
               toast.info(planRefusedMessage(err));
               return;
             }
@@ -303,14 +308,14 @@ export function useSideThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(sideThreadId, queueId);
-                    returnMessage(sideThreadId, written, att, returnedReply(steerErr));
+                    giveBack(sideThreadId, written, att, returnedReply(steerErr));
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            returnMessage(sideThreadId, written, outgoing, returnedReply(err));
+            giveBack(sideThreadId, written, outgoing, returnedReply(err));
             toast.error(err.message);
           },
         },
@@ -337,7 +342,7 @@ export function useSideThreadSend({
 
   const handleSubmit = React.useCallback(
     (text: string, meta?: ComposerSubmitMeta) => {
-      if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+      if (!(allowPlanMode && meta?.planMode) && questionRouting.answerAsOther && questionRouting.submitText(text)) {
         clearDraft(sideThreadId);
         clearReplyTo(sideThreadId);
         return;
@@ -350,7 +355,7 @@ export function useSideThreadSend({
       }));
       sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent, pasted: meta?.pasted });
     },
-    [sendMessage, questionRouting, sideThreadId, clearDraft, clearReplyTo],
+    [sendMessage, questionRouting, allowPlanMode, sideThreadId, clearDraft, clearReplyTo],
   );
 
   const queue = useThreadSteerQueue({
@@ -369,19 +374,16 @@ export function useSideThreadSend({
     getSendSettings: () => ({ modelKey, routeId, effort, fastMode }),
   });
 
-  // A running turn can't switch into plan mode: a `/plan` steer would run as a normal message.
+  // A read-only side thread never plans.
   const steer = React.useMemo(() => ({
     ...queue,
     handleSteer: (text: string, meta?: ComposerSubmitMeta, opts?: Parameters<typeof queue.handleSteer>[2]) => {
-      if (allowPlanMode && meta?.planMode) {
-        toast.info("Plan mode starts with a new turn. Send /plan once the thread is idle.");
-        return;
-      }
-      queue.handleSteer(text, meta, opts);
+      queue.handleSteer(text, allowPlanMode || !meta ? meta : { ...meta, planMode: false }, opts);
     },
   }), [queue, allowPlanMode]);
 
   return {
+    buttonSend: useButtonSend(sendMessage),
     sendMessage,
     handleSubmit,
     steer,

@@ -13,6 +13,7 @@ import {
   type AnswerQuestionInput,
   type DecidePlanInput,
   type EditTurnInput,
+  type RetryTurnInput,
   type SendTurnInput,
   type SendTurnResult,
   type Ton618ApiClient,
@@ -117,6 +118,29 @@ export function useSendTurn() {
   });
 }
 
+/** The server has taken turns out of the thread: what the page holds of it is replaced as a whole. */
+async function readRewrittenThread(api: Ton618ApiClient, queryClient: QueryClient, threadId: string): Promise<void> {
+  discardThreadSnapshot(threadId);
+  try {
+    const fetchedAt = Date.now();
+    const fresh = await readWithNewestQueue(queryClient, threadId, () =>
+      api.getThread(threadId, undefined, {
+        limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
+        compactAttachments: true,
+        shortOutput: true,
+      }),
+    );
+    seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);
+    queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(threadId), fresh);
+    useThreadStreamStore.getState().hydrate(threadId, fresh);
+    scheduleThreadSnapshot(threadId);
+  } catch {
+    useThreadStreamStore.getState().clearThread(threadId);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) });
+  }
+  scheduleThreadRefresh(queryClient);
+}
+
 export function useEditTurn() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -127,32 +151,18 @@ export function useEditTurn() {
   >({
     mutationFn: ({ threadId, turnId, input }) =>
       api.editTurn(threadId, turnId, input),
-    onSuccess: async (_turn, { threadId }) => {
-      discardThreadSnapshot(threadId);
-      try {
-        const fetchedAt = Date.now();
-        const fresh = await readWithNewestQueue(queryClient, threadId, () =>
-          api.getThread(threadId, undefined, {
-            limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
-            compactAttachments: true,
-            shortOutput: true,
-          }),
-        );
-        seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);
-        queryClient.setQueryData<ThreadDetail>(
-          queryKeys.threads.detail(threadId),
-          fresh,
-        );
-        useThreadStreamStore.getState().hydrate(threadId, fresh);
-        scheduleThreadSnapshot(threadId);
-      } catch {
-        useThreadStreamStore.getState().clearThread(threadId);
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.threads.detail(threadId),
-        });
-      }
-      scheduleThreadRefresh(queryClient);
-    },
+    onSuccess: (_turn, { threadId }) => readRewrittenThread(api, queryClient, threadId),
+  });
+}
+
+/** Runs a failed turn again unless something newer is in the thread. Then the page reads what that is. */
+export function useRetryLastTurn() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<TurnRecord, Error, { threadId: string; turnId: string; input?: RetryTurnInput }>({
+    mutationFn: ({ threadId, turnId, input }) => api.retryLastTurn(threadId, turnId, input),
+    onSuccess: (_turn, { threadId }) => readRewrittenThread(api, queryClient, threadId),
+    onError: (_err, { threadId }) => void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) }),
   });
 }
 

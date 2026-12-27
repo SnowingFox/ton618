@@ -335,6 +335,7 @@ func (s *Server) Router() http.Handler {
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
 		api.Post("/threads/{id}/turns/{turnId}/ad-claim", s.handleClaimAnswerAd)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
+		api.Post("/threads/{id}/turns/{turnId}/retry", s.handleRetryLastTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
 		api.Post("/threads/{id}/checkout/retry", s.handleRetryCheckout)

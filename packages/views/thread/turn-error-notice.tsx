@@ -2,10 +2,6 @@ import * as React from "react";
 import type { Thread, TurnRecord } from "@ton618/core";
 import { machineFailureCopy } from "../machines/machine-model";
 import {
-  BypassPermissionNotice,
-  isBypassPermissionError,
-} from "./bypass-permission-notice";
-import {
   LlmErrorNotice,
   formatGenericErrorTitle,
   isLlmGatewayError,
@@ -72,9 +68,6 @@ export function TurnErrorBlock({
   code,
   message,
   modelKey,
-  targetId,
-  cwd,
-  isCloud,
   setupFailedLive,
   setupView,
   setupThread,
@@ -82,9 +75,6 @@ export function TurnErrorBlock({
   code?: string;
   message: string;
   modelKey?: string;
-  targetId?: string;
-  cwd?: string;
-  isCloud: boolean;
   setupFailedLive: boolean;
   setupView?: SetupEnvironmentView | null;
   setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
@@ -95,16 +85,6 @@ export function TurnErrorBlock({
         message={message}
         setupView={setupView}
         setupThread={setupThread}
-      />
-    );
-  }
-  if (isBypassPermissionError(code, message)) {
-    return (
-      <BypassPermissionNotice
-        targetId={targetId}
-        cwd={cwd}
-        message={message}
-        isCloud={isCloud}
       />
     );
   }
@@ -122,17 +102,11 @@ export function TurnErrorBlock({
 
 export function TurnFailedFallback({
   turn,
-  targetId,
-  cwd,
-  isCloud,
   setupFailedLive,
   setupView,
   setupThread,
 }: {
   turn: TurnRecord;
-  targetId?: string;
-  cwd?: string;
-  isCloud: boolean;
   setupFailedLive: boolean;
   setupView?: SetupEnvironmentView | null;
   setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
@@ -146,16 +120,6 @@ export function TurnFailedFallback({
         message={turn.errorMessage}
         setupView={setupView}
         setupThread={setupThread}
-      />
-    );
-  }
-  if (isBypassPermissionError(turn.errorCode, turn.errorMessage)) {
-    return (
-      <BypassPermissionNotice
-        targetId={targetId}
-        cwd={cwd}
-        message={turn.errorMessage}
-        isCloud={isCloud}
       />
     );
   }

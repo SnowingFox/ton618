@@ -25,6 +25,6 @@ describe("computer subscriptions", () => {
   test("background refusal links to the ChatGPT settings", () => {
     const copy = routeErrorCopy("subscription_not_connected", "ChatGPT background use is off. Turn it on in Settings.");
     expect(copy?.action).toEqual({ label: "Manage ChatGPT", href: "/settings/models?connect=codex" });
-    expect(copy?.body).toContain("captains, crew and scheduled tasks");
+    expect(copy?.hint).toBe("Captains, crew and scheduled tasks need it.");
   });
 });

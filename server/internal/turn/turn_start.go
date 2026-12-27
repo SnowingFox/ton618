@@ -218,6 +218,10 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		thread.PlanMode = *input.PlanMode
 		threadDirty = true
 	}
+	if input.replaces != nil && input.replaces.TurnIndex <= 1 && thread.HarnessSessionID != "" {
+		thread.HarnessSessionID = "" // nothing is left to go on with, as after an edit of the first message
+		threadDirty = true
+	}
 	// Ton618 strictly uses bypassPermissions for all execution turns.
 	if thread.PermissionMode != "bypassPermissions" {
 		thread.PermissionMode = "bypassPermissions"
@@ -282,6 +286,9 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		FastMode:       thread.FastMode,
 		PlanMode:       thread.PlanMode,
 		Status:         protocol.TurnStatusRunning,
+	}
+	if input.replaces != nil {
+		next.Replaces = input.replaces.ID
 	}
 	turnRecord, err := c.store.StartThreadTurn(ctx, next, queued, settings)
 	ctx = context.WithoutCancel(ctx) // from here on the turn may be stored, and then it runs, whoever leaves

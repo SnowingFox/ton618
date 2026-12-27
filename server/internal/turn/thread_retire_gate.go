@@ -3,6 +3,8 @@ package turn
 import (
 	"strings"
 	"sync"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // isRetiringLocked reports whether threadID or its parent thread currently holds a Drive retirement
@@ -18,6 +20,13 @@ func (c *Coordinator) isRetiringLocked(threadID, parentThreadID string) bool {
 		return true
 	}
 	return false
+}
+
+// isRetiring is isRetiringLocked for a caller without c.mu.
+func (c *Coordinator) isRetiring(thread protocol.Thread) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.isRetiringLocked(thread.ID, strings.TrimSpace(thread.ParentThreadID))
 }
 
 // AcquireThreadIdle atomically verifies under c.mu that neither threadID nor any of its side

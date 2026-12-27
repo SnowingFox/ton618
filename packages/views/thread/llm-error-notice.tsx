@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AlertCircle, CloudOff } from "lucide-react";
-import { ErrorModelChip } from "./route-error-notice";
+import { ModelName } from "@ton618/ui";
+import { formatModelDisplayName } from "./thread-metrics";
 
 /** A server update (restart, crash, drain cap) ended the turn, not the user (TON-145). */
 export const SERVER_RESTARTED_CODE = "server_restarted";
@@ -332,5 +333,19 @@ export function LlmErrorNotice({
         )}
       </div>
     </div>
+  );
+}
+
+/** `[maker logo] Model name` beside an error title. */
+function ErrorModelChip({ model }: { model: string }): React.JSX.Element {
+  return (
+    <ModelName
+      data-slot="error-model"
+      name={formatModelDisplayName(model)}
+      model={model}
+      size={11}
+      title={model}
+      className="max-w-[220px] text-micro text-muted-foreground-1"
+    />
   );
 }

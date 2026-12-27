@@ -56,6 +56,9 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	}
 	input = input.withoutTokens()
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
+	if input.PlanMode == nil && !thread.PlanMode { // it says nothing, and a plan that waits before it must not make it one
+		input.PlanMode = new(bool)
+	}
 	msg := protocol.QueuedMessage{
 		ThreadID:       thread.ID,
 		SenderUserID:   strings.TrimSpace(input.UserID),
@@ -68,11 +71,12 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		Intent:         input.Intent,
 		ReplyTo:        cloneTurnReplyRef(input.ReplyTo),
 		Held:           held,
+		PlanMode:       isPlanInput(input),
 	}
 	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
-	} else { // behind another member's turn it runs with the workstream's settings
-		msg.Options = &protocol.QueuedTurnOptions{AutoWake: input.AutoWake, CountsAsWake: input.CountsAsWake}
+	} else { // behind another member's turn it runs with the workstream's settings, but a plan stays a plan
+		msg.Options = &protocol.QueuedTurnOptions{PlanMode: input.PlanMode, AutoWake: input.AutoWake, CountsAsWake: input.CountsAsWake}
 	}
 	q, err := qs.EnqueueThreadMessage(ctx, msg, thread.WorkspaceID)
 	if err != nil {

@@ -408,15 +408,17 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
     }), 20_000);
   }
 
-  test("a failed /plan that waited in the queue keeps its card, trailing spaces included", onPage(async (t) => {
+  test("a /plan sent while the agent works is a plan, and a refused one keeps its card, trailing spaces included", onPage(async (t) => {
     await t.show({ running: true });
+    const release = t.hold("turns", 409, "plan_needs_idle");
     await t.box.fill("/plan fix");
     await t.paste(t.box, `${P}  `);
     await t.send();
-    await until(() => t.posts.steer.length === 1);
-    expect(t.posts.steer[0].text).toBe(`fix\n\n${P}  `);
-    await card(t, "Edit queued message").click();
-    await until(async () => (await t.box.inputValue()) === "fix");
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0]).toMatchObject({ planMode: true, message: `fix\n\n${P}  ` });
+    expect(t.posts.steer).toEqual([]);
+    release();
+    await until(async () => (await t.box.inputValue()) === "/plan fix");
     expect(await t.chips.count()).toBe(1);
   }), 20_000);
 
