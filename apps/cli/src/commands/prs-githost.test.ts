@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { createTestRuntime } from '../../tests/unit/helpers';
 import { originRemoteUrl, originRepoSlug } from './prs-githost';
 
 const dirs: string[] = [];
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A real repository with these addresses for origin, on a computer with only this insteadOf rule. */
 const checkout = (addresses: string[], rule?: { from: string; to: string }) => {
@@ -50,7 +50,15 @@ describe('the address of origin', () => {
     ['several addresses', [web, 'https://mirror.example.com/acme/web.git'], undefined, web],
     ['a new name on the same host', ['https://github.com/old/web.git'], { from: 'https://github.com/old/', to: 'https://github.com/acme/' }, web],
     ['a token in the rule', [web], { from: 'https://github.com/', to: 'https://x:secret@github.com/' }, web],
-    ['https becomes ssh', [web], { from: 'https://github.com/', to: 'git@github.com:' }, web],
+    ['a token for a short form', ['gh:acme/web.git'], { from: 'gh:', to: 'https://x:secret@github.com/' }, web],
+    ['a password for ssh', ['https://code.example.com/team/app.git'], { from: 'https://code.example.com/', to: 'ssh://git:secret@code.example.com/' }, 'ssh://git@code.example.com/team/app.git'],
+    ['https becomes ssh', [web], { from: 'https://github.com/', to: 'git@github.com:' }, 'git@github.com:acme/web.git'],
+    ['a second account through ssh', [web], { from: 'https://github.com/', to: 'git@github-work:' }, web],
+    ['git becomes https', ['git://github.com/acme/web.git'], { from: 'git://github.com/', to: 'https://github.com/' }, web],
+    ['ssh with its port', ['ssh://git@github.com:22/acme/web.git'], { from: 'ssh://git@github.com:22/', to: 'https://github.com/' }, web],
+    ['https with its port', ['https://github.com:443/acme/web.git'], { from: 'https://github.com:443/', to: 'https://github.com/' }, web],
+    ['a number as host', ['ssh://git@[2001:db8::1]/team/app.git'], { from: 'ssh://git@[2001:db8::1]/', to: 'https://ton618.example.com/git/' }, 'ssh://git@[2001:db8::1]/team/app.git'],
+    ['an escaped letter', ['https://code.example.com/team/%41pp.git'], { from: 'https://code.example.com/team/%41', to: 'https://code.example.com/team/A' }, 'https://code.example.com/team/App.git'],
     ['no origin', [], undefined, undefined],
   ])('%s', async (_name, addresses, rule, want) => {
     const { runtime } = createTestRuntime(none, checkout(addresses, rule));

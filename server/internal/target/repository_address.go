@@ -24,37 +24,40 @@ func ParseRemoteAddress(line string) string {
 	return repositoryAddress(strings.TrimSpace(plain), strings.TrimSpace(rewritten))
 }
 
-// repositoryAddress is the plain address, unless only the rewritten one names the repository: the plain one is a short form that
-// a person made up ("gh:owner/name"), or the rule leads to GitHub, which is never a server in between, or to another path on the
-// same host (an organisation with a new name). A rule that adds a token or goes through ssh changes nothing about which
-// repository it is.
+// repositoryAddress is where git goes, as long as that is on the host of the plain address: a rule there changes the way, a port
+// or the name of an organisation. On another host it is a server in between, and the plain address counts. But not when the
+// plain one names no host, only a short form that a person made up ("gh:owner/name"), and not when the rule leads to GitHub,
+// which is never a server in between. What a rule adds to sign in is no part of the address.
 func repositoryAddress(plain, rewritten string) string {
-	if rewritten == "" || plain == "" && !strings.ContainsAny(rewritten, "/:") { // git says "origin" for an origin without an address
+	if plain == "" && !strings.ContainsAny(rewritten, "/:") { // git says "origin" for an origin without an address
+		return ""
+	}
+	if host, to := addressHost(plain), addressHost(rewritten); rewritten == "" || host != "" && to != host && to != "github.com" {
 		return plain
 	}
-	host, path := hostAndPath(plain)
-	toHost, toPath := hostAndPath(rewritten)
-	if host == "" || host != toHost && toHost == "github.com" || host == toHost && !strings.EqualFold(path, toPath) {
-		return rewritten
+	if rewritten != plain {
+		return SanitizeRemoteURL(rewritten)
 	}
 	return plain
 }
 
-// hostAndPath splits an address, host is "" when it names none. "gh:owner/name" looks like one of ssh, but a real host has a dot.
-func hostAndPath(address string) (host, path string) {
+// addressHost is the host of an address, "" when it names none. "gh:owner/name" looks like one of ssh, but a real host has a dot.
+func addressHost(address string) string {
 	if scheme, _, ok := strings.Cut(address, "://"); ok {
 		switch strings.ToLower(scheme) {
 		case "https", "http", "ssh", "git", "git+ssh", "ssh+git":
 			if u, err := url.Parse(address); err == nil {
-				host, path = u.Hostname(), u.Path
+				return strings.ToLower(u.Hostname())
 			}
 		}
-	} else if before, after, ok := strings.Cut(address, ":"); ok && !strings.Contains(before, "/") {
-		if before = before[strings.LastIndex(before, "@")+1:]; strings.Contains(before, ".") {
-			host, path = before, after
-		}
+		return ""
 	}
-	return strings.ToLower(host), strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	host, _, ok := strings.Cut(address, ":")
+	host = host[strings.LastIndex(host, "@")+1:]
+	if !ok || strings.Contains(host, "/") || !strings.Contains(host, ".") {
+		return ""
+	}
+	return strings.ToLower(host)
 }
 
 // OriginAddress is the address of the repository that the checkout at dir belongs to, "" when it has none or tgt doesn't answer.
