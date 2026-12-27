@@ -89,7 +89,7 @@ function ProjectMenu({ project, pinned, actions }: { project: Project; pinned: b
         <DropdownMenuItem onClick={actions.onTogglePin}>
           {pinned ? <PinOff /> : <Pin />} {pinned ? "Unpin" : "Pin"}
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={Boolean(projectPlaceProblem(project, {}))} onClick={actions.onAddMachine}>
+        <DropdownMenuItem disabled={!project.needsComputer && Boolean(projectPlaceProblem(project, {}))} onClick={actions.onAddMachine}>
           <MonitorUp /> Add a machine
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => actions.onOpen("environment")}>

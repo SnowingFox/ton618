@@ -60,6 +60,7 @@ export function FolderStep({
   max,
   taken,
   mode,
+  gitOnly,
   subject,
   initialPicks,
   pending,
@@ -74,6 +75,11 @@ export function FolderStep({
   /** Folders the project already has on this machine (can't be ticked again). */
   taken: readonly string[];
   mode: FolderStepMode;
+  /**
+   * What the project starts in has to be a Git repository. Not when locating or adding a machine, so that legacy
+   * plain-folder projects can still be located, mapped, or repaired across devices (M7).
+   */
+  gitOnly: boolean;
   /** The project (add) or folder (locate) name, for the action label. */
   subject?: string;
   /** Folders picked earlier (back from the Create sheet keeps them). */
@@ -84,9 +90,6 @@ export function FolderStep({
 }): React.JSX.Element {
   const api = useApi();
   const platform = usePlatform();
-  // Scope the Git-only restriction strictly to new machine-folder project creation so legacy
-  // plain-folder projects can still be located, mapped, or repaired across devices (M7).
-  const gitOnly = mode === "create";
   const [input, setInput] = React.useState("~/");
   const [picks, setPicks] = React.useState<string[]>(() => [
     ...(initialPicks ?? []),

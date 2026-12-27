@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -126,6 +127,22 @@ func (s *Server) refuseSandboxOf(ctx context.Context, w http.ResponseWriter, thr
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, why)
 	}
 	return why != ""
+}
+
+// refuseNoneKept answers a wake that found no sandbox the thread may go on in, and may not start one (sandbox.ErrNoneKept): it
+// went away in between, or it is one that the thread may no longer share (TON-578). The reason is the project's.
+func (s *Server) refuseNoneKept(ctx context.Context, w http.ResponseWriter, thread protocol.Thread, err error) bool {
+	if !errors.Is(err, sandbox.ErrNoneKept) {
+		return false
+	}
+	proj, gerr := s.db.GetProject(ctx, thread.ProjectID)
+	if gerr != nil {
+		handleDBError(w, gerr, "project not found")
+		return true
+	}
+	why := proj.PlaceProblem(protocol.ExecutionTarget{ID: thread.TargetID, Kind: protocol.TargetKindCloud})
+	writeError(w, http.StatusConflict, errCodeDeviceOnly, firstNonEmpty(why, err.Error()))
+	return true
 }
 
 // refuseProjectPlace is refusePlace for a project as it is now, or as a request leaves it.

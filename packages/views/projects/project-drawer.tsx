@@ -216,11 +216,12 @@ function ProjectMachines({
           </div>
         );
       })}
-      {stays ? (
+      {stays && (
         <p className="px-4 py-2.5 text-caption text-muted-foreground-2">
           {project.targetId ? `${DEVICE_ONLY_HINT} until its Git address works.` : `${stays}.`}
         </p>
-      ) : (
+      )}
+      {(!stays || project.needsComputer) && (
         <Pressable onClick={onAdd} className="flex min-h-11 w-full items-center gap-2.5 px-4 py-2 text-left text-label text-muted-foreground-1 transition-colors hover:bg-card-hover/50 hover:text-foreground">
           <Plus className="size-4 shrink-0" /> Add a machine
         </Pressable>
