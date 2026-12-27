@@ -142,7 +142,7 @@ function PanelOutcomeDetail({
   onOpenIssue?: (issue: IssueTabRef) => void;
 }): React.JSX.Element {
   const detail = useOutcome(refId);
-  const { onAction, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
+  const { onAction, onUnlink, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
   const [range, setRange] = useOutcomeRange();
   const back = (
     <Pressable
@@ -170,6 +170,7 @@ function PanelOutcomeDetail({
         readings={detail.data.readings}
         events={detail.data.events}
         onAction={onAction}
+        onUnlink={onUnlink}
         pendingAction={pending}
         inlineActions
         range={range}

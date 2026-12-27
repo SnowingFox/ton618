@@ -150,6 +150,8 @@ export interface OutcomeThreadLink {
   lastActivityAt?: string;
   /** started = crew the captain started for this outcome; linked = attached by hand. */
   via?: "started" | "linked";
+  /** It is linked beyond the plan's steps, so unlinking takes it out. */
+  linked?: boolean;
 }
 
 export interface OutcomeIssueLink {
@@ -158,6 +160,7 @@ export interface OutcomeIssueLink {
   code: string;
   title: string;
   status: IssueStatus;
+  linked?: boolean;
 }
 
 export type OutcomeLink = OutcomeThreadLink | OutcomeIssueLink;

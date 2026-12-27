@@ -27,7 +27,7 @@ func (s *Server) cause(r *http.Request) protocol.Cause {
 	if person == "" {
 		return protocol.Cause{}
 	}
-	if strings.TrimSpace(r.Header.Get(ActingThreadHeader)) == "" {
+	if !namesItsThread(r) {
 		return protocol.Cause{By: person, Via: p.SignIn(), Directly: true}
 	}
 	// An agent on a person's own computer calls with that person's sign-in and names its thread and turn. They are
@@ -41,6 +41,11 @@ func (s *Server) cause(r *http.Request) protocol.Cause {
 		return protocol.Cause{}
 	}
 	return protocol.Cause{By: person, Via: p.SignIn()}.With(rec.Cause()).Follows()
+}
+
+// namesItsThread: an agent on a person's own computer calls with that person's sign-in and says for which thread.
+func namesItsThread(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(ActingThreadHeader)) != ""
 }
 
 // automationSignIn is how runAs, whom an automation runs as, was signed in for a request that makes, approves or changes it.

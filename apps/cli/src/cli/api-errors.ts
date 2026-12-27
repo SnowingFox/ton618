@@ -22,6 +22,7 @@ export type ApiErrorContext = {
  */
 export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown => {
   if (!(error instanceof Ton618ApiError)) return error;
+  if (error.code === 'people_only') return error; // no other key or role helps: formatError says where a person does it
   const what = ctx.noun && ctx.ref ? `${ctx.noun} "${ctx.ref}"` : ctx.noun ?? 'resource';
 
   if (isMissingEndpointError(error)) {

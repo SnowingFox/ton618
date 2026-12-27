@@ -65,6 +65,41 @@ func lockThreadTree(ctx context.Context, tx pgx.Tx, id string) ([]string, error)
 	return all, nil
 }
 
+// threadsDeletedWith selects thread $1 and every thread that goes with it.
+const threadsDeletedWith = `WITH RECURSIVE tree AS (SELECT id FROM threads WHERE id = $1
+	UNION SELECT t.id FROM threads t JOIN tree ON t.parent_thread_id = tree.id OR t.integration_bot_id = tree.id)
+	SELECT id FROM tree`
+
+// lockWorkOf locks the plans, issues and steps that a deletion changes or that name its threads. Whoever changes one of them
+// locks it before its thread (keep_thread_usage), so a deletion does that too: the other way round, both would wait for each
+// other. threads and issues select ids for $1.
+func lockWorkOf(ctx context.Context, tx pgx.Tx, id, threads, issues string) error {
+	steps := `SELECT s.id FROM flow_steps s WHERE s.thread_id IN (` + threads + `) OR s.issue_id IN (` + issues + `)`
+	for _, q := range []string{
+		`SELECT 1 FROM flows WHERE captain_id IN (` + threads + `) OR id IN (SELECT flow_id FROM flow_steps WHERE id IN (` + steps + `)) ORDER BY id FOR NO KEY UPDATE`,
+		`SELECT 1 FROM issues WHERE id IN (` + issues + `) ORDER BY id FOR NO KEY UPDATE`,
+		`SELECT 1 FROM flow_steps WHERE id IN (` + steps + `) ORDER BY id FOR NO KEY UPDATE`,
+	} {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return fmt.Errorf("lock the work of deleted threads: %w", err)
+		}
+	}
+	return nil
+}
+
+// ThreadsDeletedWith is a thread and every thread that DeleteThreadTree deletes with it.
+func (d *DB) ThreadsDeletedWith(ctx context.Context, id string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, threadsDeletedWith+` ORDER BY id`, id)
+	if err != nil {
+		return nil, fmt.Errorf("threads that go with a thread: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("threads that go with a thread: %w", err)
+	}
+	return ids, nil
+}
+
 // DeleteThreadTree deletes a thread with its side and integration threads, archives a captain's crew, and permits the
 // end of their sandboxes, all in one transaction. It is refused with *SharedWorkUnsavedError while work is only on a
 // disk that other threads share with it, and with *CloudDisksInUse unless confirmed names exactly
@@ -92,6 +127,10 @@ func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, 
 		}
 	}
 
+	if err := lockWorkOf(ctx, tx, id, threadsDeletedWith,
+		`SELECT i.id FROM issues i WHERE i.assigned_thread_id IN (`+threadsDeletedWith+`) OR i.captain_id IN (`+threadsDeletedWith+`)`); err != nil {
+		return out, err
+	}
 	tree, err := lockThreadTree(ctx, tx, id)
 	if err != nil {
 		return out, fmt.Errorf("lock threads before delete: %w", err)
