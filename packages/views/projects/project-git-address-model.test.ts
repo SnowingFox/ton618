@@ -9,10 +9,8 @@ const refused = { ok: false, status: "no_access", message: "Connect GitHub to us
 const state = (s: Partial<ProjectGitAddress>): ProjectGitAddress => ({ address: "", check: ok, canEdit: true, ...s });
 
 describe("Git address row (TON-368)", () => {
-  test("nothing is said while it is checked, and nothing when it works", () => {
+  test("the first check shows a skeleton, never an empty line", () => {
     expect(gitAddressView({ saved: WEB, draft: WEB }).line).toBeUndefined();
-    const works = gitAddressView({ saved: WEB, draft: WEB, data: state({ address: WEB }) });
-    expect([works.line, works.problem, works.canRecheck]).toEqual([undefined, false, false]);
     expect(gitAddressView({ saved: WEB, draft: WEB, loadError: new Error("x") })).toMatchObject({ problem: true, canRecheck: true });
     // Who may edit isn't known yet, so nobody can.
     expect(gitAddressView({ saved: WEB, draft: NEXT }).canSave).toBe(false);

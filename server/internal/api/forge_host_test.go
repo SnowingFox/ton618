@@ -16,7 +16,8 @@ import (
 type forge struct {
 	reg    *githost.Registry
 	mu     sync.Mutex
-	tokens map[string]string // by person
+	tokens map[string]string              // by person
+	pulls  func() []githost.ChangeRequest // what it lists to whom it lets in, nil: nothing
 }
 
 const (
@@ -117,5 +118,8 @@ func (p forgeProvider) RepoInfo(_ context.Context, ref githost.RepoRef, _ githos
 }
 
 func (p forgeProvider) ListChangeRequests(ctx context.Context, ref githost.RepoRef, a githost.AuthContext, _ githost.ListCROptions) ([]githost.ChangeRequest, error) {
-	return nil, p.h.reg.Ask(ctx, ref, "oauth2", p.h.token(a.ActingUserID))
+	if err := p.h.reg.Ask(ctx, ref, "oauth2", p.h.token(a.ActingUserID)); err != nil || p.h.pulls == nil {
+		return nil, err
+	}
+	return p.h.pulls(), nil
 }

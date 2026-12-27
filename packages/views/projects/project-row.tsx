@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Ellipsis, FolderGit2, Folder, MessageSquarePlus, MonitorUp, Pin, PinOff, Settings2, SlidersHorizontal, SquareArrowOutUpRight } from "lucide-react";
-import { isLocalFolder, projectPlaceProblem, type MemberProject, type Project } from "@ton618/core";
+import { projectPlaceProblem, type MemberProject, type Project } from "@ton618/core";
 import {
   Button,
   DotGridLoader,
@@ -39,19 +39,19 @@ export function ProjectStatus({ stats, updatedAt }: { stats?: ProjectStats; upda
 
 export function ProjectRow({
   project,
+  cloudReady,
   stats,
   pinned,
   targetName,
-  offline,
   onSelect,
   actions,
 }: {
   project: Project;
+  /** Per-user Cloud readiness hint (never persisted on the shared project row, M5b). */
+  cloudReady?: boolean;
   stats?: ProjectStats;
   pinned: boolean;
   targetName: (id: string) => string | undefined;
-  /** The one computer of a local folder can't be reached. */
-  offline?: boolean;
   onSelect: () => void;
   actions: ProjectActions;
 }): React.JSX.Element {
@@ -61,9 +61,8 @@ export function ProjectRow({
       icon={<ProjectGlyph project={project} size={16} />}
       name={project.name}
       marks={pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 text-muted-foreground-3" />}
-      live={offline ? false : undefined}
-      status={offline ? "Offline" : <ProjectStatus stats={stats} updatedAt={project.updatedAt} />}
-      meta={isLocalFolder(project) ? locationSummary(project, targetName) : `${projectSourceText(project)} · ${locationSummary(project, targetName)}`}
+      status={<ProjectStatus stats={stats} updatedAt={project.updatedAt} />}
+      meta={`${projectSourceText(project)} · ${locationSummary(project, targetName, { cloudReady })}`}
       scope={<ScopeLabel scope={project.onlyUserId ? "Personal" : "Workspace"} />}
       onOpen={onSelect}
       menu={<ProjectMenu project={project} pinned={pinned} actions={actions} />}

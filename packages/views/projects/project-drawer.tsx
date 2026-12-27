@@ -7,7 +7,7 @@ import {
   type MemberProject,
   type Project,
 } from "@ton618/core";
-import { Button, Pressable, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { Button, Pressable, SettingsRow, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { compactPath, formatRelativeTimeAgo } from "../common/format";
 import { FactRow, SettingsDrawer, SettingsDrawerFooter, SettingsDrawerHeader, SettingsGroup } from "../common/settings-drawer";
@@ -15,6 +15,7 @@ import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
 import { isCloudProject, projectLocations, projectSourceLabel } from "./new-project-model";
 import { ProjectAccessRow } from "./project-access-row";
+import { DEVICE_ONLY_HINT } from "./project-access-model";
 import { ProjectStatus, type ProjectActions } from "./project-row";
 import { projectSourceText, type ProjectStats } from "./projects-list-model";
 import { ProjectGlyph } from "./project-ui";
@@ -27,6 +28,7 @@ const badge = (icon: React.ReactNode): React.JSX.Element => (
 /** A project of the list: what it is, where it lives, who sees it, and the way into it. */
 export function ProjectDrawer({
   project,
+  cloudReady,
   stats,
   pinned,
   targetsById,
@@ -34,6 +36,7 @@ export function ProjectDrawer({
   onClose,
 }: {
   project: Project;
+  cloudReady?: boolean;
   stats?: ProjectStats;
   pinned: boolean;
   targetsById: ReadonlyMap<string, ExecutionTarget>;
@@ -84,26 +87,31 @@ export function ProjectDrawer({
         </FactRow>
       </SettingsGroup>
 
-      <ProjectMachines project={project} targetsById={targetsById} onAdd={actions.onAddMachine} />
+      <ProjectMachines project={project} cloudReady={cloudReady} targetsById={targetsById} onAdd={actions.onAddMachine} />
 
-      {project.shareable && (
-        <SettingsGroup label="Access">
+      <SettingsGroup label="Access & visibility">
+        {project.onlyUserId ? (
           <ProjectAccessRow project={project} title="Personal" />
-        </SettingsGroup>
-      )}
+        ) : (
+          <SettingsRow title="Workspace" description="Everyone in the workspace sees it and can work in it." />
+        )}
+      </SettingsGroup>
 
       <SettingsGroup label="Set up">
-        <LinkRow title="Dev environment" onClick={() => actions.onOpen("environment")} />
-        <LinkRow title="Settings" onClick={() => actions.onOpen("settings")} />
+        <LinkRow title="Dev environment" detail="What runs before a thread starts" onClick={() => actions.onOpen("environment")} />
+        <LinkRow title="Settings" detail="Name, Git address, defaults, delete" onClick={() => actions.onOpen("settings")} />
       </SettingsGroup>
     </SettingsDrawer>
   );
 }
 
-function LinkRow({ title, onClick }: { title: string; onClick: () => void }): React.JSX.Element {
+function LinkRow({ title, detail, onClick }: { title: string; detail: string; onClick: () => void }): React.JSX.Element {
   return (
-    <Pressable onClick={onClick} className="group flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-card-hover/50">
-      <span className="min-w-0 flex-1 truncate text-label text-foreground">{title}</span>
+    <Pressable onClick={onClick} className="group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-card-hover/50">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-label text-foreground">{title}</span>
+        <span className="truncate text-caption text-muted-foreground-2">{detail}</span>
+      </span>
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 group-hover:text-foreground" />
     </Pressable>
   );
@@ -111,10 +119,12 @@ function LinkRow({ title, onClick }: { title: string; onClick: () => void }): Re
 
 function ProjectMachines({
   project,
+  cloudReady,
   targetsById,
   onAdd,
 }: {
   project: Project;
+  cloudReady?: boolean;
   targetsById: ReadonlyMap<string, ExecutionTarget>;
   onAdd: () => void;
 }): React.JSX.Element {
@@ -141,7 +151,7 @@ function ProjectMachines({
 
   return (
     <SettingsGroup label="Where it runs">
-      {isCloudProject(project) && (
+      {isCloudProject(project, { cloudReady }) && (
         <div className="flex min-h-11 items-center gap-2.5 px-4 py-2">
           <Cloud className="size-4 shrink-0 text-muted-foreground-2" />
           <span className="text-label text-foreground">Cloud</span>
@@ -161,13 +171,12 @@ function ProjectMachines({
             )}
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex min-w-0 items-center gap-1.5">
-                <span className={cn("truncate text-label", online ? "text-foreground" : "text-muted-foreground-2")}>{name}</span>
+                <span className="truncate text-label text-foreground">{name}</span>
                 <span
                   role="img"
                   aria-label={online ? "Online" : "Offline"}
                   className={cn("size-1.5 shrink-0 rounded-full", online ? "bg-emerald-500/80" : "bg-muted-foreground-3/65")}
                 />
-                {!online && <span className="shrink-0 text-micro text-muted-foreground-3">Offline</span>}
               </span>
               <span className="truncate font-mono text-micro text-muted-foreground-2">{compactPath(loc.path)}</span>
             </span>
@@ -207,7 +216,11 @@ function ProjectMachines({
           </div>
         );
       })}
-      {!stays && (
+      {stays ? (
+        <p className="px-4 py-2.5 text-caption text-muted-foreground-2">
+          {project.targetId ? `${DEVICE_ONLY_HINT} until its Git address works.` : `${stays}.`}
+        </p>
+      ) : (
         <Pressable onClick={onAdd} className="flex min-h-11 w-full items-center gap-2.5 px-4 py-2 text-left text-label text-muted-foreground-1 transition-colors hover:bg-card-hover/50 hover:text-foreground">
           <Plus className="size-4 shrink-0" /> Add a machine
         </Pressable>
@@ -243,6 +256,12 @@ export function MemberProjectDrawer({ project, onClose }: { project: MemberProje
         <FactRow label="Last used">
           <span className="text-muted-foreground-1">{formatRelativeTimeAgo(project.lastUsedAt)}</span>
         </FactRow>
+      </SettingsGroup>
+      <SettingsGroup label="Access & visibility">
+        <SettingsRow
+          title="Personal"
+          description={`Only ${person.name} can open it. As an admin you see that it exists, not its threads, files, issues or variables.`}
+        />
       </SettingsGroup>
     </SettingsDrawer>
   );

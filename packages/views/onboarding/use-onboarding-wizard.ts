@@ -176,10 +176,10 @@ export function useOnboardingWizard() {
 
   // Sync default import scope with workspace kind before user touches it
   React.useEffect(() => {
-    if (!discoveryAttempted.current) {
+    if (!discoveryAttempted) {
       setImportScope(workspaceKind === "team" && canShareImport ? "workspace" : "personal");
     }
-  }, [workspaceKind, canShareImport]);
+  }, [workspaceKind, discoveryAttempted, canShareImport]);
 
   // Models step: probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {

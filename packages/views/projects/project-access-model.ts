@@ -1,10 +1,14 @@
 import {
   projectPlaceProblem,
+  type CheckoutFix,
   type FixButton,
   type ExecutionTarget,
   type Project,
+  type ProjectFolderCheck,
 } from "@ton618/core";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { basenameOfPath, detectGitHostFromUrl } from "./new-project-model";
+import { gitCheckReason } from "./project-git-address-model";
 
 // A project only one person sees (TON-369): its Git remote is missing or their account can't reach it.
 
@@ -91,4 +95,66 @@ export function newThreadVisibility(
   if (project?.onlyUserId) return "private";
   if (workspace?.allowPrivateThreads === false) return "workspace";
   return choice ?? (workspace?.defaultThreadVisibility === "private" ? "private" : "workspace");
+}
+
+export interface FolderAccessView {
+  /** Undefined while the first check runs, or the cloud setting is loading. */
+  runsOn?: string;
+  /** Why it stays on its device. */
+  reason?: string;
+  fix?: CheckoutFix;
+  fixButton?: FixButton;
+  canRecheck: boolean;
+  /** The check failed. Not known is never shared, so it is personal and the server does the same. */
+  notChecked?: boolean;
+  /** The one of several folders that is the reason. */
+  leaveOut?: string;
+  /** Creating waits for the answer: nobody finds out afterwards what the project became. */
+  canCreate: boolean;
+}
+
+/** TON-534: also when its repository is everybody's. */
+export const ONLY_YOURS = "A folder on your computer is only for you";
+
+/** What the New project dialog says about a folder before it is added. */
+export function folderAccessView(input: {
+  /** They chose Workspace before they picked a folder, so it is said that this isn't one. */
+  wantedWorkspace?: boolean;
+  check?: ProjectFolderCheck;
+  failed?: boolean;
+  /** Undefined until the server said it. */
+  cloudEnabled: boolean | undefined;
+}): FolderAccessView {
+  const { check, failed, cloudEnabled } = input;
+  const personal = input.wantedWorkspace ? `${ONLY_YOURS}.` : "";
+  const and = (reason: string) => (personal ? `${reason} ${personal}` : reason);
+  if (!check) {
+    if (!failed) return { canRecheck: false, canCreate: false };
+    return {
+      runsOn: "Only this device",
+      reason: and("The folder's Git remote couldn't be checked, so it stays on this device for now."),
+      canRecheck: true,
+      notChecked: true,
+      canCreate: true,
+    };
+  }
+  if (check.check.ok) {
+    const runsOn = cloudEnabled === undefined ? undefined : cloudEnabled ? "Devices and the cloud" : "Devices";
+    return { runsOn, ...(personal ? { reason: personal } : {}), canRecheck: false, canCreate: true };
+  }
+  const { status, fix, fixButton } = check.check;
+  // A silent host says nothing about the person's access, so this must not sound like it.
+  const silent = status === "no_answer" && !check.refused;
+  const host = detectGitHostFromUrl(check.detected ?? "")?.host ?? "the Git host";
+  const about = check.folder ? `${basenameOfPath(check.folder)}: ` : "";
+  const why = silent ? `${about}Couldn't reach ${host}` : (check.refused ?? gitCheckReason(check.check));
+  return {
+    runsOn: "Only this device",
+    reason: and(`${why}.`),
+    fix,
+    ...(fixButton ? { fixButton } : {}),
+    canRecheck: true,
+    canCreate: !check.refused,
+    ...(check.folder ? { leaveOut: check.folder } : {}),
+  };
 }

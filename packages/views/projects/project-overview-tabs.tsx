@@ -204,12 +204,20 @@ export function ProjectReadmeTab({
             </p>
             {deviceOffline ? (
               <DeviceOfflineNotice
-                message=""
+                message={
+                  onUseCloud
+                    ? "Continue in cloud, or reconnect the device."
+                    : "Reconnect the device to read this folder."
+                }
                 onUseCloud={onUseCloud}
                 className="max-w-md justify-center"
               />
             ) : (
               <>
+                <p className="text-micro text-muted-foreground-2">
+                  Browse project files or start a new thread to explore the
+                  repository.
+                </p>
                 <div className="mt-1 flex items-center gap-2">
                   <Button
                     size="xs"

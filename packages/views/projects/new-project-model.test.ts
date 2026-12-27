@@ -21,27 +21,62 @@ import {
   targetForPickedProject,
   threadCreateCwd,
   userCloudReadinessForProject,
-  type AddToProjectStep,
+  gitHubSourceHint,
+  machinesHint,
+  popToCreate,
+  type NewProjectStep,
 } from "./new-project-model";
+import { projectSources } from "./project-sources";
 
 const CLOUD = "__cloud_auto__";
 
-describe("the steps that add to a project", () => {
-  test("push, Esc back, Esc on the first step closes; an open step isn't opened twice", () => {
-    let stack: AddToProjectStep[] = [{ kind: "machine" }];
+describe("step stack", () => {
+  test("push, Esc back, Esc on the first step closes", () => {
+    let stack: NewProjectStep[] = [{ kind: "source" }];
+    stack = pushStep(stack, { kind: "machine", purpose: "folder" });
     stack = pushStep(stack, { kind: "folder", targetId: "tgt-a" });
-    stack = pushStep(stack, { kind: "clone-to", targetId: "tgt-a" });
-    expect(stack.map((s) => s.kind)).toEqual(["machine", "folder", "clone-to"]);
-    expect(pushStep(stack, { kind: "folder", targetId: "tgt-a" }).map((s) => s.kind)).toEqual(["machine", "folder"]);
-    expect(popStep(popStep(stack)!)).toEqual([{ kind: "machine" }]);
-    expect(popStep([{ kind: "machine" }])).toBeNull();
+    expect(stack.map((s) => s.kind)).toEqual(["source", "machine", "folder"]);
+    stack = popStep(stack)!;
+    expect(stack.map((s) => s.kind)).toEqual(["source", "machine"]);
+    stack = popStep(stack)!;
+    expect(popStep(stack)).toBeNull();
+  });
+
+  test("re-opening a step already on the stack returns to it", () => {
+    let stack: NewProjectStep[] = [{ kind: "source" }, { kind: "from", source: "github" }, { kind: "create" }];
+    stack = pushStep(stack, { kind: "machine", purpose: "location" });
+    stack = pushStep(stack, { kind: "create" });
+    expect(stack.map((s) => s.kind)).toEqual(["source", "from", "create"]);
+  });
+
+  test("popToCreate drops the steps opened from the Create sheet", () => {
+    const stack: NewProjectStep[] = [
+      { kind: "source" },
+      { kind: "from", source: "github" },
+      { kind: "create" },
+      { kind: "machine", purpose: "location" },
+    ];
+    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["source", "from", "create"]);
   });
 });
 
-test("search filters by label", () => {
-  const rows = [{ label: "This computer" }, { label: "SSH host" }];
-  expect(filterByLabel(rows, "ssh")).toEqual([rows[1]!]);
-  expect(filterByLabel(rows, "")).toEqual(rows);
+describe("source rows", () => {
+  test("hints are short: login · N repos, machine name or count", () => {
+    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 283 })).toBe("acme · 283 repos");
+    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 1 })).toBe("acme · 1 repo");
+    expect(gitHubSourceHint({ kind: "ready", login: "acme" })).toBe("acme");
+    expect((["loading", "connect", "install", "unavailable"] as const).map((kind) => gitHubSourceHint({ kind }))).toEqual([
+      "", "Connect", "Add repositories", "Not set up",
+    ]);
+    expect([[], [{ name: "MacBook" }], [{ name: "a" }, { name: "b" }]].map(machinesHint)).toEqual(["No machine yet", "MacBook", "2 machines"]);
+  });
+
+  test("search filters by label", () => {
+    const rows = projectSources.all();
+    expect(rows.map((r) => r.label)).toEqual(["GitHub repository", "Folder on a machine", "Empty project"]);
+    expect(filterByLabel(rows, "git").map((r) => r.id)).toEqual(["github"]);
+    expect(filterByLabel(rows, "").length).toBe(3);
+  });
 });
 
 describe("git addresses", () => {

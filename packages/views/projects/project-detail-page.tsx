@@ -266,8 +266,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                 {target ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Server className="size-3 text-muted-foreground-3" />
-                    <span className={cn(target.status !== "online" && "text-muted-foreground-3")}>{target.name}</span>
-                    {target.status !== "online" && <span className="text-muted-foreground-3">Offline</span>}
+                    <span>{target.name}</span>
                   </span>
                 ) : !project.targetId ? (
                   <span className="inline-flex items-center gap-1.5">
@@ -291,8 +290,9 @@ export function ProjectDetailPage(): React.JSX.Element {
                   </span>
                 )}
                 {project.onlyUserId && (
-                  <span role="img" aria-label="Only you" title="Only you">
+                  <span className="inline-flex items-center gap-1.5">
                     <Lock className="size-3 text-muted-foreground-3" />
+                    <span>Only you</span>
                   </span>
                 )}
                 {project.defaultHarness && (

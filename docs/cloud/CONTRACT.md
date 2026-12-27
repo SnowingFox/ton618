@@ -200,7 +200,7 @@ Search fields for `q`: request id, sandbox id, provider sandbox id, thread code 
 Threads:
 - `POST /threads {runOn: "cloud", cloudSize?}` creates a cloud thread.
 - `PATCH /threads/{id} {runOn: "cloud"}` is **Continue in cloud**. It is refused with 409 while a turn is live.
-- **A folder on one computer has no cloud** (`Project.localFolder`: no address on the server's code provider, TON-534). Every way to start or move something there is refused with 409 `project_device_only`, `local-work` offers nothing, and a turn ends with the same code before there is a sandbox. A thread that already works in the cloud goes on there: with its sandbox, or with its files on the server, or because a person let it start without them. While its folder still waits for its upload, or nothing of it is on the server, it goes on only in the sandbox that is kept (`StartRequest.OnlyKept`) and never gets a new one. Nothing is uploaded then and nothing in that sandbox is overwritten; the agent reads that the folder isn't there. Its side threads, opening the sandbox and waking it from a preview follow the same rule. After the computer was removed, the reason says that the project has no folder on a computer any more.
+- **A folder on one computer has no cloud** (`Project.localFolder`: no address on the server's code provider, TON-534). Every way to start or move something there is refused with 409 `project_device_only`, `local-work` offers nothing, and a turn ends before there is a sandbox. A thread that already works in the cloud goes on there: with its sandbox, or with its files on the server, or because a person let it start without them.
 - **Local work comes along only when a person asks for it.** `carryLocal: true` on `POST /threads`, `POST /workstreams` and `PATCH /threads/{id}`. `GET /projects/{id}/local-work` (people only, for the owner of the device) says what would come along, what stays, or why the device refuses: a merge or rebase under way, conflicts, a secret in an unpushed commit. Nothing is ever pushed to the person's remote for it.
 - **A device announces that it can do it** (capability `cloud-sync`). One without it drops the request and never answers, so it is not asked. `local-work` says `needsUpdate` then, with the way to update in `refused`, and a create with `carryLocal` is refused with 409 `local_work_unavailable`. Every request to a device ends in time: 2 minutes to pack or unpack, 30 seconds for any other.
 - **The choice is for one source.** `local-work` returns `source`, which names the person, project, device, folder and Git address. Both creates send it back as `localWorkSource`. When any of these has changed, the create is refused with 409 `local_work_changed` before anything is made.
@@ -239,7 +239,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
   - optionally `agent_restart` (resume on a filesystem-only endpoint).
 
   The checkout steps (`fetch`/`clone`, `refresh`/`initialize`) follow.
-- A failed cloud start sets `TurnRecord.errorCode` to `sandbox_start_failed`, `out_of_credits`, `limit_reached` or `cloud_unavailable`, and `TurnRecord.sandboxRequestId` to the `req_…` id. `project_device_only` is no failure of the cloud: the project can't run where the thread is (also on a computer), `errorMessage` says why, and sending the message again never helps.
+- A failed cloud start sets `TurnRecord.errorCode` to `sandbox_start_failed`, `out_of_credits`, `limit_reached` or `cloud_unavailable`, and `TurnRecord.sandboxRequestId` to the `req_…` id.
 
 ## Configuration (env)
 
