@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Device pairing (approval codes) for `ton618-daemon pair`:
@@ -70,11 +71,7 @@ func normalizeAccess(access string) (string, bool) {
 }
 
 func clip(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	return textcut.Start(strings.TrimSpace(s), n)
 }
 
 // principal returns the caller: the auth middleware's principal when present, else the

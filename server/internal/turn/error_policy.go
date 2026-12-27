@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -667,8 +668,7 @@ func cleanGatewayDisplayName(routeLabel, provider string) string {
 	case "vertex":
 		return "Vertex AI"
 	default:
-		p := strings.TrimSpace(provider)
-		return strings.ToUpper(p[:1]) + p[1:]
+		return withFirstLetter(strings.TrimSpace(provider), unicode.ToUpper)
 	}
 }
 

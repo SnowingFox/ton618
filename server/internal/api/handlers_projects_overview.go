@@ -18,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 const (
@@ -276,7 +277,7 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 
 	if readmeB64.Len() > 0 {
 		if decoded, err := base64.StdEncoding.DecodeString(readmeB64.String()); err == nil {
-			text := string(decoded)
+			text := string(textcut.Whole(decoded))
 			out.ReadmeExcerpt = extractReadmeExcerpt(text)
 			if !summaryOnly {
 				out.ReadmeContent = text
@@ -343,7 +344,7 @@ func extractReadmeExcerpt(md string) string {
 	joined = strings.ReplaceAll(joined, "__", "")
 	joined = strings.ReplaceAll(joined, "`", "")
 	if len(joined) > 240 {
-		return strings.TrimSpace(joined[:239]) + "…"
+		return strings.TrimSpace(textcut.Start(joined, 239)) + "…"
 	}
 	return joined
 }
@@ -510,6 +511,10 @@ echo "__TON_B64_END__"
 		return
 	}
 
+	truncated := size > int64(len(rawBytes))
+	if truncated {
+		rawBytes = textcut.Whole(rawBytes)
+	}
 	isBinary := looksBinary(rawBytes)
 	content := ""
 	if !isBinary {
@@ -520,7 +525,7 @@ echo "__TON_B64_END__"
 		Path:      relPath,
 		Content:   content,
 		Size:      size,
-		Truncated: size > int64(len(rawBytes)),
+		Truncated: truncated,
 		Binary:    isBinary,
 	})
 }
@@ -531,7 +536,7 @@ func looksBinary(b []byte) bool {
 	}
 	sample := b
 	if len(sample) > 8192 {
-		sample = sample[:8192]
+		sample = textcut.Whole(sample[:8192])
 	}
 	for _, ch := range sample {
 		if ch == 0 {

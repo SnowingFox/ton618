@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -487,7 +488,7 @@ func SendFailureReason(err error) string {
 	}
 	msg := strings.TrimSpace(err.Error())
 	if len(msg) > 300 {
-		msg = msg[:300] + "…"
+		msg = textcut.Start(msg, 300) + "…"
 	}
 	return msg
 }

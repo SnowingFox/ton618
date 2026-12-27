@@ -130,6 +130,11 @@ func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, 
 		`SELECT i.id FROM issues i WHERE i.id = $2 OR i.assigned_thread_id IN (`+threadsDeletedWith+`) OR i.captain_id IN (`+threadsDeletedWith+`)`, issue); err != nil {
 		return out, err
 	}
+	if issue != "" { // Its assignee goes back, and a trigger needs the parent of a changed issue: before the threads, as here.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM issues WHERE id = (SELECT parent_issue_id FROM issues WHERE id = $1) FOR SHARE`, issue); err != nil {
+			return out, fmt.Errorf("lock the parent of an issue: %w", err)
+		}
+	}
 	tree, err := lockThreadTree(ctx, tx, id)
 	if err != nil {
 		return out, fmt.Errorf("lock threads before delete: %w", err)

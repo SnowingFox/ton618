@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ErrSymlinkRejected is returned when a staging path or any of its managed parent directories
@@ -248,7 +250,7 @@ func remoteWriteFileStreamUnder(ctx context.Context, tgt ExecutionTarget, cleanB
 	waitErr := proc.Wait()
 	wg.Wait()
 
-	stderrMsg := strings.TrimSpace(errBuf.String())
+	stderrMsg := strings.TrimSpace(textcut.Whole(errBuf.String()))
 	if waitErr != nil {
 		if isRemoteSymlinkError(waitErr, stderrMsg) {
 			return "", fmt.Errorf("%w: %s", ErrSymlinkRejected, stderrMsg)
