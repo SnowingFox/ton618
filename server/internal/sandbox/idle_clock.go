@@ -153,10 +153,11 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 // paused/killed rows or clobbers an active turn lease (TON-272).
 // When preserveExtended is true, a longer valid deadline (such as a manual Extend) is kept.
 func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended bool) (db.CloudSandboxRow, error) {
-	return s.restartIdleClock(ctx, id, preserveExtended, false)
+	return s.restartIdleClock(ctx, id, preserveExtended, false, time.Time{})
 }
 
-func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExtended, inUse bool) (db.CloudSandboxRow, error) {
+// restartIdleClock: latest is the end it sets at most (zero = none). A later one that somebody asked for stays.
+func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExtended, inUse bool, latest time.Time) (db.CloudSandboxRow, error) {
 	unlockOp := s.lockSandboxOp(id)
 	defer unlockOp()
 
@@ -193,6 +194,11 @@ func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExten
 			}
 			if maxLeft < d {
 				d = maxLeft
+			}
+		}
+		if !latest.IsZero() {
+			if d = min(d, latest.Sub(now)); d <= 0 {
+				return r, nil
 			}
 		}
 		exp := now.Add(d)
@@ -238,7 +244,11 @@ func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExten
 // TouchInteractive refreshes a running sandbox's idle timer while an interactive session
 // (Shell or Desktop) is active, bounded by MaxRun.
 func (s *Service) TouchInteractive(ctx context.Context, id string) error {
-	_, err := s.restartIdleClock(ctx, id, true, true)
+	return s.touchUntil(ctx, id, time.Time{})
+}
+
+func (s *Service) touchUntil(ctx context.Context, id string, latest time.Time) error {
+	_, err := s.restartIdleClock(ctx, id, true, true, latest)
 	return err
 }
 

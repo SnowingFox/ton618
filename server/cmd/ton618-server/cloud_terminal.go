@@ -33,7 +33,8 @@ func (n cloudNodes) StartTerminal(ctx context.Context, nodeID string, spec sandb
 	if p == nil {
 		return nil, errors.New("the sandbox's agent is not connected. Try again in a moment")
 	}
-	s, err := p.StartPTY(ctx, node.PTYSpec{Cwd: spec.Cwd, Cols: ptySize(spec.Cols), Rows: ptySize(spec.Rows), Env: map[string]string{"LANG": "C.UTF-8"}, KeepWhileRunning: true})
+	s, err := p.StartPTY(ctx, node.PTYSpec{Cwd: spec.Cwd, Cols: ptySize(spec.Cols), Rows: ptySize(spec.Rows), Env: map[string]string{"LANG": "C.UTF-8"},
+		IdleTimeout: node.MaxPTYIdleTimeout, KeepWhileRunning: true}) // the server says when nobody uses it (sandbox.Screen)
 	if err != nil {
 		return nil, err
 	}

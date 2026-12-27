@@ -23,7 +23,9 @@ type Config struct {
 	IdleAfter       time.Duration
 	PausedRetention time.Duration
 	MaxRun          time.Duration
-	MaxRunning      int // per workspace
+	Screens         ScreenLimits  // TON618_CLOUD_TERMINAL_IDLE, _UNATTENDED and _MAX_RUN (screen_limits.go)
+	ScreenEvery     time.Duration // how often an open terminal or desktop is looked at
+	MaxRunning      int           // per workspace
 	// MaxKept, MaxKeptPerson and MaxKeptService bound the sandboxes that have a disk, running or paused, per
 	// workspace, per person (over all workspaces) and per service. A provider refuses pauses above its own limit (300 on E2B-compatible ones we know), and
 	// then nothing could be kept: stay below it.
@@ -169,11 +171,17 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{
-		Provider:            strings.ToLower(get("TON618_CLOUD_PROVIDER")),
-		DefaultSize:         firstNonEmpty(get("TON618_CLOUD_DEFAULT_SIZE"), "large"),
-		IdleAfter:           dur("TON618_CLOUD_IDLE_AFTER", 5*time.Minute, time.Second),
-		PausedRetention:     dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
-		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
+		Provider:        strings.ToLower(get("TON618_CLOUD_PROVIDER")),
+		DefaultSize:     firstNonEmpty(get("TON618_CLOUD_DEFAULT_SIZE"), "large"),
+		IdleAfter:       dur("TON618_CLOUD_IDLE_AFTER", 5*time.Minute, time.Second),
+		PausedRetention: dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
+		MaxRun:          dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
+		Screens: ScreenLimits{
+			Idle:       dur("TON618_CLOUD_TERMINAL_IDLE", 30*time.Minute, time.Second),
+			Unattended: dur("TON618_CLOUD_TERMINAL_UNATTENDED", 4*time.Hour, time.Second),
+			MaxRun:     dur("TON618_CLOUD_TERMINAL_MAX_RUN", 12*time.Hour, time.Second),
+		},
+		ScreenEvery:         15 * time.Second,
 		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
 		MaxKept:             integer("TON618_CLOUD_MAX_KEPT", 100),
 		MaxKeptService:      integer("TON618_CLOUD_MAX_KEPT_SERVICE", 60),

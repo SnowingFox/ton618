@@ -414,64 +414,6 @@ func (s *Server) startCloudWSRevalidatorFor(ctx context.Context, r *http.Request
 	startCloudWSRevalidator(ctx, r, extra, cancel, onRevoked)
 }
 
-func cloudWSKeepaliveInterval(idleAfter time.Duration) time.Duration {
-	if idleAfter <= 0 {
-		return 30 * time.Second
-	}
-	interval := idleAfter / 2
-	if interval > 2*time.Minute {
-		interval = 2 * time.Minute
-	}
-	if interval < time.Second {
-		if idleAfter >= 2*time.Second {
-			interval = time.Second
-		} else if interval < 100*time.Millisecond {
-			interval = 100 * time.Millisecond
-		}
-	}
-	return interval
-}
-
-// startCloudWSKeepalive refreshes the sandbox's idle timer immediately on connect and periodically
-// while an interactive Shell or Desktop WebSocket stays open, preventing idle-reclaim mid-session
-// (still bounded by MaxRun). Until ctx ends, the sandbox makes no room for the person's other threads.
-func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
-	if s.cloud == nil || strings.TrimSpace(sandboxID) == "" {
-		return
-	}
-	interval := cloudWSKeepaliveInterval(s.cloud.Config().IdleAfter)
-	touchTimeout := 20 * time.Second
-	if interval < touchTimeout {
-		touchTimeout = interval
-	}
-	if touchTimeout < time.Second {
-		touchTimeout = time.Second
-	}
-	touch := func() {
-		if ctx.Err() != nil {
-			return
-		}
-		tctx, cancel := context.WithTimeout(ctx, touchTimeout)
-		_ = s.cloud.TouchInteractive(tctx, sandboxID)
-		cancel()
-	}
-	closed := s.cloud.Using(sandboxID, time.Duration(shellDetachGraceNS.Load()))
-	go func() {
-		defer closed()
-		touch()
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				touch()
-			}
-		}
-	}()
-}
-
 // POST /api/threads/{id}/sandbox/wake: wakes a cloud thread's sleeping sandbox or starts a fresh
 // one for interactive Shell / Desktop use. Requires thread edit access; never allowed for turn tokens.
 // For side threads, resolves and verifies write access on the parent sandbox owner thread so a

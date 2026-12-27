@@ -209,6 +209,9 @@ type terminalView struct {
 func (v *terminalView) PID() uint32             { return v.t.sess.PID() }
 func (v *terminalView) Events() <-chan PTYEvent { return v.events }
 
+// Replays marks a session that begins with what the shell wrote before (terminalTail).
+func (v *terminalView) Replays() {}
+
 func (v *terminalView) Err() error {
 	v.t.mu.Lock()
 	defer v.t.mu.Unlock()

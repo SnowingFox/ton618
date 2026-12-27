@@ -18,8 +18,8 @@ import (
 // Wire framing:
 //   - Binary frames: raw PTY bytes (server → browser output, browser → server input).
 //   - Text frames: JSON control messages:
-//       server → browser: status | ready | exit | error | pong
-//       browser → server: input | resize | signal | terminate | ping
+//       server → browser: status | ready | sleeps | exit | error | pong
+//       browser → server: input | resize | signal | terminate | ping | here
 //
 // Keystrokes and PTY output bytes are NEVER logged.
 
@@ -36,6 +36,11 @@ type shellControlMsg struct {
 	Reattached bool   `json:"reattached,omitempty"`
 	ExitCode   int    `json:"exitCode,omitempty"`
 	Status     string `json:"status,omitempty"`
+	KeepsShell bool   `json:"keepsShell,omitempty"` // ready: this shell goes on after the sandbox slept
+	Replays    bool   `json:"replays,omitempty"`    // ready: what it wrote lately comes again, also what the page has
+	SleepsIn   int    `json:"sleepsIn,omitempty"`   // sleeps: in so many seconds. Without it, it stays awake
+	Final      bool   `json:"final,omitempty"`      // sleeps: no key changes that
+	Ends       bool   `json:"ends,omitempty"`       // sleeps: what runs in it ends then
 }
 
 type shellClientMsg struct {

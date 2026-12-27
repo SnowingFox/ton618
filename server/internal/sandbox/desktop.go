@@ -299,14 +299,7 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	if !caps.Desktop || !caps.Ports {
 		return DesktopStatus{}, ErrDesktopUnsupported
 	}
-	if r.State == protocol.CloudSandboxPaused {
-		resumed, rerr := s.Resume(ctx, r.ID, Actor{Kind: protocol.CloudActorSystem})
-		if rerr != nil {
-			return DesktopStatus{}, rerr
-		}
-		r = resumed
-	}
-	if r.State != protocol.CloudSandboxRunning {
+	if r.State != protocol.CloudSandboxRunning { // a page that is loaded again asks for its desktop too, and that wakes nothing
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
 	if r, err = s.countUse(ctx, r); err != nil {
