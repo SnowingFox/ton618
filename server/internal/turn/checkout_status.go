@@ -127,17 +127,14 @@ func (r *checkoutReporter) cancelled() {
 		_ = store.SetThreadCheckoutStatus(ctx, r.thread.ID, nil)
 		cancel()
 	}
-	if r.c.broadcaster != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: r.thread.WorkspaceID,
-			Type:        "thread.checkout",
-			ThreadID:    r.thread.ID,
-			Checkout:    nil,
-		}
-		if !ev.ScopeToThread(r.thread) {
-			return
-		}
-		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
+	r.c.showCheckout(r.thread, nil)
+}
+
+// showCheckout sends what a thread shows about its checkout to whoever sees the thread. nil: nothing any more.
+func (c *Coordinator) showCheckout(thread protocol.Thread, st *protocol.ThreadCheckoutStatus) {
+	ev := protocol.WorkspaceEvent{WorkspaceID: thread.WorkspaceID, Type: "thread.checkout", ThreadID: thread.ID, Checkout: st}
+	if c.broadcaster != nil && ev.ScopeToThread(thread) {
+		c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
 }
 
@@ -358,18 +355,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 			cancel()
 		}
 	}
-	if r.c.broadcaster != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: r.thread.WorkspaceID,
-			Type:        "thread.checkout",
-			ThreadID:    r.thread.ID,
-			Checkout:    &snap,
-		}
-		if !ev.ScopeToThread(r.thread) {
-			return
-		}
-		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
-	}
+	r.c.showCheckout(r.thread, &snap)
 }
 
 // --- one-line errors with one fix ---
@@ -696,7 +682,7 @@ func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
 		cp := info
 		if st.Sandbox != nil && st.Sandbox.NoCode && !cp.NoCode {
-			cp.NoCode, cp.NoCodeReason = true, st.Sandbox.NoCodeReason
+			cp.NoCode, cp.NoCodeReason, cp.GetCode = true, st.Sandbox.NoCodeReason, st.Sandbox.GetCode
 		}
 		st.Sandbox = &cp
 	})

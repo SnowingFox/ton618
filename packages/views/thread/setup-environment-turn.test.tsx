@@ -9,6 +9,7 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { setupEnvironmentView } from "./setup-environment-model";
+import { ThreadReadOnlyContext } from "./thread-read-only";
 import { TurnView } from "./turn-view";
 
 const STUB_PLATFORM: PlatformAdapter = {
@@ -128,6 +129,29 @@ describe("TurnView with the setup line (TON-88)", () => {
     expect(html).toContain("no space left on MacBook. The agent uses the one installed there, if any");
     expect(html).toContain('data-slot="setup-error-reason"'); // whole, never cut off
     expect(html).not.toContain("ton618_runtime_cli");
+  });
+
+  test("a thread without its code can get it, and later says where earlier files are (TON-545)", () => {
+    const turn = makeTurn({ status: "completed", completedAt: at(18_000) });
+    const reply = [{ id: "x1", threadId: "th1", turnId: "turn_1", kind: "text", content: "All done", createdAt: at(18_500) }] as unknown as ChatBlock[];
+    const show = (sandbox: object, thread: typeof THREAD | null = THREAD, readOnly = false) => {
+      const view = setupEnvironmentView({ phase: "ready", repo: "acme/web", path: "/workspace", sandbox: { sandboxId: "sb", requestId: "r", ...sandbox } }, { isCloud: true });
+      return render(<ThreadReadOnlyContext.Provider value={readOnly}><TurnView threadId="th1" isCloud turn={turn} blocks={reply} setupView={view} setupThread={thread ?? undefined} /></ThreadReadOnlyContext.Provider>);
+    };
+    const without = { noCode: true, noCodeReason: "started without the code of web", getCode: true };
+    const missing = show(without);
+    expect(missing.match(/Started without the code of acme\/web/g)?.length).toBe(2); // the line and its tooltip, no second line
+    expect(missing).toContain(">Get the code<");
+    expect(missing.indexOf("All done")).toBeGreaterThan(missing.indexOf(">Get the code<"));
+    expect(missing).not.toContain("no code:");
+    expect(show(without, THREAD, true)).not.toContain("Get the code");
+    expect(show(without, null)).not.toContain("thread-code"); // an earlier turn
+    const coming = show({ ...without, codeWanted: true });
+    expect(coming).toContain("The code of acme/web comes with the next message");
+    expect(coming).not.toContain("Get the code");
+    const files = show({ earlierFiles: "/workspace" }, null);
+    expect(files).toContain("Files made before the code came are in /workspace");
+    expect(show({})).not.toContain("thread-code");
   });
 
   test("an earlier failed turn keeps the same line without a fix", () => {

@@ -152,6 +152,7 @@ type cloudLaunch struct {
 	repoPath string
 	worktree string
 	codeNote string
+	codeCame bool // see cloudInjector
 	// TON-213: non-git folder copy or carried local git overlay.
 	folderMode  bool
 	gitImported bool

@@ -59,7 +59,8 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 	} else {
 		ref = parsed
 	}
-	return &gitAccessError{fix: about.Fix, button: githost.Access{About: about}.ButtonFor(about.Fix),
+	refused := githost.Access{State: githost.AccessReconnect, Ref: ref, About: about}
+	return &gitAccessError{fix: about.Fix, button: refused.ButtonFor(about.Fix), needsCode: refused.NeedsCode(),
 		message: about.Name + " refused " + firstNonEmptyStr(fresh.Account, "the connected account") + " for " + firstNonEmptyStr(ref.RepoPath, "this repository") +
 			again + ". Reconnect it in " + about.Page + ", then retry"}
 }

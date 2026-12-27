@@ -35,7 +35,7 @@ describe("carried work (TON-372)", () => {
     expect(leavingCloud(true, undefined, false)).toBe("pending");
     expect(leavingCloud(true, undefined, true)).toBe("unknown");
     expect(leavingCloud(false, undefined, false)).toBe("allowed");
-    // An earlier yes is out of date when the newest read failed. "Without code" never changes.
+    // An earlier yes is out of date when the newest read failed. "Without code" is asked again when the code comes.
     expect(leavingCloud(true, work, true)).toBe("unknown");
     expect(leavingCloud(true, empty, true)).toBe("stays");
     expect(moveToDeviceText(empty, true)).toContain("stays in the cloud");

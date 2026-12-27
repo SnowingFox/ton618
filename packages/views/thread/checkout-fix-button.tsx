@@ -174,9 +174,11 @@ export function CheckoutFixButton({
   );
 }
 
-/** Beside the fix: the person lets a stopped cloud thread start without what is missing (TON-372). */
-export function StartWithoutAction({ threadId, without }: { threadId: string; without: CheckoutWithout }): React.JSX.Element {
+/** Beside the fix: the person lets a stopped cloud thread start without what is missing (TON-372). `onlyUserId`: nobody else is asked. */
+export function StartWithoutAction({ threadId, without, onlyUserId }: { threadId: string; without: CheckoutWithout; onlyUserId?: string }): React.JSX.Element | null {
   const start = useStartWithout();
+  const me = useAuthMe();
+  if (onlyUserId && (me.isPending || (me.data?.userId && me.data.userId !== onlyUserId))) return null;
   return (
     <CheckoutFixAction
       label={START_WITHOUT_LABELS[without]}

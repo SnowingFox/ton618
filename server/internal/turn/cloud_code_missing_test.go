@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +92,7 @@ func (e *codeEnv) settled() *protocol.ThreadCheckoutStatus {
 func (e *codeEnv) again(without string) *protocol.ThreadCheckoutStatus {
 	e.t.Helper()
 	if without != "" {
-		if err := e.coord.StartWithout(context.Background(), e.th.ID, without); err != nil {
+		if err := e.coord.StartWithout(context.Background(), e.th.ID, without, e.th.CreatedByUserID); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -288,6 +289,9 @@ func (e *codeEnv) asWorkstream() {
 		row.ThreadID = stream.ID
 		_, err = e.pg.UpsertCloudThreadSync(ctx, row)
 	}
+	if errors.Is(err, db.ErrNotFound) {
+		err = nil // it brings nothing along
+	}
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -412,7 +416,7 @@ func TestStartWithoutOnlyWhereItWasOffered(t *testing.T) {
 	e := newCodeEnv(t, protocol.Project{Name: "web", RepoURL: bareRemote(t), DefaultBranch: "main"}, nil)
 	e.wantRunning(e.send())
 	for _, what := range []string{protocol.CheckoutWithoutCode, protocol.CheckoutWithoutLocalWork, "", "everything"} {
-		if err := e.coord.StartWithout(context.Background(), e.th.ID, what); err == nil {
+		if err := e.coord.StartWithout(context.Background(), e.th.ID, what, ""); err == nil {
 			t.Errorf("%q was taken", what)
 		}
 	}

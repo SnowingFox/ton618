@@ -41,6 +41,7 @@ export * from "./thread-address";
 export * from "./thread-snapshots";
 export * from "./rewind";
 export * from "./thread-access";
+export { useGetThreadCode } from "./thread-code";
 export * from "./workstreams";
 export * from "./session-isolation";
 export * from "./session-watch";

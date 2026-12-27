@@ -272,11 +272,13 @@ type ThreadCheckoutStatus struct {
 	FixUserID string     `json:"fixUserId,omitempty"`
 	FixButton *FixButton `json:"fixButton,omitempty"` // nil = what Fix always shows
 	// Without: the thread can start anyway when a person leaves this out (CheckoutWithout…). "" = it can't.
-	Without   string         `json:"without,omitempty"`
-	StartedAt string         `json:"startedAt,omitempty"`
-	UpdatedAt string         `json:"updatedAt,omitempty"`
-	ElapsedMS int64          `json:"elapsedMs,omitempty"`
-	Steps     []CheckoutStep `json:"steps,omitempty"`
+	Without string `json:"without,omitempty"`
+	// WithoutUserID: the only person who may decide that (TON-545). "" = whoever may write in the thread.
+	WithoutUserID string         `json:"withoutUserId,omitempty"`
+	StartedAt     string         `json:"startedAt,omitempty"`
+	UpdatedAt     string         `json:"updatedAt,omitempty"`
+	ElapsedMS     int64          `json:"elapsedMs,omitempty"`
+	Steps         []CheckoutStep `json:"steps,omitempty"`
 	// Continued: the checkout failed but the turn ran anyway without it (a captain runs in its
 	// home; TON-140), so the error is a note on that turn, not a turn that never started.
 	Continued bool `json:"continued,omitempty"`
@@ -328,6 +330,11 @@ type CheckoutSandboxInfo struct {
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
 	NoCode       bool   `json:"noCode,omitempty"`
 	NoCodeReason string `json:"noCodeReason,omitempty"`
+	// GetCode (TON-545): a person started it without the code, and it can still be had. CodeWanted: it comes with the next turn.
+	// EarlierFiles is the folder with files from before the code came.
+	GetCode      bool   `json:"getCode,omitempty"`
+	CodeWanted   bool   `json:"codeWanted,omitempty"`
+	EarlierFiles string `json:"earlierFiles,omitempty"`
 	// SharedWithCode / SharedAttached (TON-217): a side thread shares its parent thread's
 	// sandbox. SharedWithCode is the parent's code ("TH-7"); SharedAttached is true when the
 	// parent's sandbox was already running and the side turn attached directly without setup.

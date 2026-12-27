@@ -72,7 +72,7 @@ type cloudInjector struct {
 	thread        *protocol.Thread // the turn's own thread (main or side)
 	owner         *protocol.Thread // sandbox owner (main/root thread; == thread for main turns)
 	isSide        bool
-	freshCheckout bool // true when falling back from attach on a running sandbox that had no repo checkout yet
+	freshCheckout bool // the running sandbox had no checkout yet: a side chat that couldn't attach, or a thread that got its code later
 	l             turnLaunch
 	res           *turnResources
 	repoPath      string // the project checkout (/workspace/<name>)
@@ -80,6 +80,7 @@ type cloudInjector struct {
 	// codeNote is why the sandbox has no project code ("" = it has); said once in the Setup
 	// block (the skipped Fetch code step) and once in the agent brief.
 	codeNote    string
+	codeCame    bool // the thread started without its code and has it now (get_code.go)
 	folderMode  bool
 	gitImported bool
 	gitBaseSHA  string
@@ -109,10 +110,15 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			return err
 		}
 		note := c.cloudNoCodeReason(ctx, proj, owner)
-		if empty, err := c.startsWithoutCode(ctx, owner.ID); err != nil {
+		choice, err := c.codeChoice(ctx, owner.ID)
+		if err != nil {
 			return err
-		} else if empty && proj != nil {
+		}
+		empty := choice.Mode == cloudModeEmpty && proj != nil
+		getCode := empty && choice.CodeWanted && !in.isSide && codeCanBeHad(*proj)
+		if empty && !getCode {
 			note = withoutCodeByChoice(proj)
+			rep.codeToGet(codeCanBeHad(*proj) && !in.isSide)
 		}
 		if note.skip != "" {
 			in.codeNote = note.brief
@@ -153,11 +159,18 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			line, fix := c.describeCheckoutError(repoName, proj.RepoURL, err, true)
 			rep.buttonOf(err)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
-			missing := &codeMissingError{line: line, fix: fix}
-			if !in.isSide && !cl.reused && !cl.started.Resumed { // else there may be work in its checkout
-				missing.without = protocol.CheckoutWithoutCode
+			missing := &codeMissingError{line: line, fix: fix, back: getCode}
+			if getCode || !in.isSide && !cl.reused && !cl.started.Resumed { // else there may be work in its checkout
+				missing.without = withoutAfter(err, getCode)
 			}
 			return missing
+		}
+		if getCode {
+			if err := c.codeArrived(ctx, in, owner.ID, path); err != nil {
+				return err
+			}
+		} else if choice.Mode == "" && choice.CodeWanted && !in.isSide {
+			c.tellCodeArrived(ctx, in, path) // the turn that got it didn't start
 		}
 		in.repoPath = path
 		detail := ""

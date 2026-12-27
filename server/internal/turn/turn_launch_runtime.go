@@ -172,7 +172,7 @@ func (c *Coordinator) prepareCloudLaunch(
 			return nil, machineCLIPath{}, false
 		}
 		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
-		cl.codeNote = inj.codeNote
+		cl.codeNote, cl.codeCame = inj.codeNote, inj.codeCame
 		cl.folderMode, cl.gitImported, cl.gitBaseSHA, cl.folderBrief = inj.folderMode, inj.gitImported, inj.gitBaseSHA, inj.folderBrief
 		// Persist the sandbox paths on the sandbox owner so nothing (git status, files, the
 		// next turn) reads a device path for a cloud thread: Cwd is the checkout root (or

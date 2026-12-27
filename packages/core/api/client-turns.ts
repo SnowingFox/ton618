@@ -18,6 +18,7 @@ import type {
 import type {
   CheckoutWithout,
   PermissionMode,
+  ThreadCheckoutStatus,
   TurnAttachment,
   TurnIntent,
   TurnReaction,
@@ -234,6 +235,11 @@ export const turnClientMethods = {
       `/api/threads/${enc(threadId)}/checkout/retry`,
       { method: "POST", ...(without ? { body: { without } } : {}) },
     );
+  },
+
+  /** The next turn of a cloud thread that was started without its project's code gets it (TON-545). */
+  getThreadCode(this: Ton618ApiTransport, threadId: string): Promise<{ checkoutStatus?: ThreadCheckoutStatus | null }> {
+    return this.request(`/api/threads/${enc(threadId)}/checkout/code`, { method: "POST" });
   },
 
   /**

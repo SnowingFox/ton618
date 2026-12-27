@@ -12,7 +12,8 @@ import (
 )
 
 // A cloud thread of a project with code starts with that code, or it waits for a person (TON-372). They can put the reason
-// right and try again, or say that it may start without. That is the thread's own choice and stays with it, in its sync row.
+// right and try again, or say that it may start without. That is the thread's own choice and stays with it, in its sync row,
+// until somebody gets the code (get_code.go).
 
 // cloudModeEmpty: a person let the thread start without the project's code. Older servers read it as no mode.
 const cloudModeEmpty = "empty"
@@ -21,23 +22,20 @@ const cloudModeEmpty = "empty"
 type codeMissingError struct {
 	line, fix string
 	without   string // what a person may leave out to start anyway (protocol.CheckoutWithout…)
+	back      bool   // it runs without the code already: leaving it out is only the way back
 }
 
 func (e *codeMissingError) Error() string { return e.line }
 
 // startsWithoutCode reports whether a person chose that. An error is not a no: the turn or the save has to stop.
 func (c *Coordinator) startsWithoutCode(ctx context.Context, threadID string) (bool, error) {
-	ss, ok := c.store.(CloudSyncStore)
-	if !ok {
-		return false, nil
-	}
-	row, err := cloudThreadSync(ctx, ss, threadID)
+	row, err := c.codeChoice(ctx, threadID)
 	return row.Mode == cloudModeEmpty, err
 }
 
 // withoutCodeStays is why a thread that a person started without its project's code can't work on a device: there it would open
-// the project's folder. The choice holds as long as the thread does.
-const withoutCodeStays = "This thread was started without the code of its project, so it stays in the cloud. Start a new thread to work in the project's folder"
+// the project's folder.
+const withoutCodeStays = "This thread was started without the code of its project, so it stays in the cloud until it has the code. Start a new thread to work in the project's folder"
 
 // StaysWithoutCode returns that reason for such a thread, and for a side chat of one, "" for every other. When nobody can say it,
 // the error stops the caller.
@@ -69,9 +67,18 @@ func (r *checkoutReporter) failMissing(e *codeMissingError) {
 	if r == nil {
 		return
 	}
+	without, only := e.without, ""
+	if without == protocol.CheckoutWithoutCode && !e.back {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var err error
+		if only, err = r.c.whoLeavesOutCode(ctx, r.thread); err != nil {
+			without = "" // nobody can say whose choice it is
+		}
+	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix, st.FixUserID, st.FixButton, st.Without = e.line, e.fix, r.fixUserID, r.button, e.without
+		st.Error, st.Fix, st.FixUserID, st.FixButton, st.Without, st.WithoutUserID = e.line, e.fix, r.fixUserID, r.button, without, only
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }
@@ -90,8 +97,7 @@ func retryNotYours(thread protocol.Thread, last *protocol.TurnRecord, userID str
 	return protocol.IsWorkstream(thread) && last != nil && last.UserID != "" && last.UserID != strings.TrimSpace(userID)
 }
 
-// MayRetry is ErrRetryNotYours when RetryCheckout would refuse userID. Whoever may not retry may not leave anything out either:
-// that choice stays with the thread.
+// MayRetry is ErrRetryNotYours when RetryCheckout would refuse userID.
 func (c *Coordinator) MayRetry(ctx context.Context, threadID, userID string) error {
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
@@ -104,9 +110,9 @@ func (c *Coordinator) MayRetry(ctx context.Context, threadID, userID string) err
 	return err
 }
 
-// StartWithout keeps a person's choice to start the thread without what is missing. It has to be what the stopped start
-// offered: an old window must not take the code from a thread that has it by now.
-func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) error {
+// StartWithout keeps userID's choice to start the thread without what is missing. It has to be what the stopped start
+// offered: an old window must not take the code from a thread that has it by now. ErrNotTheirChoice: see whoLeavesOutCode.
+func (c *Coordinator) StartWithout(ctx context.Context, threadID, what, userID string) error {
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return err
@@ -120,6 +126,13 @@ func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) e
 	if err != nil {
 		return err
 	}
+	if what == protocol.CheckoutWithoutCode && row.Mode != cloudModeEmpty {
+		if only, err := c.whoLeavesOutCode(ctx, thread); err != nil {
+			return err
+		} else if only != "" && only != strings.TrimSpace(userID) {
+			return ErrNotTheirChoice
+		}
+	}
 	switch {
 	case isCloudThreadTarget(thread):
 	case what == protocol.CheckoutWithoutLocalWork && row.PendingReturnTargetID != "":
@@ -130,7 +143,7 @@ func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) e
 	row.ThreadID, row.WorkspaceID, row.ProjectID = thread.ID, thread.WorkspaceID, thread.ProjectID
 	row.HandoffPending = false
 	if what == protocol.CheckoutWithoutCode {
-		row.Mode = cloudModeEmpty
+		row.Mode, row.CodeWanted = cloudModeEmpty, false
 	} else if row.PendingReturnTargetID == "" && isCloudThreadTarget(thread) {
 		row.GitImported = false // from here on it is a thread like any other, on a branch of its own
 	}
@@ -142,7 +155,7 @@ func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) e
 func withoutCodeByChoice(proj *protocol.Project) cloudNoCode {
 	name := firstNonEmptyStr(strings.TrimSpace(proj.Name), "the project")
 	return cloudNoCode{skip: "started without the code of " + name,
-		brief: "The user started this thread without the code of " + name + ", so /workspace starts empty. Don't guess what the project is. Files made here are not pushed anywhere: tell the user when there is something to keep."}
+		brief: "The user started this thread without the code of " + name + ", so /workspace starts empty. Don't guess what the project is. Files made here are not pushed anywhere: tell the user when there is something to keep. They can still get the code with \"Get the code\" in this thread."}
 }
 
 // failMissingCode ends a turn that stopped before its sandbox. Any other error has only its text.

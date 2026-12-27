@@ -98,6 +98,8 @@ type Integration struct {
 	PushNote string
 	// Words says what is missing in the host's own words. nil, or an empty message: the usual sentence.
 	Words func(a Access, person, account string, you bool) (message, fix string)
+	// CodeRequired says that nobody is offered to start a thread without the code after this refusal. nil: it is offered.
+	CodeRequired func(a Access) bool
 }
 
 // ErrorCodes are codes that clients know.

@@ -41,6 +41,9 @@ func (a Access) ButtonFor(fix string) *protocol.FixButton {
 	return &b
 }
 
+// NeedsCode: see Integration.CodeRequired.
+func (a Access) NeedsCode() bool { return a.About.CodeRequired != nil && a.About.CodeRequired(a) }
+
 // Code is the API's error code for missing access.
 func (i Integration) Code(state AccessState) string {
 	switch state {

@@ -180,6 +180,7 @@ func TestThreadSharingWriteMatrix(t *testing.T) {
 			{"cancel", "POST", "/api/threads/" + id + "/cancel", nil},
 			{"cancel steer", "DELETE", "/api/threads/" + id + "/steers/st-x", nil},
 			{"retry checkout", "POST", "/api/threads/" + id + "/checkout/retry", nil},
+			{"get the code", "POST", "/api/threads/" + id + "/checkout/code", nil},
 			{"edit turn", "POST", "/api/threads/" + id + "/turns/tu-x/edit", map[string]any{"message": "x"}},
 			{"rewind", "POST", "/api/threads/" + id + "/turns/tu-x/rewind", map[string]any{}},
 			{"btw ask", "POST", "/api/threads/" + id + "/btw", map[string]any{"question": "?"}},
