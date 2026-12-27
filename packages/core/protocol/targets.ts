@@ -400,6 +400,8 @@ export interface Project {
   onlyUserId?: string;
   /** Its person can show a personal project to the workspace now (TON-408). */
   shareable?: boolean;
+  /** The computer of this folder was removed: its person can put it on another one of their own (TON-577). */
+  needsComputer?: boolean;
   /** Where it may run; ask `projectPlaceProblem`. */
   runsOn?: ProjectPlaces;
   /** A folder on one computer, without an address at the server's code provider (TON-534); ask `isLocalFolder`. */

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -86,6 +87,9 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 		byProject[row.ProjectID] = append(byProject[row.ProjectID], row)
 	}
 	for i := range projects {
+		if projects[i].NeedsComputer = s.mayChooseComputer(r, projects[i]); projects[i].NeedsComputer {
+			continue // a folder recorded on another computer doesn't count: nothing runs there until the person chooses it
+		}
 		projects[i].Locations = projectLocationsFor(projects[i], byProject[projects[i].ID], usable)
 	}
 	s.withProjectFolders(ctx, projects, usable)
@@ -188,6 +192,13 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 	tgtCfg, err := s.db.GetTarget(ctx, targetID)
 	if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
+	if s.mayChooseComputer(r, proj) {
+		if !s.requirePerson(w, r, appAction{"put a project on another computer", "Choose it", "/projects/" + url.PathEscape(proj.ID)}) {
+			return
+		}
+		s.putFolderOnComputer(w, r, proj, tgtCfg, strings.TrimSpace(in.Path))
 		return
 	}
 	if !s.callerMayChangeTarget(w, r, tgtCfg) {

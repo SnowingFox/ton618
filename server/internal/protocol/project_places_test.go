@@ -28,6 +28,9 @@ func TestProjectPlaces(t *testing.T) {
 		{"with an address, its computer removed", Project{TargetID: "mac", RepoURL: address, ComputerRemoved: true}, []string{"cloud", "linux", "mac", "machine", "nowhere"}, ""},
 	} {
 		c.project.Name = "Notes"
+		if gone := strings.HasPrefix(c.name, "its computer removed"); c.project.WithoutComputer() != gone {
+			t.Errorf("%s: without a computer %t", c.name, !gone)
+		}
 		var allowed []string
 		for name, tgt := range targets {
 			why := c.project.PlaceProblem(tgt)

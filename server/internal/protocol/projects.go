@@ -23,6 +23,8 @@ type Project struct {
 	OnlyUserID string `json:"onlyUserId,omitempty"`
 	// Shareable: its person can show a personal project to the workspace now (TON-408). Set for them only.
 	Shareable bool `json:"shareable,omitempty"`
+	// NeedsComputer: the computer of this folder was removed, and its person can choose another one now (TON-577). Set for them only.
+	NeedsComputer bool `json:"needsComputer,omitempty"`
 	// LocalFolder: it has no address on the server's code provider (TON-534), so it is a folder on one computer. Set on every
 	// read (db.DB.SetOnProvider).
 	LocalFolder bool `json:"localFolder,omitempty"`

@@ -475,8 +475,8 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 	c := s.cloudCallerOf(r)
 	req := s.buildCloudWakeRequest(r.Context(), owner, c.userID)
 	row, err := s.cloud.WakeForThread(r.Context(), req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID})
-	if errors.Is(err, sandbox.ErrNoneKept) && s.refuseSandboxOf(r.Context(), w, owner) {
-		return // it went away in between
+	if s.refuseNoneKept(r.Context(), w, owner, err) {
+		return
 	}
 	if err != nil {
 		status := http.StatusBadGateway

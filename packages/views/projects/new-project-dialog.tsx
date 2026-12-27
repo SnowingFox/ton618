@@ -289,7 +289,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
         const { purpose } = f.step;
         const ofRepository = purpose === "location";
         // A new folder or an empty project only on an own computer (TON-534). More for a project that is there on any.
-        const onlyOwn = !addFoldersFor && (purpose === "folder" || purpose === "empty");
+        const onlyOwn = !addFoldersFor && (purpose === "folder" || purpose === "empty" || Boolean(addLocationFor?.needsComputer));
         // Without the devices nobody knows whose a computer is, so none is shown.
         const failed = ofRepository || onlyOwn ? (f.own.failed ? f.own.retry : ofRepository ? f.placeFailed : undefined) : undefined;
         body = (
@@ -341,6 +341,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
           <FolderStep
             target={target}
             multi={!addLocationFor && !locateFolder}
+            gitOnly={(!addLocationFor && !locateFolder && !addFoldersFor) || Boolean(addLocationFor?.needsComputer)}
             max={f.folderRoom}
             taken={
               addFoldersFor
