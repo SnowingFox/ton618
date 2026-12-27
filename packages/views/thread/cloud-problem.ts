@@ -6,7 +6,7 @@ import { formatModelDisplayName } from "./thread-metrics";
  * what happened and what to do, and one next step. This is the only place that turns a Cloud code
  * into words. Errors of models, gateways and devices have their own (route-error-notice.tsx).
  */
-export type CloudFix = "retry" | "continue" | "add_key" | "add_credits" | "show_sandboxes" | "switch_harness";
+export type CloudFix = "retry" | "continue" | "add_key" | "add_credits" | "show_sandboxes" | "switch_harness" | "open_project";
 
 interface Entry {
   text: string;
@@ -29,6 +29,8 @@ const PROBLEMS: Record<string, Entry> = {
   out_of_credits: { text: "There are no credits left for Cloud. Add some to go on.", server: true, fix: "add_credits" },
   harness_missing: { text: "This agent isn't available in Cloud.", error: true, server: true, fix: "switch_harness" },
   cloud_no_route: { text: "This thread has no model that runs in Cloud. Pick one below.", fix: "add_key" },
+  // Also on a computer: the project runs only on another one (TON-576).
+  project_device_only: { text: "This project can't run here.", server: true, fix: "open_project" },
   cloud_subscription: { text: "Claude and Codex sign-ins don't work in Cloud. Pick another model below.", fix: "add_key" },
 };
 

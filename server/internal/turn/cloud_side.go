@@ -133,7 +133,7 @@ func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thre
 		cl.repoPath = folderDir
 	} else {
 		if note := c.cloudNoCodeReason(ctx, cl.project, &owner); note.skip != "" {
-			cl.codeNote = note.brief
+			cl.codeNote = firstNonEmptyStr(folderBrief, note.brief)
 		}
 		hasRepo := cl.project != nil && strings.TrimSpace(cl.project.RepoURL) != ""
 		checkDir := cloudDirExists

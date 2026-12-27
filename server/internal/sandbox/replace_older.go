@@ -23,7 +23,7 @@ func olderSettings(e *svcEntry, r db.CloudSandboxRow) bool {
 // it saved. was is how it slept. true: the turn starts in a new one. Otherwise the turn goes on in st as in every other one.
 func (s *Service) replaceOlder(ctx context.Context, req StartRequest, was db.CloudSandboxRow, st *Started) bool {
 	r, e := st.Row, s.entry(st.Row.ServiceID)
-	if req.TurnID == "" || was.State != protocol.CloudSandboxPaused || was.UseCount == 0 || was.SaveOutcome != db.CloudSaveSaved ||
+	if req.OnlyKept || req.TurnID == "" || was.State != protocol.CloudSandboxPaused || was.UseCount == 0 || was.SaveOutcome != db.CloudSaveSaved ||
 		!olderSettings(e, r) || e.driver.Capabilities().SettingsVersion < db.CloudSettingsNow || !s.canSave(r) || !s.startsNew(ctx, req) {
 		return false
 	}

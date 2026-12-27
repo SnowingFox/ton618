@@ -20,7 +20,8 @@ var issuePrefixRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)
 
 const projectSelectCols = `id, workspace_id, COALESCE(target_id, '') AS target_id, name, slug, description, cwd,
 	default_branch, default_harness, default_model_key, default_route_id,
-	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url, created_by_user_id, share_creator_git_token, only_user_id`
+	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url, created_by_user_id, share_creator_git_token, only_user_id,
+	EXISTS (SELECT 1 FROM execution_targets t JOIN nodes n ON n.id = t.node_id WHERE t.id = projects.target_id AND n.revoked_at IS NOT NULL)`
 
 // ValidateIssuePrefix normalizes and validates a project issue prefix against ^[A-Z][A-Z0-9]{1,7}$.
 func ValidateIssuePrefix(prefix string) (string, error) {
@@ -160,7 +161,7 @@ func (d *DB) scanProject(row pgx.Row) (protocol.Project, error) {
 		&p.ID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Slug, &p.Description, &p.Cwd,
 		&p.DefaultBranch, &defaultHarness, &p.DefaultModelKey, &p.DefaultRouteID,
 		&p.SetupScript, &p.Instructions, &p.Color, &p.IssuePrefix, &p.Archived, &p.SortOrder, &createdAt, &updatedAt,
-		&p.RepoURL, &p.CreatedByUserID, &p.ShareCreatorGitToken, &p.OnlyUserID,
+		&p.RepoURL, &p.CreatedByUserID, &p.ShareCreatorGitToken, &p.OnlyUserID, &p.ComputerRemoved,
 	)
 	if err != nil {
 		return protocol.Project{}, err

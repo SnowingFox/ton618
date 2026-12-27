@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, type ChatBlock, type CheckoutPlace, type CloudSandbox, type PlatformAdapter, type ThreadCheckoutStatus, type TurnRecord } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, type ChatBlock, type CheckoutPlace, type CloudSandbox, type PlatformAdapter, type ThreadCheckoutStatus, type TurnRecord } from "@ton618/core";
 import { NavigationProvider } from "../navigation";
 import { ButtonSendContext } from "./button-send";
 import { CloudPlaceNotice, placeHint } from "./cloud-place-notice";
@@ -88,7 +88,7 @@ describe("one event is one line (TON-425)", () => {
   });
 
   test("the failed setup belongs to that turn, never to the end of the thread", () => {
-    for (const errorCode of ["cloud_full", "limit_reached", "kept_limit_reached", "out_of_credits", "cloud_unavailable"]) {
+    for (const errorCode of ["cloud_full", "limit_reached", "kept_limit_reached", "out_of_credits", "cloud_unavailable", "project_device_only"]) {
       const one = turn({ errorCode });
       expect(resolveSetupAnchor(view, [one])).toEqual({ kind: "turn", turnId: one.id });
     }
@@ -149,6 +149,33 @@ describe("Continue after the longest run (TON-535)", () => {
   test("also when another thread's message started the turn: nobody has to send that one again", () => {
     const crew = { ...t, source: { kind: "thread", threadId: "th-11", threadCode: "TH-11", title: "Sidebar" } } as TurnRecord;
     expect(view(<TurnView threadId="th" isCloud isLatestTurn turn={crew} blocks={[errorBlock(crew)]} />)).toContain("Continue");
+  });
+});
+
+describe("a project that can't run where its thread is (TON-576)", () => {
+  const why = "notes has no folder on a computer any more, so nothing can run in it";
+  const t = turn({ errorCode: "project_device_only", errorMessage: why });
+  const client = createDefaultQueryClient();
+  client.setQueryData(queryKeys.threads.detail("th"), { thread: { id: "th", projectId: "p" }, turns: [t], blocks: [] });
+  const page = (node: React.ReactElement) =>
+    renderToStaticMarkup(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <NavigationProvider adapter={nav}>{node}</NavigationProvider>
+      </CoreProvider>,
+    );
+  test("the server's reason in one neutral line, with the project and without Retry, in Cloud and on a computer", () => {
+    for (const isCloud of [true, false]) {
+      for (const blocks of [[errorBlock(t)], []]) {
+        const out = page(<TurnView threadId="th" isCloud={isCloud} isLatestTurn turn={t} blocks={blocks} />);
+        expect(plain(out)).toContain("Notes has no folder on a computer any more, so nothing can run in it. Open project Details");
+        expect([count(out, 'data-slot="notice"'), count(out, 'data-tone="neutral"'), count(out, "Retry")]).toEqual([1, 1, 0]);
+      }
+    }
+  });
+  test("somebody who only reads gets the reason", () => {
+    const out = page(<ThreadReadOnlyContext.Provider value><TurnView threadId="th" isCloud isLatestTurn turn={t} blocks={[errorBlock(t)]} /></ThreadReadOnlyContext.Provider>);
+    expect(plain(out)).toContain("nothing can run in it.");
+    expect(out).not.toContain("Open project");
   });
 });
 

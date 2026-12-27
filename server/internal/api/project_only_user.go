@@ -22,7 +22,7 @@ import (
 
 const (
 	errCodeOnlyYouProject = "project_only_you"
-	errCodeDeviceOnly     = "project_device_only"
+	errCodeDeviceOnly     = protocol.ErrCodeProjectPlace
 	errCodeOwnComputer    = "project_own_computer"
 )
 

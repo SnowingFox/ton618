@@ -17,14 +17,16 @@ const at = new Date(Date.now() - 60_000).toISOString();
 const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString();
 const BLOCKED = ["bypass_permissions_disabled", "bypassPermissions mode is disabled by settings"];
 const LONGEST = ["run_limit_reached", "On free Cloud time a sandbox runs for at most 1 hour without a pause, so the agent stopped. The files are kept. Send a message to continue."];
+const ONLY_THERE = ["project_device_only", "Notes is a folder on one computer and runs only there"];
+const REMOVED = ["project_device_only", "Notes has no folder on a computer any more, so nothing can run in it"];
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, worked, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
-  const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
+  const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", projectId, targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
   await context.routeWebSocket(/.*/, () => undefined);
   await context.route("**/*", async (route) => {
     const request = route.request(), p = new URL(request.url()).pathname;
@@ -225,6 +227,25 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     expect(t.sent.map(([path, body]) => [path, body.dropWork])).toEqual([["threads/th-a/turns/turn-1/retry", true]]);
     await t.close();
   }, 20_000);
+});
+
+describe.skipIf(!hasChromium())("a project that can't run where its thread is (TON-576)", () => {
+  for (const [name, code, cloud] of [["only-there", ONLY_THERE, true], ["computer-removed", REMOVED, true], ["on-another-computer", ONLY_THERE, false]]) {
+    test(`${name}: the reason and the project, no Retry`, async () => {
+      for (const [width, dark] of [[1440, false], [1440, true], [390, false], [390, true]]) {
+        const t = await open(code, { cloud, projectId: "p-1", width, dark, touch: width < 500 });
+        expect(await t.line.getAttribute("data-tone")).toBe("neutral");
+        expect((await t.line.innerText()).replace(/\s+/g, " ")).toBe(`${code[1]}. Open project Details`);
+        expect(await t.page.getByRole("button", { name: /retry/i }).count()).toBe(0);
+        expect(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await t.shot(name);
+        await t.page.getByRole("button", { name: "Open project" }).click();
+        await t.page.waitForTimeout(200);
+        expect([new URL(t.page.url()).pathname, t.sent, t.errors]).toEqual(["/projects/p-1", [], []]);
+        await t.close();
+      }
+    }, 40_000);
+  }
 });
 
 describe.skipIf(!hasChromium())("a sandbox with a date", () => {

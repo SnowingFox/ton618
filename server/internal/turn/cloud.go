@@ -250,7 +250,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 	}
 	if proj != nil {
 		if why := c.PlaceProblem(ctx, owner, *proj, tgtCfg); why != "" { // before anything is uploaded
-			c.failLaunch(l, protocol.CloudErrUnavailable, errors.New(why))
+			c.refusePlace(l, why)
 			return nil, false
 		}
 	}
@@ -311,7 +311,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
 		ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
 		Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
-		Progress: emit, Waits: true,
+		Progress: emit, Waits: true, OnlyKept: proj != nil && c.OnlyKeptSandbox(ctx, owner.ID, *proj),
 	}
 	ensure := func() (err error) {
 		st, err = svc.Ensure(ctx, req)
@@ -352,6 +352,11 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		if ctx.Err() != nil {
 			rep.cancelled()
 			c.failLaunch(l, "", nil)
+			return nil, false
+		}
+		if errors.Is(err, sandbox.ErrNoneKept) {
+			rep.cancelled() // the thread is where it was before this turn
+			c.refusePlace(l, proj.PlaceProblem(tgtCfg))
 			return nil, false
 		}
 		var denied *gitAccessError

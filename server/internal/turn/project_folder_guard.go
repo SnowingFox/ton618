@@ -22,7 +22,7 @@ import (
 type ProjectFolderError struct {
 	Message string
 	Fix     string
-	// NotHere: the project is on another computer.
+	// NotHere: the project can't run there at all (PlaceProblem), so nothing on the thread fixes it.
 	NotHere bool
 }
 
@@ -61,7 +61,7 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		return place, err
 	}
 	if why := c.PlaceProblem(ctx, thread, proj, tgtCfg); why != "" {
-		return place, &ProjectFolderError{Message: why, Fix: protocol.CheckoutFixRetry, NotHere: true}
+		return place, &ProjectFolderError{Message: why, NotHere: true}
 	}
 	mapped := own
 	if !place.sameTarget {
@@ -473,6 +473,10 @@ func folderUnchecked(proj protocol.Project, tgtCfg protocol.ExecutionTarget, err
 // refuseProjectFolder ends the turn before the agent starts, with the reason on the thread and
 // on the turn.
 func (c *Coordinator) refuseProjectFolder(ctx context.Context, l turnLaunch, rep *checkoutReporter, err error) {
+	if place := (*ProjectFolderError)(nil); ctx.Err() == nil && errors.As(err, &place) && place.NotHere {
+		c.refusePlace(l, place.Message)
+		return
+	}
 	folder := rep.refuseFolder(ctx, err)
 	if folder == nil {
 		c.failLaunch(l, "", nil)

@@ -182,6 +182,7 @@ func (s *Server) buildCloudWakeRequest(ctx context.Context, owner protocol.Threa
 			if !repo.Enabled {
 				req.NoSnapshot = true
 			}
+			req.OnlyKept = s.folderRules().OnlyKeptSandbox(ctx, owner.ID, proj)
 		}
 		if env, err := s.db.GetEnvironmentByProject(ctx, owner.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
 			req.Size = strings.TrimSpace(env.Spec.Size)

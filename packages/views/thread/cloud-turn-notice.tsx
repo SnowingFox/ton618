@@ -29,7 +29,8 @@ export function CloudTurnNotice({ turn, code, message, harnessLocked, onRetry, c
   retrying: boolean;
 }): React.JSX.Element {
   // The setup kept on a turn doesn't know whose thread it is. The page already holds the thread.
-  const sideThread = Boolean(useThread(turn.threadId, { enabled: false }).data?.thread.parentThreadId);
+  const thread = useThread(turn.threadId, { enabled: false }).data?.thread;
+  const sideThread = Boolean(thread?.parentThreadId);
   const problem = cloudProblem({
     code,
     message,
@@ -44,7 +45,8 @@ export function CloudTurnNotice({ turn, code, message, harnessLocked, onRetry, c
       details={problem.details}
       live={canContinue}
       action={
-        problem.fix === "continue" ? canContinue && <ContinueAction planMode={turn.planMode} /> : (
+        problem.fix === "continue" ? canContinue && <ContinueAction planMode={turn.planMode} />
+        : problem.fix === "open_project" ? <OpenProjectAction projectId={thread?.projectId} /> : (
           <FixAction turnId={turn.id} fix={(harnessLocked || sideThread) && problem.fix === "switch_harness" ? "retry" : problem.fix} onRetry={onRetry} retrying={retrying} />
         )
       }
@@ -59,6 +61,13 @@ function ContinueAction({ planMode }: { planMode?: boolean }): React.JSX.Element
   const send = React.useContext(ButtonSendContext);
   const readOnly = useThreadReadOnly();
   return send && !readOnly ? <NoticeAction onClick={() => send(CONTINUE_MESSAGE, { planMode })}>Continue</NoticeAction> : null;
+}
+
+/** Sending the message again never helps: what helps is on the project's page. */
+function OpenProjectAction({ projectId }: { projectId?: string }): React.JSX.Element | null {
+  const nav = useOptionalNavigation();
+  const readOnly = useThreadReadOnly();
+  return nav && projectId && !readOnly ? <NoticeAction onClick={() => nav.push(`/projects/${projectId}`)}>Open project</NoticeAction> : null;
 }
 
 const LINKS: Partial<Record<CloudFix, { label: string; href: string }>> = {
