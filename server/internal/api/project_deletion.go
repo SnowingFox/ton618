@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 
@@ -65,6 +66,9 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return s.canDecideForProject(p, proj) || (person != "" && proj.CreatedByUserID == person && s.canAccessProject(p, proj))
 	}
 	if !mayTry(p, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	if !s.requirePerson(w, r, appAction{"delete a project", "Delete it", "/projects/" + url.PathEscape(existing.ID) + "?tab=settings"}) {
 		return
 	}
 	// The repository's cloud snapshots go with its last project (TON-212); the delete at the

@@ -125,6 +125,9 @@ func (d *DB) deleteProject(ctx context.Context, id string, person *string, proof
 			return err
 		}
 	}
+	if err := lockWorkOf(ctx, tx, id, `SELECT id FROM threads WHERE project_id = $1`, `SELECT id FROM issues WHERE project_id = $1`); err != nil {
+		return err
+	}
 	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id, proofs); err != nil {
 		return err
 	}

@@ -194,7 +194,7 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 			}
 			if l.tid != "" && !seen["t:"+l.tid] {
 				seen["t:"+l.tid] = true
-				link := protocol.OutcomeLink{Kind: "thread", ID: l.tid, Code: l.tcode, Title: l.ttitle, Status: l.tstatus, Via: l.via}
+				link := protocol.OutcomeLink{Kind: "thread", ID: l.tid, Code: l.tcode, Title: l.ttitle, Status: l.tstatus, Via: l.via, Linked: true}
 				if l.tact != nil {
 					link.LastActivityAt = formatTS(*l.tact)
 				}
@@ -213,7 +213,7 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 				continue
 			}
 			seen["i:"+l.iid] = true
-			r.o.Links = append(r.o.Links, protocol.OutcomeLink{Kind: "issue", ID: l.iid, Code: l.icode, Title: l.ititle, Status: l.istatus, Via: l.via})
+			r.o.Links = append(r.o.Links, protocol.OutcomeLink{Kind: "issue", ID: l.iid, Code: l.icode, Title: l.ititle, Status: l.istatus, Via: l.via, Linked: true})
 		}
 	}
 

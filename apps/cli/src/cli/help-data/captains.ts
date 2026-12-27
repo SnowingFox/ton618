@@ -12,7 +12,7 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
     ['bots update <id> [options]', 'Update a bot\'s name, description, model, pin, or archive'],
     ['bots crew [botId]', 'List a bot\'s crew threads: id, status, title, harness, branch or worktree, stacked layer (parent, +ahead/-behind, RESTACK), last activity (default: $TON618_BOT_ID)'],
     ['bots recruit <threadId> [botId]', 'Assign an existing thread to a bot'],
-    ['bots release <threadId> [botId]', 'Unassign a crew thread from a bot'],
+    ['bots release <threadId> [botId]', "Take a crew thread out of a bot's crew. A person: it goes back to their own threads. An agent: it is archived and stays in the crew (bots crew --archived)"],
     ['bot soul [--set-file <path>]', 'Print the bot\'s SOUL.md, or replace it from a file'],
     ['bot memory', 'Print MEMORY.md and list memory/*.md notes'],
     ['bot memory add "<fact>"', 'Add one dated fact to MEMORY.md (newest first)'],
