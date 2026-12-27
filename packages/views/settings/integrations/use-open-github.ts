@@ -6,10 +6,6 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../../navigation";
-import { newProjectPath } from "../../projects/new-project-model";
-
-/** In the address of the GitHub page: its person was about to create a project, and GitHub leads back there. */
-export const THEN_NEW_PROJECT = "then=new-project";
 
 /** The GitHub page in a new tab, for a dialog that would be gone. The click itself opens the tab: a
  * browser blocks one that opens after the answer. The person may close the dialog or the tab
@@ -39,7 +35,7 @@ export function useOpenGitHub() {
   const connect = useConnectGitHubIntegration();
   const platform = usePlatform();
   const nav = useOptionalNavigation();
-  const back = nav?.searchParams.get("then") === "new-project" ? newProjectPath("github") : nav?.pathname;
+  const back = nav?.pathname;
   const { mutate, mutateAsync } = connect;
   const open = React.useCallback(
     (input: ConnectGitHubIntegrationInput = {}, opts?: { keepPage?: boolean }) => {

@@ -204,6 +204,8 @@ export interface BotPullRequestsResponse {
   pullRequests: PullRequestInfo[];
   /** Repositories whose Git host gave no answer in time: nobody knows what is there. */
   missing?: string[];
+  /** Only what the server knew already (`known`): a request without it reads the lists again. */
+  stale?: boolean;
 }
 
 /**

@@ -18,7 +18,6 @@ import {
   Skeleton,
   TextShimmer,
   cn,
-  toast,
   Notice,
   NoticeAction,
 } from "@ton618/ui";
@@ -29,6 +28,7 @@ import { useNow } from "../machines/use-live-ui";
 import { useOptionalNavigation } from "../navigation";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
+import { projectNotices } from "./project-notices";
 
 const VISIBLE = 3;
 
@@ -174,14 +174,16 @@ function SnapshotRow({
     () => normalizeServerSteps(snap.buildSteps ?? [], building ? "running" : snap.status === "failed" ? "error" : "ready"),
     [snap.buildSteps, building, snap.status],
   );
-  const doRebuild = () =>
+  const doRebuild = () => {
+    const notice = projectNotices();
     rebuild.mutate(
       { projectId, branch: snap.isDefaultBranch ? undefined : snap.branch },
       {
-        onSuccess: () => toast.success(`Rebuilding the ${snap.branch} snapshot`),
-        onError: (e) => toast.error(e.message),
+        onSuccess: () => notice.success(`Rebuilding the ${snap.branch} snapshot`),
+        onError: notice.failed,
       },
     );
+  };
   return (
     <div
       ref={rowRef}
@@ -310,12 +312,10 @@ function SnapshotEmptyRow({
           variant="ghost"
           size="sm"
           disabled={rebuild.isPending}
-          onClick={() =>
-            rebuild.mutate(
-              { projectId },
-              { onSuccess: () => toast.success("Building the Cloud snapshot"), onError: (e) => toast.error(e.message) },
-            )
-          }
+          onClick={() => {
+            const notice = projectNotices();
+            rebuild.mutate({ projectId }, { onSuccess: () => notice.success("Building the Cloud snapshot"), onError: notice.failed });
+          }}
         >
           Build now
         </Button>

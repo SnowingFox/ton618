@@ -287,7 +287,7 @@ func (s *Server) automationIdempotencyMatches(r *http.Request, rec db.Automation
 		}
 		return rec.CreatedByUserID == "" || rec.CreatedByUserID == uid
 	}
-	if rec.CreatedByThreadID != "" || !s.isAutomationOwner(p, rec) {
+	if rec.CreatedByThreadID != s.draftingCaptain(r) || !s.isAutomationOwner(p, rec) {
 		return false
 	}
 	return rec.CreatedByUserID == "" || rec.CreatedByUserID == uid

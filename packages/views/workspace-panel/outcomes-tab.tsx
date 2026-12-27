@@ -142,7 +142,7 @@ function PanelOutcomeDetail({
   onOpenIssue?: (issue: IssueTabRef) => void;
 }): React.JSX.Element {
   const detail = useOutcome(refId);
-  const { onAction, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
+  const { onAction, onUnlink, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
   const [range, setRange] = useOutcomeRange();
   const back = (
     <Pressable
@@ -170,6 +170,7 @@ function PanelOutcomeDetail({
         readings={detail.data.readings}
         events={detail.data.events}
         onAction={onAction}
+        onUnlink={onUnlink}
         pendingAction={pending}
         inlineActions
         range={range}
@@ -305,7 +306,7 @@ export interface OutcomeDecision {
   key: string;
   code: string;
   title: string;
-  kind: "approve" | "track" | "budget" | "paused" | "complete";
+  kind: "approve" | "track" | "budget" | "paused" | "proof" | "complete";
   /** The decision's card in the captain's chat, when known (Needs you scrolls to it). */
   card?: { threadId: string; turnId: string };
 }
@@ -343,6 +344,7 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
     } else if (req && !approval) {
       out.push({ key: `${o.id}:budget`, requestId: req.id, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
+    if (o.pendingProof) out.push({ key: `${o.id}:proof`, requestId: o.pendingProof.id, code: o.code, title: `${o.metric}: approve a new proof`, kind: "proof" });
     if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, requestId: o.pendingCompletion.at, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
   }
   return out;

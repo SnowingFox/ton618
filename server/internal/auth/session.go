@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // SessionCookie is the browser session cookie set by sign-in.
@@ -104,9 +105,7 @@ func (s *Service) createSession(ctx context.Context, workspaceID, userID, userAg
 	}
 	sid := uuid.NewString()
 	exp := s.now().Add(SessionTTL)
-	if len(userAgent) > 200 {
-		userAgent = userAgent[:200]
-	}
+	userAgent = textcut.Start(userAgent, 200)
 	row, err := s.sessions.CreateSession(ctx, db.SessionRow{
 		SID:               sid,
 		UserID:            userID,

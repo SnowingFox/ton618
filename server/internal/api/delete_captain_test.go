@@ -82,6 +82,7 @@ func TestALocalAgentDeletesNoCaptain(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, path+captain.ID, nil)
 		req.RemoteAddr, req.Host = "127.0.0.1:50000", "127.0.0.1:8618"
 		req.Header.Set(ActingThreadHeader, acting)
+		req.Header.Set("Origin", "http://127.0.0.1:8618") // a person in the browser
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec

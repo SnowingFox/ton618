@@ -1,5 +1,6 @@
 import type { IssueAsk, IssuePriority, IssueStatus } from "./issues";
 import type { CaptainCard } from "./fleet";
+import type { FirstMessage } from "./first-message";
 import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef } from "./targets";
 
 /**
@@ -120,6 +121,8 @@ export interface WorkstreamDetail extends WorkstreamCard {
   cloudAvailable: boolean;
   /** Create only: the goal's first turn couldn't start (the workstream exists; fix and resend). */
   startError?: string;
+  /** Create only: what became of the goal as its first message. */
+  firstMessage?: FirstMessage;
 }
 
 export interface CreateWorkstreamInput {

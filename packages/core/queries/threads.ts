@@ -48,6 +48,7 @@ import type {
   ThreadWorktreeResult,
 } from "../protocol/targets";
 import type { DeletionChoice } from "../api/disks-in-use";
+import { FIRST_MESSAGE_UNCONFIRMED, firstMessageStored } from "../protocol/first-message";
 import {
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
@@ -127,6 +128,7 @@ export function useThread(
         api.getThread(id!, signal, {
           limitTurns: effectiveLimit,
           compactAttachments: effectiveCompact,
+          shortOutput: true,
         }),
       );
       seedThreadDetailReactions(queryClient, id!, detail, fetchedAt);
@@ -152,6 +154,7 @@ export function usePrefetchThread() {
               api.getThread(threadId, signal, {
                 limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
                 compactAttachments: true,
+                shortOutput: true,
               }),
             );
             seedThreadDetailReactions(queryClient, threadId, detail, fetchedAt);
@@ -285,6 +288,7 @@ export function useLoadEarlierTurns(
         beforeTurnIndex,
         limit: historyPageLimit(beforeTurnIndex, pageSize, options?.untilTurnIndex),
         compactAttachments: true,
+        shortOutput: true,
       });
       if (!stillTheirs()) return false;
       seedThreadHistoryReactions(queryClient, threadId, page, fetchedAt);
@@ -397,7 +401,15 @@ export function useCreateThread() {
   const queryClient = useQueryClient();
   return useMutation<Thread, Error, CreateThreadInput, { senderId: string | undefined }>({
     onMutate: () => ({ senderId: signedInUserId(queryClient) }),
-    mutationFn: (input) => api.createThread(input),
+    // Whoever starts a thread lets go of the text on success, so success means that the server has it (TON-543).
+    mutationFn: async (input) => {
+      const created = await api.createThread(input);
+      if ((input.initialMessage || input.attachments?.length) && !firstMessageStored(created)) {
+        scheduleThreadRefresh(queryClient);
+        throw new Error(FIRST_MESSAGE_UNCONFIRMED);
+      }
+      return created;
+    },
     onSuccess: (created, input, { senderId }) => {
       if (input.initialMessage) noteOwnTurn(created.lastTurnId, senderId);
       scheduleThreadRefresh(queryClient);

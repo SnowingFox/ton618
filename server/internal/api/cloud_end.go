@@ -20,12 +20,20 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
+// errPersonEndsIt: the work in a sandbox can't be saved first, and only a person in the app may delete it.
+var errPersonEndsIt = errors.New("only a person can end a sandbox with work that isn't saved")
+
 // endSandboxOnRequest ends a sandbox for the person who asked. The body is what they decided about. When its
 // work can't be saved, the sandbox is paused instead, and the error (sandbox.KeptError) tells them why and until when.
 func (s *Server) endSandboxOnRequest(r *http.Request, id string, actor sandbox.Actor) (db.CloudSandboxRow, error) {
 	var seen protocol.CloudEndSeen // a body that can't be read decides about nothing
 	_ = decodeJSON(r, &seen)
-	out, err := s.cloud.Kill(r.Context(), id, sandbox.Seen{Disk: seenDisk(id, seen.CloudDiskUse), NoSave: seen.NoSave}, actor, protocol.CloudEndRequest)
+	inApp := decidesInApp(r)
+	decided := sandbox.Seen{Disk: seenDisk(id, seen.CloudDiskUse), NoSave: seen.NoSave && inApp}
+	out, err := s.cloud.Kill(r.Context(), id, decided, actor, protocol.CloudEndRequest)
+	if seen.NoSave && !inApp && endsUnsavedWork(decided, err) {
+		return out, errPersonEndsIt
+	}
 	var kept *sandbox.KeptError
 	if err == nil {
 		s.flushSandboxShellSessions(id, "sandbox_ended")
@@ -99,8 +107,7 @@ func confirmedDisks(r *http.Request) []db.CloudDiskUse {
 // deleteThreadAndSandboxes deletes a thread or a captain with everything that goes with it, and then stops what still runs
 // there. A refused deletion changes nothing. It has answered the request when it returns false.
 func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
-	if th.IsCaptain && s.isAgentRequest(r) { // with everything it keeps: that is for a person to decide
-		writeError(w, http.StatusForbidden, "people_only", "only a person can delete a captain")
+	if !s.mayDeleteThread(w, r, th, missing) {
 		return false
 	}
 	var gone db.ThreadDeletion

@@ -10,6 +10,7 @@ export * from "./outcomes";
 export * from "./models";
 export * from "./providers";
 export * from "./targets";
+export * from "./first-message";
 export * from "./thread-chat";
 export * from "./checkout-sandbox";
 export * from "./thread-code";

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // GitStatusAndDiffViaExec inspects git branch, porcelain status, numstat, and per-file unified diffs. It takes no lock
@@ -83,7 +84,7 @@ func GitStatusAndDiffViaExec(ctx context.Context, execFn func(context.Context, E
 		const maxDiffBytes = 256 * 1024
 		diffText := diffRes.Stdout
 		if len(diffText) > maxDiffBytes {
-			diffText = diffText[:maxDiffBytes] + "\n... [diff truncated at 256 KiB]\n"
+			diffText = textcut.Start(diffText, maxDiffBytes) + "\n... [diff truncated at 256 KiB]\n"
 		}
 		result.Diffs = SplitUnifiedDiff(diffText)
 		if result.TotalAdditions == 0 && result.TotalDeletions == 0 {

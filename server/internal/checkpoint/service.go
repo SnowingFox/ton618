@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 //go:embed scripts/capture.sh
@@ -357,10 +358,7 @@ func scriptMessage(res machineexec.Result) string {
 			return strings.TrimPrefix(strings.TrimPrefix(l, "checkpoint: "), "restore: ")
 		}
 	}
-	msg := strings.TrimSpace(res.Stderr)
-	if len(msg) > 2000 {
-		msg = msg[len(msg)-2000:]
-	}
+	msg := textcut.End(strings.TrimSpace(res.Stderr), 2000)
 	if msg == "" {
 		msg = fmt.Sprintf("exit code %d", res.ExitCode)
 	}

@@ -217,6 +217,9 @@ describe("Needs you with multiple outcomes having pending decisions (TON-336)", 
       pendingCompletion: { summary: "Down to 0 flakes", at: AT },
     });
 
+    const oc4 = makeOutcome({ id: "oc-4", code: "OC-4", metric: "Latency", status: "running", pendingProof: { id: "pr-4", proof: "p90", requestedAt: AT } });
+    expect(outcomeDecisions([oc4]).map((d) => [d.kind, d.requestId, d.title])).toEqual([["proof", "pr-4", "Latency: approve a new proof"]]);
+
     const decisions = outcomeDecisions([oc1, oc2, oc3]);
     expect(decisions.map((d) => `${d.code}:${d.kind}`)).toEqual([
       "OC-1:paused",

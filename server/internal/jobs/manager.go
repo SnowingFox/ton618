@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 const (
@@ -417,7 +418,7 @@ func appendJobLog(j *protocol.BackgroundJob, line string) {
 		return
 	}
 	if len(line) > 400 {
-		line = line[:400] + "..."
+		line = textcut.Start(line, 400) + "..."
 	}
 	j.Logs = append(j.Logs, line)
 	if len(j.Logs) > maxJobLogLines {

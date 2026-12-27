@@ -73,12 +73,20 @@ func (s *Server) nodeLookup() node.NodeLookup {
 	return s.nodeHub
 }
 
+func discoveryKey(workspaceID, userID, nodeID, targetID string) string {
+	return workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
+}
+
+// fresh: the discovery can still be used as what is there now.
+func (e cachedDiscoveryEntry) fresh(epoch uint64) bool {
+	return e.disc != nil && !e.outdated && e.epoch == epoch && time.Since(e.at) < 30*time.Second
+}
+
 func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
-	const cacheTTL = 30 * time.Second
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	cacheKey := workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
+	cacheKey := discoveryKey(workspaceID, userID, nodeID, targetID)
 	// Read before looking: a device that connects while we look makes the answer stale (TON-374:
 	// "Magpie isn't reachable" from a 1 s drop failed every send for 30 s).
 	var epoch uint64
@@ -87,7 +95,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	}
 	if !force {
 		s.discoveryMu.RLock()
-		if entry, ok := s.discoveryCache[cacheKey]; ok && entry.disc != nil && entry.epoch == epoch && time.Since(entry.at) < cacheTTL {
+		if entry := s.discoveryCache[cacheKey]; entry.fresh(epoch) {
 			s.discoveryMu.RUnlock()
 			return entry.disc
 		}
@@ -255,10 +263,18 @@ func (s *Server) webSignInForCaller(ctx context.Context, disc *provider.Aggregat
 	return out
 }
 
+// invalidateDiscoveryCache: nothing found before is used as what is there now. It stays for a day as the last known list prices
+// (usage_prices.go).
 func (s *Server) invalidateDiscoveryCache() {
 	s.discoveryMu.Lock()
-	s.discoveryCache = make(map[string]cachedDiscoveryEntry)
-	s.discoveryMu.Unlock()
+	defer s.discoveryMu.Unlock()
+	for key, entry := range s.discoveryCache {
+		if entry.outdated = true; time.Since(entry.at) > 24*time.Hour {
+			delete(s.discoveryCache, key)
+		} else {
+			s.discoveryCache[key] = entry
+		}
+	}
 }
 
 // withSubscriptionCatalog lists the Claude and Codex subscription models when no paired computer

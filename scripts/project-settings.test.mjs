@@ -48,16 +48,21 @@ async function open(repoUrl, git, more = {}) {
   await page.goto("https://fixture.invalid/");
   return { page, patches, field: page.getByRole("textbox", { name: "Git address" }) };
 }
-const answers = (project) => ({ json: { address: project.repoUrl, canEdit: true, check: { ok: Boolean(project.repoUrl), status: "ok", message: project.repoUrl ? "Ready" : "No remote" } } });
+/** The server has said that this person may change the address, or not. */
+const editable = (page, may = true) => page.waitForFunction((want) => document.querySelector("#proj-git-address")?.readOnly === !want, may);
+const saved = (page) => page.waitForFunction((address) => document.querySelector("#proj-git-address")?.value === address && !document.querySelector("#proj-git-address").readOnly, SAVED);
+/** The server has said that the project may be deleted. */
+const deletable = (page) => page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Delete project" && !b.disabled));
+const answers = (project) => ({ json: { address: project.repoUrl, canEdit: true, check: { ok: Boolean(project.repoUrl), status: project.repoUrl ? "ok" : "no_remote", message: project.repoUrl ? "Ready" : "No remote" } } });
 
 test.skipIf(skip)("saving the Git address keeps what is typed in the other fields", async () => {
   const { page, patches, field } = await open("", answers);
-  await page.getByText("No remote").waitFor();
+  await editable(page);
   await page.getByRole("textbox", { name: "Name" }).fill("in progress");
   await page.getByRole("textbox", { name: "Description" }).fill("unfinished");
   await field.fill(SAVED);
   await field.press("Enter");
-  await page.getByText("Ready").waitFor();
+  await saved(page);
   expect(patches).toEqual([{ repoUrl: SAVED }]);
   expect(await page.getByRole("textbox", { name: "Name" }).inputValue()).toBe("in progress");
   expect(await page.getByRole("textbox", { name: "Description" }).inputValue()).toBe("unfinished");
@@ -65,10 +70,10 @@ test.skipIf(skip)("saving the Git address keeps what is typed in the other field
 
 test.skipIf(skip)("another form of the saved address leaves the field clean", async () => {
   const { page, field } = await open(SAVED, answers);
-  await page.getByText("Ready").waitFor();
+  await editable(page);
   await field.fill("git@github.com:acme/web.git");
   await field.press("Enter");
-  await page.getByText("Ready").waitFor();
+  await saved(page);
   expect(await field.inputValue()).toBe(SAVED);
 }, 20_000);
 
@@ -76,6 +81,28 @@ test.skipIf(skip)("nobody can type an address until the server says that they ma
   const { page, field } = await open(SAVED, () => ({ status: 503, json: { error: "unavailable" } }));
   await page.getByRole("button", { name: "Check again" }).waitFor();
   expect(await field.isEditable()).toBe(false);
+}, 20_000);
+
+// A folder on one computer (TON-537).
+test.skipIf(skip)("a folder without a remote says nothing about one, but a check that failed is said", async () => {
+  let down = false;
+  const { page } = await open("", (project) => (down ? { status: 503, json: { error: "unavailable" } } : answers(project)), { onlyUserId: "u" });
+  const state = page.locator("#proj-git-address-state");
+  await editable(page);
+  expect(await state.innerText()).toBe("");
+  down = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Check again" }).waitFor();
+  expect((await state.innerText()).replace("Check again", "").trim()).not.toBe("");
+}, 20_000);
+
+test.skipIf(skip)("a folder whose remote can't be read, or can't be cloned, says so", async () => {
+  for (const [status, message] of [["device_offline", "The folder's device didn't answer, so its Git remote is unknown"], ["not_cloneable", "The folder's Git remote is not an https or SSH address, so the cloud can't clone it"]]) {
+    const { page } = await open("", () => ({ json: { address: "", canEdit: true, check: { ok: false, status, message } } }), { onlyUserId: "u", localFolder: true });
+    await page.getByText(message).waitFor();
+    expect(await page.getByRole("button", { name: "Check again" }).count()).toBe(1);
+    await page.close();
+  }
 }, 20_000);
 
 // A project only this person sees (TON-369).
@@ -86,7 +113,7 @@ test.skipIf(skip)("checking again saves the remote once it works, and shares not
     : { address: "", detected: SAVED, canEdit: true, check: works ? { ok: true, status: "ok", message: "Ready" } : { ok: false, status: "no_access", message: "No access" } } }), { onlyUserId: "u" });
   await page.getByText("No access").waitFor();
   const share = page.getByRole("button", { name: "Share with the workspace" });
-  expect(await share.isDisabled()).toBe(true);
+  expect(await share.count()).toBe(0); // a folder on one computer: there is nothing to choose (TON-537)
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText("No access").waitFor();
   expect(patches).toEqual([]);
@@ -106,7 +133,7 @@ test.skipIf(skip)("checking again saves the remote once it works, and shares not
 
 test.skipIf(skip)("a project everybody sees has no access row", async () => {
   const { page } = await open(SAVED, answers);
-  await page.getByText("Ready").waitFor();
+  await editable(page);
   expect(await page.getByRole("button", { name: "Share with the workspace" }).count()).toBe(0);
 }, 20_000);
 
@@ -129,7 +156,7 @@ async function openAs(me, project, deletion) {
     return route.fulfill({ json: path === "/api/projects/p" ? { id: "p", name: "web", targetId: "mac", cwd: "/w/web", repoUrl: SAVED, createdByUserId: "u", ...project } : [] });
   });
   await page.goto("https://fixture.invalid/");
-  await page.getByText("Ready").waitFor();
+  await page.getByRole("textbox", { name: "Git address" }).waitFor();
   return { page, asked, state, remove: page.getByRole("button", { name: "Delete project", exact: true }).first() };
 }
 const free = { json: { allowed: true, issues: 1, automations: 0 } };
@@ -138,7 +165,7 @@ const ALL_GOES = "Its issues, automations and settings are deleted for everyone,
 
 test.skipIf(skip)("a member deletes the workspace project they made, and is told what goes with it", async () => {
   const { page, asked, state, remove } = await openAs({}, {}, free);
-  await page.getByText("Its issues, automations and settings are deleted for everyone. Threads and files on computers stay.").waitFor();
+  await deletable(page);
   await remove.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Right now that includes 1 issue.", { exact: false }).waitFor();
@@ -173,7 +200,7 @@ test.skipIf(skip)("somebody who didn't make the project sees no deletion, an adm
 
 test.skipIf(skip)("the question counts only what the server says after it was opened, and a refusal stays", async () => {
   const { page, asked, state, remove } = await openAs({}, {}, free);
-  await page.getByText("Threads and files on computers stay.").waitFor();
+  await deletable(page);
   state.deletion = { status: 503, json: { error: "unavailable" } };
   await remove.click();
   const dialog = page.getByRole("dialog");

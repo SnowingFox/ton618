@@ -22,12 +22,9 @@ type AgentTerminals interface {
 // ErrOldAgent: the sandbox runs an agent that has no terminal yet. It gets a newer one when it wakes (outdatedAgent).
 var ErrOldAgent = errors.New("This sandbox was started before the terminal existed. It is there after the sandbox starts again.")
 
-// terminalSettings is the first version of the settings that a terminal needs.
-const terminalSettings = 1
-
 // ErrNoTerminalHere: the sandbox was created with earlier settings than that (TON-454). Neither a wake nor a newer
 // agent gives them to it.
-var ErrNoTerminalHere = errors.New("This sandbox is from before the terminal existed and can't get one. A new sandbox has it.")
+var ErrNoTerminalHere = errors.New("This sandbox is older than the terminal and can't get one, so a new sandbox is needed. A message starts it once this one has paused with all its work saved.")
 
 // TerminalProblem says why r can never have a terminal, before anybody wakes it for one. nil = it can.
 func (s *Service) TerminalProblem(r db.CloudSandboxRow) error {
@@ -35,7 +32,7 @@ func (s *Service) TerminalProblem(r db.CloudSandboxRow) error {
 	if e == nil || e.driver == nil {
 		return nil // CanPTY says that
 	}
-	if c := e.driver.Capabilities(); c.PTY || !c.RootApart || r.SettingsVersion >= terminalSettings {
+	if !olderSettings(e, r) {
 		return nil
 	}
 	return ErrNoTerminalHere

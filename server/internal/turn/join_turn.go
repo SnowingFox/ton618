@@ -29,6 +29,9 @@ func (c *Coordinator) offerToTurn(wait, steerCtx context.Context, threadID strin
 		if err := c.checkTurnJoin(threadID, input.UserID, input.CausedBy); err != nil {
 			return nil, turnClosed, err // another member's turn started meanwhile
 		}
+		if c.refusesReadNow(threadID, input.Intent) {
+			return nil, turnClosed, ErrTurnAlreadyActive
+		}
 		c.waitUntilOpen(wait, threadID)
 		receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo)
 		if err != nil {

@@ -32,7 +32,7 @@ func TestBillingCheckoutModes(t *testing.T) {
 	ledger := billing.NewLedger(store, billing.Options{})
 
 	// A personal-workspace owner on a jwt server: the attacker in TON-106.
-	owner := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-owner-" + wsID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
+	owner := signedInOnTheWeb(t, store, &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-owner-" + wsID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}})
 
 	base := config.Load()
 	base.AuthMode = "jwt"

@@ -112,7 +112,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:       in.PlanMode,
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
 		UserID:         callerUserID,
-		Intent:         protocol.NormalizeTurnIntent(in.Intent),
+		Intent:         s.turnIntent(r, in.Intent),
 		ReplyTo:        replyTo,
 	}.CausedAs(s.cause(r))
 	// What the running turn doesn't take waits on the server (202 queued) and becomes a turn when that
@@ -381,7 +381,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:            in.PlanMode,
 		PermissionMode:      strings.TrimSpace(in.PermissionMode),
 		UserID:              callerUserID,
-		Intent:              protocol.NormalizeTurnIntent(in.Intent),
+		Intent:              s.turnIntent(r, in.Intent),
 		ReplyTo:             replyTo,
 	}.CausedAs(s.cause(r)))
 	if err != nil {
@@ -468,7 +468,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		Message:     in.Text,
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
-		Intent:      protocol.NormalizeTurnIntent(in.Intent),
+		Intent:      s.turnIntent(r, in.Intent),
 		ReplyTo:     replyTo,
 	}.CausedAs(s.cause(r)))
 	switch {

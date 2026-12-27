@@ -8,7 +8,7 @@ import { SandboxDrawer } from "../sandbox-drawer";
 
 declare global {
   interface Window {
-    drawer: { enter: (userId: string) => void; leave: () => void; move: () => void; forget: (threadId: string) => void };
+    drawer: { enter: (userId: string) => void; leave: () => void; move: () => void; reread: () => void; forget: (threadId: string) => void };
   }
 }
 
@@ -33,6 +33,7 @@ window.drawer = {
     root.render(<p>Signed out</p>);
   },
   move: () => resetClientStateForWorkspaceSwitch({ queryClient, nextWorkspaceId: "other" }),
+  reread: () => void queryClient.invalidateQueries({ queryKey: ["cloud", "sandbox"] }),
   forget: (threadId) => forgetThread(queryClient, threadId),
 };
 window.drawer.enter("ada");

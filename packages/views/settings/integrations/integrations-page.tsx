@@ -1,11 +1,10 @@
 import * as React from "react";
 import { useIntegrations, type IntegrationSummary } from "@ton618/core";
 import { SettingsCard, Skeleton } from "@ton618/ui";
-import { AppLink } from "../../navigation";
 import { SettingsPageHeader } from "../settings-page-header";
 import type { SettingsScope } from "../settings-registry";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
-import { integrationNames, integrationPath, integrationsOf, knownIntegrations, useShownIntegrations } from "./settings-integrations";
+import { integrationPath, integrationsOf, useShownIntegrations } from "./settings-integrations";
 
 function IntegrationList({ scope }: { scope: SettingsScope }): React.JSX.Element {
   const query = useIntegrations();
@@ -15,6 +14,7 @@ function IntegrationList({ scope }: { scope: SettingsScope }): React.JSX.Element
     for (const item of query.data ?? []) map.set(item.id, item);
     return map;
   }, [query.data]);
+  if (integrationsOf(scope, integrations).length === 0) return <></>;
   return (
     <>
       <SettingsCard>
@@ -65,7 +65,7 @@ export function IntegrationPagePlaceholder(): React.JSX.Element {
 export function AccountIntegrationsPage(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
-      <SettingsPageHeader title="Integrations" description="Your own accounts. Nobody else can use them." />
+      <SettingsPageHeader title="Integrations" />
       <IntegrationList scope="account" />
     </div>
   );
@@ -73,17 +73,10 @@ export function AccountIntegrationsPage(): React.JSX.Element {
 
 /** Settings → Workspace → Integrations: what the workspace shares. */
 export function IntegrationsPage(): React.JSX.Element {
-  const integrations = useShownIntegrations();
   return (
     <div className="flex flex-col gap-6">
-      <SettingsPageHeader title="Integrations" description="Shared by the workspace" />
+      <SettingsPageHeader title="Integrations" />
       <IntegrationList scope="workspace" />
-      <p className="px-0.5 text-caption text-muted-foreground-2">
-        {`${integrationNames("account", integrations)} ${knownIntegrations("account", integrations).length === 1 ? "is" : "are"} personal:`}{" "}
-        <AppLink to="/settings/account/integrations" className="text-muted-foreground-1 underline underline-offset-[3px] hover:text-foreground">
-          Account → Integrations
-        </AppLink>
-      </p>
     </div>
   );
 }

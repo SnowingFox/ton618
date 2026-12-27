@@ -563,6 +563,7 @@ func outcomeHasPendingDecision(o protocol.Outcome) bool {
 		o.PendingApproval != nil ||
 		o.Budget.PendingRequest != nil ||
 		o.PendingPlan != nil ||
+		o.PendingProof != nil ||
 		o.PendingCompletion != nil
 }
 
@@ -641,6 +642,9 @@ func outcomesSection(list []protocol.Outcome) string {
 		}
 		if o.PendingPlan != nil {
 			sb.WriteString("; plan change waits for the owner")
+		}
+		if o.PendingProof != nil {
+			sb.WriteString("; your new proof method waits for the owner, measure with the old one until then")
 		}
 		switch o.Status {
 		case protocol.OutcomeProposed:
