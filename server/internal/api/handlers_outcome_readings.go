@@ -140,7 +140,7 @@ func (s *Server) offerOutcomeCompletion(ctx context.Context, r *http.Request, o 
 	if r != nil {
 		s.wakeCaptainForOutcome(r, o, msg)
 	} else {
-		s.wakeCaptainOnBudget(o, msg, nil)
+		s.wakeCaptainOnBudget(o, msg, "", nil) // the metric is what somebody called it
 	}
 }
 

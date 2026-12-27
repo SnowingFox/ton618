@@ -85,7 +85,7 @@ function SendHook(): null {
   });
   sendViaHook = (text, attachments) =>
     send.sendMessage(text, { fromComposer: false, attachments: attachments as never });
-  readWaiting = () => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true });
+  readWaiting = () => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true, intent: "read_waiting" });
   return null;
 }
 

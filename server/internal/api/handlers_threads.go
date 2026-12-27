@@ -212,11 +212,9 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			detail.Thread.Unread = unread[id]
 		}
 		detail.OnlyViewer = s.threadOnlyViewer(r.Context(), detail.Thread, uid)
-		if th.IsCaptain && !protocol.IsWorkstream(th) && th.CreatedByUserID == uid {
-			if detail.WaitsForOwner, err = s.db.WaitsForOwner(r.Context(), id); err != nil {
-				handleDBError(w, err, "waiting messages lookup failed")
-				return
-			}
+		if detail.WaitsForOwner, err = s.waitsForReader(r, th, uid); err != nil {
+			handleDBError(w, err, "waiting messages lookup failed")
+			return
 		}
 	}
 	if s.coordinator != nil {
