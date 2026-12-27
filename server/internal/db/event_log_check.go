@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -156,7 +158,7 @@ func (c *turnCheck) differs(stored map[string]protocol.ChatBlock, inputs map[str
 	if through := c.turn.BlocksThroughSeq; cutShort(c.turn) || through != nil && *through != blocksComplete {
 		return "its blocks were never completed" // A read still rebuilds them from the pieces.
 	}
-	for id := range c.grown {
+	for _, id := range slices.Sorted(maps.Keys(c.grown)) { // in one order, so that every report gives the same reason
 		row, ok := stored[id]
 		switch {
 		case !ok || row.TurnID != c.turn.ID:
@@ -175,15 +177,17 @@ func (c *turnCheck) differs(stored map[string]protocol.ChatBlock, inputs map[str
 // piecesSurvive reports whether a stored input holds all that the streamed pieces of it said: the same text, or every field of
 // it with the same value. Anything else counts as lost, also when it only looks different.
 func piecesSurvive(pieces string, stored json.RawMessage) bool {
-	var row map[string]any
-	if decodeExactly(stored, &row) != nil {
+	kept, err := decodeExactly(stored)
+	row, ok := kept.(map[string]any)
+	if err != nil || !ok {
 		return false
 	}
 	if row["_partialInput"] == pieces {
 		return true
 	}
-	var said map[string]any
-	if decodeExactly([]byte(pieces), &said) != nil || said == nil {
+	streamed, err := decodeExactly([]byte(pieces))
+	said, ok := streamed.(map[string]any)
+	if err != nil || !ok {
 		return false
 	}
 	for k, v := range said {
@@ -194,17 +198,66 @@ func piecesSurvive(pieces string, stored json.RawMessage) bool {
 	return true
 }
 
-// decodeExactly keeps numbers as they are written: float64 makes neighbours of large ones equal.
-func decodeExactly(raw []byte, into any) error {
+// decodeExactly decodes one JSON value and fails where decoding would lose something: a name that an object has twice, where
+// only the last value would be left, or a character that can't be read. Numbers stay as they are written, because float64
+// makes neighbours of large ones equal.
+func decodeExactly(raw []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(into); err != nil {
-		return err
+	v, err := decodeValue(dec, 0)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return errors.New("more than one value")
+		return nil, errors.New("more than one value")
 	}
-	return nil
+	return v, nil
+}
+
+func decodeValue(dec *json.Decoder, depth int) (any, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if depth > 500 {
+		return nil, errors.New("too deep to look into")
+	}
+	switch tok := tok.(type) {
+	case string:
+		if strings.ContainsRune(tok, utf8.RuneError) {
+			return nil, errors.New("a character that can't be read")
+		}
+	case json.Delim:
+		if tok == '[' {
+			list := []any{}
+			for dec.More() {
+				v, err := decodeValue(dec, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, v)
+			}
+			_, err := dec.Token()
+			return list, err
+		}
+		object := map[string]any{}
+		for dec.More() {
+			name, err := decodeValue(dec, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			key, ok := name.(string)
+			if _, twice := object[key]; !ok || twice {
+				return nil, errors.New("a name twice")
+			}
+			if object[key], err = decodeValue(dec, depth+1); err != nil {
+				return nil, err
+			}
+		}
+		_, err := dec.Token()
+		return object, err
+	}
+	return tok, nil
 }
 
 func sameJSON(a, b any) bool {
