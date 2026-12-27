@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { ChatBlock } from "../protocol/blocks";
 import type { ThreadDetail, TurnRecord } from "../protocol/targets";
-import { shouldHydrateFromServer } from "./thread-snapshot";
 import { useThreadStreamStore } from "./thread-stream-store";
 
 // The page was away for longer than the server keeps every event (TON-562). What it holds of a turn that ended
@@ -18,20 +17,18 @@ const texts = () => store().threads["th"]!.blockOrder.map((id) => (store().threa
 describe("a thread whose log was shortened", () => {
   afterEach(() => store().clearThread("th"));
 
-  it("takes the next answer whole, whatever its seq, and nothing of what it held", () => {
+  it("stays on screen, and the next answer replaces all of it", () => {
     store().hydrate("th", detail([1, 2], [text(1, "One"), text(2, "Tw")], 20));
-    const answer = detail([2, 3], [text(2, "Two"), text(3, "Three")], 20, { hasMoreTurns: true, oldestTurnIndex: 2, totalTurns: 3 });
-    assert.equal(shouldHydrateFromServer(store().threads["th"], answer), false);
-    store().replaceWithNextAnswer("th");
-    assert.deepEqual(texts(), ["One", "Tw"]); // stays on screen until the answer is there
-    assert.equal(shouldHydrateFromServer(store().threads["th"], answer), true);
-    store().hydrate("th", answer);
+    store().markTooOldToCatchUp("th");
+    assert.deepEqual(texts(), ["One", "Tw"]);
+    assert.equal(store().threads["th"]!.hydratedFromSnapshot, undefined); // the server gave it: it is no copy from disk
+    store().hydrate("th", detail([2, 3], [text(2, "Two"), text(3, "Three")], 20, { hasMoreTurns: true, oldestTurnIndex: 2, totalTurns: 3 }));
     assert.deepEqual(texts(), ["Two", "Three"]);
-    assert.equal(store().threads["th"]!.hydratedFromSnapshot, undefined);
+    assert.equal(store().threads["th"]!.tooOldToCatchUp, undefined);
   });
 
   it("does nothing for a thread that is not there", () => {
-    store().replaceWithNextAnswer("other");
+    store().markTooOldToCatchUp("other");
     assert.equal("other" in store().threads, false);
   });
 });

@@ -1,16 +1,20 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"reflect"
+	"io"
+	"math/big"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/turnblocks"
 )
 
 // While an answer streams, every piece of its text, its thinking and its tools' input is an event. Once the turn has ended the
@@ -44,7 +48,8 @@ func (d *DB) ThreadsWithEndedTurns(ctx context.Context, before time.Time) (threa
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (t [2]string, err error) { return t, row.Scan(&t[0], &t[1]) })
 }
 
-// CheckEventLog rebuilds every turn of the thread that ended before that time from its events and compares it with its blocks.
+// CheckEventLog puts the pieces of every turn of the thread that ended before that time together again and compares them with
+// its blocks.
 func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Time) (out []EventPieces, err error) {
 	err = d.readAtOneMoment(ctx, func(tx pgx.Tx) error {
 		turns, err := listTurns(ctx, tx, threadID)
@@ -54,8 +59,7 @@ func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Tim
 		checks := map[string]*turnCheck{}
 		for _, turn := range turns {
 			if ended, err := time.Parse(time.RFC3339Nano, turn.CompletedAt); err == nil && ended.Before(before) && turn.Status != protocol.TurnStatusRunning && turn.Status != protocol.TurnStatusQueued {
-				state := turnblocks.New(threadID)
-				checks[turn.ID] = &turnCheck{turn: turn, state: state, replay: turnblocks.NewReplay(state), grown: map[string]bool{}}
+				checks[turn.ID] = &turnCheck{turn: turn, texts: map[string]*strings.Builder{}, inputs: map[string]*strings.Builder{}, kinds: map[string]protocol.BlockKind{}, grown: map[string]bool{}}
 			}
 		}
 		if err := readTurnEvents(ctx, tx, threadID, checks); err != nil {
@@ -65,14 +69,17 @@ func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Tim
 		if err != nil {
 			return err
 		}
+		inputs, err := storedInputs(ctx, tx, threadID)
+		if err != nil {
+			return err
+		}
 		stored := make(map[string]protocol.ChatBlock, len(blocks))
 		for _, b := range blocks {
 			stored[b.ID] = b
 		}
 		for _, turn := range turns {
 			if c := checks[turn.ID]; c != nil && c.pieces > 0 {
-				c.replay.Finish()
-				out = append(out, EventPieces{TurnID: turn.ID, Index: turn.TurnIndex, Pieces: c.pieces, Bytes: c.bytes, Differs: c.differs(stored)})
+				out = append(out, EventPieces{TurnID: turn.ID, Index: turn.TurnIndex, Pieces: c.pieces, Bytes: c.bytes, Differs: c.differs(stored, inputs)})
 			}
 		}
 		return nil
@@ -80,31 +87,50 @@ func (d *DB) CheckEventLog(ctx context.Context, threadID string, before time.Tim
 	return out, err
 }
 
+// turnCheck collects what the events of a turn added to its blocks, in their order.
 type turnCheck struct {
 	turn   protocol.TurnRecord
-	state  *turnblocks.State
-	replay *turnblocks.Replay
+	texts  map[string]*strings.Builder // texts and thoughts
+	inputs map[string]*strings.Builder // inputs of tools
+	kinds  map[string]protocol.BlockKind
 	grown  map[string]bool // blocks that pieces were added to
 	pieces int64
 	bytes  int64
 }
 
-// isPiece: the event only adds to a text, a thought or the input of a tool. What a tool printed is none, and stays.
-func isPiece(ev protocol.StreamEvent) bool {
+func (c *turnCheck) add(ev protocol.StreamEvent, bare bool, size int64) {
+	into, kind, text := c.texts, protocol.BlockKindText, ev.Delta
 	switch ev.Type {
-	case "text_delta", "thinking_delta":
-		return ev.Title == ""
+	case "text_delta":
+	case "thinking_delta":
+		kind = protocol.BlockKindThinking
 	case "tool_call_delta":
-		return ev.InputDelta != "" && ev.OutputDelta == "" && ev.Status == "" && len(ev.Input) == 0
+		into, kind, text = c.inputs, protocol.BlockKindToolCall, ev.InputDelta
+	default:
+		return
 	}
-	return false
+	if text == "" {
+		return
+	}
+	if into[ev.BlockID] == nil {
+		into[ev.BlockID] = &strings.Builder{}
+	}
+	into[ev.BlockID].WriteString(text)
+	c.kinds[ev.BlockID] = kind
+	if bare {
+		c.pieces, c.bytes, c.grown[ev.BlockID] = c.pieces+1, c.bytes+size, true
+	}
 }
 
-// readTurnEvents reads the thread's log once, however many turns it has.
+// readTurnEvents reads the thread's log once, however many turns it has. An event is a piece when it has nothing but the text
+// it adds; anything more, such as a title or what a tool printed, keeps it in the log.
 func readTurnEvents(ctx context.Context, q rowQuerier, threadID string, checks map[string]*turnCheck) error {
 	rows, err := q.Query(ctx, `
-		SELECT seq, turn_id, event_type, created_at, payload, pg_column_size(e.*)
-		FROM thread_events e WHERE thread_id = $1 AND turn_id IS NOT NULL ORDER BY seq`, threadID)
+		SELECT seq, turn_id, event_type, created_at, payload, pg_column_size(e.*),
+			payload - ARRAY['type', 'turnId', 'blockId', 'callId', CASE event_type WHEN 'tool_call_delta' THEN 'inputDelta' ELSE 'delta' END] = '{}'
+		FROM thread_events e
+		WHERE thread_id = $1 AND turn_id IS NOT NULL AND event_type IN ('text_delta', 'thinking_delta', 'tool_call_delta')
+		ORDER BY seq`, threadID)
 	if err != nil {
 		return fmt.Errorf("read the event log: %w", err)
 	}
@@ -114,68 +140,124 @@ func readTurnEvents(ctx context.Context, q rowQuerier, threadID string, checks m
 		var turnID, eventType string
 		var createdAt time.Time
 		var payload []byte
-		if err := rows.Scan(&seq, &turnID, &eventType, &createdAt, &payload, &size); err != nil {
+		var bare bool
+		if err := rows.Scan(&seq, &turnID, &eventType, &createdAt, &payload, &size, &bare); err != nil {
 			return fmt.Errorf("read the event log: %w", err)
 		}
-		c := checks[turnID]
-		if c == nil {
-			continue
+		if c := checks[turnID]; c != nil {
+			c.add(decodeThreadEvent(seq, threadID, turnID, eventType, createdAt, payload).Event, bare, size)
 		}
-		rec := decodeThreadEvent(seq, threadID, turnID, eventType, createdAt, payload)
-		if isPiece(rec.Event) {
-			c.pieces, c.bytes = c.pieces+1, c.bytes+size
-			c.grown[rec.Event.BlockID] = true
-		}
-		c.replay.Add(rec)
 	}
 	return rows.Err()
 }
 
 // differs says what the turn's blocks lack of its pieces.
-func (c *turnCheck) differs(stored map[string]protocol.ChatBlock) (why string) {
-	switch through := c.turn.BlocksThroughSeq; {
-	case cutShort(c.turn), through != nil && *through != blocksComplete:
+func (c *turnCheck) differs(stored map[string]protocol.ChatBlock, inputs map[string]json.RawMessage) string {
+	if through := c.turn.BlocksThroughSeq; cutShort(c.turn) || through != nil && *through != blocksComplete {
 		return "its blocks were never completed" // A read still rebuilds them from the pieces.
 	}
-	built := map[string]protocol.ChatBlock{}
-	c.state.Each(func(b *protocol.ChatBlock) bool {
-		built[b.ID] = *b
-		return true
-	})
 	for id := range c.grown {
-		b, ok := built[id]
-		if !ok {
-			return "a piece belongs to no block"
-		}
 		row, ok := stored[id]
 		switch {
 		case !ok || row.TurnID != c.turn.ID:
 			return "a block is missing"
-		case row.Kind != b.Kind:
+		case row.Kind != c.kinds[id]:
 			return "a block is of another kind"
-		case row.Content != b.Content:
+		case c.texts[id] != nil && row.Content != c.texts[id].String():
 			return "a text is different"
-		case !reflect.DeepEqual(wholeInput(row.Input), wholeInput(b.Input)):
+		case c.inputs[id] != nil && !piecesSurvive(c.inputs[id].String(), inputs[id]):
 			return "the input of a tool is different"
 		}
 	}
 	return ""
 }
 
-// wholeInput is a tool's input without the pieces it was put together from, or what the pieces say when that is all there is.
-func wholeInput(input map[string]any) any {
-	pieces, _ := input["_partialInput"].(string)
-	whole := make(map[string]any, len(input))
-	for k, v := range input {
-		if k != "_partialInput" {
-			whole[k] = v
+// piecesSurvive reports whether a stored input holds all that the streamed pieces of it said: the same text, or every field of
+// it with the same value. Anything else counts as lost, also when it only looks different.
+func piecesSurvive(pieces string, stored json.RawMessage) bool {
+	var row map[string]any
+	if decodeExactly(stored, &row) != nil {
+		return false
+	}
+	if row["_partialInput"] == pieces {
+		return true
+	}
+	var said map[string]any
+	if decodeExactly([]byte(pieces), &said) != nil || said == nil {
+		return false
+	}
+	for k, v := range said {
+		if kept, ok := row[k]; !ok || !sameJSON(v, kept) {
+			return false
 		}
 	}
-	if len(whole) > 0 || pieces == "" {
-		return whole
+	return true
+}
+
+// decodeExactly keeps numbers as they are written: float64 makes neighbours of large ones equal.
+func decodeExactly(raw []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(into); err != nil {
+		return err
 	}
-	if err := json.Unmarshal([]byte(pieces), &whole); err != nil {
-		return pieces
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("more than one value")
 	}
-	return whole
+	return nil
+}
+
+func sameJSON(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for k, v := range a {
+			if w, ok := b[k]; !ok || !sameJSON(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, sameJSON)
+	case json.Number:
+		b, ok := b.(json.Number)
+		return ok && sameNumber(a.String(), b.String())
+	}
+	return a == b // text, true, false or null
+}
+
+// sameNumber knows that 5.0 is 5. Numbers with an exponent have to be written the same.
+func sameNumber(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if len(a)+len(b) > 200 || strings.ContainsAny(a+b, "eE") {
+		return false
+	}
+	x, okX := new(big.Rat).SetString(a)
+	y, okY := new(big.Rat).SetString(b)
+	return okX && okY && x.Cmp(y) == 0
+}
+
+// storedInputs are the inputs of the thread's tool calls by block, as they are stored.
+func storedInputs(ctx context.Context, q rowQuerier, threadID string) (map[string]json.RawMessage, error) {
+	rows, err := q.Query(ctx, `SELECT id, COALESCE(payload->'input', 'null') FROM thread_blocks WHERE thread_id = $1 AND kind = 'tool_call'`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("read the inputs of tools: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var id string
+		var input []byte
+		if err := rows.Scan(&id, &input); err != nil {
+			return nil, fmt.Errorf("read the inputs of tools: %w", err)
+		}
+		out[id] = input
+	}
+	return out, rows.Err()
 }

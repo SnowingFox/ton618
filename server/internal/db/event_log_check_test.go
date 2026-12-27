@@ -42,6 +42,11 @@ func TestCheckEventLogComparesPiecesWithBlocks(t *testing.T) {
 		{"the input of a tool is different", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"command":"rm"}') WHERE ` + tool},
 		{"", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"command":"ls"}') WHERE ` + tool},
 		{"", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"_partialInput":"{\"command\":\"ls\"}"}') WHERE ` + tool},
+		{"", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"command":"ls","timeout":5}') WHERE ` + tool}, // it has more
+		{"the input of a tool is different", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"description":"List"}') WHERE ` + tool},
+		{"the input of a tool is different", `UPDATE thread_blocks SET payload = jsonb_set(payload, '{input}', '{"description":"List","_partialInput":"{\"command\":\"rm\"}"}') WHERE ` + tool},
+		{"the input of a tool is different", `UPDATE thread_blocks SET payload = payload - 'input' WHERE ` + tool},
+		{"a block is of another kind", `UPDATE thread_blocks SET kind = 'thinking' WHERE ` + text},
 		{"its blocks were never completed", `UPDATE turns SET blocks_through_seq = 5 WHERE id = $1`},
 		{"its blocks were never completed", `UPDATE turns SET status = 'cancelled', error_code = 'server_restarted', blocks_through_seq = NULL WHERE id = $1`},
 	} {

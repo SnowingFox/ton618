@@ -61,11 +61,15 @@ export interface ThreadStreamState {
   oldestTurnIndex: number | null;
   totalTurns: number;
   /**
-   * Painted from a persisted snapshot and not yet confirmed by the server, or too old to catch
-   * up from the thread's log (`replaceWithNextAnswer`). The next
+   * Painted from a persisted snapshot and not yet confirmed by the server. The next
    * server detail replaces it whatever its seq (see `shouldHydrateFromServer`).
    */
   hydratedFromSnapshot?: boolean;
+  /**
+   * The thread's log no longer has every event since `lastAppliedSeq`: this state can't catch up.
+   * It stays on screen until a server answer that was asked for after that replaces all of it.
+   */
+  tooOldToCatchUp?: boolean;
   /**
    * The thread record of the detail (server or snapshot) this state was last hydrated from.
    * A transcript can paint before its detail query answers (a reload over a snapshot, or a
@@ -106,8 +110,7 @@ export interface ThreadStreamStore {
     events: ReadonlyArray<{ seq: number; ts: string; event: StreamEvent }>,
   ) => void;
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
-  /** The thread's log no longer has every event since this state: the next server detail replaces all of it. */
-  replaceWithNextAnswer: (threadId: string) => void;
+  markTooOldToCatchUp: (threadId: string) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
   removeOptimisticTurn: (

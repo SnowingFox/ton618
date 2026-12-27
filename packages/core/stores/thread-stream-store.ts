@@ -197,7 +197,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         threadId,
         detail,
         existingWsStatus,
-        existing?.hydratedFromSnapshot ? snapshotCarryOver(existing) : existing,
+        existing?.hydratedFromSnapshot || existing?.tooOldToCatchUp ? snapshotCarryOver(existing) : existing,
       );
       next.hydratedThread = detail.thread;
       if (fromSnapshot) next.hydratedFromSnapshot = true;
@@ -262,10 +262,10 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       };
     }),
 
-  replaceWithNextAnswer: (threadId) =>
+  markTooOldToCatchUp: (threadId) =>
     set((store) => {
       const stream = store.threads[threadId];
-      return stream ? { threads: { ...store.threads, [threadId]: { ...stream, hydratedFromSnapshot: true } } } : store;
+      return stream ? { threads: { ...store.threads, [threadId]: { ...stream, tooOldToCatchUp: true } } } : store;
     }),
 
   applyServerMessage: (threadId, message) => {

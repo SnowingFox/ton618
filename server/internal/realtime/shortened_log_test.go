@@ -14,46 +14,54 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// shortenedStore is a thread whose log lost events up to through. shortenWhileRead: they go while a page reads it.
-type shortenedStore struct {
-	through          int64
+// loggedThread has events up to last; those up to through left its log. shortenWhileRead: they go while a page reads it.
+type loggedThread struct {
+	last, through    int64
 	shortenWhileRead bool
-	err              error
+	failMark         bool
+	failReadFrom     int64 // the read that asks for events after this seq or a later one fails; 0: none
 }
 
-func (s *shortenedStore) GetThread(context.Context, string) (protocol.Thread, error) {
-	return protocol.Thread{ID: "th", LastSeq: 12}, nil
+func (s *loggedThread) GetThread(context.Context, string) (protocol.Thread, error) {
+	return protocol.Thread{ID: "th", LastSeq: s.last}, nil
 }
 
-func (s *shortenedStore) ListEventsAfterSeq(_ context.Context, _ string, after int64, _ int) (out []protocol.ThreadEventRecord, _ error) {
+func (s *loggedThread) ListEventsAfterSeq(_ context.Context, _ string, after int64, limit int) (out []protocol.ThreadEventRecord, _ error) {
+	if s.failReadFrom > 0 && after >= s.failReadFrom {
+		return nil, errors.New("away")
+	}
+	gone := s.through
 	if s.shortenWhileRead {
 		s.through = 10
 	}
-	for seq := max(after, 10) + 1; seq <= 12; seq++ {
+	for seq := max(after, gone) + 1; seq <= s.last && len(out) < limit; seq++ {
 		out = append(out, protocol.ThreadEventRecord{ThreadID: "th", Seq: seq, Event: protocol.StreamEvent{Type: "text_delta", Delta: "x"}})
 	}
 	return out, nil
 }
 
-func (s *shortenedStore) EventsShortenedThrough(context.Context, string) (int64, error) {
-	return s.through, s.err
+func (s *loggedThread) EventsShortenedThrough(context.Context, string) (int64, error) {
+	if s.failMark {
+		return 0, errors.New("away")
+	}
+	return s.through, nil
 }
 
 // A page that has seen less than what left the log would miss it without a word, so it is told to load again (TON-562).
 func TestAPageBehindAShortenedLogIsToldToLoadAgain(t *testing.T) {
 	for name, c := range map[string]struct {
-		store  shortenedStore
+		thread loggedThread
 		after  int64
 		again  bool
 		events int
 	}{
-		"never shortened":          {shortenedStore{}, 3, false, 2},
-		"has seen all that left":   {shortenedStore{through: 10}, 10, false, 2},
-		"has seen less":            {shortenedStore{through: 10}, 9, true, 0},
-		"shortened while it reads": {shortenedStore{shortenWhileRead: true}, 3, true, 0},
+		"never shortened":          {loggedThread{last: 12}, 3, false, 9},
+		"has seen all that left":   {loggedThread{last: 12, through: 10}, 10, false, 2},
+		"has seen less":            {loggedThread{last: 12, through: 10}, 9, true, 0},
+		"shortened while it reads": {loggedThread{last: 12, shortenWhileRead: true}, 3, true, 0},
 	} {
 		client := newWSClient(nil)
-		NewHub(&c.store).subscribeAndReplay(context.Background(), client, "th", c.after)
+		NewHub(&c.thread).subscribeAndReplay(context.Background(), client, "th", c.after)
 		again, events := false, 0
 		for len(client.send) > 0 {
 			var msg protocol.WSServerMessage
@@ -71,16 +79,23 @@ func TestAPageBehindAShortenedLogIsToldToLoadAgain(t *testing.T) {
 	}
 }
 
-// When the database doesn't say whether events are missing, the page gets no first message that looks complete. It comes back.
+// When the database fails, nobody knows what is missing. The page gets nothing that looks complete, not even a part, and
+// comes back. It doesn't load the chat again: nothing says that it has to.
 func TestAPageComesBackWhenNobodyKnowsWhatIsMissing(t *testing.T) {
-	ts := accessTestServer(t, NewHub(&shortenedStore{err: errors.New("away")}), nil)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/threads/th?after_seq=3", http.Header{"X-Test-User": {"ada"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, frame, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
-		t.Errorf("the socket got %q, %v", frame, err)
+	for name, thread := range map[string]*loggedThread{
+		"the mark can't be read":   {last: 12, failMark: true},
+		"the events can't be read": {last: 12, failReadFrom: 1},
+		"only their second page":   {last: 3 + replayPageLimit + 5, failReadFrom: 3 + replayPageLimit},
+	} {
+		ts := accessTestServer(t, NewHub(thread), nil)
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/threads/th?after_seq=3", http.Header{"X-Test-User": {"ada"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, frame, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
+			t.Errorf("%s: the socket got %q, %v", name, frame, err)
+		}
+		_ = conn.Close()
 	}
 }

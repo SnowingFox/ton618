@@ -52,6 +52,9 @@ import {
 import {
   useThread,
 } from "./threads";
+import {
+  useReloadWhenTooOld,
+} from "./thread-too-old";
 
 /**
  * Events that end or start a turn, or need the user, apply at once instead of waiting for
@@ -67,9 +70,6 @@ const FLUSH_NOW_EVENTS: ReadonlySet<string> = new Set([
   "question_requested",
   "plan_proposed",
 ]);
-
-/** How long after a failed read a chat that can't catch up is asked for again. No socket is open to tell. */
-const RELOAD_AGAIN_MS = 5_000;
 
 export interface UseThreadStreamResult {
   detail: ThreadDetail | undefined;
@@ -128,6 +128,7 @@ export function useThreadStream(
   useEffect(() => {
     if (!threadId || !threadQuery.data) return;
     const current = useThreadStreamStore.getState().threads[threadId];
+    if (current?.tooOldToCatchUp) return; // This answer can be the old one: `useReloadWhenTooOld` takes the next.
     // Avoid rebuilding the entire thread state on equal-seq background refetches;
     // only re-hydrate on first load, newer seqs, live-status divergence, or over a snapshot.
     if (shouldHydrateFromServer(current, threadQuery.data)) {
@@ -137,24 +138,19 @@ export function useThreadStream(
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
     }
   }, [threadId, threadQuery.data, queryClient]);
+  const tooOld = useReloadWhenTooOld(threadId);
 
   // The server could not load the thread: never leave disk state standing in for it
   // (the page shows the error), and forget it for good when the thread is gone.
   const loadError = threadQuery.error;
-  const loadedBefore = threadQuery.data !== undefined;
   useEffect(() => {
     if (!threadId || !loadError) return;
     const current = useThreadStreamStore.getState().threads[threadId];
     if (!current?.hydratedFromSnapshot) return;
-    if (loadedBefore) {
-      // The server gave this chat before, and it is only too old to catch up: it stays, and is asked for again.
-      const again = setTimeout(() => void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true }), RELOAD_AGAIN_MS);
-      return () => clearTimeout(again);
-    }
     useThreadStreamStore.getState().clearThread(threadId);
     const status = (loadError as { status?: unknown }).status;
     if (status === 403 || status === 404) discardThreadSnapshot(threadId);
-  }, [threadId, loadError, loadedBefore, queryClient]);
+  }, [threadId, loadError]);
 
   // The WS resumes from the stream's seq, so it waits until server state replaced a
   // snapshot (one effect after the detail lands): never resume from disk state.
@@ -162,7 +158,7 @@ export function useThreadStream(
     threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
   );
   const readyToStream =
-    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !isThreadRefusal(threadQuery.error);
+    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !tooOld && !isThreadRefusal(threadQuery.error);
   // A thread that was forgotten and given back starts over on a new socket.
   const forgotten = useThreadStreamStore((state) => (threadId ? state.forgotten[threadId] : undefined));
 
@@ -208,10 +204,7 @@ export function useThreadStream(
           void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
         }
         if (msg.type === "error" && msg.code === "events_shortened") {
-          // Away for longer than the server keeps every event: load the thread again instead of
-          // catching up. The socket closes meanwhile and opens again from the new answer.
-          useThreadStreamStore.getState().replaceWithNextAnswer(threadId);
-          void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
+          useThreadStreamStore.getState().markTooOldToCatchUp(threadId); // closes this socket
         }
         if (msg.type === "hello") {
           // The server says, on every (re)subscribe, which turn is live on the thread right
