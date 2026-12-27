@@ -28,7 +28,12 @@ type keptPlan struct {
 
 func newKeptPlan(t *testing.T) *keptPlan {
 	t.Helper()
-	p := &keptPlan{t: t, store: openIssuesTestStore(t), since: time.Now().Add(-time.Hour)}
+	return newKeptPlanIn(t, openIssuesTestStore(t))
+}
+
+func newKeptPlanIn(t *testing.T, store *db.DB) *keptPlan {
+	t.Helper()
+	p := &keptPlan{t: t, store: store, since: time.Now().Add(-time.Hour)}
 	p.ctx = db.WithIssueActor(context.Background(), db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID, Name: "Owner"})
 	p.captain = p.thread(true)
 	p.linked, p.onStep, p.onIssue = p.thread(false), p.thread(false), p.thread(false)
@@ -311,7 +316,7 @@ func TestKeptUsageMigrationWhileTurnsRun(t *testing.T) {
 		}()
 	}
 	for range 15 {
-		if _, err := p.store.Pool().Exec(p.ctx, `DELETE FROM schema_migrations WHERE version = '133_outcome_kept_usage.sql'`); err != nil {
+		if _, err := p.store.Pool().Exec(p.ctx, `DELETE FROM schema_migrations WHERE version IN ('133_outcome_kept_usage.sql', '136_outcome_kept_usage_lock_order.sql')`); err != nil {
 			t.Error(err)
 			break
 		}

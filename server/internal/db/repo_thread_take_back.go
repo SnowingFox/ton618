@@ -64,14 +64,7 @@ func (d *DB) LinkIssueToNewThread(ctx context.Context, workspaceID, issueID, thr
 func (d *DB) TakeBackThread(ctx context.Context, id string, link *IssueLinkUndo) (ThreadDeletion, error) {
 	restored := false
 	gone, err := d.deleteThreadTree(ctx, id, &treeGuard{
-		first: func(tx pgx.Tx) error {
-			if link == nil {
-				return nil
-			}
-			// Before the thread, as everybody does who changes an issue and names a thread in it.
-			_, err := tx.Exec(ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, link.issueID)
-			return err
-		},
+		issue: link.issue(),
 		locked: func(tx pgx.Tx, tree []string) (err error) {
 			if len(tree) > 1 {
 				return ErrThreadInUse
@@ -92,6 +85,14 @@ func (d *DB) TakeBackThread(ctx context.Context, id string, link *IssueLinkUndo)
 		d.markIssueFlowsDirty(link.issueID, link.after.Status, link.before.Status)
 	}
 	return gone, err
+}
+
+// issue is the one that got the link, or empty.
+func (l *IssueLinkUndo) issue() string {
+	if l == nil {
+		return ""
+	}
+	return l.issueID
 }
 
 // undoTx puts back what the link changed and nobody has changed since, and takes its lines out of the issue's history: they

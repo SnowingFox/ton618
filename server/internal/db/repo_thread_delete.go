@@ -73,14 +73,14 @@ const threadsDeletedWith = `WITH RECURSIVE tree AS (SELECT id FROM threads WHERE
 // lockWorkOf locks the plans, issues and steps that a deletion changes or that name its threads. Whoever changes one of them
 // locks it before its thread (keep_thread_usage), so a deletion does that too: the other way round, both would wait for each
 // other. threads and issues select ids for $1.
-func lockWorkOf(ctx context.Context, tx pgx.Tx, id, threads, issues string) error {
+func lockWorkOf(ctx context.Context, tx pgx.Tx, id, threads, issues string, more ...any) error {
 	steps := `SELECT s.id FROM flow_steps s WHERE s.thread_id IN (` + threads + `) OR s.issue_id IN (` + issues + `)`
 	for _, q := range []string{
-		`SELECT 1 FROM flows WHERE captain_id IN (` + threads + `) OR id IN (SELECT flow_id FROM flow_steps WHERE id IN (` + steps + `)) ORDER BY id FOR NO KEY UPDATE`,
+		`SELECT 1 FROM flows WHERE captain_id IN (` + threads + `) OR request_thread_id IN (` + threads + `) OR id IN (SELECT flow_id FROM flow_steps WHERE id IN (` + steps + `)) ORDER BY id FOR NO KEY UPDATE`,
 		`SELECT 1 FROM issues WHERE id IN (` + issues + `) ORDER BY id FOR NO KEY UPDATE`,
 		`SELECT 1 FROM flow_steps WHERE id IN (` + steps + `) ORDER BY id FOR NO KEY UPDATE`,
 	} {
-		if _, err := tx.Exec(ctx, q, id); err != nil {
+		if _, err := tx.Exec(ctx, q, append([]any{id}, more...)...); err != nil {
 			return fmt.Errorf("lock the work of deleted threads: %w", err)
 		}
 	}
@@ -108,9 +108,10 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	return d.deleteThreadTree(ctx, id, nil, confirmed, proofs...)
 }
 
-// treeGuard has a say in a deletion: first runs before anything is locked, locked once the threads are. An error refuses it.
+// treeGuard has a say in a deletion: issue is locked with the work of the threads, locked runs once they are locked too. An
+// error refuses it.
 type treeGuard struct {
-	first  func(tx pgx.Tx) error
+	issue  string
 	locked func(tx pgx.Tx, tree []string) error
 }
 
@@ -121,14 +122,12 @@ func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, 
 		return out, fmt.Errorf("begin delete thread tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	issue := ""
 	if guard != nil {
-		if err := guard.first(tx); err != nil {
-			return out, fmt.Errorf("before deleting a thread: %w", err)
-		}
+		issue = guard.issue
 	}
-
 	if err := lockWorkOf(ctx, tx, id, threadsDeletedWith,
-		`SELECT i.id FROM issues i WHERE i.assigned_thread_id IN (`+threadsDeletedWith+`) OR i.captain_id IN (`+threadsDeletedWith+`)`); err != nil {
+		`SELECT i.id FROM issues i WHERE i.id = $2 OR i.assigned_thread_id IN (`+threadsDeletedWith+`) OR i.captain_id IN (`+threadsDeletedWith+`)`, issue); err != nil {
 		return out, err
 	}
 	tree, err := lockThreadTree(ctx, tx, id)
