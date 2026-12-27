@@ -12,9 +12,8 @@ import (
 // GitHub's entry of the Registry.
 
 var (
-	_ Host       = (*GitHubProvider)(nil)
-	_ DetectHost = (*GitHubProvider)(nil)
-	_ LoginHost  = (*GitHubProvider)(nil)
+	_ Host      = (*GitHubProvider)(nil)
+	_ LoginHost = (*GitHubProvider)(nil)
 )
 
 // ErrNoGitHubToken: GitHub contradicts itself. It shows the person the repository, and makes no token for it or refuses the
@@ -32,7 +31,7 @@ func (g *GitHubProvider) About(RepoRef) Integration {
 	return Integration{
 		Name: "GitHub", Account: "GitHub account", Page: "Settings → Account → Integrations → GitHub", Fix: protocol.CheckoutFixConnectGitHub,
 		Button: protocol.FixButton{Label: "Connect GitHub", Page: "/settings/account/integrations/github"}, App: "ton618 GitHub App",
-		Codes:    ErrorCodes{NotConnected: "github_not_connected", NoAccess: "github_app_missing", NoRepository: "github_app_missing", Refused: "github_app_missing", Failed: "github_error", NoToken: "github_first_class"},
+		Codes:    ErrorCodes{NotConnected: "github_not_connected", NoAccess: "github_app_missing", NoRepository: "github_app_missing", Refused: "github_app_missing", Failed: "github_error"},
 		Audit:    "github.pull",
 		PushNote: "GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push.",
 	}
@@ -142,18 +141,6 @@ func (g *GitHubProvider) Login(ctx context.Context, auth AuthContext, ref RepoRe
 		return Login{}, err
 	}
 	return Login{Username: a.Username, Secret: a.Token, Account: a.Login, ForShared: true, Kind: HostGitHub}, nil
-}
-
-func (g *GitHubProvider) Detect(ctx context.Context, auth AuthContext, ref RepoRef, _ bool) (DetectResult, error) {
-	res := DetectResult{Ref: ref}
-	if g.ready(ctx) != nil {
-		return res, nil
-	}
-	if a, err := g.platform.CheckRepoAccess(ctx, auth.WorkspaceID, auth.ActingUserID, ref.RepoPath); err == nil {
-		res.HasToken, res.AccountLogin = a.State == githubapp.AccessOK, a.Login
-		res.CloudReady = res.HasToken || a.State == githubapp.AccessPublicOnly
-	}
-	return res, nil
 }
 
 // refusedWrite: GitHub refuses the write itself. What the person can fix gets the same answer as when it is known before.

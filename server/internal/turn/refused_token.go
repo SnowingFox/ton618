@@ -47,7 +47,7 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 		return rerr // says who has to do what
 	}
 	again := ""
-	if fresh.Token != access.Token { // a saved GitLab token can't be replaced by another one
+	if fresh.Token != access.Token { // a host may have only the one
 		err, again = run(fresh), ", also with a new token"
 	}
 	if fresh.OwnComputer || ctx.Err() != nil || !gitTokenRefused(err) {

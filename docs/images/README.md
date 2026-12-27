@@ -65,7 +65,6 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `workstreams.webp` | The Workstreams page, grouped by status | Docs Workstreams |
 | `workspace-switcher.webp` | The workspace menu at the top of Settings | Docs Teams |
 | `project-github.webp` | New project: the GitHub repository list | Docs Projects |
-| `gitlab.webp` | Settings › Account › Integrations › GitLab | Docs Projects |
 | `git-address.webp` | A project's settings with the Git address | Docs Projects |
 | `admin-updates.webp` | Admin › Updates while new turns are held | Docs Self-hosting |
 

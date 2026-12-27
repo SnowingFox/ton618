@@ -1,12 +1,10 @@
-// Package githost defines the git-host abstraction across GitHub (first-class via the platform
-// GitHub App) and GitLab.com / self-hosted GitLab-compatible hosts (native git over HTTPS + a
-// sealed per-user OAuth or personal access token).
+// Package githost is what ton618 knows about Git hosts: the one code provider of a server, which is GitHub or a host that a build
+// adds, and how it treats every other address.
 package githost
 
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -15,43 +13,9 @@ type HostKind string
 
 const (
 	HostGitHub  HostKind = "github" // github.com (first-class via GitHub App)
-	HostGitLab  HostKind = "gitlab" // gitlab.com or self-hosted GitLab-compatible host (API v4 + HTTPS git)
-	HostGeneric HostKind = "git"    // other HTTPS/SSH git host (native git only unless probed/configured)
+	HostGitLab  HostKind = "gitlab" // read in links of old chats, never asked
+	HostGeneric HostKind = "git"    // every other host
 )
-
-// TokenKind identifies how a per-user git host token authenticates against the host's REST API
-// and git-over-HTTPS transport.
-type TokenKind string
-
-const (
-	TokenPAT   TokenKind = "pat"   // Personal / Project / Group Access Token (PRIVATE-TOKEN header)
-	TokenOAuth TokenKind = "oauth" // OAuth2 access token (Authorization: Bearer header, git user "oauth2")
-)
-
-// HasAPI reports whether hosts of this kind have an API that a saved token is checked with.
-func (k HostKind) HasAPI() bool { return k == HostGitLab }
-
-// Plain reports whether nothing but git is known to work with the host.
-func (k HostKind) Plain() bool { return k == HostGeneric || k == "" }
-
-// ParseTokenHost reads the kind of a host that people save a token for ("" = gitlab).
-func ParseTokenHost(raw string) (HostKind, bool) {
-	switch k := HostKind(strings.ToLower(strings.TrimSpace(raw))); k {
-	case "":
-		return HostGitLab, true
-	case HostGitLab, HostGeneric:
-		return k, true
-	}
-	return "", false
-}
-
-// Shown is the kind as the page for a new project knows it: a plain host is "generic".
-func (k HostKind) Shown() string {
-	if k.Plain() {
-		return "generic"
-	}
-	return string(k)
-}
 
 // RepoRef is a normalized git repository reference parsed from an HTTPS, SSH or SCP-like URL.
 type RepoRef struct {
@@ -62,7 +26,7 @@ type RepoRef struct {
 	Name       string   `json:"name"`                 // repository short name (last segment)
 	HTTPSURL   string   `json:"httpsUrl"`             // canonical https://<host>/<repoPath>.git (never carries credentials)
 	WebURL     string   `json:"webUrl"`               // canonical https://<host>/<repoPath>
-	APIBaseURL string   `json:"apiBaseUrl,omitempty"` // https://api.github.com or https://<host>/api/v4
+	APIBaseURL string   `json:"apiBaseUrl,omitempty"` // https://api.github.com
 	// Scheme is the input URL's transport scheme ("https", "ssh", "scp").
 	Scheme string `json:"scheme,omitempty"`
 }
@@ -144,39 +108,14 @@ type CreateCRInput struct {
 	Draft bool   `json:"draft,omitempty"`
 }
 
-// ProbeResult is the result of probing a git host's REST API to detect its kind.
-type ProbeResult struct {
-	Host         string   `json:"host"`
-	HostKind     HostKind `json:"hostKind"`
-	Detected     bool     `json:"detected"`
-	APIBaseURL   string   `json:"apiBaseUrl,omitempty"`
-	Version      string   `json:"version,omitempty"`
-	AuthRequired bool     `json:"authRequired,omitempty"`
-}
-
-// TokenVerifyResult is the identity & scope metadata returned when verifying a per-user token.
-type TokenVerifyResult struct {
-	Host          string     `json:"host"`
-	HostKind      HostKind   `json:"hostKind"`
-	Login         string     `json:"login,omitempty"`
-	Name          string     `json:"name,omitempty"`
-	Email         string     `json:"email,omitempty"`
-	UserID        int64      `json:"userId,omitempty"`
-	ProjectScoped bool       `json:"projectScoped,omitempty"`
-	Scopes        []string   `json:"scopes,omitempty"`
-	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
-	Version       string     `json:"version,omitempty"`
-}
-
 // Common sentinel errors returned by providers and the registry.
 var (
-	ErrNotConfigured          = errors.New("git host provider is not configured")
-	ErrAuthRequired           = errors.New("git host authentication is required")
-	ErrSandboxTokenNotAllowed = errors.New("account-wide git host token is not enabled for cloud sandboxes; use a project-scoped token or opt in explicitly")
-	ErrHostUnsupported        = errors.New("git host does not support this operation")
-	ErrBlockedHost            = errors.New("git host address is blocked by network policy")
-	ErrInvalidURL             = errors.New("invalid git repository URL")
-	errPortRefused            = fmt.Errorf("%w: non-standard port refused", ErrBlockedHost)
+	ErrNotConfigured   = errors.New("git host provider is not configured")
+	ErrAuthRequired    = errors.New("git host authentication is required")
+	ErrHostUnsupported = errors.New("git host does not support this operation")
+	ErrBlockedHost     = errors.New("git host address is blocked by network policy")
+	ErrInvalidURL      = errors.New("invalid git repository URL")
+	errPortRefused     = fmt.Errorf("%w: non-standard port refused", ErrBlockedHost)
 )
 
 // ErrChangeRequestExists means an open PR/MR for the head branch already exists.

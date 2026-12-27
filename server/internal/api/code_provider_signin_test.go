@@ -17,7 +17,7 @@ import (
 // (TON-534), keeps it, with the App that it needs.
 
 func (f *githubAuthFixture) worksWith(provider string, hosts ...githost.Host) {
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: provider, GitHub: f.srv.github, Store: f.store, Hosts: hosts,
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: provider, GitHub: f.srv.github, Hosts: hosts,
 		Policy: githost.DialPolicy{AllowAllForTests: true}}))
 }
 

@@ -83,12 +83,10 @@ func (x sharedSaves) OpenSave(ctx context.Context, sandboxID string, th protocol
 	if err != nil {
 		return turn.SharedSave{}, err
 	}
-	reg := x.s.gitHostRegistry()
-	if !reg.Policy().AllowsProbePort(a.Ref.Host) {
+	root, client, err := x.s.gitHostRegistry().GitAt(a.Ref, 2*time.Minute)
+	if err != nil {
 		return turn.SharedSave{}, notNow("this server may not talk to " + a.Ref.Host)
 	}
-	address, client := reg.ProbeTargetURL(a.Ref, 2*time.Minute)
-	root, _, _ := strings.Cut(address, "/info/refs")
 	return turn.SharedSave{
 		Host:      cloudsync.Host{Root: root, Username: a.Username, Secret: a.Token, Client: client},
 		AccountID: a.AccountID, Branch: bound.Branch, Default: firstNonEmpty(strings.TrimSpace(proj.DefaultBranch), "main"),

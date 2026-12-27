@@ -46,7 +46,7 @@ func (h *madeUpHost) took(prefix string) (n int) {
 	return n
 }
 
-func (h *madeUpHost) ID() string { return "example" }
+func (h *madeUpHost) ID() string                     { return "example" }
 func (h *madeUpHost) Match(ref githost.RepoRef) bool { return ref.Host == "code.example.test" }
 func (h *madeUpHost) About(githost.RepoRef) githost.Integration {
 	return githost.Integration{Name: "Example Code", Account: "Example Code account", Page: "Settings → Account → Integrations → Example Code",
@@ -136,8 +136,8 @@ func (p madeUpProvider) UpdateChangeRequestBase(_ context.Context, _ githost.Rep
 
 func withMadeUpHost(t *testing.T) (*gitPeople, *madeUpHost) {
 	f, h := newGitPeople(t), &madeUpHost{t: t}
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: "example", Store: f.store, Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(host string) string {
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: "example", Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true},
+		BaseURL: func(host string) string {
 			t.Errorf("%s was asked in the way of another host", host)
 			return "http://127.0.0.1:1"
 		}}))
@@ -226,18 +226,17 @@ func TestAnAddedHostAnswersForItself(t *testing.T) {
 		}
 	}
 
-	// A new project in the cloud, and the page that checks its address.
+	// A new project in the cloud, and the address of one that is there.
 	rec = f.call("POST", "/api/projects", f.session(f.ada), `{"name":"added","targetId":"cloud","clone":true,"repoUrl":"`+madeUpRepo+`"}`)
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"defaultBranch":"trunk"`) {
 		t.Errorf("a new project: %d %s", rec.Code, rec.Body)
 	}
-	for person, want := range map[string]string{f.ada: `"status":"ok"`, f.bob: "Connect Example Code to use team/app"} {
-		if rec := f.call("POST", "/api/projects/probe-git-url", f.session(person), `{"repoUrl":"`+madeUpRepo+`"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
-			t.Errorf("%s checks the address: %d %s", person, rec.Code, rec.Body)
+	for person, want := range map[string]int{f.ada: http.StatusOK, f.bob: http.StatusUnprocessableEntity} {
+		own := f.project("")
+		mustExecAPI(t, f.store, `UPDATE projects SET created_by_user_id = $2, only_user_id = $2 WHERE id = $1`, own, person)
+		if rec := f.call("PATCH", "/api/projects/"+own, f.session(person), `{"repoUrl":"`+madeUpRepo+`"}`); rec.Code != want || want != http.StatusOK && !strings.Contains(rec.Body.String(), "Connect Example Code to use team/app") {
+			t.Errorf("%s saves the address: %d %s", person, rec.Code, rec.Body)
 		}
-	}
-	if rec := f.call("POST", "/api/git-hosts/tokens", f.session(f.ada), `{"host":"code.example.test","token":"x"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "git_host_no_token") {
-		t.Errorf("a token for it: %d %s", rec.Code, rec.Body)
 	}
 	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.Enabled || !info.NoSnapshots {
 		t.Error("its code goes into a snapshot")

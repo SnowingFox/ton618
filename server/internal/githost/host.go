@@ -47,10 +47,6 @@ type (
 		// MayPush returns nil for yes, and a *WaitsForPerson when only the person can push. Any other error: it can't be asked.
 		MayPush(ctx context.Context, in PushQuestion) error
 	}
-	// DetectHost says more about an address than Access does.
-	DetectHost interface {
-		Detect(ctx context.Context, auth AuthContext, ref RepoRef, probe bool) (DetectResult, error)
-	}
 	// LoginHost has a login that git can use on the host itself. The others are asked about an address with Access.
 	LoginHost interface {
 		// Login is the login the person has, whatever it reaches. The zero value is none.
@@ -83,8 +79,8 @@ type Capabilities struct {
 
 // Integration is what people read about a host: its name, where they connect it, what is missing, and the button for it.
 type Integration struct {
-	// Name is how sentences call it. YourName is for somebody who reads about their own account ("" = Name).
-	Name, YourName string
+	// Name is how sentences call it.
+	Name string
 	// Account is what it calls an account: "GitHub account", "account on git.example.com".
 	Account string
 	// Page says in words where people connect it.
@@ -94,8 +90,6 @@ type Integration struct {
 	Button protocol.FixButton
 	// App is the app that has to be installed there, "" = none.
 	App string
-	// Tokens: people save a token here instead of signing in.
-	Tokens bool
 	// Codes are the error codes of the API for it. The empty ones have a general code.
 	Codes ErrorCodes
 	// Audit begins the names of its entries in the audit log.
@@ -113,7 +107,6 @@ type ErrorCodes struct {
 	NoRepository string // the account doesn't reach the repository
 	Refused      string // for requests other than git's, whatever the reason ("" = as for git)
 	Failed       string // the host gave no usable answer
-	NoToken      string // somebody saves a token for a host that has a connection of its own
 }
 
 // AccessState says what a person can do with a repository.

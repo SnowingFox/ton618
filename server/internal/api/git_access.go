@@ -53,7 +53,7 @@ type gitAccessRequest struct {
 	RepoURL  string
 	Write    bool
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
-	// cloud). A GitLab token can't be narrowed to a repository, so its owner has to allow that.
+	// cloud). A host whose tokens open more than one repository lets their owner decide about that.
 	Shared bool
 	Cloud  bool // Shared, and that computer is a sandbox or a cloud machine
 	// API: only the host's API is used. The answer holds no token.
@@ -74,7 +74,7 @@ func (s *Server) gitPersonIn(ctx context.Context, workspaceID, personID string) 
 }
 
 // gitAccessFor resolves a person's access to a repository and, when they have it, a credential:
-// on GitHub one limited to that repository, on GitLab their own token. An error means the host
+// on GitHub one limited to that repository. An error means the host
 // or the database couldn't be asked, never that access is missing.
 func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAccess, error) {
 	ref, err := githost.ParseURL(in.RepoURL)

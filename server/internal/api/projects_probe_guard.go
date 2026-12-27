@@ -12,7 +12,7 @@ const (
 	defaultProbeWindow             = time.Minute
 )
 
-// gitProbeLimiter bounds outbound POST /api/projects/probe-git-url work with per-principal
+// gitProbeLimiter bounds how often people can make this server ask Git hosts about addresses, with per-principal
 // concurrency, global concurrency, and sliding-window per-principal rate limits (M2).
 type gitProbeLimiter struct {
 	mu             sync.Mutex
@@ -24,6 +24,15 @@ type gitProbeLimiter struct {
 	globalInFlight int
 	userInFlight   map[string]int
 	userHits       map[string][]time.Time
+}
+
+func (s *Server) getProbeLimiter() *gitProbeLimiter {
+	s.probeLimiterMu.Lock()
+	defer s.probeLimiterMu.Unlock()
+	if s.probeLimiter == nil {
+		s.probeLimiter = newGitProbeLimiter()
+	}
+	return s.probeLimiter
 }
 
 func newGitProbeLimiter() *gitProbeLimiter {

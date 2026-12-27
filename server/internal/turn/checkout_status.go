@@ -399,7 +399,7 @@ func (c *Coordinator) describeCheckoutError(repo, repoURL string, err error, onM
 	verb := "clone"
 	var occ *checkoutOccupiedError
 	about := c.aboutAddress(repoURL)
-	connects := about.Fix != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
+	connects := about.Fix != "" // a host that people connect in ton618
 	reason, fix := "", protocol.CheckoutFixRetry
 	switch {
 	case errors.As(err, &occ):

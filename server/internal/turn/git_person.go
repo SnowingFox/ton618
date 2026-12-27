@@ -14,7 +14,7 @@ type threadReader interface {
 	GetThread(ctx context.Context, id string) (protocol.Thread, error)
 }
 
-// GitPerson is the ton618 user whose own GitHub or GitLab access a turn uses to check, clone,
+// GitPerson is the ton618 user whose own access to the Git host a turn uses to check, clone,
 // fetch, push and open pull requests (TON-371). "" means nobody: the turn then gets no account,
 // never someone else's.
 //

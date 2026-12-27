@@ -270,6 +270,18 @@ func TestEnvironmentVersionsAndRollback(t *testing.T) {
 	}
 }
 
+// A server that doesn't work with GitHub asks it for no setup file, also for a repository there (TON-534).
+func TestAServerWithoutGitHubReadsNoSetupFile(t *testing.T) {
+	h := newHarness(t)
+	svc := envs.NewService(h.store, envs.Options{Repos: h.repos, NoGitHub: true})
+	env := h.project(t, "p1", appSpec())
+	h.repos.files["github.com/acme/api"] = `{"format_version":1}`
+	res, err := svc.SyncRepo(context.Background(), env.ID)
+	if err != nil || res.Changed || h.repos.lsCalls != 0 || len(res.Repos) != 3 || res.Repos[1].Status != "skipped" {
+		t.Errorf("%+v, asked %d times (%v)", res, h.repos.lsCalls, err)
+	}
+}
+
 func TestSyncRepoAppliesSetupFile(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

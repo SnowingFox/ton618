@@ -34,7 +34,7 @@ type CloneRequest struct {
 	Dest   string
 	Branch string
 	// Username is the HTTPS credential username sent by the one-shot helper when Token is set.
-	// Defaults to "x-access-token" (GitHub); GitLab and GitLab-compatible hosts use "oauth2"
+	// Defaults to "x-access-token" (GitHub); other hosts may use "oauth2"
 	// (or a configured git username).
 	Username string
 	// Token, when set, authenticates this one clone (the person's own GitHub or git host token). It reaches git on stdin through a one-shot credential helper,

@@ -259,6 +259,7 @@ func main() {
 		Providers:       machineProviders,
 		Exec:            machineExec,
 		Nodes:           nodeHub,
+		NoGitHub:        cfg.CodeProvider() != githost.ProviderGitHub,
 		Telemetry:       telemetryRT.Sink,
 		Tracer:          telemetryRT.Tracer,
 		Broadcast:       realtimeHub.BroadcastWorkspaceEvent,

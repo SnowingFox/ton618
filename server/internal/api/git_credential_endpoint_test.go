@@ -188,23 +188,6 @@ func TestCredentialRateLimit(t *testing.T) {
 	}
 }
 
-// GitLab projects ask the same endpoint and get the person's own saved token, when its owner
-// allowed it for computers that aren't theirs.
-func TestCredentialForGitLab(t *testing.T) {
-	f := newGitPeople(t)
-	turn := f.liveTurn(f.project(gitLabPrivate), f.ada, f.ada, nil)
-	if tok, _, code := f.credential(turn.token, gitLabPrivate, ""); tok != "" || code != "sandbox_token_disallowed" {
-		t.Errorf("not allowed yet: token %v, %s", tok != "", code)
-	}
-	mustExecAPI(t, f.store, `UPDATE user_git_host_tokens SET allow_sandbox = TRUE WHERE user_id = $1`, f.ada)
-	if tok, status, code := f.credential(turn.token, gitLabPrivate, ""); tok != adaGitLabToken {
-		t.Errorf("allowed: %d %s", status, code)
-	}
-	if tok, _, code := f.credential(f.liveTurn(f.project(gitLabPrivate), f.dan, f.dan, nil).token, gitLabPrivate, ""); tok != "" || code != "git_host_auth_missing" {
-		t.Errorf("dan must not get ada's token: %v %s", tok != "", code)
-	}
-}
-
 func TestNoTokenInAuditOrLogs(t *testing.T) {
 	var buf bytes.Buffer
 	var mu sync.Mutex
@@ -236,3 +219,15 @@ func TestNoTokenInAuditOrLogs(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
+
+// On another code provider the same endpoint gives the person's own token for it, and nobody else's.
+func TestCredentialForAnotherProvider(t *testing.T) {
+	f := newGitPeople(t)
+	f.onForge(gitLabStub)
+	if tok, status, code := f.credential(f.liveTurn(f.project(forgePrivate), f.ada, f.ada, nil).token, forgePrivate, ""); tok != forgeToken {
+		t.Errorf("ada: %d %s", status, code)
+	}
+	if tok, _, code := f.credential(f.liveTurn(f.project(forgePrivate), f.dan, f.dan, nil).token, forgePrivate, ""); tok != "" || code != "git_host_auth_missing" {
+		t.Errorf("dan must not get ada's token: %v %s", tok != "", code)
+	}
+}
