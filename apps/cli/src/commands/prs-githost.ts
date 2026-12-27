@@ -2,11 +2,28 @@ import type { Ton618ApiClient } from '@ton618/core/api';
 import { SilentError } from '../errors';
 import type { TonCommandRuntime } from '../runtime';
 
-/** Raw origin remote URL (if configured). */
+/** The host of a Git address. "gh:owner/name" names none: it looks like an ssh address, but a real host has a dot. */
+const addressHost = (address: string): string | undefined =>
+  (/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\/(?:[^/]*@)?(\[[^\]/]*\]|[^/:]+)/i.exec(address) ?? /^(?:[^/:]*@)?([^/:@]+\.[^/:@]+):/.exec(address))?.[1]?.toLowerCase();
+
+/**
+ * The address of the repository that the checkout belongs to. `git remote get-url` says where git goes after the insteadOf
+ * rules of the computer. That counts as long as it is on the host of the address in the config, when that one is only a short
+ * form, or when the rule leads to GitHub. Otherwise it is a server in between, and the address in the config counts. What a rule
+ * adds to sign in is no part of the address. The server has the same rule in target/repository_address.go (TON-572).
+ */
 export const originRemoteUrl = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
-  if (res.exitCode !== 0) return undefined;
-  return res.stdout.trim() || undefined;
+  const [config, used] = await Promise.all([
+    runtime.runGit(['config', '--get-all', 'remote.origin.url'], runtime.cwd),
+    runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd),
+  ]);
+  const plain = config.exitCode === 0 ? (config.stdout.split('\n')[0] ?? '').trim() : '';
+  const rewritten = used.exitCode === 0 ? used.stdout.trim() : '';
+  if (!plain && !/[/:]/.test(rewritten)) return undefined; // git says "origin" for an origin without an address
+  const host = addressHost(plain);
+  const to = addressHost(rewritten);
+  if (!rewritten || rewritten === plain || (host && to !== host && to !== 'github.com')) return plain;
+  return rewritten.replace(/^(https?:\/\/)[^/]*@/i, '$1').replace(/^([a-z+]+:\/\/[^/:@]*):[^/]*@/i, '$1@');
 };
 
 /** owner/name of the origin remote when it is on github.com. */

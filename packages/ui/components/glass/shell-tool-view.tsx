@@ -20,6 +20,9 @@ export interface ShellToolViewProps {
   /** `"compact"` (step row that opens the card, default) or `"card"` (the card alone). */
   variant?: "compact" | "card"
   defaultExpanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
+  /** Beside the exit status: what is still missing from `output`. */
+  outputNote?: React.ReactNode
   className?: string
 }
 
@@ -407,6 +410,8 @@ export function ShellToolView({
   exitCode,
   variant = "compact",
   defaultExpanded = false,
+  onExpandedChange,
+  outputNote,
   className,
 }: ShellToolViewProps): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(defaultExpanded)
@@ -485,7 +490,7 @@ export function ShellToolView({
         </pre>
       )}
 
-      {(isRunning || exitLabel || cwd) && (
+      {(isRunning || exitLabel || cwd || outputNote) && (
         <div
           data-slot="shell-footer"
           className="flex h-6 items-center justify-between gap-3 px-3 pb-1 text-[11px] leading-none tabular-nums"
@@ -502,6 +507,7 @@ export function ShellToolView({
           ) : (
             <span />
           )}
+          {outputNote && <span className="mr-auto shrink-0">{outputNote}</span>}
           {cwd && (
             <span title={cwd} className="min-w-0 truncate text-muted-foreground-3">
               {cwd}
@@ -538,7 +544,10 @@ export function ShellToolView({
         tone="tertiary"
         trailing={trailingStatus}
         open={expanded}
-        onOpenChange={setExpanded}
+        onOpenChange={(open) => {
+          setExpanded(open)
+          onExpandedChange?.(open)
+        }}
       >
         {card}
       </CollapsibleStep>

@@ -507,7 +507,7 @@ func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("opencode runs = %d", len(got))
 	}
-	raw := got[0].ExtraEnv["OPENCODE_CONFIG_CONTENT"]
+	raw := harness.BuildRouteEnv(protocol.HarnessOpenCode, got[0])["OPENCODE_CONFIG_CONTENT"]
 	var cfg struct {
 		Enabled  []string `json:"enabled_providers"`
 		Disabled []string `json:"disabled_providers"`
@@ -516,7 +516,7 @@ func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatalf("OPENCODE_CONFIG_CONTENT = %q: %v", raw, err)
 	}
-	if len(cfg.Enabled) != 1 || cfg.Enabled[0] != "openai" || cfg.Model != "openai/deepseek-flash" {
+	if len(cfg.Enabled) != 1 || cfg.Enabled[0] != harness.OpenCodeProviderID || cfg.Model != harness.OpenCodeProviderID+"/deepseek-flash" {
 		t.Fatalf("opencode config = %+v", cfg)
 	}
 	free := false
@@ -744,7 +744,7 @@ func TestCloudRouteGuardDeletedBYOKForeignPersonalAndOpenCodeAuxLock(t *testing.
 		_ = e.coord.WaitThreadIdle(ctx, th.ID)
 		th, _ = e.f.store.GetThread(ctx, th.ID)
 		tgt, _, auxReq := e.coord.BuildAuxTurnRequest(ctx, th)
-		if tgt == nil || auxReq.ExtraEnv["OPENCODE_CONFIG_CONTENT"] == "" || auxReq.RouteMeta.ProviderModelID != "openai/deepseek-flash" {
+		if tgt == nil || auxReq.ExtraEnv["OPENCODE_CONFIG_CONTENT"] == "" || auxReq.RouteMeta.ProviderModelID != "deepseek-flash" {
 			t.Fatalf("opencode aux request missing cloud harness lock: tgt=%v cfg=%q model=%q", tgt != nil, auxReq.ExtraEnv["OPENCODE_CONFIG_CONTENT"], auxReq.RouteMeta.ProviderModelID)
 		}
 	})

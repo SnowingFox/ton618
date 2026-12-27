@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // CLIBundleEnv overrides where the server finds the `ton` CLI bundle it syncs to cloud machines.
@@ -510,10 +511,7 @@ func execFailure(res *target.ExecResult) string {
 		return "no result"
 	}
 	if msg := strings.TrimSpace(res.Stderr); msg != "" {
-		if len(msg) > 400 {
-			msg = msg[:400]
-		}
-		return fmt.Sprintf("exit %d: %s", res.ExitCode, msg)
+		return fmt.Sprintf("exit %d: %s", res.ExitCode, textcut.Start(msg, 400))
 	}
 	return fmt.Sprintf("exit %d", res.ExitCode)
 }

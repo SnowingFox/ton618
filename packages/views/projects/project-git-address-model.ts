@@ -4,7 +4,7 @@ import type { CheckoutFix, FixButton, ProjectGitAddress, ProjectGitCheck } from 
 export const gitCheckReason = ({ message, fix }: ProjectGitCheck): string => (fix ? message.replace(/: Settings → .*$/, "") : message);
 
 export interface GitAddressView {
-  /** The line under the field; undefined while the first check runs. */
+  /** The line under the field: only what the person can do something about. */
   line?: string;
   problem: boolean;
   fix?: CheckoutFix;
@@ -43,7 +43,7 @@ export function gitAddressView(input: {
     return { ...view, problem: true, line: message, fix: refused?.fix, fixButton: refused?.fixButton, fixAddress: refused?.address };
   }
   if (view.clears) return { ...view, line: "New cloud threads will have no code to clone" };
-  if (dirty) return { ...view, line: "Saved only if the cloud can clone it with your account" };
+  if (dirty) return view;
   if (!data) {
     return input.loadError ? { ...view, problem: true, canRecheck: true, line: "The address couldn't be checked" } : view;
   }
@@ -52,5 +52,6 @@ export function gitAddressView(input: {
   if (detected && check.ok) {
     return { ...view, offer, line: `${saved ? "The folder's remote is now" : "Not saved yet. The folder's remote is"} ${detected}` };
   }
-  return { ...view, offer, line: gitCheckReason(check), problem: !check.ok, fix: check.fix, fixButton: check.fixButton, fixAddress: check.address, canRecheck: !check.ok };
+  if (check.ok) return view;
+  return { ...view, offer, line: gitCheckReason(check), problem: true, fix: check.fix, fixButton: check.fixButton, fixAddress: check.address, canRecheck: true };
 }

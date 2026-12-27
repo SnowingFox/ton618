@@ -154,6 +154,19 @@ func TestThreadPagingAndAttachmentEndpoints(t *testing.T) {
 		t.Fatalf("expected compacted attachment URL %q, got %+v", wantAttURL, detail.Turns[1].Attachments)
 	}
 
+	// A caller that names no choice gets the address too; only compactAttachments=0 asks for the bytes in the answer.
+	for query, want := range map[string]string{"": wantAttURL, "?limitTurns=2": wantAttURL, "?compactAttachments=0": pngDataURL} {
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/threads/"+thr.ID+query, nil))
+		var d protocol.ThreadDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Turns[len(d.Turns)-1].Attachments[0].DataURL; got != want {
+			t.Errorf("%q: the picture is %.60q, want %.60q", query, got, want)
+		}
+	}
+
 	// 2. GET /api/threads/{id}/history?beforeTurnIndex=4&limit=2&compactAttachments=1
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/threads/%s/history?beforeTurnIndex=4&limit=2&compactAttachments=1", thr.ID), nil))

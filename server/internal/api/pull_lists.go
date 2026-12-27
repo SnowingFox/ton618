@@ -78,15 +78,32 @@ func (s *Server) projectPulls(ctx context.Context, proj protocol.Project, auth g
 	}
 	ctx, cancel := context.WithTimeout(ctx, pullListTime)
 	defer cancel()
+	read := s.startPullRead(key)
+	defer s.endPullRead(read)
 	found, err := host.ListChangeRequests(ctx, ref, auth, githost.ListCROptions{State: "all", Limit: 40})
-	if err != nil {
-		list.Pulls = []protocol.PullRequestInfo{}
-		list.Missing = gitHostAway(err) || errors.Is(err, context.DeadlineExceeded)
-		return list, !reg.Can(ref).LocalCLI && !errors.Is(err, githost.ErrHostUnsupported)
+	if err == nil {
+		list.Pulls = pullRequestInfos(ref, found)
+		if s.keepPulls(read, list) {
+			return list, true
+		}
+	} else if list.Missing = !pullsRefused(err); !list.Missing { // What they saw of it before isn't shown again.
+		s.dropPullLists(func(k string) bool { return k == key }, true)
 	}
-	list.Pulls = pullRequestInfos(ref, found)
-	s.storePRCache(key, ref.RepoPath, list.Pulls, prCacheTTL)
-	return list, true
+	list.Pulls = []protocol.PullRequestInfo{}
+	return list, !reg.Can(ref).LocalCLI && !errors.Is(err, githost.ErrHostUnsupported)
+}
+
+// oncePerRepository leaves out projects without a repository, and all but the first of each repository.
+func oncePerRepository(projects []protocol.Project) (out []protocol.Project) {
+	seen := map[string]bool{}
+	for _, p := range projects {
+		repo := strings.ToLower(protocol.NormalizeRepoRemote(p.RepoURL))
+		if key := p.WorkspaceID + "\x00" + repo; repo != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // pullsOfProjects lists the pull requests of several projects, each repository once and in their order. missing names the
@@ -94,16 +111,7 @@ func (s *Server) projectPulls(ctx context.Context, proj protocol.Project, auth g
 func (s *Server) pullsOfProjects(ctx context.Context, projects []protocol.Project, auth githost.AuthContext, refresh bool) (pulls []protocol.PullRequestInfo, missing []string) {
 	ctx, cancel := context.WithTimeout(ctx, pullListTime)
 	defer cancel()
-	var asked []protocol.Project
-	seen := map[string]bool{}
-	for _, p := range projects {
-		key := strings.ToLower(protocol.NormalizeRepoRemote(p.RepoURL))
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		asked = append(asked, p)
-	}
+	asked := oncePerRepository(projects)
 	type answer struct {
 		at   int
 		list pullList
@@ -209,7 +217,7 @@ func pullListKey(auth githost.AuthContext, account githost.Account, ref githost.
 // forgetPullLists forgets what everybody in a workspace saw of a repository.
 func (s *Server) forgetPullLists(workspaceID string, ref githost.RepoRef) {
 	prefix, suffix := "host\x00"+workspaceID+"\x00", "\x00"+strings.ToLower(ref.NormalizedRemote())
-	s.dropPullLists(func(key string) bool { return strings.HasPrefix(key, prefix) && strings.HasSuffix(key, suffix) })
+	s.dropPullLists(func(key string) bool { return strings.HasPrefix(key, prefix) && strings.HasSuffix(key, suffix) }, false)
 }
 
 // forgetPullListsOf forgets what one person saw, in every workspace.
@@ -220,12 +228,19 @@ func (s *Server) forgetPullListsOf(userID string) {
 	exact, versioned := "\x00user:"+userID+"\x00", "\x00user:"+userID+":"
 	s.dropPullLists(func(key string) bool {
 		return strings.HasPrefix(key, "host\x00") && (strings.Contains(key, exact) || strings.Contains(key, versioned))
-	})
+	}, false)
 }
 
-func (s *Server) dropPullLists(old func(key string) bool) {
+// dropPullLists forgets lists, and keeps those that are being read right now out of the cache. refused: the host said that
+// the person may not see them, so whoever still waits for one doesn't get it either.
+func (s *Server) dropPullLists(old func(key string) bool, refused bool) {
 	s.prCacheMu.Lock()
 	defer s.prCacheMu.Unlock()
+	for read := range s.prReads {
+		if old(read.key) {
+			read.dropped, read.refused = true, read.refused || refused
+		}
+	}
 	for k := range s.prCache {
 		if old(k) {
 			delete(s.prCache, k)

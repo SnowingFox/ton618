@@ -287,11 +287,13 @@ func (s *Server) ensureCaptainMemoryImported(ctx context.Context, bot protocol.T
 
 // loadCaptainMemoryForPreamble is wired into Coordinator.SetCaptainMemoryProvider so captain and
 // integration turns always inject durable Postgres memory (importing legacy MEMORY.md on first read).
-func (s *Server) loadCaptainMemoryForPreamble(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) ([]protocol.CaptainMemory, int, bool, error) {
+func (s *Server) loadCaptainMemoryForPreamble(ctx context.Context, bot protocol.Thread, legacyMemoryMD *string) ([]protocol.CaptainMemory, int, bool, error) {
 	if s.db == nil {
 		return nil, 0, false, nil
 	}
-	s.ensureCaptainMemoryImported(ctx, bot, &legacyMemoryMD)
+	if legacyMemoryMD != nil { // else the file wasn't read, and the import waits for a turn or a request that can read it
+		s.ensureCaptainMemoryImported(ctx, bot, legacyMemoryMD)
+	}
 	entries, counts, err := s.db.ListCaptainMemories(ctx, db.CaptainMemoryFilter{
 		CaptainID:       bot.ID,
 		IncludeArchived: false,
@@ -305,7 +307,8 @@ func (s *Server) loadCaptainMemoryForPreamble(ctx context.Context, bot protocol.
 
 // mirrorCaptainMemoryToHome serializes DB read + mirror write per captain across all active entries
 // so concurrent mutations cannot overwrite newer state with a stale read and >500-entry captains
-// never suffer silent truncation in MEMORY.md or Cloud home snapshots.
+// never suffer silent truncation in MEMORY.md or Cloud home snapshots. A memory that isn't imported yet
+// is only in that file or snapshot, so it stays as it is; the first change after the import writes all of it.
 func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thread, byThreadID string) string {
 	unlock := lockBotFiles(bot.ID)
 	entries, err := s.db.ListAllActiveCaptainMemories(ctx, bot.ID)
@@ -316,7 +319,11 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 	}
 	rendered := memory.RenderMirrorMarkdown(entries)
 
-	if db.IsCloudTargetID(bot.TargetID) {
+	if imported, err := s.db.HasImportedCaptainMemory(ctx, bot.ID); err != nil {
+		log.Printf("memory: import state for mirror %s: %s", bot.ID, errkind.Of(err))
+	} else if !imported {
+		log.Printf("memory: no mirror for %s: its MEMORY.md isn't imported yet", bot.ID)
+	} else if db.IsCloudTargetID(bot.TargetID) {
 		if err := s.db.UpdateBotHomeSnapshotMemory(ctx, bot.ID, rendered); err != nil {
 			log.Printf("memory: update cloud home snapshot %s: %s", bot.ID, errkind.Of(err))
 		}

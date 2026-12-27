@@ -3,6 +3,7 @@ import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
 import { resolveThreadId, type TonCommandRuntime } from '../../runtime';
 import { formatStatus, shortId, truncate } from '../../ui/format';
+import { blockCount, getThreadWindow, lastText, turnCount } from './thread-window';
 import type { ThreadsWatchOptions } from './types';
 
 /**
@@ -37,7 +38,7 @@ export const runThreadsWatchCommand = async (
   let lastStatus = '';
 
   while (true) {
-    const detail = await client.getThread(threadId);
+    const detail = await getThreadWindow(client, threadId, 6);
     const status = detail.thread.status;
 
     if (status !== lastStatus && !isJsonMode(options)) {
@@ -45,20 +46,15 @@ export const runThreadsWatchCommand = async (
         status === 'running' && detail.liveActive === false ? ' [stale]' : '';
       writeLine(
         runtime,
-        `[${shortId(threadId)}] status=${formatStatus(status, colorize)}${stale}  blocks=${detail.blocks.length}`
+        `[${shortId(threadId)}] status=${formatStatus(status, colorize)}${stale}  blocks=${blockCount(detail)}`
       );
       lastStatus = status;
     }
 
     const stopped = status !== 'running' || detail.liveActive === false;
     if (stopped) {
-      const lastText = [...detail.blocks]
-        .reverse()
-        .find((b) => b.kind === 'text');
-      const preview =
-        lastText && lastText.kind === 'text'
-          ? truncate(lastText.content, 240)
-          : undefined;
+      const last = await lastText(client, detail);
+      const preview = last ? truncate(last.content, 240) : undefined;
 
       if (isJsonMode(options)) {
         writeJson(runtime, {
@@ -67,8 +63,8 @@ export const runThreadsWatchCommand = async (
           status,
           liveActive: detail.liveActive,
           stale: status === 'running' && detail.liveActive === false,
-          turnsCount: detail.turns.length,
-          blocksCount: detail.blocks.length,
+          turnsCount: turnCount(detail),
+          blocksCount: blockCount(detail),
           lastTextPreview: preview,
         });
         return status === 'error' ? 1 : 0;

@@ -3,6 +3,7 @@ import {
   integrationMovedTo,
   integrationNames,
   integrationPath,
+  integrationsOf,
   integrationSearchRows,
   type ShownIntegrations,
 } from "./integrations/settings-integrations";
@@ -252,9 +253,15 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   },
 ];
 
+const MOVED: Readonly<Record<string, string>> = {
+  "/settings/devboxes": "/settings/machines",
+  "/settings/account/integrations/gitlab": "/settings/account/integrations",
+  "/settings/integrations/git-hosts": "/settings/account/integrations",
+};
+
 /** Where an older address leads now. `path` is in small letters, without a slash at the end. */
 function movedTo(path: string, integrations?: ShownIntegrations): string | undefined {
-  return path === "/settings/devboxes" ? "/settings/machines" : integrationMovedTo(path, integrations);
+  return integrationAt(path, integrations) ? integrationMovedTo(path, integrations) : MOVED[path];
 }
 
 /** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
@@ -302,6 +309,7 @@ export function settingsNavigation(scope: SettingsScope, search: string, hasAds 
     if (!query && group.scope !== scope) continue;
     const pages = SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
+      if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
       const description = typeof page.description === "function" ? page.description(integrations) : page.description;

@@ -5,11 +5,11 @@ import { runCli } from '../../cli/app';
 const CAPTAIN = '0a7f1c22-3b44-4d55-8e66-7f8899aabbcc';
 const CREW = '5d3e2f10-1111-4222-8333-444455556666';
 
-const create = async (args: string[], crewSandbox?: object, ownRunning?: object) => {
+const create = async (args: string[], crewSandbox?: object, ownRunning?: object, firstMessage: object | undefined = { stored: true }) => {
   const ctx = createTestRuntime(
     ({ path, method }) =>
       method === 'POST' && path === '/api/threads'
-        ? { status: 201, body: { id: CREW, code: 'TH-13', title: 'crew', status: 'idle', harness: 'claude-code', captainId: CAPTAIN, crewSandbox, ownRunning } }
+        ? { status: 201, body: { id: CREW, code: 'TH-13', title: 'crew', status: 'idle', harness: 'claude-code', captainId: CAPTAIN, crewSandbox, ownRunning, firstMessage } }
         : { status: 200, body: { id: CAPTAIN, isCaptain: true, title: 'captain' } },
     { env: { TON618_CAPTAIN_ID: CAPTAIN } }
   );
@@ -53,5 +53,21 @@ describe('where a new crew works', () => {
     const { code, sent } = await create(['--sandbox', 'share', '--message', 'Hi']);
     expect(code).toBe(1);
     expect(sent).toBeUndefined();
+  });
+});
+
+describe('the first message of a new thread', () => {
+  test('says when it waits, and nothing when it has started', async () => {
+    const waits = await create(['--message', 'Build it'], undefined, undefined, { stored: true, waits: 'its computer is offline' });
+    expect(waits.code).toBe(0);
+    expect(waits.out).toContain('Its first message waits: its computer is offline.');
+    expect((await create(['--message', 'Build it'])).out).not.toContain('first message');
+  });
+
+  test('says when the server does not confirm it', async () => {
+    const lost = await create(['--message', 'Build it'], undefined, undefined, { stored: false });
+    expect(lost.out).toContain("didn't confirm that it has the first message");
+    expect(lost.out).toContain('ton threads show TH-13');
+    expect((await create([], undefined, undefined, { stored: false })).out).not.toContain('first message');
   });
 });

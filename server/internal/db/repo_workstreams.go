@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Workstreams (TON-228): queued member messages and the cloud captain home snapshot.
@@ -129,7 +130,7 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return protocol.QueuedMessage{}, fmt.Errorf("commit enqueue: %w", err)
+		return protocol.QueuedMessage{}, fmt.Errorf("commit enqueue: %w: %w", ErrCommitUnknown, err)
 	}
 	return out, nil
 }
@@ -317,9 +318,7 @@ func FitBotHomeSnapshot(snap BotHomeSnapshot) BotHomeSnapshot {
 		return snap
 	}
 	snap.Memory = ""
-	if len(snap.Soul) > MaxBotHomeSnapshotBytes {
-		snap.Soul = snap.Soul[:MaxBotHomeSnapshotBytes]
-	}
+	snap.Soul = textcut.Start(snap.Soul, MaxBotHomeSnapshotBytes)
 	return snap
 }
 

@@ -240,6 +240,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/outcomes/{id}/readings/{rid}", s.handleEditOutcomeReading(true))
 		api.Post("/outcomes/{id}/budget/request", s.handleRequestOutcomeBudget)
 		api.Post("/outcomes/{id}/budget/decide", s.handleDecideOutcomeBudget)
+		api.Post("/outcomes/{id}/proof/decide", s.handleDecideOutcomeProof)
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
@@ -328,6 +329,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
 		api.Get("/threads/{id}/turns/{turnId}/reactions", s.handleListTurnReactions)
+		api.Get("/threads/{id}/turns/{turnId}/blocks/{blockId}/output", s.handleGetToolOutput)
 		api.Get("/threads/{id}/crew-replies/{callId}", s.handleGetCrewReply)
 		api.Post("/threads/{id}/for-owner", s.handleMarkTurnForOwner)
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)

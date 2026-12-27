@@ -135,6 +135,7 @@ export function useEditTurn() {
           api.getThread(threadId, undefined, {
             limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
             compactAttachments: true,
+            shortOutput: true,
           }),
         );
         seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);

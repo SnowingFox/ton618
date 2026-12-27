@@ -70,6 +70,9 @@ type Capabilities struct {
 	WatchPulls bool
 	// LocalCLI: the host's own program can stand in on the person's own computer (gh).
 	LocalCLI bool
+	// NeedsPerson: it serves a turn only when a person is confirmed to have caused it. What others wrote then comes into a
+	// person's turn only when they take it in themselves (turn.HostNeedsPerson).
+	NeedsPerson bool
 	// CheckFirst: a project in the cloud is only made for somebody who can use its repository.
 	CheckFirst bool
 }

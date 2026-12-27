@@ -17,6 +17,7 @@ import { codeArrived } from "./thread-code";
 import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { resetSharedRefs } from "./shared-refs";
+import { noteNodeStatus, readTargetsAgain } from "./target-status";
 import { threadAccessChanged } from "./thread-access-change";
 import { noteThreadQueue } from "./thread-queue-during-read";
 import { scheduleThreadRefresh } from "./thread-refresh";
@@ -174,7 +175,7 @@ export function applyWorkspaceEventToQueryClient(
           );
         },
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      readTargetsAgain(queryClient, true);
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
       refreshThreadFolders(queryClient, { targetId: event.targetId });
       break;
@@ -191,7 +192,7 @@ export function applyWorkspaceEventToQueryClient(
         );
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
-      // Paired devices report online/offline through their node.
+      noteNodeStatus(queryClient, event.nodeId, event.status);
       void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.computers });
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });

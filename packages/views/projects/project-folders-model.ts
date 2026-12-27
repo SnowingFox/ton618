@@ -100,52 +100,18 @@ export function isSelectableGitFolder(entry: { isGitRepo?: boolean } | null | un
   return entry?.isGitRepo === true;
 }
 
-/** Find a directory entry matching `path` (handling `~` vs absolute home paths). */
-export function findDirEntryByPath<T extends { path: string }>(
-  entries: readonly T[] | undefined,
-  path: string,
-  home?: string,
-): T | undefined {
-  if (!entries || entries.length === 0) return undefined;
-  const want = folderKey(path, home);
-  return entries.find((e) => folderKey(e.path, home) === want);
-}
-
-/**
- * Resolve what confirming the machine folder picker would select.
- * When `gitOnly` is true (new machine-folder project creation, M6/M7), enforces verified
- * Git-repository-only selection (`isGitRepo === true`). When `gitOnly` is false (locating,
- * mapping, or repairing legacy plain-folder projects), allows any existing folder.
- */
-export function resolveGitOnlyFolderSelection(input: {
+/** What confirming the folder picker selects: the ticked folders, else the row that was typed for, else the folder that is open. */
+export function resolveFolderSelection(input: {
   picks: readonly string[];
   filter: string;
-  activeRow?: { path: string; isGitRepo?: boolean } | "up";
+  activeRow?: { path: string } | "up";
   browsedDir: string;
-  browsedIsGitRepo: boolean;
-  /** True for new machine-folder project creation; false for legacy locate/add/location repair. */
-  gitOnly?: boolean;
   isTaken?: (path: string) => boolean;
 }): { paths: string[]; labelTarget: string } | null {
-  const requireGit = input.gitOnly ?? true;
-  if (input.picks.length > 0) {
-    return {
-      paths: [...input.picks],
-      labelTarget: input.picks[0]!,
-    };
-  }
-  const active = input.activeRow;
-  if (input.filter && active && active !== "up") {
-    if ((requireGit && !isSelectableGitFolder(active)) || input.isTaken?.(active.path)) {
-      return null;
-    }
-    return { paths: [active.path], labelTarget: active.path };
-  }
-  const cleanDir = input.browsedDir.replace(/\/+$/, "") || "/";
-  if ((requireGit && !input.browsedIsGitRepo) || input.isTaken?.(cleanDir)) {
-    return null;
-  }
-  return { paths: [cleanDir], labelTarget: cleanDir };
+  if (input.picks.length > 0) return { paths: [...input.picks], labelTarget: input.picks[0]! };
+  const { activeRow } = input;
+  const path = input.filter && activeRow && activeRow !== "up" ? activeRow.path : input.browsedDir.replace(/\/+$/, "") || "/";
+  return input.isTaken?.(path) ? null : { paths: [path], labelTarget: path };
 }
 
 /* -------------------------------------------------------------------------- */

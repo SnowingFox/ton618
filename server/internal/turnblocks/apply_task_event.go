@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 func (s *State) applyTaskStarted(ev protocol.StreamEvent, seq int64, ts string) {
@@ -149,7 +150,7 @@ func (s *State) applyTaskUpdated(ev protocol.StreamEvent, seq int64, ts string) 
 	if ev.Summary != "" {
 		blk.Task.Summary = ev.Summary
 	}
-	if ev.OutputDelta != "" {
+	if ev.OutputDelta != "" && len(blk.Task.Output) <= maxTaskOutputBytes { // a longer one has been cut
 		blk.Task.Output = capTaskOutput(blk.Task.Output + ev.OutputDelta)
 	}
 	if ev.Step != nil {
@@ -274,7 +275,7 @@ func capTaskOutput(s string) string {
 	if len(s) <= maxTaskOutputBytes {
 		return s
 	}
-	return s[:maxTaskOutputBytes] + "\n... [output truncated at 512 KiB]\n"
+	return textcut.Start(s, maxTaskOutputBytes) + "\n... [output truncated at 512 KiB]\n"
 }
 
 func mergeBackgroundTaskMetadata(dst, src *protocol.BackgroundTask) {

@@ -15,6 +15,7 @@ func (a automationsOutcomeScheduler) EnsureOutcomeCheck(ctx context.Context, in 
 	return a.svc.EnsureOutcomeCheck(ctx, automations.OutcomeCheck{
 		WorkspaceID: in.WorkspaceID, CaptainID: in.CaptainID, OutcomeID: in.OutcomeID, Metric: in.Metric,
 		Cron: in.Cron, TZ: in.TZ, Prompt: in.Prompt, RunAsUserID: in.RunAsUserID,
+		TimesOnly: in.TimesOnly, Reword: in.Reword, Missing: in.Missing,
 	})
 }
 

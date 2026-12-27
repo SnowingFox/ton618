@@ -27,6 +27,7 @@ func (s *Server) wireCloneTokenSources() {
 		return about
 	})
 	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
+	s.coordinator.SetHostNeedsPerson(s.hostNeedsPerson)
 	s.coordinator.SetSharedSaves(sharedSaves{s})
 	s.coordinator.SetPushLeaveSource(s.pushLeave)
 	s.coordinator.SetOnGitTurnEnded(func(ctx context.Context, turnID string) { s.gitHostRegistry().TurnEnded(ctx, turnID) })

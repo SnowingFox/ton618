@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ExecutionTarget, Project, ProjectFolderCheck } from "@ton618/core";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
-import { folderAccessView, newThreadVisibility, pickedProject, startPlace } from "./project-access-model";
+import { folderAccessView, newThreadVisibility, pickedProject, startPlace, staysOnComputer } from "./project-access-model";
 
 type Input = Parameters<typeof folderAccessView>[0];
 const view = (check?: ProjectFolderCheck, more: Partial<Input> = {}) =>
-  folderAccessView({ scope: "personal", check, cloudEnabled: true, ...more });
+  folderAccessView({ check, cloudEnabled: true, ...more });
 const ok: ProjectFolderCheck = { onlyYou: false, check: { ok: true, status: "ok", message: "" } };
 const refused = (status: ProjectFolderCheck["check"]["status"], message: string, rest: Partial<ProjectFolderCheck> = {}): ProjectFolderCheck => ({
   detected: "https://github.com/acme/story.git",
@@ -19,15 +19,13 @@ describe("folderAccessView (TON-369, TON-408)", () => {
     expect(view()).toEqual({ canRecheck: false, canCreate: false });
   });
 
-  test("a repository the account reaches runs everywhere, for both scopes", () => {
-    for (const scope of ["personal", "workspace"] as const) {
-      expect(view(ok, { scope })).toEqual({ runsOn: "Devices and the cloud", canCreate: true, canRecheck: false });
-    }
+  test("a repository the account reaches runs everywhere", () => {
+    expect(view(ok)).toEqual({ runsOn: "Devices and the cloud", canCreate: true, canRecheck: false });
     expect(view(ok, { cloudEnabled: false }).runsOn).toBe("Devices");
     expect(view(ok, { cloudEnabled: undefined }).runsOn).toBeUndefined(); // not claimed before it is known
   });
 
-  test("no access: only this device, the reason, one action, and no workspace project", () => {
+  test("no access: only this device, the reason and one action", () => {
     const check = refused("no_access", "Connect GitHub to use acme/story: Settings → Account → Integrations → GitHub");
     check.check.fix = "connect_github";
     expect(view(check)).toEqual({
@@ -36,18 +34,13 @@ describe("folderAccessView (TON-369, TON-408)", () => {
       fix: "connect_github",
       canRecheck: true,
       canCreate: true,
-      workspaceOff: "This folder can only be a personal project for now",
     });
-    // Somebody who picked Workspace reads why the switch went back.
-    expect(view(check, { scope: "workspace" }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
-    expect(view(check, { fellBack: true }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
   });
 
-  test("on a computer the workspace shares, such a folder may be a workspace project", () => {
-    const check = refused("no_remote", "The folder has no Git remote", { onlyYou: false });
-    expect(view(check, { scope: "workspace" })).toMatchObject({ runsOn: "This shared device", reason: "The folder has no Git remote.", canCreate: true });
-    expect(view(check, { scope: "workspace" }).workspaceOff).toBeUndefined();
-    expect(view(check).runsOn).toBe("Only this device");
+  test("somebody who chose Workspace reads that a folder is only theirs", () => {
+    expect(view(ok, { wantedWorkspace: true }).reason).toBe("A folder on your computer is only for you.");
+    expect(view(refused("no_remote", "The folder has no Git remote"), { wantedWorkspace: true }).reason).toBe("The folder has no Git remote. A folder on your computer is only for you.");
+    expect(view(ok).reason).toBeUndefined();
   });
 
   test("a silent host doesn't sound like missing access", () => {
@@ -63,11 +56,10 @@ describe("folderAccessView (TON-369, TON-408)", () => {
   });
 
   test("a failed check is never shared", () => {
-    expect(view(undefined, { failed: true, scope: "workspace" })).toMatchObject({
-      runsOn: "Only this device", notChecked: true, canCreate: true, canRecheck: true, workspaceOff: expect.any(String),
-      reason: "The folder's Git remote couldn't be checked, so it can only be personal for now.",
+    expect(view(undefined, { failed: true })).toMatchObject({
+      runsOn: "Only this device", notChecked: true, canCreate: true, canRecheck: true,
+      reason: "The folder's Git remote couldn't be checked, so it stays on this device for now.",
     });
-    expect(view(undefined, { failed: true, fellBack: true }).reason).toContain("it can only be personal");
   });
 
   test("one of several folders is the reason, and can be left out", () => {
@@ -102,11 +94,12 @@ describe("startPlace", () => {
     expect(start({ projectKnown: false }).onCloud).toBe(false); // it may be one that stays on its device
   });
 
-  test("a choice that doesn't fit is kept and says why", () => {
-    expect(start({ project: onMac, choice: "linux" })).toEqual({ onCloud: false, target: linux, chosen: true, problem: why });
-    expect(start({ project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual({ onCloud: true, chosen: false, problem: why });
-    expect(start({ project: onMac, choice: "mac" }).problem).toBeUndefined();
-    expect(start({ choice: "linux" }).problem).toBeUndefined();
+  test("a project that stays on its computer has no choice, whatever was picked before (TON-533)", () => {
+    expect(staysOnComputer(onMac)).toBe(true);
+    for (const choice of ["linux", "mac", CLOUD_AUTO_TARGET_ID, null]) expect(start({ project: onMac, choice })).toMatchObject({ onCloud: false, target: mac, chosen: false, problem: undefined });
+    expect(staysOnComputer(project({ anyDevice: true, cloud: true, machines: false }))).toBe(false);
+    expect(staysOnComputer({} as Project)).toBe(false); // a server from before runsOn
+    expect(start({ choice: "linux" })).toMatchObject({ target: linux, chosen: true });
   });
 
   test("what isn't known yet is waited for, and only when it matters", () => {
@@ -115,8 +108,6 @@ describe("startPlace", () => {
     expect(start({ devices: undefined, project: onMac })).toEqual(loading);
     expect(start({ devices: undefined }).onCloud).toBe(true);
     expect(start({ cloudEnabled: undefined })).toEqual(loading);
-    expect(start({ cloudEnabled: undefined, project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual(loading);
-    expect(start({ cloudEnabled: undefined, project: onMac, choice: "linux" })).toMatchObject({ target: linux, problem: why });
     expect(start({ cloudEnabled: undefined, project: onMac })).toMatchObject({ target: mac, problem: undefined });
   });
 

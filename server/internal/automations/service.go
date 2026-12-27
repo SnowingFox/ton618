@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -487,7 +488,7 @@ func SendFailureReason(err error) string {
 	}
 	msg := strings.TrimSpace(err.Error())
 	if len(msg) > 300 {
-		msg = msg[:300] + "…"
+		msg = textcut.Start(msg, 300) + "…"
 	}
 	return msg
 }
@@ -930,111 +931,38 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 	}
 }
 
-/* -------------------------------------------------------------------------- */
-/* Outcome checks (TON-169)                                                   */
-/* -------------------------------------------------------------------------- */
-
-// OutcomeCheck is the scheduled check of an outcome: an automation on the outcome's captain.
-type OutcomeCheck struct {
-	WorkspaceID string
-	CaptainID   string
-	OutcomeID   string
-	Metric      string
-	Cron        string
-	TZ          string
-	Prompt      string
-	RunAsUserID string
-}
-
-// EnsureOutcomeCheck creates or updates the check automation of an outcome (one per outcome)
-// and returns its id. It runs in the captain's own thread, as RunAsUserID.
-func (s *Service) EnsureOutcomeCheck(ctx context.Context, in OutcomeCheck) (string, error) {
-	if strings.TrimSpace(in.OutcomeID) == "" || strings.TrimSpace(in.CaptainID) == "" {
-		return "", errors.New("an outcome check needs an outcome and a captain")
-	}
-	sched, err := ParseSchedule(in.Cron, in.TZ)
-	if err != nil {
-		return "", err
-	}
-	now := s.now()
-	next := sched.Next(now)
-	trig := []db.AutomationTriggerRow{{Kind: string(protocol.AutomationTriggerSchedule), Cron: sched.Expr, Timezone: tzName(in.TZ), NextFireAt: &next}}
-	name := "Outcome check · " + firstNonEmpty(in.Metric, "metric")
-	if existing, err := s.db.GetAutomationByOutcome(ctx, in.OutcomeID); err == nil {
-		row := existing.AutomationRow
-		row.Name, row.Instructions, row.CaptainID, row.OutcomeMetric = name, in.Prompt, in.CaptainID, in.Metric
-		if in.RunAsUserID != "" {
-			row.RunAsUserID = in.RunAsUserID
+// SetEnabled turns an automation on or off. Turning it on restarts its schedules from now, so
+// the time it was off is not folded into a catch-up run. What waits for an approval stays off.
+func (s *Service) SetEnabled(ctx context.Context, automationID string, on bool) error {
+	for try := 1; ; try++ {
+		a, err := s.db.GetAutomationAnyWorkspace(ctx, automationID)
+		if err != nil {
+			return err
 		}
-		if _, err := s.db.UpdateAutomation(ctx, row, trig); err != nil {
-			return "", err
-		}
-		s.broadcastAutomation(ctx, row.WorkspaceID, row.ID)
-		return row.ID, nil
-	}
-	rec, _, err := s.db.CreateAutomation(ctx, db.AutomationRow{
-		WorkspaceID:     in.WorkspaceID,
-		Name:            name,
-		Instructions:    in.Prompt,
-		TargetKind:      string(protocol.AutomationTargetCaptain),
-		CaptainID:       in.CaptainID,
-		ThreadMode:      string(protocol.AutomationThreadSingle),
-		RunAsUserID:     in.RunAsUserID,
-		CreatedByUserID: in.RunAsUserID,
-		Enabled:         true,
-		OutcomeID:       in.OutcomeID,
-		OutcomeMetric:   in.Metric,
-	}, trig)
-	if err != nil {
-		return "", err
-	}
-	s.broadcastAutomation(ctx, rec.WorkspaceID, rec.ID)
-	return rec.ID, nil
-}
-
-// RemoveOutcomeCheck deletes an outcome's check automation.
-func (s *Service) RemoveOutcomeCheck(ctx context.Context, automationID string) error {
-	a, err := s.db.GetAutomationAnyWorkspace(ctx, automationID)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
+		row := a.AutomationRow
+		if row.Enabled == on && (on || row.DisabledReason == "") {
 			return nil
 		}
-		return err
-	}
-	if err := s.db.DeleteAutomation(ctx, a.WorkspaceID, a.ID); err != nil {
-		return err
-	}
-	if s.hooks.Broadcast != nil {
-		s.hooks.Broadcast(protocol.WorkspaceEvent{WorkspaceID: a.WorkspaceID, Type: "automation.deleted", AutomationID: a.ID})
-	}
-	return nil
-}
-
-// SetEnabled turns an automation on or off. Turning it on restarts its schedules from now, so
-// the time it was off is not folded into a catch-up run.
-func (s *Service) SetEnabled(ctx context.Context, automationID string, on bool) error {
-	a, err := s.db.GetAutomationAnyWorkspace(ctx, automationID)
-	if err != nil {
-		return err
-	}
-	row := a.AutomationRow
-	if row.Enabled == on && (on || row.DisabledReason == "") {
+		if on && row.Approval != "" && row.Approval != string(protocol.AutomationApprovalApproved) {
+			return nil
+		}
+		row.Enabled = on
+		row.DisabledReason = ""
+		var trig []db.AutomationTriggerRow
+		if on {
+			trig = RescheduleFrom(a.Triggers, s.now())
+		}
+		if _, err := s.db.UpdateAutomation(ctx, row, a.UpdatedAt, trig); errors.Is(err, db.ErrConflict) && try < 5 {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if !on {
+			_ = s.db.ClearAutomationRetries(ctx, a.ID)
+		}
+		s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
 		return nil
 	}
-	row.Enabled = on
-	row.DisabledReason = ""
-	var trig []db.AutomationTriggerRow
-	if on {
-		trig = RescheduleFrom(a.Triggers, s.now())
-	}
-	if _, err := s.db.UpdateAutomation(ctx, row, trig); err != nil {
-		return err
-	}
-	if !on {
-		_ = s.db.ClearAutomationRetries(ctx, a.ID)
-	}
-	s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
-	return nil
 }
 
 // RescheduleFrom returns triggers with their cursor recomputed from now.

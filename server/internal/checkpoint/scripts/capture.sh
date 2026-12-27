@@ -8,7 +8,7 @@
 #   cp/repos/<i>/worktree_of            main checkout path (worktrees)
 #   cp/repos/<i>/head                   HEAD commit ("" when unborn)
 #   cp/repos/<i>/branch                 checked-out branch ("" when detached)
-#   cp/repos/<i>/remote                 origin (or first remote) URL
+#   cp/repos/<i>/remote                 origin (or first remote) URL: "<in the config>\t<after insteadOf rules>"
 #   cp/repos/<i>/upstream               upstream of the branch (origin/main)
 #   cp/repos/<i>/refs                   "<sha> refs/heads/<name>" lines (main checkouts)
 #   cp/repos/<i>/bundle                 unpushed commits (git bundle, main checkouts)
@@ -128,7 +128,9 @@ capture_checkout() { # path kind main
 	fi
 	remote=""
 	if [ -n "$remote_name" ]; then
-		remote="$(git -C "$repo" remote get-url "$remote_name" 2>/dev/null || true)"
+		# As the config says it, a tab, and where git goes: target.ParseRemoteAddress decides.
+		remote="$(git -C "$repo" config --get-all "remote.$remote_name.url" 2>/dev/null | head -n 1 || true)"
+		remote+=$'\t'"$(git -C "$repo" remote get-url "$remote_name" 2>/dev/null || true)"
 	fi
 	upstream=""
 	if [ -n "$branch" ]; then

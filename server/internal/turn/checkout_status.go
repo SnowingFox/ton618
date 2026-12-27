@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ErrorCodeCheckoutFailed ends a turn whose project repository couldn't be checked out on the
@@ -440,10 +442,10 @@ func shortCheckoutReason(msg string) string {
 		}
 		l = strings.TrimRight(l, ". ")
 		if len(l) > 90 {
-			l = l[:87] + "…"
+			l = textcut.Start(l, 87) + "…"
 		}
 		if l != "" {
-			return strings.ToLower(l[:1]) + l[1:]
+			return withFirstLetter(l, unicode.ToLower)
 		}
 	}
 	return "something went wrong"
@@ -483,6 +485,9 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
+	if last.Intent == protocol.TurnIntentReadWaiting && input.CausedDirectly { // only a person reads now (TON-541)
+		input.Intent = last.Intent
+	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 
