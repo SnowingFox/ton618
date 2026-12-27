@@ -14,6 +14,7 @@ import {
   fitShellTerminal,
   type ShellTerminalLike,
 } from "./shell-model";
+import { isTerminalReply } from "./shell-held-input";
 import { ShellPaste } from "./shell-paste";
 import { shellSessionCache } from "./shell-session-cache";
 
@@ -203,6 +204,7 @@ export function useShellTerminal({
         read: readClipboardText,
         paste: (text) => term.paste(text),
         send,
+        isReply: isTerminalReply,
         onLost: () => onLostPasteRef.current(),
       });
 

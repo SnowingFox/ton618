@@ -149,6 +149,27 @@ describe.skipIf(!hasChromium())("a terminal that connects again by itself (TON-5
     });
   }, TIMEOUT);
 
+  for (const late of ["old text", "", null]) {
+    test(`a paste for the earlier shell takes nothing from the line at the new one (${JSON.stringify(late)})`, async () => {
+      await shell({ answers: [slept[0], [ready({ pid: 8, message: NEW }), prompt]] }, async ({ page, seen, at, until, bar }) => {
+        await at("connected");
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { readText: () => new Promise((r) => { window.provide = r; }) } }));
+        await page.keyboard.press("Control+Shift+v");
+        slept.server.say(asleep);
+        await bar.waitFor();
+        await wakeElsewhere(page, seen);
+        await at("connected");
+        await page.locator(".xterm-screen").click({ force: true });
+        await page.keyboard.type("echo ");
+        await page.evaluate((text) => window.provide(text), late);
+        await page.keyboard.type("date");
+        await page.keyboard.press("Enter");
+        await until("the whole line", () => seen.typed.join("").endsWith("\r"));
+        expect(seen.typed.join("")).toBe("echo date\r");
+      });
+    }, TIMEOUT);
+  }
+
   test("a panel that is opened again still knows that its shell goes on", async () => {
     await shell({ answers: [(ws) => { slept.server = ws; ws.say(ready({ keepsShell: true })); ws.say(prompt); }, [asleep], [ready({ reattached: true, keepsShell: true })]], wake: woken }, async ({ page, seen, at, bar }) => {
       await at("connected");

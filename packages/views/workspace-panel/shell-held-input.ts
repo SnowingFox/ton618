@@ -10,6 +10,11 @@ export function isTypedInput(data: string): boolean {
   return data.length > 0 && !BY_ITSELF.test(data);
 }
 
+/** What a terminal answers to a program. The pointer is the person's, and stays in its order with the keys. */
+export function isTerminalReply(data: string): boolean {
+  return data.length > 0 && !isTypedInput(data) && !data.includes(`${ESC}[<`) && !data.includes(`${ESC}[M`);
+}
+
 /** As much as the server takes at once would be 2 MB. Nobody types that, and a paste of that size is better done again. */
 export const MAX_HELD_INPUT = 64 * 1024;
 /** Ctrl and an arrow. Anything longer is a paste. */

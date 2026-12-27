@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HeldInput, MAX_HELD_INPUT, NEW_SHELL_NOTE, isTypedInput, settleHeldInput, shellReconnectDelayMs } from "./shell-held-input";
+import { HeldInput, MAX_HELD_INPUT, NEW_SHELL_NOTE, isTerminalReply, isTypedInput, settleHeldInput, shellReconnectDelayMs } from "./shell-held-input";
 
 const held = (...parts: string[]) => {
   const h = new HeldInput();
@@ -15,6 +15,10 @@ describe("what is typed while a terminal has no connection (TON-581)", () => {
     for (const data of ["l", "\r", "\u0003", "\u001b", "\u001b[A", "\u001bOP", "你", "\u001b[200~a paste\u001b[201~"]) {
       expect([data, isTypedInput(data)]).toEqual([data, true]);
     }
+  });
+
+  test("the pointer is no answer of the terminal", () => {
+    expect([isTerminalReply("\u001b[12;40R"), isTerminalReply("\u001b[I"), isTerminalReply("\u001b[<0;10;5M"), isTerminalReply("l"), isTerminalReply("")]).toEqual([true, true, false, false, false]);
   });
 
   test("the shell it was typed for gets it, in its order", () => {
