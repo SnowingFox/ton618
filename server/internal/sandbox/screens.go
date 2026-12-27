@@ -12,6 +12,8 @@ import (
 const (
 	// Output right after a screen was opened or changed its size is only the picture drawn again.
 	screenSettles = 10 * time.Second
+	// So long before a pause can begin, input is counted before it goes on. The servers' clocks differ.
+	screenRisk = 5 * time.Second
 	// A desktop always draws something: its clock, a cursor that blinks. This much in a minute is more than that.
 	desktopOutput = 64 << 10
 )
@@ -35,6 +37,7 @@ type ScreenOptions struct {
 // Screen is one open terminal or desktop. It keeps the sandbox awake for as long as ScreenLimits say.
 type Screen struct {
 	s    *Service
+	ctx  context.Context
 	id   string
 	o    ScreenOptions
 	kick chan struct{}
@@ -45,6 +48,8 @@ type Screen struct {
 	minute        time.Time // of a desktop's output
 	bytes         int
 	told          ScreenNews
+	safe          time.Time // until then no pause begins by itself
+	last          time.Time // from here on no input keeps it (zero = not known)
 
 	looks    sync.Mutex // guards what follows
 	sleepsAt time.Time  // as told
@@ -56,7 +61,7 @@ type Screen struct {
 // OpenScreen starts to look after a screen until ctx ends.
 func (s *Service) OpenScreen(ctx context.Context, id string, o ScreenOptions) *Screen {
 	now := s.now()
-	c := &Screen{s: s, id: id, o: o, kick: make(chan struct{}, 1), settled: now.Add(screenSettles)}
+	c := &Screen{s: s, ctx: ctx, id: id, o: o, kick: make(chan struct{}, 1), settled: now.Add(screenSettles)}
 	if o.Asked {
 		c.input = now
 	}
@@ -83,19 +88,41 @@ func (s *Service) OpenScreen(ctx context.Context, id string, o ScreenOptions) *S
 	return c
 }
 
-// Input says that somebody typed or moved the pointer.
-func (c *Screen) Input() {
+// Input says that somebody typed or moved the pointer, before it goes to the sandbox. false: it must not go there any more,
+// because the sandbox is about to sleep.
+func (c *Screen) Input() bool {
 	now := c.s.now()
 	c.mu.Lock()
 	c.input = now
-	soon := c.told.SleepsIn > 0 && !c.told.Final
+	safe, last := now.Before(c.safe), c.last
+	soon := !safe || c.told.SleepsIn > 0 && !c.told.Final
 	c.mu.Unlock()
+	taken := safe || c.claim(now, last)
 	if soon {
 		select {
 		case c.kick <- struct{}{}:
 		default:
 		}
 	}
+	return taken
+}
+
+// claim counts input as a use while a save may run, so that this save doesn't permit the pause. Whichever is first in the
+// database wins.
+func (c *Screen) claim(now, last time.Time) bool {
+	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
+	defer cancel()
+	r, err := c.s.db.GetCloudSandbox(ctx, c.id)
+	if err != nil || r.ShownState() != protocol.CloudSandboxRunning {
+		return false
+	}
+	if r.BusyHolder != "" || c.s.Busy(c.id) {
+		return true
+	}
+	if !last.IsZero() && !now.Before(last) {
+		return false
+	}
+	return c.s.Use(ctx, c.id) == nil
 }
 
 // Redrawn says that the screen changed its size.
@@ -190,8 +217,35 @@ func (c *Screen) look(ctx context.Context) bool {
 			}
 		}
 	}
+	c.plan(ctx, r, end, held, now)
 	c.warn(ctx, r, end, held, now)
 	return true
+}
+
+// plan notes until when input can go on without a look into the database.
+func (c *Screen) plan(ctx context.Context, r db.CloudSandboxRow, end ScreenEnd, held bool, now time.Time) {
+	idle := c.s.cfg.IdleAfter
+	var safe, last time.Time
+	if held { // the idle clock begins when the turn ends
+		safe = now.Add(idle)
+	} else if r.ExpiresAt != nil && c.using != nil {
+		safe = *r.ExpiresAt
+	}
+	if end.Final && !held {
+		last = end.At
+	}
+	if _, _, near := c.s.ranTooLong(ctx, r, now.Add(idle)); near {
+		limit := r.LastRunningAt.Add(c.s.longestRun(ctx, r).Max)
+		if safe.After(limit) {
+			safe = limit
+		}
+		if last.IsZero() || limit.Before(last) {
+			last = limit
+		}
+	}
+	c.mu.Lock()
+	c.safe, c.last = safe.Add(-min(screenRisk, idle/10)), last
+	c.mu.Unlock()
 }
 
 // end merges what this screen saw with what the others did.

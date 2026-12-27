@@ -42,13 +42,14 @@ func inFront(stats string) (busy, found bool) {
 	if lines[len(lines)-1] != "end" {
 		return true, false
 	}
+	fronts, seen := map[int]bool{}, map[int]bool{}
 	for _, line := range lines[:len(lines)-1] {
 		open, shut := strings.IndexByte(line, '('), strings.LastIndexByte(line, ')') // a name can hold anything
 		if open < 0 || shut < open {
 			continue
 		}
 		name, f := line[open+1:shut], strings.Fields(line[shut+1:]) // state ppid pgrp session tty_nr tpgid
-		if len(f) < 6 || f[0] == "Z" {
+		if len(f) < 6 {
 			continue
 		}
 		var n [4]int // pgrp session tty_nr tpgid
@@ -58,12 +59,20 @@ func inFront(stats string) (busy, found bool) {
 			n[i], bad = v, bad || err != nil
 		}
 		group, session, tty, front := n[0], n[1], n[2], n[3]
-		if major := tty >> 8 & 0xfff; bad || front <= 0 || tty != 0 && (major < 136 || major > 143) { // gVisor says 0 for every tty
+		if !bad {
+			seen[group] = true
+		}
+		if major := tty >> 8 & 0xfff; bad || f[0] == "Z" || front <= 0 || tty != 0 && (major < 136 || major > 143) { // gVisor says 0 for every tty
 			continue
 		}
-		found = true
+		found, fronts[front] = true, true
 		// In front of its shell, or a program that took the shell's place.
 		if group == front && (group != session || !slices.Contains(shellNames, strings.TrimPrefix(name, "-"))) {
+			return true, true
+		}
+	}
+	for front := range fronts {
+		if !seen[front] { // the list is not complete
 			return true, true
 		}
 	}

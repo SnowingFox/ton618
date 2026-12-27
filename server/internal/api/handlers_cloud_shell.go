@@ -387,6 +387,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	access := newInputAccess(r, threadRecheck, onRevoked)
 
 	asked := askedFor(r)
+	attach := ctx // for the connection to the shell
+	if !asked {
+		attach = sandbox.AttachOnly(ctx)
+	}
 	if no := s.shellRefusal(row, asked); no != nil {
 		_ = writeJSONMsg(*no)
 		writeClose(websocket.CloseNormalClosure, no.Code)
@@ -421,13 +425,13 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	// Try reattaching when a PID or tag is requested; on ErrNotFound (e.g. PID
 	// already exited) fall through cleanly and start a fresh shell at cwd.
 	if reqPID != 0 || reqTag != "" {
-		sess, cerr := s.cloud.ConnectPTY(ctx, row, reqPID, reqTag)
+		sess, cerr := s.cloud.ConnectPTY(attach, row, reqPID, reqTag)
 		if cerr == nil && sess != nil {
 			ptySess = sess
 			reattached = true
 		} else if cerr != nil && !errors.Is(cerr, sandbox.ErrNotFound) {
 			if ctx.Err() == nil {
-				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: cerr.Error()})
+				_ = writeJSONMsg(shellConnectProblem(cerr))
 				writeClose(websocket.CloseNormalClosure, "connect failed")
 			}
 			return
@@ -436,7 +440,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if !reattached {
-		sess, serr := s.cloud.StartPTY(ctx, row, sandbox.PTYSpec{
+		sess, serr := s.cloud.StartPTY(attach, row, sandbox.PTYSpec{
 			Cmd:  defaultCloudShellCmd(),
 			Cwd:  cwd,
 			User: "user",
@@ -658,6 +662,14 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		},
 	)
 
+	// tooLate ends the connection: the sandbox goes to sleep, and what was typed last went nowhere.
+	tooLate := func() {
+		msg := asleepMsg
+		msg.Unsent = true
+		_ = writeJSONMsg(msg)
+		writeClose(websocket.CloseNormalClosure, msg.Code)
+	}
+
 	// Pump browser input / control → envd PTY.
 	for frame := range sc.clientFrames {
 		switch frame.msgType {
@@ -665,8 +677,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			if len(frame.payload) == 0 || !access.ok(ctx) {
 				continue
 			}
-			if isTyped(frame.payload) {
-				screen.Input()
+			if isTyped(frame.payload) && !screen.Input() {
+				tooLate()
+				goto done
 			}
 			coalescer.enqueue(frame.payload)
 
@@ -686,8 +699,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			case "here": // a key that types nothing, or a click
 				screen.Input()
 			case "input":
-				if isTyped([]byte(msg.Data)) {
-					screen.Input()
+				if isTyped([]byte(msg.Data)) && !screen.Input() {
+					tooLate()
+					goto done
 				}
 				coalescer.enqueue([]byte(msg.Data))
 			case "resize":
@@ -697,7 +711,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				_ = ptySess.Resize(rctx, nc, nr)
 				rcancel()
 			case "signal":
-				screen.Input()
+				if !screen.Input() {
+					tooLate()
+					goto done
+				}
 				sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
 				_ = ptySess.Signal(sctx, msg.Signal)
 				scancel()

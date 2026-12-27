@@ -220,6 +220,16 @@ export function closeShellSocket(
   }
 }
 
+/** A frame without data. Nothing happens when the connection is gone: its end is handled where it is seen. */
+export function sendShellFrame(ws: Pick<WebSocket, "readyState" | "send"> | null | undefined, type: "ping" | "here" | "terminate"): void {
+  if (ws?.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify({ type }));
+  } catch {
+    // It has just ended.
+  }
+}
+
 /** Max raw input bytes per WebSocket frame (well under the server's 256 KiB WS frame limit). */
 export const SHELL_INPUT_CHUNK_BYTES = 32 * 1024;
 
@@ -394,7 +404,7 @@ export type ShellServerFrame =
     }
   | { type: "sleeps"; news: SleepNews | null }
   | { type: "exit"; exitCode?: number; status?: string; message?: string }
-  | { type: "error"; code?: string; message?: string }
+  | { type: "error"; code?: string; message?: string; /** The last input went nowhere. */ unsent?: boolean }
   | { type: "pong" };
 
 export function parseShellServerFrame(raw: string): ShellServerFrame | null {
@@ -437,6 +447,7 @@ export function parseShellServerFrame(raw: string): ShellServerFrame | null {
           type: "error",
           code: typeof parsed.code === "string" ? parsed.code : undefined,
           message: typeof parsed.message === "string" ? parsed.message : undefined,
+          ...(parsed.unsent === true ? { unsent: true } : {}),
         };
       case "pong":
         return { type: "pong" };

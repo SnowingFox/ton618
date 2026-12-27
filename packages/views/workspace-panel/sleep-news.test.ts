@@ -17,8 +17,9 @@ describe("the line before a sandbox sleeps (TON-583)", () => {
     expect(line({ ...news, final: true }, "desktop")).toBe("Files stay, open programs end in 2m 0s");
     expect(line({ ...news, final: true, ends: false }, "shell")).toBe("Sleeps in 2m 0s");
     expect(line(news, "shell", 130_000)).toBe("Any key keeps this shell, else it ends now");
-    expect(asleepWords("shell", true)).toBe("Asleep. This shell has ended. Any key wakes it.");
-    expect(asleepWords("desktop", false)).toBe("Asleep. Any key wakes it.");
+    expect(asleepWords("shell", true)).toBe("Asleep. This shell has ended.");
+    expect(asleepWords("desktop", true)).toBe("Asleep. Open programs have ended.");
+    expect(asleepWords("desktop", false)).toBe("Asleep.");
   });
 
   test("the server's frames", () => {
@@ -26,6 +27,7 @@ describe("the line before a sandbox sleeps (TON-583)", () => {
     expect(readSleepNews({})).toBeNull();
     expect(readDesktopFrame('{"type":"sleeps"}')).toBeNull();
     expect(readDesktopFrame('{"type":"error","code":"sandbox_sleeping"}')).toBe("asleep");
+    expect(readDesktopFrame('{"type":"error","code":"sandbox_sleeping","unsent":true}')).toBe("too late");
     expect([readDesktopFrame("{"), readDesktopFrame("null"), readDesktopFrame('{"type":"pong"}')]).toEqual([undefined, undefined, undefined]);
   });
 

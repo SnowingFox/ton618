@@ -17,11 +17,11 @@ export function readSleepNews(frame: { sleepsIn?: unknown; final?: unknown; ends
 }
 
 /** A text frame of a desktop's connection. undefined = it says nothing about sleep. */
-export function readDesktopFrame(raw: string): SleepNews | null | "asleep" | undefined {
+export function readDesktopFrame(raw: string): SleepNews | null | "asleep" | "too late" | undefined {
   try {
-    const frame = JSON.parse(raw) as { type?: unknown; code?: unknown; sleepsIn?: unknown; final?: unknown; ends?: unknown } | null;
+    const frame = JSON.parse(raw) as { type?: unknown; code?: unknown; unsent?: unknown; sleepsIn?: unknown; final?: unknown; ends?: unknown } | null;
     if (frame?.type === "sleeps") return readSleepNews(frame);
-    if (frame?.type === "error" && frame.code === "sandbox_sleeping") return "asleep";
+    if (frame?.type === "error" && frame.code === "sandbox_sleeping") return frame.unsent === true ? "too late" : "asleep";
   } catch {
     // Not ours.
   }
@@ -39,11 +39,13 @@ export function sleepWords(news: SleepNews, screen: "shell" | "desktop", now: nu
   return { text, time: left > 0 ? formatDuration(left * 1000) : "" };
 }
 
-/** What the tab says while its sandbox sleeps. ended: what ran in it is gone. */
+/** What the tab says while its sandbox sleeps. ended: what ran in it is gone. Any key or click wakes it. */
 export function asleepWords(screen: "shell" | "desktop", ended: boolean): string {
-  const gone = screen === "shell" ? "This shell has ended. " : "Open programs have ended. ";
-  return `Asleep. ${ended ? gone : ""}Any key wakes it.`;
+  if (!ended) return "Asleep.";
+  return screen === "shell" ? "Asleep. This shell has ended." : "Asleep. Open programs have ended.";
 }
+
+export const TOO_LATE = "Your last input came too late and was not sent.";
 
 /** Whether a key says that somebody wants the sandbox back. A shortcut of the browser or a lone Shift doesn't. */
 export function isWakingKey(ev: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }): boolean {

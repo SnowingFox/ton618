@@ -55,7 +55,7 @@ export const DesktopStopped = React.forwardRef<HTMLDivElement, DesktopStoppedPro
           ) : undefined
         }
       >
-        {wakes ? asleepWords("desktop", programsEnded) : asleep ? "Asleep." : `${error?.title ?? note}.`}
+        {asleep ? asleepWords("desktop", programsEnded) : `${error?.title ?? note}.`}
       </Notice>
     </div>
   );

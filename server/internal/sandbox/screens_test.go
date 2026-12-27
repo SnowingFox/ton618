@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -268,15 +269,28 @@ func TestTheInputOfOneScreenCountsForAll(t *testing.T) {
 	b := newScreens(t, false)
 	other := b.make()
 	mine, _ := b.open(b.svc, sandbox.ScreenOptions{Asked: true, Tell: func(sandbox.ScreenNews) {}})
+	b.shared(0) // before the clock moves
 	b.open(other, sandbox.ScreenOptions{Desktop: true})
 	b.walk(0, 50*time.Minute, func(at time.Duration) {
 		if at == 24*time.Minute {
 			mine.Input()
+			b.shared(at) // the other server can know it only from here on
 		}
 	})
 	b.at(52 * time.Minute)
 	b.hears("the one that nobody touched", sandbox.ScreenNews{SleepsIn: 2 * time.Minute, Ends: true})
 	b.ends("28 minutes after the key", 54*time.Minute)
+}
+
+// shared waits until the last input is in the database.
+func (b *screens) shared(want time.Duration) {
+	b.t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if at, _, err := b.store.SeeCloudScreens(context.Background(), b.row.ID, time.Time{}, time.Time{}); err == nil && at.Equal(b.start.Add(want)) {
+			return
+		}
+	}
+	b.t.Fatal("the input is not shared")
 }
 
 // What is typed after the time is over is new work: a save that runs doesn't end it. The terminal may not have looked since.
@@ -296,23 +310,112 @@ func keyDuringTheSave(t *testing.T, every time.Duration) {
 	b.hears("two minutes before", sandbox.ScreenNews{SleepsIn: 2 * time.Minute, Ends: true})
 	b.at(31 * time.Minute)
 	time.Sleep(200 * time.Millisecond) // some looks
+	// Another server writes its own input just now, so a look has to wait. The key must count without one.
+	ctx := context.Background()
+	other, err := b.store.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Rollback(ctx) }()
+	if _, err := other.Exec(ctx, `SELECT 1 FROM cloud_screens WHERE sandbox_id = $1 FOR UPDATE`, b.row.ID); err != nil {
+		t.Fatal(err)
+	}
 	var once sync.Once
 	b.svc.SetWorkSaver(saverFunc(func() (sandbox.SavedWork, error) {
 		once.Do(func() {
 			uses := b.get(b.row.ID).UseCount
-			s.Input()
-			for end := time.Now().Add(5 * time.Second); b.get(b.row.ID).UseCount != uses+1; time.Sleep(5 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Error("the key is no use of the sandbox")
-					return
-				}
+			if !s.Input() {
+				t.Error("the key must not go to the sandbox, although it runs on")
+			}
+			if b.get(b.row.ID).UseCount <= uses {
+				t.Error("the key goes to the sandbox and is no use of it yet")
 			}
 		})
 		return proven.saved, nil
 	}))
 	b.sleeps("somebody types during the save", false)
+	_ = other.Rollback(ctx)
 	b.hears("a key", sandbox.ScreenNews{})
 	b.ends("a key", 36*time.Minute)
+}
+
+// Where the pause was first, or the time is over for good, a key goes nowhere, and whoever typed it is told.
+func TestAKeyThatIsTooLateGoesNowhere(t *testing.T) {
+	b := newScreens(t, false)
+	s, _ := b.open(b.svc, sandbox.ScreenOptions{Asked: true})
+	b.walk(0, 26*time.Minute, nil)
+	if !s.Input() {
+		t.Fatal("a key in use is refused")
+	}
+	b.at(60 * time.Minute)
+	b.sleeps("nobody used it", true)
+	if s.Input() {
+		t.Error("a key goes to a sandbox that sleeps")
+	}
+
+	b = newScreens(t, false)
+	s, _ = b.open(b.svc, sandbox.ScreenOptions{Asked: true})
+	b.walk(0, 11*time.Hour+58*time.Minute, func(time.Duration) { s.Input() })
+	b.at(12*time.Hour + time.Second)
+	time.Sleep(100 * time.Millisecond)
+	if s.Input() {
+		t.Error("a key goes to a sandbox whose 12 hours are over")
+	}
+}
+
+// A connection that nobody clicked for wakes nothing, also when only the provider knows that the sandbox sleeps.
+func TestAttachWakesNothing(t *testing.T) {
+	ctx := sandbox.AttachOnly(context.Background())
+	for name, call := range map[string]func(svc *sandbox.Service, r db.CloudSandboxRow) error{
+		"a terminal": func(svc *sandbox.Service, r db.CloudSandboxRow) error {
+			_, err := svc.StartPTY(ctx, r, sandbox.PTYSpec{})
+			return err
+		},
+		"a terminal again": func(svc *sandbox.Service, r db.CloudSandboxRow) error {
+			_, err := svc.ConnectPTY(ctx, r, 7, "")
+			return err
+		},
+		"a desktop": func(svc *sandbox.Service, r db.CloudSandboxRow) error {
+			_, err := svc.EnsureDesktop(ctx, r.ID, 0, 0)
+			return err
+		},
+		"what a desktop shows": func(svc *sandbox.Service, r db.CloudSandboxRow) error {
+			_, err := svc.DesktopPortTarget(ctx, r.ID, "", 0)
+			return err
+		},
+		"a desktop's new size": func(svc *sandbox.Service, r db.CloudSandboxRow) error {
+			_, err := svc.ResizeDesktop(context.Background(), r.ID, 800, 600)
+			return err
+		},
+	} {
+		for _, asleep := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, asleep %v", name, asleep), func(t *testing.T) {
+				e := newEnv(t, longLived, "a")
+				st, err := e.ensure()
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := e.use(st)
+				e.sql(`UPDATE cloud_sandboxes SET access_token = '', expires_at = NOW() + INTERVAL '4 minutes', run_seconds = 0, metered_at = NOW() WHERE id = $1`, r.ID)
+				d := fake.New(fake.Options{Record: true, PTY: true, Desktop: true, Ports: true})
+				svc := e.with(d, r)
+				want := sandbox.ProviderRunning
+				if asleep {
+					d.Expire(r.ProviderRef)
+					time.Sleep(300 * time.Millisecond)
+					want = sandbox.ProviderPaused
+				}
+				before := e.get(r.ID)
+				err = call(svc, before)
+				if after := e.get(r.ID); d.State(r.ProviderRef) != want || !after.ExpiresAt.Equal(*before.ExpiresAt) || after.RunSeconds != before.RunSeconds {
+					t.Errorf("the provider says %s, it runs until %s (before %s), paid %d s", d.State(r.ProviderRef), after.ExpiresAt, before.ExpiresAt, after.RunSeconds)
+				}
+				if errors.Is(err, sandbox.ErrAsleep) != asleep {
+					t.Errorf("the answer is %v", err)
+				}
+			})
+		}
+	}
 }
 
 func TestATurnKeepsItWhateverTheTerminalDoes(t *testing.T) {

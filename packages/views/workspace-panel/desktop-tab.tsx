@@ -52,7 +52,7 @@ import {
 import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
 import { wasScreenAskedFor } from "./screen-asks";
 import { DESKTOP_ASLEEP, DesktopStopped } from "./desktop-stopped";
-import { readDesktopFrame, type SleepNews } from "./sleep-news";
+import { TOO_LATE, readDesktopFrame, type SleepNews } from "./sleep-news";
 import { SleepPill } from "./sleep-pill";
 import { useDesktopPaneSize } from "./use-desktop-pane-size";
 import { DESKTOP_PENDING_SANDBOX_ID } from "./workspace-panel-store";
@@ -342,6 +342,7 @@ export function DesktopTab({
             id: targetSandboxId,
             width: paneGeom?.width,
             height: paneGeom?.height,
+            asked: askedRef.current,
           });
         } catch (startErr) {
           const se = startErr as { status?: number; code?: string } | null;
@@ -356,6 +357,7 @@ export function DesktopTab({
               id: targetSandboxId,
               width: paneGeom?.width,
               height: paneGeom?.height,
+              asked: askedRef.current,
             });
           } else {
             throw startErr;
@@ -405,7 +407,8 @@ export function DesktopTab({
         ws.addEventListener("message", (ev) => {
           const news = typeof ev.data === "string" ? readDesktopFrame(ev.data) : undefined;
           if (cancelled || news === undefined) return;
-          if (news === "asleep") disconnectFor(DESKTOP_ASLEEP);
+          if (news === "too late") toast.info(TOO_LATE);
+          if (news === "asleep" || news === "too late") disconnectFor(DESKTOP_ASLEEP);
           else {
             if (news) programsEndedRef.current = news.ends;
             setSleepNews(news);

@@ -41,6 +41,7 @@ type shellControlMsg struct {
 	SleepsIn   int    `json:"sleepsIn,omitempty"`   // sleeps: in so many seconds. Without it, it stays awake
 	Final      bool   `json:"final,omitempty"`      // sleeps: no key changes that
 	Ends       bool   `json:"ends,omitempty"`       // sleeps: what runs in it ends then
+	Unsent     bool   `json:"unsent,omitempty"`     // sandbox_sleeping: the last input came too late and went nowhere
 }
 
 type shellClientMsg struct {

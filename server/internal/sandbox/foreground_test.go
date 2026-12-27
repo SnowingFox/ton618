@@ -18,6 +18,7 @@ func TestWhatRunsInFront(t *testing.T) {
 		"gVisor names no terminal":         {"40 (bash) S 1 40 40 0 77 0\n77 (go) S 40 77 40 0 77 0\nend\n", true, true},
 		"gVisor, and the shell waits":      {"40 (bash) S 1 40 40 0 40 0\nend\n", false, true},
 		"it has ended, and nobody took it": {"40 (zsh) S 1 40 40" + pts + "40 0\n77 (make) Z 40 77 40" + pts + "77 0\nend\n", false, true},
+		"the one in front is missing":      {"40 (zsh) S 1 40 40" + pts + "77 0\nend\n", true, true},
 		"no terminal":                      {"1 (init) S 0 1 1 0 -1 0\nend\n", false, false},
 		"the answer is cut":                {"40 (zsh) S 1 40 40" + pts + "40 0\n", true, false},
 		"no answer":                        {"", true, false},

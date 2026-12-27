@@ -124,6 +124,15 @@ func (d *Driver) fillMissingTokens(ctx context.Context, meta sandbox.CallMeta, c
 	return conn
 }
 
+// Attach implements sandbox.Attacher: it only reads.
+func (d *Driver) Attach(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.Conn, sandbox.Info, error) {
+	det, err := d.detail(ctx, meta, ref)
+	if err != nil {
+		return sandbox.Conn{}, sandbox.Info{}, err
+	}
+	return sandbox.Conn{Ref: firstNonEmpty(det.SandboxID, ref), Domain: det.Domain, AccessToken: det.EnvdAccessToken, TrafficAccessToken: det.TrafficAccessToken}, det.info(), nil
+}
+
 // Connect implements sandbox.Driver (resumes a paused sandbox; only extends the TTL).
 func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
 	var out wireSandbox

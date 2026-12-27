@@ -61,8 +61,9 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in struct {
-		Width  int `json:"width"`
-		Height int `json:"height"`
+		Width  int  `json:"width"`
+		Height int  `json:"height"`
+		Asked  bool `json:"asked"` // somebody clicked for it. Without that it wakes nothing
 	}
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &in); err != nil {
@@ -71,7 +72,11 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	st, err := s.cloud.EnsureDesktop(r.Context(), row.ID, in.Width, in.Height)
+	ctx := r.Context()
+	if !in.Asked {
+		ctx = sandbox.AttachOnly(ctx)
+	}
+	st, err := s.cloud.EnsureDesktop(ctx, row.ID, in.Width, in.Height)
 	if err != nil {
 		switch {
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
@@ -161,7 +166,11 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, err := s.cloud.DesktopPortTarget(r.Context(), row.ID, sandbox.DefaultDesktopWSPath, 0)
+	attach := r.Context()
+	if !askedFor(r) {
+		attach = sandbox.AttachOnly(attach)
+	}
+	target, err := s.cloud.DesktopPortTarget(attach, row.ID, sandbox.DefaultDesktopWSPath, 0)
 	if err != nil {
 		switch {
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
@@ -281,8 +290,7 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
 	})
 	var clientWrites sync.Mutex // the frames of the desktop, and what we have to say
-	screen := s.cloud.OpenScreen(ctx, row.ID, sandbox.ScreenOptions{Desktop: true, Asked: askedFor(r), Grace: time.Duration(shellDetachGraceNS.Load()), Tell: func(n sandbox.ScreenNews) {
-		msg, gone := sleepNews(n)
+	tell := func(msg shellControlMsg, gone bool) {
 		clientWrites.Lock()
 		_ = clientConn.SetWriteDeadline(time.Now().Add(writeDeadline))
 		err := clientConn.WriteJSON(msg) // noVNC takes no notice of a text frame
@@ -291,7 +299,8 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 			closeClient(websocket.CloseNormalClosure, msg.Code)
 			cancel()
 		}
-	}})
+	}
+	screen := s.cloud.OpenScreen(ctx, row.ID, sandbox.ScreenOptions{Desktop: true, Asked: askedFor(r), Grace: time.Duration(shellDetachGraceNS.Load()), Tell: func(n sandbox.ScreenNews) { tell(sleepNews(n)) }})
 
 	// Close both ends as soon as ctx is cancelled.
 	go func() {
@@ -370,7 +379,13 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 			var kind [1]byte
 			if n, _ := io.ReadFull(r, kind[:]); n == 1 {
 				if isDesktopInput(kind[0]) {
-					screen.Input()
+					if !screen.Input() { // it goes to sleep, and the last key or click went nowhere
+						msg := asleepMsg
+						msg.Unsent = true
+						tell(msg, true)
+						errCh <- sandbox.ErrAsleep
+						return
+					}
 				} else if kind[0] == rfbSetSize {
 					screen.Redrawn()
 				}

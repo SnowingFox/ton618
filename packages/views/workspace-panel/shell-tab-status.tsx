@@ -93,7 +93,7 @@ export function ShellStatusBar({ exited, exitCode, errorCode, errorMessage, isDe
   const asleep = !isDevice && !exited && errorCode === "sandbox_sleeping";
   let text = errorMessage || "Disconnected";
   if (exited) text = `Shell exited${exitCode !== null && exitCode !== 0 ? ` (code ${exitCode})` : ""}`;
-  else if (asleep) text = readOnly ? "Asleep." : asleepWords("shell", !shellGoesOn);
+  else if (asleep) text = asleepWords("shell", !shellGoesOn);
   return (
     <div
       data-slot="shell-status-bar"

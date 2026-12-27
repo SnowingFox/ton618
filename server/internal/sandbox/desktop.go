@@ -162,6 +162,11 @@ func (s *Service) ensureDesktopConn(ctx context.Context, r db.CloudSandboxRow, e
 		drv = e.driver
 	}
 	needsTrafficToken := driverNeedsTrafficToken(drv)
+	if drv != nil && onlyAttaches(ctx) {
+		return s.attach(ctx, r, e, s.conn(r), func(c Conn) bool {
+			return c.Ref != "" && c.AccessToken != "" && (!needsTrafficToken || c.TrafficAccessToken != "")
+		})
+	}
 	if cached && cachedConn.Ref != "" && (!needsTrafficToken || cachedConn.TrafficAccessToken != "") {
 		return cachedConn, nil
 	}
@@ -302,11 +307,11 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	if r.State != protocol.CloudSandboxRunning { // a page that is loaded again asks for its desktop too, and that wakes nothing
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	if r, err = s.countUse(ctx, r); err != nil {
-		return DesktopStatus{}, err
-	}
 	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
+		return DesktopStatus{}, err
+	}
+	if r, err = s.countUse(ctx, r); err != nil {
 		return DesktopStatus{}, err
 	}
 	port := desktopPortOf(caps)
@@ -354,7 +359,9 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 		}
 	}
 	st.Running = true
-	_ = s.TouchInteractive(ctx, r.ID)
+	if !onlyAttaches(ctx) {
+		_ = s.TouchInteractive(ctx, r.ID)
+	}
 	return st, nil
 }
 
@@ -365,6 +372,7 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 	if !ok {
 		return DesktopStatus{}, errors.New("width and height must be positive")
 	}
+	ctx = AttachOnly(ctx) // the page asks for it whenever its panel changes
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err != nil {
 		return DesktopStatus{}, err

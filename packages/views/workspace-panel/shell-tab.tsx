@@ -21,6 +21,7 @@ import {
   encodeShellInputChunks,
   parseShellServerFrame,
   resolveShellSandboxRecovery,
+  sendShellFrame,
   shellWakeErrorCode,
 } from "./shell-model";
 import { askForScreen, wasScreenAskedFor } from "./screen-asks";
@@ -31,7 +32,7 @@ import {
   shellSessionCache,
 } from "./shell-session-cache";
 import { ShellCenterOverlay, ShellQuickActions, ShellReconnectingPill, ShellStatusBar } from "./shell-tab-status";
-import type { SleepNews } from "./sleep-news";
+import { TOO_LATE, type SleepNews } from "./sleep-news";
 import { SleepPill } from "./sleep-pill";
 import { useShellTerminal } from "./use-shell-terminal";
 import type { ShellTabId } from "./workspace-panel-store";
@@ -48,6 +49,8 @@ type ShellPhase =
 const WS_CLOSE_ACCESS_REVOKED = 4403;
 /** For a computer. A sandbox's terminal goes on trying: its shell outlives a server that starts again. */
 const MAX_DEVICE_RECONNECTS = 3;
+/** For a sandbox that is not ready, while the tab never had a shell. */
+const MAX_FIRST_TRIES = 5;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
 export interface ShellTabProps {
@@ -148,7 +151,9 @@ export function ShellTab({
   // Somebody clicked for the next connection. Every other one wakes nothing and is no input (TON-583).
   const [askedAtFirst] = React.useState(() => wasScreenAskedFor(threadId, "shell", sandboxId));
   const askedRef = React.useRef<boolean>(askedAtFirst);
-  const keepsShellRef = React.useRef<boolean>(false);
+  const chosenRef = React.useRef<boolean>(true);
+  const keepsShellRef = React.useRef<boolean>(initialCached?.keepsShell ?? false);
+  const shellNumberRef = React.useRef<number>(0); // counts up whenever a shell is gone
   const hadShellRef = React.useRef<boolean>(Boolean(initialCached?.pid));
   const wokenByKeyRef = React.useRef<boolean>(false);
   const takesInputRef = React.useRef<boolean>(false);
@@ -170,13 +175,12 @@ export function ShellTab({
   apiRef.current = api;
   const queryClientRef = React.useRef(queryClient);
   queryClientRef.current = queryClient;
-  const activeRef = React.useRef(active);
-  activeRef.current = active;
   const phaseRef = React.useRef<ShellPhase>(phase);
   phaseRef.current = phase;
   const asleep = !isDevice && errorCode === "sandbox_sleeping" && (phase === "disconnected" || phase === "error");
   const asleepRef = React.useRef(asleep);
   asleepRef.current = asleep;
+  if (asleep && !wakeInFlightRef.current) chosenRef.current = false; // whoever wakes it from here says so
   const triggerWakeRef = React.useRef<() => Promise<void>>(async () => undefined);
   const sleepNewsRef = React.useRef(sleepNews);
   sleepNewsRef.current = sleepNews;
@@ -199,6 +203,7 @@ export function ShellTab({
   );
 
   const forgetShell = React.useCallback(() => {
+    shellNumberRef.current += 1;
     pidRef.current = null;
     shellSessionCache.delete(sessionKey);
   }, [sessionKey]);
@@ -220,6 +225,7 @@ export function ShellTab({
     },
     [held],
   );
+  const sayNotSent = React.useCallback(() => void toast.info(NOT_SENT), []);
   // The tab goes away, or gets another sandbox, before there was a connection again.
   React.useEffect(
     () => () => {
@@ -228,8 +234,7 @@ export function ShellTab({
     [held],
   );
   const stayAwake = React.useCallback(() => {
-    if (!sleepNewsRef.current || wsRef.current?.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: "here" }));
+    if (sleepNewsRef.current) sendShellFrame(wsRef.current, "here");
   }, []);
 
   // Register explicit terminate handler (used only when clicking the tab's X close button).
@@ -241,15 +246,8 @@ export function ShellTab({
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN && !readOnlyRef.current) {
-        try {
-          ws.send(JSON.stringify({ type: "terminate" }));
-        } catch {
-          // Best-effort cleanup on close.
-        }
-      }
-      closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "tab closed");
+      if (!readOnlyRef.current) sendShellFrame(wsRef.current, "terminate");
+      closeShellSocket(wsRef.current, SHELL_WS_CLOSE_DETACH, "tab closed");
     };
     onRegisterTerminate?.(tabId, terminate);
     return () => {
@@ -276,6 +274,9 @@ export function ShellTab({
     onHasOutput: markHasOutput,
     onUnsent: handleUnsent,
     onKeyDown: stayAwake,
+    shellNumberRef,
+    onLostPaste: sayNotSent,
+    chosenRef,
   });
 
   // Trigger wake when waking a thread that has no live sandbox yet (or after an ended sandbox).
@@ -288,7 +289,7 @@ export function ShellTab({
     }
     if (wakeInFlightRef.current) return;
     wakeInFlightRef.current = true;
-    askedRef.current = true;
+    askedRef.current = chosenRef.current = true;
     if (!keepsShellRef.current) pidRef.current = null;
     setPhase("waking");
     setStatusMessage(MACHINE_STATE_COPY.waking);
@@ -412,6 +413,7 @@ export function ShellTab({
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let terminalError = false;
     let processExited = false;
+    let notReady = "";
 
     const term = termRef.current;
     const cols = term?.cols || lastSizeRef.current.cols || 80;
@@ -452,15 +454,7 @@ export function ShellTab({
 
     ws.onopen = () => {
       if (cancelled) return;
-      heartbeatTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          try {
-            ws.send(JSON.stringify({ type: "ping" }));
-          } catch {
-            // Ignore send error; onclose handles reconnect.
-          }
-        }
-      }, HEARTBEAT_INTERVAL_MS);
+      heartbeatTimer = setInterval(() => sendShellFrame(ws, "ping"), HEARTBEAT_INTERVAL_MS);
     };
 
     ws.onmessage = (event) => {
@@ -503,6 +497,7 @@ export function ShellTab({
             pid: pidRef.current,
             cwd: cwdRef.current,
             oscTitle: oscTitleRef.current,
+            keepsShell: keepsShellRef.current,
             chunks: prev && prev.scopeId === scopeId ? prev.chunks : [],
             totalBytes: prev && prev.scopeId === scopeId ? prev.totalBytes : 0,
           });
@@ -514,16 +509,14 @@ export function ShellTab({
           const { send, note } = settleHeldInput(held, {
             reattached: Boolean(frame.reattached), hadShell: hadShellRef.current, woke: wokenByKeyRef.current, message: frame.message,
           });
+          if (hadShellRef.current && !frame.reattached) shellNumberRef.current += 1;
           hadShellRef.current = true;
           wokenByKeyRef.current = false;
           takesInputRef.current = true;
           setHolding(false);
           if (note) termRef.current?.writeln(`\r\n\x1b[2m${note}\x1b[0m`);
           for (const chunk of encodeShellInputChunks(send)) ws.send(chunk);
-          requestAnimationFrame(() => {
-            fitAndSync({ forceResize: !frame.readOnly });
-            if (activeRef.current) termRef.current?.focus();
-          });
+          requestAnimationFrame(() => fitAndSync({ forceResize: !frame.readOnly }));
           break;
         }
         case "sleeps":
@@ -541,7 +534,12 @@ export function ShellTab({
             toast.error(frame.message || "Terminal input buffer full — paste too large");
             break;
           }
+          if (frame.code === "sandbox_not_ready" && !isDevice) {
+            notReady = frame.message ?? "The sandbox is not ready."; // it soon is, so the end of this connection tries again
+            break;
+          }
           terminalError = true;
+          if (frame.unsent) toast.info(TOO_LATE);
           if (frame.code === "sandbox_sleeping") {
             takesInputRef.current = false; // the socket is open a moment longer
             void refreshSandboxRecovery().catch(() => undefined); // so that the rest of the page says the same
@@ -605,7 +603,8 @@ export function ShellTab({
           );
           return;
         }
-        if (!givesUp && (!isDevice || reconnectAttemptRef.current < MAX_DEVICE_RECONNECTS)) {
+        const firstTriesOver = notReady !== "" && !hadShellRef.current && reconnectAttemptRef.current >= MAX_FIRST_TRIES;
+        if (!givesUp && !firstTriesOver && (!isDevice || reconnectAttemptRef.current < MAX_DEVICE_RECONNECTS)) {
           const delayMs = shellReconnectDelayMs(reconnectAttemptRef.current);
           reconnectAttemptRef.current += 1;
           setPhase("reconnecting");
@@ -617,7 +616,7 @@ export function ShellTab({
         } else {
           setPhase("disconnected");
           setErrorCode("disconnected");
-          setErrorMessage("Connection lost");
+          setErrorMessage(notReady || "Connection lost");
         }
       };
 
@@ -678,7 +677,7 @@ export function ShellTab({
       reconnectTimerRef.current = null;
     }
     reconnectAttemptRef.current = 0;
-    askedRef.current = true;
+    askedRef.current = chosenRef.current = true;
     if (isDevice) {
       if (phase === "exited" || phase === "error" || errorCode === "device_offline") {
         forgetShell();

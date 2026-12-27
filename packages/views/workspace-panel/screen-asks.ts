@@ -10,6 +10,7 @@ const asks = new Map<string, number>();
 const keyOf = (threadId: string, screen: Screen, sandboxId: string) => `${threadId}:${screen}:${sandboxId}`;
 
 export function askForScreen(threadId: string, screen: Screen, sandboxId: string | null | undefined, now = Date.now()): void {
+  for (const [key, at] of asks) if (now - at >= ASK_COUNTS_MS) asks.delete(key);
   if (sandboxId) asks.set(keyOf(threadId, screen, sandboxId), now);
 }
 

@@ -60,8 +60,20 @@ func (a *inputAccess) ok(ctx context.Context) bool {
 // newShellNote is what a person reads who gets a new shell although they had one.
 const newShellNote = "The earlier shell has ended. This is a new one in the same folder."
 
+// shellConnectProblem says why nobody gets into a shell that is there.
+func shellConnectProblem(err error) shellControlMsg {
+	if errors.Is(err, sandbox.ErrAsleep) {
+		return asleepMsg
+	}
+	return shellControlMsg{Type: "error", Code: "connect_failed", Message: err.Error()}
+}
+
 func shellStartProblem(err error) shellControlMsg {
 	switch {
+	case errors.Is(err, sandbox.ErrAsleep):
+		return asleepMsg
+	case errors.Is(err, sandbox.ErrAgentAway): // the page tries again
+		return shellControlMsg{Type: "error", Code: "sandbox_not_ready", Message: err.Error()}
 	case errors.Is(err, sandbox.ErrOldAgent):
 		return shellControlMsg{Type: "error", Code: "old_agent", Message: err.Error()}
 	case err != nil:
