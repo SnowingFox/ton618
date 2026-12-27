@@ -37,6 +37,7 @@ func TestDeleteTargetReassignsThreadsAndProjects(t *testing.T) {
 		TargetID:    tgt.ID,
 		Name:        "proj-" + uuid.NewString()[:8],
 		Cwd:         "/tmp/demo",
+		RepoURL:     "https://github.com/acme/demo.git", // a folder without an address goes nowhere else
 	})
 	if err != nil {
 		t.Fatalf("create project: %v", err)

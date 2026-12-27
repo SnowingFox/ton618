@@ -1,17 +1,15 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// Who a new project is for (TON-408): its person alone, or everybody in the workspace. What an admin
-// may know of other people's is at the end.
+// Who a new project is for (TON-408): its person alone, or everybody in the workspace. A folder on a computer is always its
+// person's alone (TON-534). What an admin may know of other people's is at the end.
 
 // POST /api/projects: clients from before the scope. Without one it is the workspace's when it can be.
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -40,91 +38,66 @@ func newProjectScope(w http.ResponseWriter, scoped bool, asked string, shownOnly
 	return asked, true
 }
 
-// sharedWithWorkspace reports whether tgt is a computer that everybody in the workspace may use, and that
-// wasn't removed. A workspace project may live there without a Git address: they reach its folder anyway.
-func (s *Server) sharedWithWorkspace(ctx context.Context, tgt protocol.ExecutionTarget) bool {
-	if s.db == nil || tgt.NodeID == "" || tgt.MachineID != "" {
-		return false
-	}
-	n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
-	return err == nil && n.RevokedAt == nil && n.Kind != "pool" && n.Access == deviceAccessShared
-}
+const (
+	notYourComputer = "A folder can only be added on your own computer"
+	folderIsPrivate = "A folder on your computer is only for you"
+	folderGone      = "The computer with this folder was removed"
+)
 
-// shareableAsItIs reports whether a personal project can become the workspace's although it has no Git
-// address: everybody may use the computer it is on.
-func (s *Server) shareableAsItIs(ctx context.Context, proj protocol.Project) bool {
-	if s.db == nil || proj.OnlyUserID == "" || strings.TrimSpace(proj.RepoURL) != "" || proj.TargetID == "" {
-		return false
-	}
-	tgt, err := s.db.GetTarget(ctx, proj.TargetID)
-	return err == nil && s.sharedWithWorkspace(ctx, tgt)
-}
-
-// checkFoldersOn is checkFolders for a new project on tgt.
-func (s *Server) checkFoldersOn(r *http.Request, workspaceID string, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, folders []folderToCheck) (addresses []string, out protocol.ProjectFolderCheck) {
-	addresses, out = s.checkFolders(r, workspaceID, exec, folders)
-	out.OnlyYou = out.OnlyYou && !s.sharedWithWorkspace(r.Context(), tgt)
-	return addresses, out
-}
-
-// decideFolders checks the folders of a project that is being created. One that can't be a workspace
-// project isn't made personal without asking: the request is answered with the reason (ok = false), and
-// the dialog shows it.
-func (s *Server) decideFolders(w http.ResponseWriter, r *http.Request, workspaceID string, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, folders []folderToCheck, scope string, notChecked bool) (addresses []string, check *protocol.ProjectGitCheck, ok bool) {
-	if notChecked {
-		return nil, &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The Git remote wasn't checked"}, true
-	}
-	addresses, out := s.checkFoldersOn(r, workspaceID, tgt, exec, folders)
-	if scope != protocol.ProjectWorkspace || !out.OnlyYou {
-		return addresses, &out.Check, true
-	}
-	if !s.sayRefused(w, r, workspaceID, &out) {
-		return nil, nil, false
-	}
-	message := onlyPersonal(&out.Check)
-	writeJSON(w, http.StatusConflict, map[string]any{"code": errCodeAccessChanged, "error": message, "message": message, "folderCheck": out})
-	return nil, nil, false
-}
-
-func onlyPersonal(check *protocol.ProjectGitCheck) string {
-	return check.Message + ". It can only be a personal project for now"
-}
-
-// newProjectAccess decides who sees a new project: the person alone when they chose that, or when its
-// Git address can't be used and nobody else could reach its folder. It answers the request itself
-// (ok = false) when that isn't possible, or isn't what they asked for.
-func (s *Server) newProjectAccess(w http.ResponseWriter, r *http.Request, workspaceID, scope string, tgt protocol.ExecutionTarget, check *protocol.ProjectGitCheck) (onlyUserID string, ok bool) {
-	usable := check == nil || check.OK
-	if scope != protocol.ProjectPersonal && (usable || (scope == protocol.ProjectWorkspace && s.sharedWithWorkspace(r.Context(), tgt))) {
-		return "", true
-	}
-	if scope == protocol.ProjectWorkspace {
-		writeError(w, http.StatusConflict, errCodeOnlyYouProject, onlyPersonal(check))
+// newProjectAccess decides who sees a new project: the person alone when they chose that, or when it is a folder on their
+// computer (local, TON-534). It answers the request itself (ok = false) when that isn't possible, or isn't what they asked for.
+func (s *Server) newProjectAccess(w http.ResponseWriter, r *http.Request, workspaceID, scope string, tgt protocol.ExecutionTarget, local bool, found *protocol.ProjectFolderCheck) (onlyUserID string, ok bool) {
+	person := s.callerUserID(r)
+	refuse := func(code, message string) (string, bool) {
+		answer := map[string]any{"code": code}
+		if found != nil && found.Check.Message != "" {
+			message, answer["folderCheck"] = found.Check.Message+". "+message, found // the dialog shows it
+		}
+		answer["error"], answer["message"] = message, message
+		writeJSON(w, http.StatusConflict, answer)
 		return "", false
 	}
-	person := s.callerUserID(r)
-	if person == "" {
+	switch {
+	case !local && scope != protocol.ProjectPersonal:
+		return "", true
+	case local && scope == protocol.ProjectWorkspace:
+		return refuse(errCodeOnlyYouProject, folderIsPrivate)
+	case person == "":
 		writeError(w, http.StatusForbidden, "forbidden", "Only a signed-in person can add a personal project")
 		return "", false
+	case local && !s.personsOwnComputer(r.Context(), tgt, person):
+		return refuse(errCodeOwnComputer, notYourComputer)
 	}
 	ws, err := s.db.GetWorkspace(r.Context(), workspaceID)
 	if err != nil {
 		handleDBError(w, err, "workspace not found")
 		return "", false
 	}
-	if !ws.AllowPrivateThreads {
-		message := "This workspace doesn't allow private threads, so a project can't be personal. Make it a workspace project"
-		if !usable {
-			message = onlyYouRefused(check)
-		}
-		writeError(w, http.StatusConflict, "private_threads_disabled", message)
-		return "", false
+	switch {
+	case ws.AllowPrivateThreads:
+		return person, true
+	case local:
+		return refuse("private_threads_disabled", privateRefused)
 	}
-	return person, true
+	return refuse("private_threads_disabled", "This workspace doesn't allow private threads, so a project can't be personal. Make it a workspace project")
 }
 
-func onlyYouRefused(check *protocol.ProjectGitCheck) string {
-	return check.Message + ". It could only be added for you alone, and this workspace doesn't allow private threads"
+const privateRefused = "A folder on your computer is only for you, and this workspace doesn't allow private threads"
+
+// mayBecomeFolder: without its Git address a project is a folder on one computer, and that is only for the person who owns it.
+func (s *Server) mayBecomeFolder(w http.ResponseWriter, r *http.Request, proj protocol.Project) bool {
+	if proj.LocalFolder {
+		return true
+	}
+	if proj.OnlyUserID == "" {
+		writeError(w, http.StatusConflict, errCodeOnlyYouProject, "A workspace project needs a Git address that works. "+folderIsPrivate)
+		return false
+	}
+	if tgt, err := s.db.GetTarget(r.Context(), proj.TargetID); err != nil || !s.personsOwnComputer(r.Context(), tgt, proj.OnlyUserID) {
+		writeError(w, http.StatusConflict, errCodeOwnComputer, "The project needs its Git address. "+notYourComputer)
+		return false
+	}
+	return true
 }
 
 // GET /api/projects/members: that other members' personal projects exist, for workspace admins.

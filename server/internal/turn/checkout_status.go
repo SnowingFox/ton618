@@ -145,6 +145,9 @@ func (r *checkoutReporter) fail(message, fix string) {
 	if r == nil {
 		return
 	}
+	if fix == protocol.CheckoutFixUseCloud && r.project.LocalFolder {
+		fix = protocol.CheckoutFixRetry // it runs only there
+	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
 		st.Error, st.Fix, st.FixUserID, st.FixButton = message, fix, r.fixUserID, r.button

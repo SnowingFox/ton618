@@ -46,7 +46,7 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		t.Helper()
 		p, err := srv.db.CreateProject(ctx, protocol.Project{
 			WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Name: name + " " + suffix,
-			Cwd: "/tmp/crew-" + name + "-" + suffix, DefaultHarness: protocol.HarnessOpenCode,
+			Cwd: "/tmp/crew-" + name + "-" + suffix, RepoURL: "https://github.com/acme/" + name + ".git", DefaultHarness: protocol.HarnessOpenCode,
 			DefaultModelKey: "project-model", DefaultRouteID: "project-route",
 		})
 		if err != nil {

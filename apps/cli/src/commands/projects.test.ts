@@ -116,10 +116,11 @@ describe('ton projects: Git address (TON-368)', () => {
     const { runtime, output } = setup({
       ...TWO,
       onlyUserId: 'ada',
+      localFolder: true,
       gitCheck: { ok: false, status: 'no_remote', message: 'The folder has no Git remote.' },
     });
     expect(await runCli(['node', 'ton', 'projects', 'create', '--name', 'stack', '--cwd', '/w/web'], '/repo', runtime)).toBe(0);
-    expect(stripAnsi(output.stdout)).toContain('Only you can open it, and it runs only on its device: The folder has no Git remote.');
+    expect(stripAnsi(output.stdout)).toContain('Only you can open it, and it runs only on its computer: The folder has no Git remote.');
   });
 });
 

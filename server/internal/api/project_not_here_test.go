@@ -23,7 +23,7 @@ import (
 )
 
 // TestProjectNotOnDeviceRefusesWorktreesAndBtw is TON-367 at the API: for a project that lives on
-// another computer, a new worktree and /btw say which computer has it and how to connect it. They
+// another computer, a new worktree and /btw say that it runs only there (TON-534). They
 // never touch the device's default folder, even when that folder is a Git repository.
 func TestProjectNotOnDeviceRefusesWorktreesAndBtw(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -85,9 +85,9 @@ func TestProjectNotOnDeviceRefusesWorktreesAndBtw(t *testing.T) {
 	} {
 		var out struct{ Code, Message string }
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		if rec.Code != http.StatusConflict || out.Code != "project_folder_unavailable" ||
-			!strings.Contains(out.Message, "Studio Mac") || !strings.Contains(out.Message, "Add a machine") {
-			t.Errorf("%s: %d %s, want 409 naming Studio Mac and Add a machine", name, rec.Code, rec.Body)
+		if rec.Code != http.StatusConflict || (out.Code != "project_folder_unavailable" && out.Code != "project_device_only") ||
+			!strings.Contains(out.Message, "web is a folder on one computer and runs only there") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
 	// Without a folder there is nothing to branch from: the default folder is not a stand-in.

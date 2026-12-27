@@ -182,12 +182,12 @@ func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
 	// Swapping the primary folder to one on another repository releases too.
 	q := newRepoProject(t, store, ws, "swap", "https://github.com/acme/first-"+suffix+".git")
 	first := readySnapshot(t, store, ws, "github.com/acme/first-"+suffix, "main", svc, "sandbox/first:main", "")
-	ids, err := store.AddProjectFolders(ctx, q.ID, []db.ProjectFolderInput{{Name: "second", RepoURL: "https://github.com/acme/second-" + suffix + ".git",
+	ids, err := store.AddProjectFolders(ctx, q, []db.ProjectFolderInput{{Name: "second", RepoURL: "https://github.com/acme/second-" + suffix + ".git",
 		TargetID: db.DefaultLocalTargetID, Path: "/tmp/second-" + suffix}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SwapPrimaryFolder(ctx, q.ID, ids[0], db.DefaultLocalTargetID); err != nil {
+	if err := store.SwapPrimaryFolder(ctx, q, ids[0], db.DefaultLocalTargetID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetCloudSnapshot(ctx, first.ID); !errors.Is(err, db.ErrNotFound) {

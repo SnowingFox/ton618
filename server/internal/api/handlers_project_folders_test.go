@@ -198,7 +198,8 @@ func TestProjectFolders(t *testing.T) {
 
 	// The project on the Linux box too: web lives there, api is located there, docs is not there. One
 	// person's project without an address would stay on the Mac.
-	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID)
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '', repo_url = 'https://github.com/acme/web.git' WHERE id = $1`, proj.ID)
+	mustExecAPI(t, store, `UPDATE project_folders SET repo_url = 'https://github.com/acme/other.git' WHERE project_id = $1`, proj.ID)
 	rec = do("POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tLinux, "path": "/home/alice/web"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("add linux: %d %s", rec.Code, rec.Body.String())
@@ -404,7 +405,8 @@ func TestProjectFolderWriteRoutesAuthz(t *testing.T) {
 		t.Fatal(err)
 	}
 	apiID := proj.Folders[1].ID
-	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID) // shared: folders without a remote are one person's
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '', repo_url = 'https://github.com/acme/web.git' WHERE id = $1`, proj.ID)
+	mustExecAPI(t, store, `UPDATE project_folders SET repo_url = 'https://github.com/acme/other.git' WHERE project_id = $1`, proj.ID) // shared: folders without a remote are one person's
 
 	// Plain member cannot add, delete, or promote folders (403 admin_only).
 	for _, tc := range []struct {

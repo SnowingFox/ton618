@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,6 +19,20 @@ type CheckedFolders struct {
 
 // CheckedFolder is one of them. Path is where it was on that machine, "" when it wasn't there.
 type CheckedFolder struct{ ID, Path, RepoURL string }
+
+// lockCheckedProjectTx locks the row of a project whose folders are about to change. What may be in it was decided for was, as
+// the request read it: who sees it, its Git address and its computer. When one of them changed since, it is ErrConflict.
+func lockCheckedProjectTx(ctx context.Context, tx pgx.Tx, was protocol.Project) error {
+	var onlyUserID, repoURL, targetID string
+	if err := tx.QueryRow(ctx, `SELECT only_user_id, repo_url, COALESCE(target_id, '') FROM projects WHERE id = $1 FOR UPDATE`, was.ID).
+		Scan(&onlyUserID, &repoURL, &targetID); err != nil {
+		return mapNotFound(err)
+	}
+	if onlyUserID != was.OnlyUserID || targetID != was.TargetID || strings.TrimSpace(repoURL) != strings.TrimSpace(was.RepoURL) {
+		return ErrConflict
+	}
+	return nil
+}
 
 // saveCheckedFoldersTx saves the addresses in the transaction that uses them. The project row is
 // locked, which every change of its folders waits for: one that was added, removed or put elsewhere

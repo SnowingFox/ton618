@@ -402,6 +402,8 @@ export interface Project {
   shareable?: boolean;
   /** Where it may run; ask `projectPlaceProblem`. */
   runsOn?: ProjectPlaces;
+  /** A folder on one computer, without an address at the server's code provider (TON-534); ask `isLocalFolder`. */
+  localFolder?: true;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
   createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */

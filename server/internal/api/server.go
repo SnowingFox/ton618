@@ -307,6 +307,9 @@ func NewServer(deps Dependencies) *Server {
 	}
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
 	s.moreGitHosts = deps.GitHosts
+	if s.db != nil {
+		s.db.SetOnProvider(s.onProvider)
+	}
 	s.wireCloneTokenSources()
 	if s.connectors != nil {
 		s.connectors.SetGitHubMentions(gitHubMentions{s})

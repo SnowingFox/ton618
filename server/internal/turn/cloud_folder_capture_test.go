@@ -54,6 +54,7 @@ func TestAFolderCopyNamesWhatItLeftOut(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TON618_CLOUD_FOLDER_MAX_FILE_BYTES", "1000")
 			ctx, e := context.Background(), newCloudSyncEnv(t)
+			e.foldersInTheCloud(true)
 			local := filepath.Join(t.TempDir(), "notes")
 			writeFile(t, local, "keep.txt", "unchanged\n")
 			writeFile(t, local, "draft.md", "keep this version\n")

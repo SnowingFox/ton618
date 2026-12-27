@@ -18,6 +18,10 @@ func (s *Server) cloudProjectRepo(w http.ResponseWriter, r *http.Request, worksp
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
 		return false
 	}
+	if !reg.Knows(ref) {
+		writeError(w, http.StatusBadRequest, "validation_error", cloudProjectNeeds(reg))
+		return false
+	}
 	// An explicit ssh address stays for the checkouts of devices.
 	https := clone || ref.Scheme == "https"
 	auth := s.hostAuth(r, workspaceID, s.requestGitPerson(r), false)

@@ -41,6 +41,7 @@ func newCodeEnv(t *testing.T, proj protocol.Project, handoff *db.CloudThreadSync
 	t.Helper()
 	ctx, e := context.Background(), &codeEnv{cloudSyncEnv: newCloudSyncEnv(t), t: t}
 	var err error
+	e.foldersInTheCloud(handoff != nil && handoff.Mode == "folder")
 	proj.WorkspaceID = e.wsID
 	if proj.Cwd != "" {
 		proj.TargetID = e.devTgt.ID
@@ -118,25 +119,17 @@ func (e *codeEnv) wantRunning(st *protocol.ThreadCheckoutStatus) {
 }
 
 func TestACloudThreadWithoutItsCodeWaitsForAPerson(t *testing.T) {
-	t.Run("the code is only on a device", func(t *testing.T) {
-		e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: "/Users/someone/notes"}, nil)
-		e.wantStopped(e.send(), protocol.CheckoutFixGitAddress, protocol.CheckoutWithoutCode, "only on Studio Mac")
-		if _, err := e.pg.GetLiveThreadSandbox(context.Background(), e.th.ID); err == nil {
-			t.Error("a sandbox was started for nothing")
-		}
-		e.wantRunning(e.again(protocol.CheckoutWithoutCode))
-		if !strings.Contains(e.body[0], "without the code of notes") {
-			t.Errorf("the agent isn't told: %s", e.body[0])
-		}
-		if st := e.send(); len(e.cwds) != 2 || st.Phase != protocol.CheckoutPhaseReady {
-			t.Errorf("the choice was forgotten at the next message: %+v", st)
-		}
-	})
 	t.Run("the clone fails", func(t *testing.T) {
 		gone := filepath.Join(t.TempDir(), "gone.git")
 		e := newCodeEnv(t, protocol.Project{Name: "web", RepoURL: gone, DefaultBranch: "main"}, nil)
 		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutCode, "Couldn't clone")
 		e.wantRunning(e.again(protocol.CheckoutWithoutCode))
+		if !strings.Contains(e.body[0], "without the code of web") {
+			t.Errorf("the agent isn't told: %s", e.body[0])
+		}
+		if st := e.send(); len(e.cwds) != 2 || st.Phase != protocol.CheckoutPhaseReady {
+			t.Errorf("the choice was forgotten at the next message: %+v", st)
+		}
 	})
 	t.Run("the clone fails, and works at the next try", func(t *testing.T) {
 		remote := bareRemote(t)
@@ -216,7 +209,7 @@ func TestACloudThreadWaitsForTheLocalWorkItWasPromised(t *testing.T) {
 		if _, err := e.pg.Pool().Exec(context.Background(), `UPDATE projects SET repo_url = '' WHERE id = $1`, e.proj.ID); err != nil {
 			t.Fatal(err)
 		}
-		e.wantStopped(e.send(), protocol.CheckoutFixGitAddress, protocol.CheckoutWithoutCode, "no Git address any more")
+		e.wantRefused("web is a folder on one computer and runs only there")
 		var copies int
 		if err := e.pg.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM cloud_folder_copies WHERE project_id = $1`, e.proj.ID).Scan(&copies); err != nil || copies != 0 {
 			t.Errorf("the whole folder was copied: %d, %v", copies, err)
@@ -322,8 +315,8 @@ func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
 func TestAThreadWithoutCodeNeverOpensTheProjectsFolder(t *testing.T) {
 	ctx, dev := context.Background(), t.TempDir()
 	writeFile(t, dev, "project-file.txt", "theirs")
-	e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dev}, nil)
-	e.wantStopped(e.send(), protocol.CheckoutFixGitAddress, protocol.CheckoutWithoutCode, "only on Studio Mac")
+	e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dev, RepoURL: filepath.Join(t.TempDir(), "gone.git"), DefaultBranch: "main"}, nil)
+	e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutCode, "Couldn't clone")
 	e.wantRunning(e.again(protocol.CheckoutWithoutCode))
 	th, err := e.pg.GetThread(ctx, e.th.ID)
 	if err != nil {
@@ -339,9 +332,79 @@ func TestAThreadWithoutCodeNeverOpensTheProjectsFolder(t *testing.T) {
 	}
 }
 
-func TestAnEmptyProjectStartsAsBefore(t *testing.T) {
-	e := newCodeEnv(t, protocol.Project{Name: "fresh"}, nil)
+// A folder on a computer never goes to the cloud (TON-534), whoever sees its project and whatever an older server prepared.
+func TestAFolderNeverStartsInTheCloud(t *testing.T) {
+	local := t.TempDir()
+	writeFile(t, local, "secret.md", "stays here")
+	for name, proj := range map[string]protocol.Project{"a folder": {Name: "notes", Cwd: local}, "its computer is gone": {Name: "notes"}} {
+		for _, handoff := range []*db.CloudThreadSyncRow{nil, {Mode: "folder", HandoffSourcePath: local, FolderName: "notes"}} {
+			t.Run(name, func(t *testing.T) {
+				e := newCodeEnv(t, proj, handoff)
+				e.foldersInTheCloud(false)
+				e.wantRefused("notes")
+			})
+		}
+	}
+}
+
+// A thread that worked in the cloud before goes on there until it ends.
+func TestAFolderThreadThatIsInTheCloudGoesOn(t *testing.T) {
+	ctx, local := context.Background(), t.TempDir()
+	writeFile(t, local, "note.txt", "from the computer")
+	e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: local}, &db.CloudThreadSyncRow{Mode: "folder", HandoffSourcePath: local, FolderName: "notes"})
 	e.wantRunning(e.send())
+	e.foldersInTheCloud(false)
+	if e.send(); len(e.cwds) != 2 || e.cwds[1] != e.cwds[0] {
+		t.Fatalf("with its sandbox: it ran in %v", e.cwds)
+	}
+	proj, err := e.pg.GetProject(ctx, e.proj.ID)
+	if err != nil || !proj.LocalFolder {
+		t.Fatalf("the project: %+v, %v", proj, err)
+	}
+	newThread := func() protocol.Thread {
+		th, err := e.pg.CreateThread(ctx, protocol.Thread{WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID, Title: "Other", Harness: protocol.HarnessClaudeCode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return th
+	}
+	// Without a sandbox: its files are on the server, or a person let it start without them.
+	for mode, blob := range map[string]string{"folder": "a copy", "empty": ""} {
+		th := newThread()
+		if _, err := e.pg.UpsertCloudThreadSync(ctx, db.CloudThreadSyncRow{ThreadID: th.ID, WorkspaceID: e.wsID, ProjectID: proj.ID, Mode: mode, BaseBlobKey: blob}); err != nil {
+			t.Fatal(err)
+		}
+		if why := e.coord.PlaceProblem(ctx, th, proj, e.cloudTgt); why != "" {
+			t.Errorf("%s, without a sandbox: %s", mode, why)
+		}
+	}
+	side := protocol.Thread{ID: "side", ParentThreadID: e.th.ID, TargetID: e.cloudTgt.ID}
+	if why := e.coord.PlaceProblem(ctx, side, proj, e.cloudTgt); why != "" {
+		t.Errorf("its side chat: %s", why)
+	}
+	if e.coord.PlaceProblem(ctx, newThread(), proj, e.cloudTgt) == "" || e.coord.PlaceProblem(ctx, e.th, proj, protocol.ExecutionTarget{ID: "another computer", Kind: protocol.TargetKindLocal}) == "" {
+		t.Error("another thread, or another computer, got in as well")
+	}
+}
+
+// wantRefused sends a message and wants the turn to end with this reason, before there is a sandbox or a copy.
+func (e *codeEnv) wantRefused(line string) {
+	e.t.Helper()
+	ctx := context.Background()
+	e.send()
+	th, err := e.pg.GetThread(ctx, e.th.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	last, err := e.pg.GetTurn(ctx, th.LastTurnID)
+	if err != nil || last.Status != protocol.TurnStatusFailed || !strings.Contains(last.ErrorMessage, line) || len(e.cwds) != 0 {
+		e.t.Errorf("the turn: %s %q, %v, the agent started in %v", last.Status, last.ErrorMessage, err, e.cwds)
+	}
+	var made int
+	if err := e.pg.Pool().QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1) + (SELECT COUNT(*) FROM cloud_sync_uploads WHERE workspace_id = $1)
+		+ (SELECT COUNT(*) FROM cloud_folder_copies WHERE workspace_id = $1)`, e.wsID).Scan(&made); err != nil || made != 0 {
+		e.t.Errorf("%d sandboxes and copies were made, %v", made, err)
+	}
 }
 
 // An old window can't take the code from a thread that isn't waiting for that choice.
