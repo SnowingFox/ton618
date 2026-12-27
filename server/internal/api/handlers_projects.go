@@ -277,15 +277,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 
 	// Auto-detect defaultBranch from git repository when omitted.
 	if defaultBranch == "" && execTarget != nil && cwd != "" {
-		branchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		if branchList, err := execTarget.ListBranches(branchCtx, cwd); err == nil && branchList != nil {
-			if branchList.Current != "" && branchList.Current != "HEAD" {
-				defaultBranch = branchList.Current
-			} else if len(branchList.Branches) > 0 {
-				defaultBranch = branchList.Branches[0]
-			}
-		}
-		cancel()
+		defaultBranch = branchOfFolder(ctx, execTarget, cwd, "")
 	}
 
 	// Extra folders must exist on the machine before anything is created.

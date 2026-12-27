@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Folder, FolderGit2, MoreHorizontal, Plus } from "lucide-react";
 import {
+  useAddProjectLocation,
   useProjectFolderActions,
   useTargetGit,
   type ExecutionTarget,
@@ -15,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Pressable,
   SectionLabel,
   Skeleton,
   Tooltip,
@@ -55,6 +57,8 @@ export function ProjectFoldersCard({
   const targetById = React.useMemo(() => new Map(targets.map((t) => [t.id, t])), [targets]);
   const actions = useProjectFolderActions();
   const [adding, setAdding] = React.useState(false);
+  const addLocation = useAddProjectLocation();
+  const [choosing, setChoosing] = React.useState(false);
   const [locate, setLocate] = React.useState<{ folder: ProjectFolder; targetId: string } | null>(null);
 
   // A cloud project has no local folders.
@@ -109,6 +113,7 @@ export function ProjectFoldersCard({
             onMakePrimary={() => makePrimary(folder)}
             onRemove={() => remove(folder)}
             onLocate={(targetId) => setLocate({ folder, targetId })}
+            onAddMachine={folder.primary && project.needsComputer ? () => setChoosing(true) : undefined}
           />
         ))}
         <div className="flex h-10 items-center px-2">
@@ -146,6 +151,12 @@ export function ProjectFoldersCard({
         folderTargetId={home}
       />
       <NewProjectDialog
+        open={choosing}
+        onOpenChange={setChoosing}
+        addLocationFor={choosing ? project : null}
+        onAddLocation={(input) => addLocation.mutateAsync(input)}
+      />
+      <NewProjectDialog
         open={Boolean(locate)}
         onOpenChange={(open) => !open && setLocate(null)}
         locateFolder={
@@ -168,6 +179,7 @@ function FolderRow({
   onMakePrimary,
   onRemove,
   onLocate,
+  onAddMachine,
 }: {
   folder: ProjectFolder;
   machines: readonly string[];
@@ -178,6 +190,8 @@ function FolderRow({
   onMakePrimary: () => void;
   onRemove: () => void;
   onLocate: (targetId: string) => void;
+  /** Its computer was removed, and this person can choose another one. */
+  onAddMachine?: () => void;
 }): React.JSX.Element {
   const rows = folderMachineRows(folder, machines);
   // Git branch from the first machine where the folder is and that is online.
@@ -207,7 +221,18 @@ function FolderRow({
           ) : null}
         </div>
         {rows.length === 0 ? (
-          <span className="text-caption text-muted-foreground-3">Not on any of your machines</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-3">
+            <span className="min-w-0 truncate">Not on any of your machines</span>
+            {onAddMachine && (
+              <Pressable
+                type="button"
+                onClick={onAddMachine}
+                className="relative shrink-0 text-muted-foreground-2 underline-offset-2 transition-colors hover:text-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-3"
+              >
+                Add a machine
+              </Pressable>
+            )}
+          </span>
         ) : (
           rows.map((r) => {
             const target = targetById.get(r.targetId);

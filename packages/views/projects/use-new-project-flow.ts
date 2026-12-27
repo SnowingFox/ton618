@@ -308,7 +308,7 @@ export function useNewProjectFlow({
         projectId: addLocationFor.id,
         targetId,
         path: path?.trim() || undefined,
-        clone: Boolean(addLocationFor.repoUrl?.trim()),
+        clone: Boolean(addLocationFor.repoUrl?.trim()) && !addLocationFor.needsComputer,
       });
       const machine = targetById(targetId)?.name ?? "that machine";
       work.done(() => projectNotice("success", `${addLocationFor.name} is on ${machine}`), onClose);
@@ -356,7 +356,7 @@ export function useNewProjectFlow({
       }
       case "add-location":
         if (target === "cloud" || !addLocationFor) return;
-        if (addLocationFor.repoUrl?.trim()) {
+        if (addLocationFor.repoUrl?.trim() && !addLocationFor.needsComputer) {
           const name =
             repoNameFromUrl(addLocationFor.repoUrl) || addLocationFor.name;
           const owner = repoOwnerFromUrl(addLocationFor.repoUrl);

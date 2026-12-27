@@ -39,7 +39,7 @@ func (s *Server) resolveProjectTarget(ctx context.Context, projectID string) (pr
 	if err != nil {
 		return protocol.Project{}, nil, err
 	}
-	if isCloudProject(proj) {
+	if isCloudProject(proj) || proj.WithoutComputer() {
 		return proj, nil, errCloudProject
 	}
 	tgtCfg, err := s.db.GetTarget(ctx, proj.TargetID)

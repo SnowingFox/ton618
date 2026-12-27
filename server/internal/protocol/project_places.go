@@ -21,12 +21,17 @@ type ProjectPlaces struct {
 	Why string `json:"why,omitempty"`
 }
 
+// WithoutComputer: a local folder whose computer was removed. Its person can put it on another one that they own (TON-577).
+func (p Project) WithoutComputer() bool {
+	return p.LocalFolder && (strings.TrimSpace(p.TargetID) == "" || p.ComputerRemoved)
+}
+
 // Places is where the project may run. A local folder stays on the computer it is on, by its id: not in the cloud, and not on
 // another computer of the same person. Every other project goes everywhere, a personal one not to a legacy cloud machine, which
 // is listed for the whole workspace with its project.
 func (p Project) Places() ProjectPlaces {
 	switch {
-	case p.LocalFolder && (strings.TrimSpace(p.TargetID) == "" || p.ComputerRemoved):
+	case p.WithoutComputer():
 		return ProjectPlaces{Why: p.Name + " has no folder on a computer any more, so nothing can run in it"}
 	case p.LocalFolder:
 		return ProjectPlaces{Devices: []string{p.TargetID}, Why: p.Name + " is a folder on one computer and runs only there"}

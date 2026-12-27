@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
-import { answers, openPage } from "./projects-page-data.mjs";
+import { answers, openPage, PROJECTS } from "./projects-page-data.mjs";
 
 // The Projects page in a real browser with invented data (TON-408).
 let browser, script, css;
@@ -27,6 +27,79 @@ async function changeReader(page, data, who) {
 }
 
 const GITHUB = { appConfigured: true, account: { login: "leepark", connected: true }, installations: [{ id: 1, account: "leepark", accountType: "User" }] };
+
+describe.skipIf(!hasChromium())("a folder whose computer was removed (TON-577)", () => {
+  const why = "Reading notes has no folder on a computer any more, so nothing can run in it";
+  const gone = { ...PROJECTS[0], targetId: "", cwd: "", locations: [], localFolder: true, runsOn: { anyDevice: false, cloud: false, machines: false, why }, folders: [{ id: "pf", name: "Reading notes", primary: true, paths: [] }] };
+  const start = (notes, path, more = {}) => open({
+    path, ...more,
+    data: { ...answers({ projects: [notes, ...PROJECTS.slice(1)] }), "/api/projects/notes": notes, "/api/projects/notes/locations": notes,
+      "/api/targets/mac/dirs": [{ path: "/Users/lee/notes", name: "notes", isGitRepo: true, branch: "main" }, { path: "/Users/lee/photos", name: "photos", isGitRepo: false }] },
+  });
+  const ways = {
+    "its page": ["/projects/notes", (page) => page.locator('[data-slot="project-folders"]')],
+    "its drawer": ["/projects", async (page) => {
+      await page.locator('[data-slot="project-row"]', { hasText: "Reading notes" }).click();
+      return page.getByRole("dialog", { name: "Project" });
+    }],
+    "its menu": ["/projects", async (page) => {
+      await page.getByRole("button", { name: "Actions for Reading notes" }).click();
+      return page.getByRole("menu");
+    }],
+  };
+
+  for (const [name, [path, place]] of Object.entries(ways)) {
+    test(`${name}: only an own computer that is online, only a Git repository, and one request`, async () => {
+      for (const more of [{}, { repoUrl: "https://git.example.org/lee/notes.git" }]) { // an address elsewhere is no reason to clone
+        const t = await start({ ...gone, needsComputer: true, ...more }, path);
+        await (await place(t.page)).getByText("Add a machine").click();
+        const box = t.page.locator('[data-slot="new-project-dialog"]');
+        await box.getByRole("option", { name: /MacBook Pro/ }).waitFor();
+        expect(await box.getByRole("option", { name: /Studio server|Cloud/ }).count()).toBe(0); // the workspace's
+        expect(await box.getByRole("option", { name: /Mac mini/ }).getAttribute("aria-disabled")).toBe("true");
+        await box.getByRole("option", { name: /MacBook Pro/ }).click();
+        const field = box.getByRole("textbox", { name: "Folder on MacBook Pro" });
+        const sent = () => t.sent.filter((s) => s.path.endsWith("/locations"));
+        await box.getByRole("option", { name: /photos.*Not a git repository/ }).click();
+        await t.page.waitForTimeout(300);
+        await field.press("Meta+Enter");
+        await box.getByText("Select a Git repository folder").first().waitFor();
+        expect(sent()).toEqual([]);
+        await field.fill("~/");
+        await box.getByRole("option", { name: /^notes/ }).click();
+        await box.getByRole("button", { name: "Select notes" }).click();
+        await box.waitFor({ state: "detached" });
+        expect(sent().map((s) => [s.path, s.body.targetId, s.body.path.replace("/Users/lee", "~"), Boolean(s.body.clone)])).toEqual([["/api/projects/notes/locations", "mac", "~/notes", false]]);
+        await t.page.getByText("Reading notes is on MacBook Pro").waitFor();
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }
+    }, 40_000);
+
+    test(`${name}: nothing to choose while its computer is there, or when the server doesn't offer it`, async () => {
+      for (const notes of [PROJECTS[0], gone]) {
+        const t = await start({ ...notes, folders: gone.folders }, path);
+        const at = await place(t.page);
+        await at.waitFor();
+        await t.page.waitForTimeout(300);
+        const add = at.getByText("Add a machine");
+        if (name === "its menu") expect(await t.page.getByRole("menuitem", { name: "Add a machine" }).getAttribute("aria-disabled")).toBe("true");
+        else expect(await add.count()).toBe(0);
+        await t.close();
+      }
+    }, 30_000);
+  }
+
+  test("its page on a phone, light and dark: the action stays on its line and is easy to hit", async () => {
+    for (const dark of [false, true]) {
+      const t = await start({ ...gone, needsComputer: true }, "/projects/notes", { width: 390, height: 844, dark });
+      await t.page.getByRole("button", { name: "Add a machine" }).tap();
+      await t.page.locator('[data-slot="new-project-dialog"]').getByRole("option", { name: /MacBook Pro/ }).waitFor();
+      expect(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await t.close();
+    }
+  }, 30_000);
+});
 
 describe.skipIf(!hasChromium())("the Projects page", () => {
   test("a member sees their own and the workspace's, and asks for nobody else's", async () => {
