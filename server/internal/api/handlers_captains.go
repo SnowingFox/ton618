@@ -576,6 +576,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if raisesCrewLimit(existing, in.BotConfig) && !s.requirePerson(w, r, appAction{"raise the crew limit", "Raise it", captainPage(existing.ID)}) {
+		return
+	}
+	if in.IsCaptain != nil && !*in.IsCaptain && !s.requirePerson(w, r, demoteCaptain(existing.ID)) {
+		return
+	}
+
 	if protocol.IsWorkstream(existing) {
 		// Workstreams can run on Cloud or on a device (switchable like a captain, TON-242);
 		// they stay a captain (members are their people).

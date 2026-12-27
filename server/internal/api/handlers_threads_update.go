@@ -121,6 +121,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if existing.IsCaptain && in.IsCaptain != nil && !*in.IsCaptain && !s.requirePerson(w, r, demoteCaptain(existing.ID)) {
+		return
+	}
 	if s.refuseOnlyYouSharing(r.Context(), w, existing.ProjectID, (in.Visibility != nil && strings.TrimSpace(*in.Visibility) == "workspace") ||
 		(in.EditorUserIDs != nil && len(*in.EditorUserIDs) > 0)) {
 		return

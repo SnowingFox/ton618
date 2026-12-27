@@ -30,6 +30,9 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 		if _, ok := s.requireOutcomeRole(w, r, captain, min); !ok {
 			return
 		}
+		if action == "resume" && !s.requirePerson(w, r, appAction{"resume an outcome", "Resume it", outcomePage(o)}) {
+			return
+		}
 		var wake string
 		switch action {
 		case "track":
