@@ -10,23 +10,52 @@ import { compactPath } from "../common/format";
 /* Steps                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** A tab of New project: "folder", or the id of a code provider (project-sources.tsx). */
-export type NewProjectSource = "github" | "folder" | (string & {});
+/** The id of a source (project-sources.tsx). */
+export type NewProjectSource = "github" | "folder" | "empty" | (string & {});
 
-/** The Projects page with the New project dialog at a tab, for example for somebody who comes back from connecting an account. */
+/** The Projects page with the New project dialog at a source, for example for somebody who comes back from connecting an account. */
 export function newProjectPath(source: NewProjectSource): string {
   return `/projects?new=${encodeURIComponent(source)}`;
 }
 
-/** The steps that add a computer or folders to a project. */
-export type AddToProjectStep = { kind: "machine" } | { kind: "folder" | "clone-to"; targetId: string };
+/** Why the machine chooser is open: what picking a machine leads to. */
+export type MachinePurpose =
+  /** Folder on a machine: next is the folder browser. */
+  | "folder"
+  /** Empty project: next is the Create sheet. */
+  | "empty"
+  /** Change where a repository's project lives (Cloud or a machine), back to the Create sheet. */
+  | "location"
+  /** Add one more machine to an existing project. */
+  | "add-location";
 
-export function stepKey(step: AddToProjectStep): string {
-  return step.kind === "machine" ? step.kind : `${step.kind}:${step.targetId}`;
+export type NewProjectStep =
+  | { kind: "source" }
+  /** The own step of a source. */
+  | { kind: "from"; source: NewProjectSource }
+  | { kind: "machine"; purpose: MachinePurpose }
+  | { kind: "folder"; targetId: string; addLocation?: boolean }
+  | { kind: "clone-to"; targetId: string }
+  | { kind: "branch" }
+  | { kind: "create" };
+
+export function stepKey(step: NewProjectStep): string {
+  switch (step.kind) {
+    case "from":
+      return `from:${step.source}`;
+    case "machine":
+      return `machine:${step.purpose}`;
+    case "folder":
+      return `folder:${step.targetId}${step.addLocation ? ":add" : ""}`;
+    case "clone-to":
+      return `clone-to:${step.targetId}`;
+    default:
+      return step.kind;
+  }
 }
 
 /** Opening a step pushes it; Esc pops. Re-opening a step already on the stack returns to it. */
-export function pushStep(stack: readonly AddToProjectStep[], step: AddToProjectStep): AddToProjectStep[] {
+export function pushStep(stack: readonly NewProjectStep[], step: NewProjectStep): NewProjectStep[] {
   const key = stepKey(step);
   const existing = stack.findIndex((s) => stepKey(s) === key);
   if (existing >= 0) return [...stack.slice(0, existing), step];
@@ -34,9 +63,48 @@ export function pushStep(stack: readonly AddToProjectStep[], step: AddToProjectS
 }
 
 /** Esc: one step back; null at the first step (close the dialog). */
-export function popStep(stack: readonly AddToProjectStep[]): AddToProjectStep[] | null {
+export function popStep(stack: readonly NewProjectStep[]): NewProjectStep[] | null {
   if (stack.length <= 1) return null;
   return stack.slice(0, -1);
+}
+
+/** Back to the Create sheet if it is on the stack (after changing the location or branch). */
+export function popToCreate(stack: readonly NewProjectStep[]): NewProjectStep[] {
+  const idx = stack.findIndex((s) => s.kind === "create");
+  return idx >= 0 ? stack.slice(0, idx + 1) : [...stack];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Hints of the source rows                                                    */
+/* -------------------------------------------------------------------------- */
+
+export type GitHubSourceState =
+  | { kind: "loading" }
+  | { kind: "unavailable" }
+  | { kind: "connect" }
+  | { kind: "install"; login?: string }
+  | { kind: "ready"; login?: string; repoCount?: number };
+
+export function gitHubSourceHint(g: GitHubSourceState): string {
+  switch (g.kind) {
+    case "ready":
+      return [g.login, g.repoCount !== undefined ? `${g.repoCount} ${g.repoCount === 1 ? "repo" : "repos"}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+    case "connect":
+      return "Connect";
+    case "install":
+      return "Add repositories";
+    case "unavailable":
+      return "Not set up";
+    case "loading":
+      return "";
+  }
+}
+
+export function machinesHint(machines: readonly Pick<ExecutionTarget, "name">[]): string {
+  if (machines.length === 0) return "No machine yet";
+  return machines.length === 1 ? machines[0]!.name : `${machines.length} machines`;
 }
 
 export function filterByLabel<T extends { label: string }>(rows: readonly T[], query: string): T[] {
@@ -246,6 +314,17 @@ export function filterFolders<T extends { name: string }>(entries: readonly T[],
 
 export function basenameOfPath(path: string): string {
   return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
+}
+
+/** Where an empty project is created on a device: ~/.ton618/workbench/<slug>. */
+export function emptyProjectDir(name: string): string {
+  const slug =
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "project";
+  return `~/.ton618/workbench/${slug}`;
 }
 
 /* -------------------------------------------------------------------------- */

@@ -8,13 +8,13 @@ A **project** groups threads, [Issues](/docs/agent/issues) and defaults for work
 
 ## Adding a project
 
-Open **Projects → New project** or use **+** beside a project group in the sidebar. It has two tabs: **GitHub** and **Local folder**. A self-hosted server that [works without GitHub](/docs/get-started/self-host#core) has only the folder.
+Open **Projects → New project** or use **+** beside a project group in the sidebar. Choose where the project lives: a **GitHub repository**, a **Folder on a machine**, or an **Empty project**. A self-hosted server that [works without GitHub](/docs/get-started/self-host#core) has no GitHub row.
 
 <Screenshot src="projects.webp" alt="The Projects page as a workspace owner sees it: your projects, workspace projects, and that members have projects" />
 
 ### Personal or workspace
 
-Choose at the bottom of the **GitHub** tab who the project is for:
+Choose at the bottom of **New project** who the project is for:
 
 - **Personal** (the default): only you can open it. Workspace owners and admins see that you have it, as described below. With a [Git address](#git-address) that works it can run in Cloud and on all of your devices. A [folder](#folders) is always personal.
 - **Workspace**: everyone in the workspace sees it and can work in it.
@@ -25,23 +25,26 @@ Workspace owners and admins also see **Members' projects**: that a member has a 
 
 ### GitHub repository
 
-The **GitHub** tab lists the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use, the last pushed first. Search by name, or paste the address of a repository, also of a public one that isn't in the list. Select it, choose who the project is for, and select **Create**. The project takes the repository's name and default branch, and you don't need a device for it. Choose Cloud or a device when you start a thread.
+Choose **GitHub repository** to browse the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use: your own first, then the last pushed. Search by name, or paste the address of a repository, also of a public one that isn't in the list. Select it, check the suggested name, location and branch, and select **Create**. You don't need a device for it. Choose Cloud or a device when you start a thread.
 
-- **Connect GitHub** connects your account. ton618 works with the access that you have on GitHub.
-- **Add repositories** opens GitHub, where you install the ton618 GitHub App and choose the repositories it may use.
-- On a server without Cloud, the repository is cloned on one of your own computers.
+- When the row says **Connect** or **Add repositories**, it opens the GitHub page of your settings. Connect your account there, or install the ton618 GitHub App and choose the repositories it may use.
+- On a server without Cloud, the repository is cloned on one of your own computers. If none of them is online, you choose the computer.
 
 <Screenshot src="project-github.webp" alt="New project from a GitHub repository: the repositories the connected account can use, newest push first" />
 
 For a Cloud project, the app can show the README, commits, files, pull requests and GitHub issues without a device online. You see them with your own access to the repository. The README, commits and files are only shown in the web and the desktop app this way: an agent reads its checkout instead, and an API key gets nothing. The sandbox checks out the code under `/workspace/<name>` when a thread runs. See [Where repositories are cloned](#where-repositories-are-cloned) for device checkouts.
 
-### Local folder
+### Folder on a machine
 
-Choose one of your own computers and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Add [more folders](#several-folders) later for work that spans repositories.
+Choose one of your own computers and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Choose [several folders](#several-folders) for work that spans repositories.
 
 ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved.
 
-If the folder has no remote, or your account can't reach it, the project is a [folder on one computer](#folders): only you see it, and it runs only there. You can add one on a computer you own, not on one that somebody shares with you.
+Before you create the project, the dialog shows where it can run. If the folder has no remote, or your account can't reach it, the project is a [folder on one computer](#folders): only you see it, and it runs only there. You can add one on a computer you own, not on one that somebody shares with you.
+
+### Empty project
+
+Start without a repository. Choose one of your own computers, and ton618 makes a new Git repository folder there, under `~/.ton618/workbench`. Like every [folder](#folders), the project is for you alone.
 
 ### Project defaults
 
@@ -59,7 +62,7 @@ ton projects create --name stack --folder ~/code/web --folder ~/code/api --targe
 
 One project can hold up to **10 folders**, for work that spans repositories (a web app and its API, a service and its docs).
 
-**Picking them.** In the project's **Folders** card, select **+ Add folder** and tick a checkbox per folder (or press **Space** on a row). The ticked folders show as chips above the list, in the order you ticked them, with a counter: *3 selected · max 10*. The folder the project started with is the **primary** one until you choose another. After 10, more rows can't be ticked and the counter says so. A folder inside another ticked folder gets a warning mark. In the desktop app, **Browse…** opens the system folder dialog with multi-select for folders on this computer.
+**Picking them.** In **Folder on a machine**, or with **+ Add folder** in the project's **Folders** card, tick a checkbox per folder (or press **Space** on a row). The ticked folders show as chips above the list, in the order you ticked them, with a counter: *3 selected · max 10*. The **first** one is the **primary**: its chip says *Primary*, and any other chip can be made primary from its **⋯**. After 10, more rows can't be ticked and the counter says so. A folder inside another ticked folder gets a warning mark. In the desktop app, **Browse…** opens the system folder dialog with multi-select for folders on this computer.
 
 **How threads use them.** A thread works in the **primary** folder: that is its working directory, and the only folder a worktree is made for. The other folders are extra roots the agent can read and edit in place:
 
@@ -156,7 +159,7 @@ You don't need to be an admin to share a personal project, to change its Git add
 
 ton618 works with GitHub. A repository on another Git host works from a folder on your computer, where git signs in by itself.
 
-A project without a Git address that works is a folder on one computer. The folder may have no remote, one your account can't reach, or one on another Git host. With [several folders](#several-folders), one such folder is enough.
+A project without a Git address that works is a folder on one computer. The folder may have no remote, one your account can't reach, or one on another Git host. With [several folders](#several-folders), one such folder is enough. The dialog names it and offers **Leave it out**.
 
 - Only you see it, and it runs only on that computer, with that computer's own Git sign-in. It can't run in Cloud or on another computer, and no files of the folder are uploaded. While the computer is offline, the project waits for it.
 - You can only add a folder on a computer you own. A workspace that doesn't allow private threads has no folder projects.

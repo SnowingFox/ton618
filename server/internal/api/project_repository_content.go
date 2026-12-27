@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // A project without a computer, or whose computer is away, is read from its Git host: the default branch, as the person who
@@ -87,7 +88,7 @@ func (s *Server) repositoryOverview(r *http.Request, proj protocol.Project, comm
 	if err != nil {
 		return protocol.ProjectOverview{}, err
 	}
-	found.Readme, found.Commits = found.Readme[:min(len(found.Readme), q.MaxReadme)], found.Commits[:min(len(found.Commits), q.Commits)]
+	found.Readme, found.Commits = textcut.Whole(found.Readme[:min(len(found.Readme), q.MaxReadme)]), found.Commits[:min(len(found.Commits), q.Commits)]
 	out := protocol.ProjectOverview{ProjectID: proj.ID, IsGitRepo: true, Branch: found.Branch, RemoteURL: repo.ref.WebURL, Commits: []protocol.ProjectCommit{}, ReadmePath: found.ReadmePath}
 	if found.ReadmePath != "" {
 		text := string(found.Readme)
@@ -116,6 +117,9 @@ func (s *Server) repositoryFile(r *http.Request, proj protocol.Project, relPath 
 	}
 	if len(f.Content) > maxProjectFileBytes {
 		f.Content, f.Truncated = f.Content[:maxProjectFileBytes], true
+	}
+	if f.Truncated { // also when the host has cut it
+		f.Content = textcut.Whole(f.Content)
 	}
 	out := protocol.ProjectFileContent{Path: relPath, Size: f.Size, Truncated: f.Truncated, Binary: looksBinary(f.Content)}
 	if !out.Binary {

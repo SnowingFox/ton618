@@ -1,7 +1,6 @@
 import type * as React from "react"
 
 import { cn } from "../../lib/utils"
-import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
 
 export interface SettingsSectionProps extends Omit<React.ComponentProps<"section">, "title"> {
   title?: React.ReactNode
@@ -94,8 +93,6 @@ function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
 export interface SettingsRowProps extends Omit<React.ComponentProps<"div">, "title"> {
   title: React.ReactNode
   description?: React.ReactNode
-  /** What isn't obvious from the title: a tooltip on it, so nothing stands on the page unasked. */
-  hint?: React.ReactNode
   icon?: React.ReactNode
   /** Trailing control (switch, select, button, badge). */
   control?: React.ReactNode
@@ -111,7 +108,6 @@ export interface SettingsRowProps extends Omit<React.ComponentProps<"div">, "tit
 function SettingsRow({
   title,
   description,
-  hint,
   icon,
   control,
   stacked = false,
@@ -139,25 +135,7 @@ function SettingsRow({
           </span>
         )}
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="font-medium text-foreground">
-            {hint ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span
-                      tabIndex={0}
-                      className="cursor-help rounded-sm underline decoration-border-3 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
-                    />
-                  }
-                >
-                  {title}
-                </TooltipTrigger>
-                <TooltipContent>{hint}</TooltipContent>
-              </Tooltip>
-            ) : (
-              title
-            )}
-          </div>
+          <div className="font-medium text-foreground">{title}</div>
           {description && (
             <div className={cn("leading-relaxed text-muted-foreground-2", roomy ? "text-label" : "text-caption")}>
               {description}

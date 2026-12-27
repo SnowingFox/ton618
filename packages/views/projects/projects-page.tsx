@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import {
-  isLocalFolder,
   useAddProjectLocation,
   useMemberProjects,
   useProjects,
@@ -18,6 +17,7 @@ import { parseGitHubReturn } from "../settings/integrations/integrations-model";
 import { useGitHubReturn } from "../settings/integrations/use-github-return";
 import { TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
+import { userCloudReadinessForProject } from "./new-project-model";
 import { MemberProjectDrawer, ProjectDrawer } from "./project-drawer";
 import { MemberProjectRow, ProjectRow, type ProjectActions } from "./project-row";
 import {
@@ -101,10 +101,10 @@ function ReaderProjects(): React.JSX.Element {
         <div key={p.id} data-flip-key={p.id}>
           <ProjectRow
             project={p}
+            cloudReady={userCloudReadinessForProject(p, undefined)}
             stats={stats.get(p.id)}
             pinned={pinnedSet.has(p.id)}
             targetName={targetName}
-            offline={isLocalFolder(p) && targetsById.get(p.targetId)?.status !== "online"}
             onSelect={() => setSelected(p.id)}
             actions={actionsFor(p)}
           />
@@ -157,7 +157,7 @@ function ReaderProjects(): React.JSX.Element {
           <ListEmpty
             slot="no-project"
             art={<DeviceIllustration kind="projects" className="h-16 w-24" />}
-            text="No projects yet"
+            text="Add a folder or a repository to work in."
           >
             <Button variant="plate" size="sm" onClick={() => setNewOpen(true)}>
               <Plus /> New project
@@ -207,6 +207,7 @@ function ReaderProjects(): React.JSX.Element {
         <ProjectDrawer
           key={project.id}
           project={project}
+          cloudReady={userCloudReadinessForProject(project, undefined)}
           stats={stats.get(project.id)}
           pinned={pinnedSet.has(project.id)}
           targetsById={targetsById}

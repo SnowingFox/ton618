@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -65,21 +66,30 @@ func TestKnownPullRequestsComeAtOnceAndOnlyToWhoSawThem(t *testing.T) {
 	expect("too old", ask(f.dan, "?known=1"), 0, true, 2)
 }
 
+func onePull() []githost.ChangeRequest {
+	return []githost.ChangeRequest{{Number: 4, Title: "One", State: "open", HTMLURL: "https://forge.example.com/team/app/pulls/4", HeadRef: "a", BaseRef: "main"}}
+}
+
+// answersGit lets everybody read while status is 0, and answers with it otherwise.
+func answersGit(status *atomic.Int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if code := status.Load(); code != 0 {
+			w.WriteHeader(int(code))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		_, _ = w.Write([]byte(smartInfoRefsWithHead("main")))
+	}
+}
+
 // A refusal takes the old list away. No answer doesn't: nobody knows better.
 func TestARefusedListIsNotKnownAnyLonger(t *testing.T) {
 	for name, c := range map[string]struct{ status, want int }{"no access any more": {http.StatusNotFound, 0}, "no answer": {http.StatusServiceUnavailable, 1}} {
 		t.Run(name, func(t *testing.T) {
 			f := newGitPeople(t)
-			status := 0
-			f.atHost(func(w http.ResponseWriter, _ *http.Request) {
-				if status != 0 {
-					w.WriteHeader(status)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`[{"iid":4,"title":"One","state":"opened","web_url":"https://gitlab.example.com/team/app/-/merge_requests/4","source_branch":"a","target_branch":"main"}]`))
-			})
-			proj, err := f.store.GetProject(f.ctx, f.project("https://gitlab.example.com/team/app.git"))
+			var status atomic.Int32
+			f.onForge(answersGit(&status)).pulls = onePull
+			proj, err := f.store.GetProject(f.ctx, f.project(forgePrivate))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +106,7 @@ func TestARefusedListIsNotKnownAnyLonger(t *testing.T) {
 			if rec := f.call("GET", path, f.session(f.ada), ""); rec.Code != http.StatusOK || known() != 1 {
 				t.Fatalf("%d %s, %d known", rec.Code, rec.Body, known())
 			}
-			status = c.status
+			status.Store(int32(c.status))
 			if rec := f.call("GET", path, f.session(f.ada), ""); rec.Code != http.StatusOK || known() != c.want {
 				t.Errorf("%d %s, %d known, want %d", rec.Code, rec.Body, known(), c.want)
 			}
@@ -114,27 +124,20 @@ func TestAnOlderReadBringsNoDroppedListBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newGitPeople(t)
 			reading, goOn := make(chan struct{}), make(chan struct{})
-			var lists atomic.Int32
-			f.atHost(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch {
-				case strings.HasSuffix(r.URL.Path, "/pipelines"):
-					close(reading)
-					<-goOn
-					_, _ = w.Write([]byte(`[]`))
-				case lists.Add(1) > 1:
-					w.WriteHeader(c.status)
-				default:
-					_, _ = w.Write([]byte(`[{"iid":4,"title":"One","state":"opened","web_url":"https://gitlab.example.com/team/app/-/merge_requests/4","source_branch":"a","target_branch":"main"}]`))
-				}
-			})
-			path, ada := "/api/projects/"+f.project("https://gitlab.example.com/team/app.git")+"/prs?refresh=1", f.session(f.ada)
+			var status atomic.Int32
+			f.onForge(answersGit(&status)).pulls = func() []githost.ChangeRequest {
+				close(reading)
+				<-goOn
+				return onePull()
+			}
+			path, ada := "/api/projects/"+f.project(forgePrivate)+"/prs?refresh=1", f.session(f.ada)
 			first := make(chan string, 1)
 			go func() { first <- f.call("GET", path, ada, "").Body.String() }()
 			<-reading
 			if c.status == 0 {
 				f.srv.forgetPullListsOf(f.ada)
 			} else {
+				status.Store(int32(c.status))
 				f.call("GET", path, ada, "")
 			}
 			close(goOn)
@@ -154,7 +157,8 @@ func TestAnOlderReadBringsNoDroppedListBack(t *testing.T) {
 // Forty crew threads of one repository need no more lookups than one.
 func TestKnownPullRequestsLookUpARepositoryOnce(t *testing.T) {
 	f := newGitPeople(t)
-	thread := protocol.Thread{WorkspaceID: f.ws, TargetID: f.target, ProjectID: f.project("https://gitlab.example.com/team/app.git"), Title: "captain", IsCaptain: true, CreatedByUserID: f.ada, Harness: protocol.HarnessClaudeCode}
+	f.onForge(answersGit(new(atomic.Int32)))
+	thread := protocol.Thread{WorkspaceID: f.ws, TargetID: f.target, ProjectID: f.project(forgePrivate), Title: "captain", IsCaptain: true, CreatedByUserID: f.ada, Harness: protocol.HarnessClaudeCode}
 	bot, err := f.store.CreateThread(f.ctx, thread)
 	if err != nil {
 		t.Fatal(err)

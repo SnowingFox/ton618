@@ -6,8 +6,8 @@ import { projectNotice } from "./project-notices";
 export interface StepWork {
   /** The person and the workspace are still those who started it. */
   sameReader: () => boolean;
-  /** It ended well: `say` hears whether its step is still open, and `then` runs if it is. If not, what is open now must stay as it is. */
-  done: (say: (here: boolean) => void, then: () => void) => void;
+  /** It ended well: `say` says so, and `then` runs if its step is still open. If not, what is open now must stay as it is. */
+  done: (say: () => void, then: () => void) => void;
   /** It failed: the step says why, or a note does if the step was left. */
   failed: (what: string, err: unknown) => void;
 }
@@ -39,7 +39,7 @@ export function useStepWork(step: string) {
       done: (say, then) => {
         if (here()) setPending(false);
         if (!sameReader()) return;
-        say(here());
+        say();
         if (here()) then();
       },
       failed: (what, err) => {

@@ -8,6 +8,7 @@ import {
   FolderOpen,
 } from "lucide-react";
 import {
+  useApi,
   usePlatform,
   useTargetDirs,
   type DirEntry,
@@ -19,7 +20,6 @@ import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
 import { useDebouncedValue } from "./combobox";
 import { FolderPickChips } from "./folder-pick-chips";
-import { TAB_BODY, useSkeletonCount } from "./new-project-tabs";
 import {
   asDir,
   basenameOfPath,
@@ -31,12 +31,13 @@ import {
 } from "./new-project-model";
 import {
   addPicks,
+  findDirEntryByPath,
   folderKey,
   isSelectableGitFolder,
   makePrimaryPick,
   nestedPicks,
   pickCounter,
-  resolveFolderSelection,
+  resolveGitOnlyFolderSelection,
   togglePick,
 } from "./project-folders-model";
 import {
@@ -51,7 +52,7 @@ import {
   useScrollActive,
 } from "./new-project-palette";
 
-export type FolderStepMode = "add" | "location" | "locate";
+export type FolderStepMode = "create" | "add" | "location" | "locate";
 
 export function FolderStep({
   target,
@@ -81,21 +82,32 @@ export function FolderStep({
   onPick: (paths: string[]) => void;
   onBack: () => void;
 }): React.JSX.Element {
+  const api = useApi();
   const platform = usePlatform();
+  // Scope the Git-only restriction strictly to new machine-folder project creation so legacy
+  // plain-folder projects can still be located, mapped, or repaired across devices (M7).
+  const gitOnly = mode === "create";
   const [input, setInput] = React.useState("~/");
   const [picks, setPicks] = React.useState<string[]>(() => [
     ...(initialPicks ?? []),
   ]);
   const [limitHint, setLimitHint] = React.useState(false);
+  const [gitOnlyNotice, setGitOnlyNotice] = React.useState<string | null>(null);
+  const [verifying, setVerifying] = React.useState(false);
   const [home, setHome] = React.useState<string | undefined>();
+  const [gitStatusByKey, setGitStatusByKey] = React.useState<
+    Record<string, boolean>
+  >({});
   const prevTargetIdRef = React.useRef(target.id);
   React.useEffect(() => {
     if (prevTargetIdRef.current !== target.id) {
       prevTargetIdRef.current = target.id;
       // Clear picks and cached git status when switching targets so Machine A picks never leak to B (M6).
       setPicks([]);
+      setGitStatusByKey({});
       setHome(undefined);
       setInput("~/");
+      setGitOnlyNotice(null);
     }
   }, [target.id]);
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -108,6 +120,24 @@ export function FolderStep({
     placeholderData: (prev) => prev,
   });
 
+  // Probe the currently browsed folder itself when navigated directly (e.g. pasted path) so we
+  // know whether `cleanDir` is a Git repository even without having listed its parent first.
+  const browsedKey = folderKey(cleanDir, home);
+  const browsedKnown = Object.prototype.hasOwnProperty.call(
+    gitStatusByKey,
+    browsedKey,
+  );
+  const canProbeSelf =
+    !browsedKnown &&
+    cleanDir !== "/" &&
+    cleanDir !== "~" &&
+    target.status === "online";
+  const selfProbeQuery = useTargetDirs(target.id, cleanDir, 25, {
+    enabled: canProbeSelf,
+    staleTime: 15_000,
+    retry: false,
+  });
+
   React.useEffect(() => {
     if (query === "~/" && dirsQuery.data && !home) {
       setHome(homeFromEntries(dirsQuery.data));
@@ -115,10 +145,37 @@ export function FolderStep({
   }, [query, dirsQuery.data, home]);
 
   React.useEffect(() => {
+    const incoming = [
+      ...(dirsQuery.data ?? []),
+      ...(selfProbeQuery.data ?? []),
+    ];
+    if (incoming.length === 0) return;
+    setGitStatusByKey((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const e of incoming) {
+        const k = folderKey(e.path, home);
+        const val = Boolean(e.isGitRepo);
+        if (next[k] !== val) {
+          next[k] = val;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [dirsQuery.data, selfProbeQuery.data, home]);
+
+  React.useEffect(() => {
     if (!limitHint) return;
     const t = window.setTimeout(() => setLimitHint(false), 2400);
     return () => window.clearTimeout(t);
   }, [limitHint]);
+
+  React.useEffect(() => {
+    if (!gitOnlyNotice) return;
+    const t = window.setTimeout(() => setGitOnlyNotice(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [gitOnlyNotice]);
 
   const entries = React.useMemo(() => {
     const listed = (dirsQuery.data ?? []).filter(
@@ -139,7 +196,6 @@ export function FolderStep({
     target.status !== "online" ||
     (dirsQuery.error as { status?: number } | null)?.status === 503;
   const loading = dirsQuery.isPending || (dirsQuery.isFetching && query !== dir);
-  const skeletons = useSkeletonCount(Boolean(dirsQuery.data) && !loading, rows.length);
   const takenKeys = React.useMemo(
     () => new Set(taken.map((t) => folderKey(t, home))),
     [taken, home],
@@ -156,21 +212,28 @@ export function FolderStep({
   const thisComputer = useIsThisComputer(target);
   const canNative = multi && Boolean(platform.pickDirectories) && thisComputer;
 
+  const selfEntry = findDirEntryByPath(selfProbeQuery.data, cleanDir, home);
+  const browsedIsGitRepo =
+    gitStatusByKey[browsedKey] === true || Boolean(selfEntry?.isGitRepo);
+
   const selection = React.useMemo(
     () =>
-      resolveFolderSelection({
+      resolveGitOnlyFolderSelection({
         picks,
         filter,
         activeRow: rows[cursor.active],
         browsedDir: dir,
+        browsedIsGitRepo,
+        gitOnly,
         isTaken,
       }),
-    [picks, filter, rows, cursor.active, dir, isTaken],
+    [picks, filter, rows, cursor.active, dir, browsedIsGitRepo, gitOnly, isTaken],
   );
-  const canSelect = selection !== null && !offline;
+  const canSelect = selection !== null && !offline && !verifying;
 
   const open = (row: DirEntry | "up" | undefined) => {
     if (!row) return;
+    setGitOnlyNotice(null);
     if (row === "up") {
       if (up) setInput(up);
       return;
@@ -180,6 +243,11 @@ export function FolderStep({
 
   const toggle = (row: DirEntry | "up" | undefined) => {
     if (!multi || !row || row === "up" || isTaken(row.path)) return;
+    if (gitOnly && !isSelectableGitFolder(row)) {
+      setGitOnlyNotice("Only Git repository folders can be selected.");
+      return;
+    }
+    setGitOnlyNotice(null);
     const path = compactHome(row.path, home);
     const r = togglePick(picks, path, max, home);
     if (r.kind === "limit") setLimitHint(true);
@@ -188,20 +256,64 @@ export function FolderStep({
   };
 
   const browseNative = async () => {
-    if (!platform.pickDirectories) return;
+    if (!platform.pickDirectories || verifying) return;
     const picked = await platform.pickDirectories({
       defaultPath: home ? `${home}/${dir.replace(/^~\/?/, "")}` : undefined,
-      title: "Add folders",
+      title: gitOnly ? "Select Git repository folders" : "Add folders",
     });
-    const fresh = picked.map((p) => compactHome(p, home)).filter((p) => !isTaken(p));
-    if (fresh.length === 0) return;
-    const r = addPicks(picks, fresh, max, home);
-    setPicks(r.picks);
-    setLimitHint(r.skipped > 0);
+    if (picked.length === 0) return;
+    if (!gitOnly) {
+      const fresh = picked
+        .map((p) => compactHome(p, home))
+        .filter((p) => !isTaken(p));
+      const r = addPicks(picks, fresh, max, home);
+      setPicks(r.picks);
+      setLimitHint(r.skipped > 0);
+      return;
+    }
+    setVerifying(true);
+    setGitOnlyNotice(null);
+    try {
+      const verifiedGit: string[] = [];
+      let rejectedCount = 0;
+      for (const raw of picked) {
+        const clean = raw.replace(/\/+$/, "") || "/";
+        const compact = compactHome(clean, home);
+        if (isTaken(compact)) continue;
+        const listed = await api
+          .listTargetDirs(target.id, clean, 25)
+          .catch(() => [] as DirEntry[]);
+        const match = findDirEntryByPath(listed, clean, home);
+        if (match?.isGitRepo) {
+          verifiedGit.push(compact);
+        } else {
+          rejectedCount++;
+        }
+      }
+      if (verifiedGit.length > 0) {
+        const r = addPicks(picks, verifiedGit, max, home);
+        setPicks(r.picks);
+        setLimitHint(r.skipped > 0);
+      }
+      if (rejectedCount > 0) {
+        setGitOnlyNotice(
+          rejectedCount === 1
+            ? "Skipped a folder that is not a Git repository."
+            : `Skipped ${rejectedCount} folders that are not Git repositories.`,
+        );
+      }
+    } finally {
+      setVerifying(false);
+    }
   };
 
   const select = () => {
-    if (selection && !pending && !offline) onPick(selection.paths);
+    if (pending || verifying || offline) return;
+    if (!selection) {
+      if (gitOnly) setGitOnlyNotice("Select a Git repository folder.");
+      return;
+    }
+    onPick(selection.paths);
   };
 
   const browsed = basenameOfPath(dir) || dir;
@@ -226,7 +338,10 @@ export function FolderStep({
       <PaletteInput
         icon={<Folder className="size-4 shrink-0 text-muted-foreground-2" />}
         value={input}
-        onChange={(e) => setInput(e.target.value)}
+        onChange={(e) => {
+          setInput(e.target.value);
+          setGitOnlyNotice(null);
+        }}
         onKeyDown={(e) => {
           if (
             e.key === " " &&
@@ -278,7 +393,13 @@ export function FolderStep({
         <span className="min-w-0 truncate">
           {target.name} · {compactPath(cleanDir) || "~"}
         </span>
-        {dirsQuery.isFetching && !loading && <DotGridLoader size={9} label="Refreshing folders" className="shrink-0" />}
+        {(dirsQuery.isFetching && !loading) || verifying ? (
+          <DotGridLoader
+            size={9}
+            label={verifying ? "Checking Git folders" : "Refreshing folders"}
+            className="shrink-0"
+          />
+        ) : null}
         {multi && (
           <span
             data-slot="folder-pick-counter"
@@ -295,17 +416,17 @@ export function FolderStep({
         role="listbox"
         aria-label="Folders"
         aria-multiselectable={multi || undefined}
-        className={TAB_BODY}
+        className="no-scrollbar flex h-[min(340px,48dvh)] flex-col overflow-y-auto p-1.5 pt-0 max-sm:h-auto max-sm:flex-1"
       >
         {offline ? (
           <div className="px-3 py-4 text-caption text-muted-foreground-2">
             {target.name} is offline.
           </div>
         ) : loading && !dirsQuery.data ? (
-          <SkeletonRows count={skeletons} />
+          <SkeletonRows count={7} />
         ) : dirsQuery.isError ? (
           <div className="px-3 py-4 text-caption text-muted-foreground-2">
-            Couldn’t list folders here.
+            Couldn’t list folders here. Type a Git repository path to check it.
           </div>
         ) : (
           <>
@@ -330,18 +451,19 @@ export function FolderStep({
               const shown = compactHome(row.path, home);
               const already = isTaken(row.path);
               const gitRepo = isSelectableGitFolder(row);
+              const rowSelectable = !gitOnly || gitRepo;
               const pickIdx = picks.findIndex(
                 (p) => folderKey(p, home) === folderKey(shown, home),
               );
               const isChecked = pickIdx >= 0;
-              const blocked = !isChecked && (already || atLimit);
+              const blocked = !isChecked && (already || atLimit || !rowSelectable);
               const remote = shortRemote(row.remoteUrl);
               return (
                 <div
                   key={row.path}
                   role="option"
                   aria-selected={active}
-                  aria-checked={multi ? isChecked : undefined}
+                  aria-checked={multi && rowSelectable ? isChecked : undefined}
                   data-index={i}
                   data-git-repo={gitRepo ? "true" : "false"}
                   onMouseMove={() => !active && cursor.setActive(i)}
@@ -353,15 +475,24 @@ export function FolderStep({
                   ) : (
                     <Folder className="size-4 shrink-0 text-muted-foreground-3" />
                   )}
-                  <span className="min-w-0 flex-1 truncate text-foreground">{row.name}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      rowSelectable ? "text-foreground" : "text-muted-foreground-1",
+                    )}
+                  >
+                    {row.name}
+                  </span>
                   <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground-3">
                     {already
                       ? "In this project"
                       : gitRepo
                         ? remote || (row.branch ? `git · ${row.branch}` : "git")
-                        : ""}
+                        : gitOnly
+                          ? "Not a git repository"
+                          : "No git remote"}
                   </span>
-                  {multi ? (
+                  {multi && rowSelectable ? (
                     <Pressable
                       type="button"
                       role="checkbox"
@@ -402,17 +533,30 @@ export function FolderStep({
             })}
             {entries.length === 0 && (
               <div className="px-3 py-3 text-caption text-muted-foreground-2">
-                {filter ? "No folder matches." : "No folders"}
+                {filter
+                  ? "No folder matches."
+                  : browsedIsGitRepo
+                    ? "Git repository ready to select."
+                    : "No Git repositories in this folder."}
               </div>
             )}
           </>
         )}
       </div>
+      {(gitOnlyNotice || (gitOnly && !canSelect && !offline && !loading)) && (
+        <div
+          role="status"
+          data-slot="folder-git-only-hint"
+          className="border-t-[0.5px] border-border-1 px-4 py-1.5 text-micro text-muted-foreground-2"
+        >
+          {gitOnlyNotice ?? "Select a Git repository folder (open a directory to browse inside)."}
+        </div>
+      )}
       <PaletteFooter
         hints={
           multi
             ? [
-                { keys: "Space", label: "Tick" },
+                { keys: "Space", label: "Tick repo" },
                 { keys: "↵", label: "Open" },
                 { keys: "Esc", label: "Back" },
               ]
@@ -427,6 +571,7 @@ export function FolderStep({
             {canNative && (
               <Pressable
                 type="button"
+                disabled={verifying}
                 onClick={() => void browseNative()}
                 className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground-1 transition-colors outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover disabled:opacity-40 max-sm:hidden"
               >
@@ -436,8 +581,9 @@ export function FolderStep({
             )}
             <PrimaryButton
               onClick={select}
-              pending={pending}
+              pending={pending || verifying}
               disabled={!canSelect}
+              title={!canSelect ? "Select a Git repository folder" : undefined}
             >
               {selectLabel}
             </PrimaryButton>

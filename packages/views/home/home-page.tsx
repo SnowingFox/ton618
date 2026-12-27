@@ -728,7 +728,7 @@ export function HomePage(): React.JSX.Element {
         open={addProjectOpen}
         onOpenChange={setAddProjectOpen}
         defaultTargetId={activeTarget?.id ?? defaultLocalTarget?.id}
-        onCreated={(project, meta) => handleSelectProject(project, meta)}
+        onCreated={(project) => handleSelectProject(project)}
       />
 
       <FundingSheet

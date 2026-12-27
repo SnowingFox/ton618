@@ -123,7 +123,7 @@ export function ProjectFilesTab({
         <div className="min-h-[360px] max-h-[600px] overflow-auto">
           {!selectedPath ? (
             <div className="flex h-full items-center justify-center p-8 text-caption text-muted-foreground-3">
-              No file selected
+              Choose a file on the right to inspect its contents.
             </div>
           ) : fileQuery.isLoading ? (
             <div className="flex flex-col gap-2 p-5">
