@@ -54,7 +54,7 @@ async function open(count, { width = 1280, dark = false, logs = false } = {}) {
     }
     return json(p.endsWith("s") ? [] : {});
   });
-  await page.goto("https://fixture.invalid/settings/usage");
+  await page.goto("https://fixture.invalid/settings/usage#sandboxes");
   const rows = page.locator('[data-slot="cloud-timeline"] li');
   await rows.first().waitFor();
   const steps = async () => (await rows.allInnerTexts()).map((text) => Number(/Step (\d+)/.exec(text)?.[1] ?? 6)); // 6 is the pause

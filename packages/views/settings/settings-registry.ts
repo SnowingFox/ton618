@@ -202,10 +202,10 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     title: "Usage & Quotas",
     description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
     rows: [
-      { title: "What's left", keywords: ["credits", "remaining", "machine minutes", "runs out", "reset", "period", "billing"] },
+      { title: "What's left", keywords: ["credits", "remaining", "runs out", "reset", "period", "billing"] },
       { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
       { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
-      { title: "Sandboxes", keywords: ["cloud", "sandbox", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
+      { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
       { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
       { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
       { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },

@@ -84,7 +84,7 @@ for(const [name,options,yes,no] of [
  ["service cap",{cap:true},["$0 left","Used up for this month"],["$0.62 left"]],
  ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["$0.62 of $1 left","Official models need credits"]],
  ["cap with balance and nothing free",{balance:17000000,cap:true,allowance:false},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["Official models need credits"]],
- ["off",{official:false,allowance:false},["Cloud time"],["Official models","Workspace credits"]],
+ ["off",{official:false,allowance:false},[],["Official models","Workspace credits","Manage billing"]],
  ["legacy",{allowance:false},["Workspace credits"],["Free Official models"]],
  ["free model but cloud needs credits",{cloud:true},["Cloud pauses until","$0.62 left"],["Official models and Cloud pause"]],
  ["subcent",{left:4000},["<$0.01 left"],["$0.00 left"]],
@@ -93,11 +93,15 @@ for(const [name,options,yes,no] of [
  test("Usage "+name,async()=>{
   const t=await open("/settings/usage",{answers:scenario(options),width:options.width||1440,timezoneId:"America/Los_Angeles"});
   try{
-   await t.page.getByText("Cloud time",{exact:true}).first().waitFor();
-   await t.page.waitForTimeout(120);
+   await t.page.getByText("Spend and tokens",{exact:true}).waitFor();
+   if(yes[0])await t.page.getByText(yes[0]).first().waitFor();
+   await t.page.waitForTimeout(yes[0]?120:500);
    const body=await t.page.locator("body").innerText();
 
-   expect(t.errors).toEqual([]);for(const x of yes)expect(body).toContain(x);for(const x of no)expect(body).not.toContain(x);
+   expect(t.errors).toEqual([]);for(const x of yes)expect(body).toContain(x);for(const x of [...no,"Cloud time"])expect(body).not.toContain(x);
+   // The other card of "What's left" is in the other tab.
+   await t.page.getByRole("tab",{name:"Sandboxes",exact:true}).click();await t.page.getByText("Cloud time",{exact:true}).waitFor();
+   expect(await t.page.locator("body").innerText()).not.toContain("Workspace credits");
   }finally{await t.close()}
  });
 }
@@ -264,7 +268,7 @@ for(const width of [390,1440])for(const [name,opts,yes,no] of [
 ])test("Usage, "+name+" "+width,async()=>{
  const t=await open("/settings/usage",{answers:scenario(opts),width});
  try{
-  await t.page.getByText("Cloud time",{exact:true}).first().waitFor();await t.page.waitForTimeout(400);
+  await t.page.getByText("Spend and tokens",{exact:true}).waitFor();await t.page.waitForTimeout(400);
   const line=(await t.page.locator('[data-slot="usage-credits-notice"]').allInnerTexts()).join(" ");
   expect(Boolean(line)).toBe(yes.length>0);for(const x of yes)expect(line).toContain(x);for(const x of no)expect(line).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}

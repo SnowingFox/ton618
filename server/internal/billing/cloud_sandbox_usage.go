@@ -53,7 +53,7 @@ func (l *Ledger) SandboxUsage(ctx context.Context, workspaceID string, q Summary
 }
 
 func buildSandboxUsage(in SummaryInput, rows []db.CloudSandboxDay, names map[string]ReportThread) *protocol.CloudSandboxUsage {
-	out := &protocol.CloudSandboxUsage{From: in.From.Format(time.RFC3339), To: in.To.Format(time.RFC3339),
+	out := &protocol.CloudSandboxUsage{From: in.From.Format(time.RFC3339), To: in.To.Format(time.RFC3339), TimeZone: in.Location.String(),
 		Days: []protocol.CloudUsageOfDay{}, Threads: []protocol.CloudUsageOfThread{}, Sizes: []protocol.CloudUsageOfSize{}}
 	type size struct{ vcpu, mb int }
 	type thread struct {

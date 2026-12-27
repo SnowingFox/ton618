@@ -20,7 +20,7 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	from, to, loc, ok := usageRange(w, r)
+	from, to, loc, ok := s.usageRange(w, r)
 	if !ok {
 		return
 	}
@@ -59,8 +59,18 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, summary)
 }
 
-// usageRange reads from, to and tz. When one is wrong, it has written the answer.
-func usageRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, loc *time.Location, ok bool) {
+// usageZone is the time zone whose days a usage report counts: tz of the request. It is UTC without one, and for one that this
+// server or its database doesn't know. The answer names it (timeZone).
+func (s *Server) usageZone(r *http.Request) *time.Location {
+	loc, err := time.LoadLocation(strings.TrimSpace(r.URL.Query().Get("tz")))
+	if err != nil || loc == time.Local || loc != time.UTC && !s.db.KnowsTimeZone(r.Context(), loc.String()) {
+		return time.UTC
+	}
+	return loc
+}
+
+// usageRange reads from, to and tz. When one of the times is wrong, it has written the answer.
+func (s *Server) usageRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, loc *time.Location, ok bool) {
 	q := r.URL.Query()
 	from, err := parseUsageTime(q.Get("from"), false)
 	if err != nil {
@@ -71,14 +81,7 @@ func usageRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, loc
 		writeError(w, http.StatusBadRequest, "validation_error", "to must be RFC3339 or YYYY-MM-DD")
 		return from, to, nil, false
 	}
-	loc = time.UTC
-	if tz := strings.TrimSpace(q.Get("tz")); tz != "" {
-		if loc, err = time.LoadLocation(tz); err != nil || loc == time.Local {
-			writeError(w, http.StatusBadRequest, "validation_error", "tz must be an IANA time zone")
-			return from, to, nil, false
-		}
-	}
-	return from, to, loc, true
+	return from, to, s.usageZone(r), true
 }
 
 // handleGetSandboxUsage serves GET /api/usage/sandboxes?from&to&tz: what the caller's own sandboxes in the workspace
@@ -87,7 +90,7 @@ func (s *Server) handleGetSandboxUsage(w http.ResponseWriter, r *http.Request) {
 	if !s.billingReady(w) {
 		return
 	}
-	from, to, loc, ok := usageRange(w, r)
+	from, to, loc, ok := s.usageRange(w, r)
 	if !ok {
 		return
 	}

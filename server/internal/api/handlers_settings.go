@@ -242,7 +242,7 @@ func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
 		rangeParam = "custom"
 	}
 
-	analytics, err := s.db.QueryUsageAnalyticsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter, limit)
+	analytics, err := s.db.QueryUsageAnalyticsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter, limit, s.usageZone(r))
 	if err != nil {
 		handleDBError(w, err, "query usage analytics failed")
 		return

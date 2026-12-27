@@ -7,6 +7,7 @@ import {
   useQuotas,
   useUsage,
   useUsageSummary,
+  useWorkspaceStore,
   type HarnessId,
 } from "@ton618/core";
 import {
@@ -22,6 +23,8 @@ import {
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/format";
 import { describeSubscription, mergeSubscriptions } from "./models/model-catalog";
+import { sandboxesPath } from "../cloud/cloud-model";
+import { useNavigation } from "../navigation";
 import { QuotaWindows } from "./quota-windows";
 import { SettingsPageHeader, StatusDot } from "./settings-page-header";
 import { UsageCreditsNotice } from "../billing/credits-notice";
@@ -38,14 +41,67 @@ import {
   TokenMixCard,
   UsageStatGrid,
 } from "./usage/usage-sections";
-import { UsageSummarySections } from "./usage/usage-summary-sections";
+import { CloudTimeLeft, UsageSummarySections } from "./usage/usage-summary-sections";
 import { UsageRangeControl, rangeBounds } from "./usage/usage-range-control";
 import { localTimeZone } from "./usage/usage-summary-model";
 import { UsageTurnsTable } from "./usage/usage-turns-table";
 
 const TURN_LIMIT_STEPS = [200, 500] as const;
 
+type UsageTab = "models" | "sandboxes";
+const TABS: readonly { id: UsageTab; label: string }[] = [
+  { id: "models", label: "Models" },
+  { id: "sandboxes", label: "Sandboxes" },
+];
+
 export function UsageSettings(): React.JSX.Element {
+  // What somebody has chosen or typed goes with them, also when the next person is in the same workspace.
+  return <UsageTabs key={useWorkspaceStore((s) => s.scopeRevision)} />;
+}
+
+function UsageTabs(): React.JSX.Element {
+  const nav = useNavigation();
+  // `#sandboxes` and `?sandbox=` are in messages and bookmarks from before there were tabs.
+  const tab: UsageTab = nav.hash === "#sandboxes" || nav.searchParams.has("sandbox") ? "sandboxes" : "models";
+  // A tab that was opened stays, with its ranges and filters.
+  const [opened, setOpened] = React.useState<readonly UsageTab[]>([tab]);
+  if (!opened.includes(tab)) setOpened([...opened, tab]);
+  const panel = (id: UsageTab, content: React.ReactNode) =>
+    opened.includes(id) && (
+      <div role="tabpanel" aria-label={TABS.find((t) => t.id === id)!.label} hidden={tab !== id} className="flex min-w-0 flex-col gap-6">
+        {content}
+      </div>
+    );
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-6">
+      <SettingsPageHeader
+        title="Usage"
+        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
+      />
+
+      <ViewTabs
+        label="Usage"
+        items={TABS}
+        value={tab}
+        onValueChange={(id) => nav.replace(id === "sandboxes" ? sandboxesPath() : "/settings/usage")}
+        className="-my-1.5"
+      />
+
+      <UsageCreditsNotice />
+
+      {panel("models", <ModelsUsage />)}
+      {panel("sandboxes", (
+        <>
+          <CloudTimeLeft />
+          <SandboxesSection />
+        </>
+      ))}
+    </div>
+  );
+}
+
+function ModelsUsage(): React.JSX.Element {
   const [range, setRange] = React.useState<UsageRangeState>({ range: "30d" });
   const [harness, setHarness] = React.useState<"all" | HarnessId>("all");
   const [limitStep, setLimitStep] = React.useState(0);
@@ -91,14 +147,7 @@ export function UsageSettings(): React.JSX.Element {
   }, [range, harness]);
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-6">
-      <SettingsPageHeader
-        title="Usage"
-        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
-      />
-
-      <UsageCreditsNotice />
-
+    <>
       <UsageSummarySections />
 
       {/* Turns and sessions: per-harness analytics over turn usage */}
@@ -178,10 +227,8 @@ export function UsageSettings(): React.JSX.Element {
         />
       </div>
 
-      <SandboxesSection pageLoading={usageQuery.isLoading} />
-
       <LiveQuotasSection />
-    </div>
+    </>
   );
 }
 

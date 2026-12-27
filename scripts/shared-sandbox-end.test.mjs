@@ -82,7 +82,7 @@ async function open(path, sharing) {
 const named = { sharedWith: [GUEST] }, hidden = { sharedHidden: 1 };
 const row = (t) => t.page.locator('[data-slot="sandbox-memory-row"]').first();
 const PLACES = {
-  "the memory row": ["/settings/usage", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("End").click(); }],
+  "the memory row": ["/settings/usage#sandboxes", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("End").click(); }],
   "the details": ["/settings/usage?sandbox=sbx_1#sandboxes", async (t) => { await t.page.getByRole("button", { name: "More sandbox actions" }).click(); await t.item("End sandbox").click(); }],
   "the operator's page": ["/admin/cloud", async (t) => {
     if (!(await t.page.locator('[data-slot="cloud-sandbox-detail"]').count())) await t.page.locator('[data-slot="admin-cloud-sandbox-row"]').click();
@@ -160,7 +160,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
   test("a refused Pause reads each answer once", async () => {
     const idle = { ...named, busy: false };
     for (const [path, pause, read] of [
-      ["/settings/usage", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("Pause").click(); }, "/api/cloud/memory"],
+      ["/settings/usage#sandboxes", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("Pause").click(); }, "/api/cloud/memory"],
       ["/threads/owner", async (t) => { await t.page.locator('[data-slot="composer-target-footer"][data-cloud-state]').first().click(); await t.page.locator('[data-slot="footer-cloud-menu"]').click(); await t.item("Pause now").click(); }, "/api/threads/owner/sandbox"],
     ]) {
       const t = await open(path, idle);
@@ -191,7 +191,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
   }, 30_000);
 
   test("a use that begins while the question is open takes it back", async () => {
-    const t = await open("/settings/usage", {});
+    const t = await open("/settings/usage#sandboxes", {});
     await PLACES["the memory row"][1](t);
     await t.item("Confirm: end").waitFor();
     t.change({ ...named, useCount: 3 }, { ...DISK, useCount: 3 });
@@ -254,7 +254,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
 
   test("a name that only the question shows goes when that thread is lost, or when the list still only counts it", async () => {
     for (const [before, lose] of [[{}, (t) => { t.server.sharing = hidden; t.send({ type: "thread.updated", threadId: GUEST.id }); }], [hidden, (t) => t.change(hidden)]]) {
-      const t = await open("/settings/usage", before);
+      const t = await open("/settings/usage#sandboxes", before);
       await row(t).waitFor();
       t.server.sharing = named;
       await PLACES["the memory row"][1](t);
@@ -267,7 +267,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
   }, 30_000);
 
   test("End asks nothing when the sandbox can't be read", async () => {
-    const t = await open("/settings/usage", named);
+    const t = await open("/settings/usage#sandboxes", named);
     await row(t).waitFor();
     await t.page.route("**/api/cloud/sandboxes/sbx_1", (route) => route.fulfill({ status: 403, json: { code: "forbidden", error: "not yours to see" } }));
     await PLACES["the memory row"][1](t);
@@ -279,7 +279,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
 
   for (const memoryDown of [false, true]) {
     test(`a thread that End no longer names leaves the row and the list of threads${memoryDown ? ", also when they can't be read again" : ""}`, async () => {
-      const t = await open("/settings/usage", {});
+      const t = await open("/settings/usage#sandboxes", {});
       await t.page.getByRole("button", { name: "Details of the last sandbox of Checkout" }).waitFor();
       Object.assign(t.server, { sharing: { thread: undefined, threadId: undefined }, memoryDown });
       await PLACES["the memory row"][1](t);
@@ -302,7 +302,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
   }, 30_000);
 
   test("a guest thread that is refused when it opens is not named on the way back", async () => {
-    const t = await open("/settings/usage", named);
+    const t = await open("/settings/usage#sandboxes", named);
     const link = row(t).getByRole("link", { name: GUEST.title });
     await link.waitFor();
     Object.assign(t.server, { sharing: hidden, refuses: GUEST.id });
@@ -311,7 +311,7 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.page.waitForTimeout(200);
     t.server.slowMemory = 1500;
     await t.page.goBack();
-    await t.page.getByText("Subscription limits").waitFor();
+    await t.page.locator("#sandboxes-section").waitFor();
     expect(await t.text()).not.toContain(GUEST.title);
     t.server.slowMemory = 0;
     await row(t).getByText("1 more you can't open").waitFor();

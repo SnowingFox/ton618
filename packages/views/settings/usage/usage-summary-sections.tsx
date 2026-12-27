@@ -56,7 +56,7 @@ const MACHINES_SPLIT_KEY = "machines";
 /**
  * "What's left" and "Spend and tokens" (modeled on Capy's Usage page). Both read one
  * GET /api/usage/summary: the allowance cards always describe the current period, the spend
- * section follows the period / source dropdowns.
+ * section follows the period / source dropdowns. The Cloud time of "What's left" is `CloudTimeLeft`.
  */
 export function UsageSummarySections(): React.JSX.Element {
   const [period, setPeriod] = React.useState<SpendPeriod>("current");
@@ -76,7 +76,7 @@ export function UsageSummarySections(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <WhatsLeftSection official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />
+      <WhatsLeftSection of="credits" official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />
       <SpendSection
         official={official}
         summary={summary}
@@ -92,6 +92,23 @@ export function UsageSummarySections(): React.JSX.Element {
         onSplit={setSplit}
       />
     </div>
+  );
+}
+
+/** "What's left" of the tab Sandboxes. */
+export function CloudTimeLeft(): React.JSX.Element {
+  const query = useUsageSummary({ source: "all", tz: localTimeZone() });
+  const account = useBillingAccount();
+  return (
+    <WhatsLeftSection
+      of="machine_minutes"
+      official={account.data?.officialRoutes !== false}
+      free={account.data?.modelFree}
+      paused={officialPausedUntil(account.data)}
+      summary={query.data}
+      loading={query.isLoading || account.isLoading}
+      error={query.error?.message}
+    />
   );
 }
 
@@ -132,6 +149,7 @@ function SectionHeader({
 }
 
 function WhatsLeftSection({
+  of,
   official,
   free,
   paused,
@@ -139,6 +157,8 @@ function WhatsLeftSection({
   loading,
   error,
 }: {
+  /** The card that is shown. The other one is in the other tab. */
+  of: "credits" | "machine_minutes";
   official: boolean;
   free: BillingAccount["modelFree"];
   /** Until when no Official model runs at all, also not with credits. */
@@ -146,8 +166,10 @@ function WhatsLeftSection({
   summary: UsageSummary | undefined;
   loading: boolean;
   error?: string;
-}): React.JSX.Element {
-  const cards = summary?.allowances.filter((card) => official || card.key !== "credits") ?? [];
+}): React.JSX.Element | null {
+  const all = summary?.allowances.filter((card) => official || card.key !== "credits") ?? [];
+  const cards = all.filter((card) => card.key === of);
+  if (of === "credits" && !official) return null;
   return (
     <section className="flex flex-col gap-2.5">
       <SectionHeader
@@ -165,7 +187,7 @@ function WhatsLeftSection({
       />
       <div className={cn("grid grid-cols-1 gap-3", official && "@2xl:grid-cols-2")}>
         {loading || cards.length === 0
-          ? (official ? [0, 1] : [0]).map((i) => <AllowanceCardView key={i} loading={!error} planName="" />)
+          ? <AllowanceCardView loading={!error} planName="" />
           : cards.map((card) => card.key === "credits" && free && card.total <= 0 ? (
               <AllowanceCardView key={card.key} card={freeModelsCard(card, free, paused)} planName="" showRunsOutFirst={false} />
             ) : (
@@ -175,7 +197,7 @@ function WhatsLeftSection({
                 planName={summary?.planName ?? ""}
                 cloud={card.key === "machine_minutes" ? summary?.cloudPeriod : undefined}
                 note={card.key === "credits" ? officialNote(free, paused) : undefined}
-                showRunsOutFirst={cards.length > 1}
+                showRunsOutFirst={all.length > 1}
               />
             ))}
       </div>

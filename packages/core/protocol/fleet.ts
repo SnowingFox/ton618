@@ -303,6 +303,8 @@ export interface UsageQuery {
   from?: string;
   to?: string;
   harness?: HarnessId | "all";
+  /** The days of `daily` are those of this time zone (IANA). */
+  tz?: string;
   limit?: number;
 }
 
@@ -364,6 +366,8 @@ export interface UsageAnalyticsResponse {
   range: string;
   from?: string;
   to?: string;
+  /** The one that was asked for, or UTC when the server doesn't know it. An older server counts in UTC and leaves it out. */
+  timeZone?: string;
   harness?: string;
   totals: UsageTotals;
   byHarness: UsageBreakdownRow[];

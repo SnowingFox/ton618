@@ -11,7 +11,7 @@ const nav: NavigationAdapter = { pathname: "/settings/usage", searchParams: new 
 createRoot(document.getElementById("root")!).render(
   <CoreProvider platform={platform} queryClient={createDefaultQueryClient()} autoConnectWorkspaceEvents={false}>
     <NavigationProvider adapter={nav}>
-      <div className="mx-auto max-w-3xl p-4"><SandboxesSection pageLoading={false} /></div>
+      <div className="mx-auto max-w-3xl p-4"><SandboxesSection /></div>
     </NavigationProvider>
   </CoreProvider>,
 );

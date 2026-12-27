@@ -6,6 +6,7 @@ import { Button, Notice, NoticeAction, Tooltip, TooltipContent, TooltipTrigger, 
 import { SANDBOX_HISTORY, sandboxesPath } from "../../cloud/cloud-model";
 import { SandboxDrawer } from "../../cloud/sandbox-drawer";
 import { useNavigation } from "../../navigation";
+import { SANDBOXES_SECTION } from "./cloud-period-lines";
 import { SandboxMemoryCard } from "./sandbox-memory-card";
 import { SandboxUsageCards } from "./sandbox-usage-cards";
 import { describeRange, type UsageRangeState } from "./usage-model";
@@ -16,24 +17,15 @@ import { localTimeZone } from "./usage-summary-model";
  * Everything about Cloud sandboxes (TON-425): the person's own ones now, what they used in this
  * workspace in a range, and the history in a drawer. `?sandbox=` in the address opens the drawer.
  */
-export function SandboxesSection({ pageLoading }: {
-  /** The cards above still change their height. */
-  pageLoading: boolean;
-}): React.JSX.Element | null {
+export function SandboxesSection(): React.JSX.Element | null {
   const config = useCloudConfig().data;
   const enabled = config?.enabled === true;
   const nav = useNavigation();
   const opened = nav.searchParams.get("sandbox");
-  const section = React.useRef<HTMLElement>(null);
-  const wanted = nav.hash === "#sandboxes";
-  React.useEffect(() => {
-    if (enabled && wanted) section.current?.scrollIntoView({ block: "start" });
-  }, [enabled, wanted, pageLoading]);
-
   const open = (id: string | null) => nav.push(sandboxesPath(id ?? SANDBOX_HISTORY));
   if (!enabled) return null;
   return (
-    <section ref={section} id="sandboxes" aria-label="Sandboxes" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
+    <section id={SANDBOXES_SECTION} aria-label="Sandboxes" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
       <div className="-mb-1 flex items-center justify-between gap-3 px-0.5">
         <h2 className="text-label font-medium text-foreground">Sandboxes</h2>
         <Tooltip>
@@ -47,7 +39,7 @@ export function SandboxesSection({ pageLoading }: {
       <SandboxUsageRange onOpenSandbox={open} />
       {config.copies && <p data-slot="cloud-copies-notice" className="px-0.5 text-micro text-pretty text-muted-foreground-2">{COPIES_NOTICE.en}</p>}
       {opened && (
-        <SandboxDrawer sandboxId={opened === SANDBOX_HISTORY ? null : opened} onOpen={open} onClose={() => nav.replace(nav.pathname)} />
+        <SandboxDrawer sandboxId={opened === SANDBOX_HISTORY ? null : opened} onOpen={open} onClose={() => nav.replace(sandboxesPath())} />
       )}
     </section>
   );

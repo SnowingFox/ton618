@@ -18,6 +18,7 @@ import {
   toLocalISODate,
   tokenMix,
 } from "./usage-model";
+import { localTimeZone } from "./usage-summary-model";
 
 describe("date helpers", () => {
   test("round-trips local ISO days", () => {
@@ -66,6 +67,7 @@ describe("buildUsageQuery", () => {
     expect(buildUsageQuery({ range: "7d" }, "codex", 100)).toEqual({
       range: "7d",
       harness: "codex",
+      tz: localTimeZone(), // its days are the reader's
       limit: 100,
     });
   });
