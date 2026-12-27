@@ -104,6 +104,7 @@ func (s *Server) handleSetOutcomeTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	running := protocol.MayStartCrewWork(o.Status) || protocol.IsPausedOutcome(o.Status)
+	proposes := role != outcomeRoleManager || s.planChangeWaits(r)
 	switch {
 	case st.FlowID == "":
 		f, err := s.db.CreateFlow(ctx, db.NewFlow{
@@ -120,7 +121,7 @@ func (s *Server) handleSetOutcomeTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.broadcastFlowChanged(r, f.ID)
-	case running && role != outcomeRoleManager:
+	case running && proposes:
 		summary := firstNonEmpty(in.Summary, "Plan change for "+o.Code)
 		spec := protocol.ApplyFlowSpecRequest{Steps: specs, Prune: true}
 		if _, err := s.db.CreateFlowProposal(ctx, st.FlowID, protocol.CreateFlowProposalRequest{
@@ -139,7 +140,7 @@ func (s *Server) handleSetOutcomeTasks(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.AddOutcomeEvent(ctx, o.ID, o.WorkspaceID, db.OutcomeEventInput{Kind: "tasks_set"})
 		s.broadcastFlowChanged(r, st.FlowID)
 	}
-	if err := s.db.SetOutcomeTaskMeta(ctx, o.ID, in.Tasks, !running || role == outcomeRoleManager); err != nil {
+	if err := s.db.SetOutcomeTaskMeta(ctx, o.ID, in.Tasks, !running || !proposes); err != nil {
 		writeOutcomeError(w, err, "outcome not found")
 		return
 	}
@@ -162,7 +163,8 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 	// Unlinking drops a thread's spend from computed budget and can resume paused_budget:
 	// restrict unlink:true to human managers so a captain cannot self-resume (TON-288).
 	if in.Unlink {
-		if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+		if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok ||
+			!s.requirePerson(w, r, appAction{"unlink work from an outcome", "Unlink it", outcomePage(st.Outcome)}) {
 			return
 		}
 	}

@@ -24,6 +24,9 @@ type newInstance struct {
 	AutoDelete  *int              `json:"auto_delete_seconds"` // always null: only Kill deletes
 }
 
+// settingsVersion counts the changes of the settings that Create makes a sandbox with, see sandboxEnv.
+const settingsVersion = 1
+
 // sandboxEnv is the environment of a new sandbox: a PATH without the user's own folders (systemPath), and nothing of what
 // Agent37 puts into every sandbox to spend our balance on models, search and other paid services: the token under all its
 // names, and the addresses.
@@ -72,7 +75,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	}
 	d.wokeUp(made.ID)
 	info, err := d.info(made)
-	info.SettingsVersion = 1 // sandboxEnv
+	info.SettingsVersion = settingsVersion
 	return sandbox.Conn{Ref: made.ID}, info, res, err
 }
 

@@ -40,7 +40,12 @@ func (s *Server) wireCloneTokenSources() {
 		return
 	}
 	s.coordinator.SetGitAccessSource(s.turnGitAccess)
+	s.coordinator.SetAboutAddress(func(repoURL string) githost.Integration {
+		about, _ := s.gitHostRegistry().AboutAddress(repoURL)
+		return about
+	})
 	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
+	s.coordinator.SetHostNeedsPerson(s.hostNeedsPerson)
 	s.coordinator.SetSharedSaves(sharedSaves{s})
 	s.coordinator.SetPushLeaveSource(s.pushLeave)
 	s.coordinator.SetOnGitTurnEnded(func(ctx context.Context, turnID string) { s.gitHostRegistry().TurnEnded(ctx, turnID) })
@@ -75,9 +80,10 @@ func (s *Server) storedGitHosts() *githost.Registry {
 		store = s.db
 	}
 	s.gitHosts = githost.NewRegistry(githost.RegistryOptions{
-		GitHub: s.github,
-		Hosts:  s.moreGitHosts,
-		Store:  store,
+		Provider: s.cfg.CodeProvider(),
+		GitHub:   s.github,
+		Hosts:    s.moreGitHosts,
+		Store:    store,
 		Policy: githost.DialPolicy{
 			AllowPrivateHosts: githost.ParseAllowPrivateHosts(s.cfg.GitHostAllowPrivateHosts()),
 		},
@@ -198,6 +204,10 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	host, err := githost.NormalizeHost(in.Host)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	if !s.gitHostRegistry().TakesTokens() {
+		writeError(w, http.StatusBadRequest, "git_host_no_token", "This server takes no tokens for Git hosts")
 		return
 	}
 	if about := s.gitHostRegistry().AboutHost(host); !about.Tokens {

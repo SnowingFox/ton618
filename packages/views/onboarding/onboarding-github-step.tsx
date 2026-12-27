@@ -11,7 +11,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import type { ThemeMode } from "@ton618/core";
+import type { CodeProvider, ThemeMode } from "@ton618/core";
 import {
   GitHubLogo,
   IconTile,
@@ -21,14 +21,18 @@ import {
   SegmentedControl,
   SegmentedControlItem,
   SetupState,
+  Skeleton,
   Switch,
   buttonVariants,
 } from "@ton618/ui";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
+import { AppLink } from "../navigation";
 import { StepHeader } from "./bare-route-chrome";
 import { ONBOARDING_GROUP_CLASS } from "./onboarding-model";
 
 export interface OnboardingGitHubStepProps {
+  /** The Git host of this server. null: there is none to connect. undefined: not known yet. */
+  codeProvider: CodeProvider | null | undefined;
   githubConnected: boolean;
   githubAvailable: boolean;
   githubLogin?: string;
@@ -53,6 +57,7 @@ export interface OnboardingGitHubStepProps {
 }
 
 export function OnboardingGitHubStep({
+  codeProvider,
   githubConnected,
   githubAvailable,
   githubLogin,
@@ -78,62 +83,67 @@ export function OnboardingGitHubStep({
   return (
     <div className="flex flex-col gap-5">
       <StepHeader
-        title="Connect GitHub & essentials"
-        description="Give cloud agents scoped repository access and tune your workspace defaults."
+        title={codeProvider ? `Connect ${codeProvider.name} & essentials` : codeProvider === null ? "Essentials" : <Skeleton className="h-7 w-64 max-w-full" />}
+        description={codeProvider !== null ? "Give cloud agents scoped repository access and tune your workspace defaults." : "Tune your workspace defaults."}
       />
 
-      {/* GitHub card */}
-      <div className={ONBOARDING_GROUP_CLASS}>
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <IconTile>
-              <GitHubLogo />
-            </IconTile>
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-label font-medium text-foreground">GitHub</span>
-              <span className="truncate text-caption text-muted-foreground-2">
-                Repository access for cloud agents
-              </span>
+      {/* The Git host of this server */}
+      {codeProvider === undefined && <Skeleton className="h-[158px] w-full rounded-[var(--radius-card)]" />}
+      {codeProvider && (
+        <div className={ONBOARDING_GROUP_CLASS}>
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <IconTile>
+                {codeProvider.id === "github" ? <GitHubLogo /> : <FolderGit2 />}
+              </IconTile>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-label font-medium text-foreground">{codeProvider.name}</span>
+                <span className="truncate text-caption text-muted-foreground-2">
+                  Repository access for cloud agents
+                </span>
+              </div>
             </div>
+            {codeProvider.id !== "github" ? (
+              <ConnectHost provider={codeProvider} />
+            ) : githubConnected ? (
+              <Pill tone="success">
+                <Check />
+                <span>Connected · @{githubLogin}</span>
+              </Pill>
+            ) : githubAvailable ? (
+              <a
+                href={githubConnectHref}
+                onClick={onStartGitHubConnect}
+                aria-busy={githubConnecting || undefined}
+                target={isGithubExternalInstall ? "_blank" : undefined}
+                rel={isGithubExternalInstall ? "noreferrer" : undefined}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                <GitHubLogo className="size-3.5" />
+                <span>Connect GitHub</span>
+                {isGithubExternalInstall && <ExternalLink className="size-3" />}
+              </a>
+            ) : (
+              <Pill tone="neutral">Not configured</Pill>
+            )}
           </div>
-          {githubConnected ? (
-            <Pill tone="success">
-              <Check />
-              <span>Connected · @{githubLogin}</span>
-            </Pill>
-          ) : githubAvailable ? (
-            <a
-              href={githubConnectHref}
-              onClick={onStartGitHubConnect}
-              aria-busy={githubConnecting || undefined}
-              target={isGithubExternalInstall ? "_blank" : undefined}
-              rel={isGithubExternalInstall ? "noreferrer" : undefined}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              <GitHubLogo className="size-3.5" />
-              <span>Connect GitHub</span>
-              {isGithubExternalInstall && <ExternalLink className="size-3" />}
-            </a>
-          ) : (
-            <Pill tone="neutral">Not configured</Pill>
-          )}
-        </div>
 
-        <ul className="flex flex-col gap-2 bg-section px-4 py-3">
-          <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
-            <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span>Only the repositories you pick</span>
-          </li>
-          <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
-            <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span>Changes arrive as pull requests</span>
-          </li>
-          <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
-            <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span>No token on the machine</span>
-          </li>
-        </ul>
-      </div>
+          <ul className="flex flex-col gap-2 bg-section px-4 py-3">
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>Only the repositories you pick</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>Changes arrive as pull requests</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>No token on the machine</span>
+            </li>
+          </ul>
+        </div>
+      )}
 
       {/* Recommended controls */}
       <div className={ONBOARDING_GROUP_CLASS}>
@@ -274,5 +284,23 @@ export function OnboardingGitHubStep({
         </Disclosure>
       )}
     </div>
+  );
+}
+
+/** Connects a Git host that isn't GitHub on its own page of the settings. */
+function ConnectHost({ provider }: { provider: CodeProvider }): React.JSX.Element | null {
+  if (!provider.status) return <Skeleton className="h-7 w-28" />;
+  if (provider.status === "connected") {
+    return (
+      <Pill tone="success">
+        <Check />
+        <span>{["Connected", provider.account].filter(Boolean).join(" · ")}</span>
+      </Pill>
+    );
+  }
+  return (
+    <AppLink to={provider.connect.page} className={buttonVariants({ variant: "outline", size: "sm" })}>
+      {provider.connect.label}
+    </AppLink>
   );
 }

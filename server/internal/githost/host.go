@@ -15,16 +15,19 @@ import (
 // A host that can't be asked is an error, never missing access. It answers for the person in the request and for nobody
 // else: no other account ever stands in.
 type Host interface {
-	// Match reports whether this entry is for ref. The first one that matches is asked, and no other.
+	// ID names it in TON618_CODE_PROVIDER, and wherever the page tells one host from another.
+	ID() string
+	// Match reports whether this entry is for ref.
 	Match(ref RepoRef) bool
-	// About is what people read about it.
+	// About is what people read about it. For the zero RepoRef it is about the host as a whole.
 	About(ref RepoRef) Integration
 	// Can says what works with it.
 	Can(ref RepoRef) Capabilities
 	// Access is what a person can do with a repository, with their credential when they can use it. Without a TurnID nothing
 	// ends what it hands out, so that has to end by itself.
 	Access(ctx context.Context, in AccessRequest) (Access, error)
-	// Account is the person's account on the host, as it is stored: the host isn't asked. The zero value is no account.
+	// Account is the person's account on the host, as it is stored: the host isn't asked. The zero value is no account, one
+	// with a Login that isn't Connected has to be connected again. The zero RepoRef asks about the host as a whole.
 	Account(ctx context.Context, auth AuthContext, ref RepoRef) (Account, error)
 	// Provider reads repositories and change requests for the person, and returns ref with the kind of the host.
 	// ErrHostUnsupported when it has none.
@@ -71,6 +74,9 @@ type Capabilities struct {
 	WatchPulls bool
 	// LocalCLI: the host's own program can stand in on the person's own computer (gh).
 	LocalCLI bool
+	// NeedsPerson: it serves a turn only when a person is confirmed to have caused it. What others wrote then comes into a
+	// person's turn only when they take it in themselves (turn.HostNeedsPerson).
+	NeedsPerson bool
 	// CheckFirst: a project in the cloud is only made for somebody who can use its repository.
 	CheckFirst bool
 }

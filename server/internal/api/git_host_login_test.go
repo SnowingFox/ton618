@@ -32,8 +32,8 @@ type ghLoginTarget struct {
 func (g *ghLoginTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
 	line := req.Command + " " + strings.Join(req.Args, " ")
 	switch {
-	case req.Command == "git" && len(req.Args) > 0 && req.Args[0] == "remote":
-		return &target.ExecResult{Stdout: "https://github.com/acme/api.git\n"}, nil
+	case strings.HasPrefix(req.Command, target.RemoteAddressShellFn):
+		return &target.ExecResult{Stdout: "https://github.com/acme/api.git\thttps://github.com/acme/api.git\n"}, nil
 	case req.Command != "gh" && !strings.Contains(req.Command, "gh api"):
 		return nil, errors.New("not in this test")
 	}

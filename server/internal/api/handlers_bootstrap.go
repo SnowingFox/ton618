@@ -150,5 +150,6 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Captains:      captains,
 		Jobs:          s.visibleJobs(r),
 		GatewayStatus: gwStatus,
+		CodeProvider:  s.codeProvider(),
 	})
 }

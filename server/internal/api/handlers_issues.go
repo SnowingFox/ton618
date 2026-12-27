@@ -754,9 +754,12 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 }
 
 func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
+	if !s.hasGitHub() {
+		return nil, errNoGitHub
+	}
 	// The person's GitHub account first (no gh, no online device); gh on their own computer else.
 	noAccess := errors.New("Connect GitHub to list this repository's issues.")
-	if slug := projectRepoSlug(proj); slug != "" {
+	if slug := s.projectRepoSlug(proj); slug != "" {
 		issues, err := s.gitHubIssues(ctx, proj.WorkspaceID, personID, slug, state)
 		if err == nil {
 			return issues, nil
@@ -786,15 +789,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 	queryCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
-	fullRepo := ""
-	if remRes, rerr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
-		Command: "git",
-		Args:    []string{"remote", "get-url", "origin"},
-		Cwd:     cwd,
-		Timeout: 3 * time.Second,
-	}); rerr == nil && remRes != nil && remRes.ExitCode == 0 {
-		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
-	}
+	fullRepo, _ := parseGitHubRepoFromURL(target.OriginAddress(queryCtx, execTarget, cwd))
 
 	ghArgs := []string{
 		"issue", "list",

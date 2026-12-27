@@ -82,19 +82,20 @@ func ValidHostname(s string) bool {
 
 // Capabilities tell the service which lifecycle strategy and interactive features a provider supports.
 type Capabilities struct {
-	Pause          bool
-	MemoryPause    bool          // pause keeps RAM + processes
-	TimeoutAction  bool          // provider pauses/kills on its own at the TTL
-	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
-	CleanStart     bool          // FreshStarter runs nothing that somebody wrote in the sandbox, so the files are as they were at the pause
-	OwnTimer       bool          // it also pauses by a timer of its own, whatever SetTimeout has confirmed
-	MaxRun         time.Duration // 0 = unlimited
-	Isolation      Isolation
-	RootApart      bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
-	Snapshots      bool
-	MemorySnapshot bool
-	Metrics        bool
-	Logs           bool
+	Pause           bool
+	MemoryPause     bool          // pause keeps RAM + processes
+	TimeoutAction   bool          // provider pauses/kills on its own at the TTL
+	KeepsPaused     bool          // it says that no timer of its own deletes a paused sandbox
+	CleanStart      bool          // FreshStarter runs nothing that somebody wrote in the sandbox, so the files are as they were at the pause
+	OwnTimer        bool          // it also pauses by a timer of its own, whatever SetTimeout has confirmed
+	MaxRun          time.Duration // 0 = unlimited
+	Isolation       Isolation
+	RootApart       bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
+	SettingsVersion int  // Info.SettingsVersion of the sandboxes that Create makes now
+	Snapshots       bool
+	MemorySnapshot  bool
+	Metrics         bool
+	Logs            bool
 	// Interactive & template capabilities (TON-223/224/225):
 	// PTY: interactive terminal sessions via envd (gates the Shell tab).
 	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).

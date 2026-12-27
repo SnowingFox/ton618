@@ -32,8 +32,8 @@ func openCodeAnswer(ctx context.Context, execTarget target.ExecutionTarget, req 
 	}
 	sessions := openCodeSessions{exec: execTarget, cwd: req.Cwd, env: env}
 	sessions.lookBefore(ctx, forked)
-	args := append([]string{"run", "--format", "json", "--agent", agent}, runArgs...)
-	if model := EffectiveModelID(req); model != "" {
+	args := append([]string{"run", "--print-logs", "--format", "json", "--agent", agent}, runArgs...)
+	if model := openCodeModel(req); model != "" {
 		args = append(args, "--model", model)
 	}
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
@@ -50,15 +50,16 @@ func openCodeAnswer(ctx context.Context, execTarget target.ExecutionTarget, req 
 		}
 		return "", err
 	}
-	answer, session := readOpenCodeRun(res.Stdout)
+	answer, session, failed := readOpenCodeRun(res.Stdout)
 	sessions.deleteNew(ctx, session, own)
 	switch {
 	case err != nil:
 		return "", err
 	case answer != "":
 		return answer, nil
-	case strings.TrimSpace(res.Stderr) != "":
-		return "", errors.New(truncateString(strings.TrimSpace(res.Stderr), 400))
+	}
+	if reason := openCodeReason(failed, res.Stderr); reason != "" {
+		return "", errors.New("OpenCode: " + reason)
 	}
 	return "", errors.New("empty response from opencode")
 }
@@ -84,8 +85,9 @@ func withToollessAgent(config, name string) (string, error) {
 	return string(out), err
 }
 
-// readOpenCodeRun reads the text and the session of `opencode run --format json`; "" when it names none, or more than one.
-func readOpenCodeRun(stdout string) (text, session string) {
+// readOpenCodeRun reads the text, the session and the error of `opencode run --format json`; the session is "" when it names
+// none, or more than one.
+func readOpenCodeRun(stdout string) (text, session string, failed *openCodeError) {
 	var out strings.Builder
 	several := false
 	for _, line := range strings.Split(stdout, "\n") {
@@ -95,6 +97,7 @@ func readOpenCodeRun(stdout string) (text, session string) {
 			Part      *struct {
 				Text string `json:"text"`
 			} `json:"part"`
+			Error *openCodeError `json:"error"`
 		}
 		if json.Unmarshal([]byte(strings.TrimSpace(line)), &ev) != nil {
 			continue
@@ -103,6 +106,9 @@ func readOpenCodeRun(stdout string) (text, session string) {
 			several = several || session != "" && session != ev.SessionID
 			session = ev.SessionID
 		}
+		if ev.Type == "error" && ev.Error != nil {
+			failed = ev.Error
+		}
 		if ev.Type == "text" && ev.Part != nil {
 			out.WriteString(ev.Part.Text)
 		}
@@ -110,5 +116,5 @@ func readOpenCodeRun(stdout string) (text, session string) {
 	if several {
 		session = ""
 	}
-	return strings.TrimSpace(out.String()), session
+	return strings.TrimSpace(out.String()), session, failed
 }

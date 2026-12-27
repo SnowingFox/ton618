@@ -2,11 +2,22 @@ package turn_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
+
+// forOwner is what other people set off and Alice hasn't read.
+func (e *payEnv) forOwner() []db.WaitingNote {
+	notes, err := e.store.WaitingNotes(context.Background(), e.bot.ID, e.alice)
+	if err != nil {
+		e.t.Error(err)
+	}
+	return slices.DeleteFunc(notes, func(n db.WaitingNote) bool { return !n.ForOwner })
+}
 
 // The owner's page reads the captain again on each snapshot. One comes once Bob's update waits, and one once Alice's
 // turn has taken it, so the line appears and goes away by itself (TON-499).
@@ -17,11 +28,7 @@ func TestTheOwnersPageHearsWhatWaits(t *testing.T) {
 		if th.ID != e.bot.ID {
 			return
 		}
-		waits, err := e.store.WaitsForOwner(context.Background(), e.bot.ID)
-		if err != nil {
-			t.Error(err)
-		}
-		shown <- len(waits)
+		shown <- len(e.forOwner())
 	})
 	wait := func(want int) {
 		t.Helper()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -60,18 +61,22 @@ func (d *DB) LinkIssueToNewThread(ctx context.Context, workspaceID, issueID, thr
 // TakeBackThread deletes a thread whose creation failed after it was stored. Its uploads belong to those who made them again,
 // and the issue it was linked to is as it was, except for what others have changed since. It is refused with ErrThreadInUse
 // once anything was written, started or kept there. The thread is locked for that question and until it is gone: a message
-// or a turn takes the same lock, and every row that refers to a thread needs it too, so nothing can come in between.
-func (d *DB) TakeBackThread(ctx context.Context, id string, link *IssueLinkUndo) (ThreadDeletion, error) {
+// or a turn takes the same lock, and every row that refers to a thread needs it too, so nothing can come in between. Several
+// deletions around one issue can wait for each other. The database then stops one of them, and this one starts again.
+func (d *DB) TakeBackThread(ctx context.Context, id string, link *IssueLinkUndo) (gone ThreadDeletion, err error) {
+	for range 3 {
+		var pg *pgconn.PgError
+		if gone, err = d.takeBackThread(ctx, id, link); !errors.As(err, &pg) || pg.Code != pgCodeDeadlockDetected {
+			break
+		}
+	}
+	return gone, err
+}
+
+func (d *DB) takeBackThread(ctx context.Context, id string, link *IssueLinkUndo) (ThreadDeletion, error) {
 	restored := false
 	gone, err := d.deleteThreadTree(ctx, id, &treeGuard{
-		first: func(tx pgx.Tx) error {
-			if link == nil {
-				return nil
-			}
-			// Before the thread, as everybody does who changes an issue and names a thread in it.
-			_, err := tx.Exec(ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, link.issueID)
-			return err
-		},
+		issue: link.issue(),
 		locked: func(tx pgx.Tx, tree []string) (err error) {
 			if len(tree) > 1 {
 				return ErrThreadInUse
@@ -92,6 +97,14 @@ func (d *DB) TakeBackThread(ctx context.Context, id string, link *IssueLinkUndo)
 		d.markIssueFlowsDirty(link.issueID, link.after.Status, link.before.Status)
 	}
 	return gone, err
+}
+
+// issue is the one that got the link, or empty.
+func (l *IssueLinkUndo) issue() string {
+	if l == nil {
+		return ""
+	}
+	return l.issueID
 }
 
 // undoTx puts back what the link changed and nobody has changed since, and takes its lines out of the issue's history: they
@@ -131,7 +144,8 @@ func (l *IssueLinkUndo) undoTx(ctx context.Context, tx pgx.Tx, threadID string) 
 	if l.before.Status != l.after.Status && st == l.after.Status && !moved {
 		st, status = l.before.Status, true
 	}
-	if _, err := tx.Exec(ctx, `UPDATE issues SET assigned_thread_id = (SELECT id FROM threads WHERE id = $2), captain_id = $3, status = $4, updated_at = $5 WHERE id = $1`,
+	// The former thread can be on its way out: the lock waits for that, and a thread that is gone then is none (TON-571).
+	if _, err := tx.Exec(ctx, `UPDATE issues SET assigned_thread_id = (SELECT id FROM threads WHERE id = $2 FOR KEY SHARE), captain_id = $3, status = $4, updated_at = $5 WHERE id = $1`,
 		l.issueID, strings.TrimSpace(assigned), nullableString(captain), string(st), time.Now().UTC()); err != nil {
 		return false, fmt.Errorf("undo the link of an issue: %w", err)
 	}

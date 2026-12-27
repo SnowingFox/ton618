@@ -31,7 +31,7 @@ func openCodeWith(old bool, answer, before, after string) *btwExecRecorder {
 		switch {
 		case req.Args[0] == "run":
 			list = after
-			return &target.ExecResult{Stdout: answer}
+			return &target.ExecResult{Stdout: answer, Stderr: rec.stderr}
 		case old && slices.Contains(req.Args, "--standalone"):
 			return &target.ExecResult{Stderr: "opencode session " + req.Args[1] + "\n\nOptions:\n  -h, --help  show help", ExitCode: 1}
 		case req.Args[1] == "list" && strings.HasPrefix(list, "!"):

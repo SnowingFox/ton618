@@ -16,6 +16,7 @@ import {
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
 import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
+import { dropRefusedSandbox } from "../queries/sandbox-access-loss";
 import { readComputersAfterReconnect } from "../queries/target-status";
 import { dropRefusedCaptainStore, dropRefusedThread } from "../queries/thread-access-loss";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
@@ -64,6 +65,7 @@ export function createDefaultQueryClient(): QueryClient {
     queryCache: new QueryCache({
       onError: (error, query) => {
         dropRefusedThread(client, error, query);
+        dropRefusedSandbox(client, error, query);
         dropRefusedCaptainStore(client, error, query.queryKey);
       },
     }),

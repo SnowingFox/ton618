@@ -59,7 +59,8 @@ func TestAnUnknownCauseAndARunningTurn(t *testing.T) {
 			if n := e.count(`read_at IS NULL AND NOT for_owner`); n != 1 {
 				t.Fatalf("%d wait, want the budget", n)
 			}
-			e.aliceReads("msg-budget", turn.UnconfirmedNote)
+			e.staysBehind("msg-budget")
+			e.readsNow("msg-budget", turn.UnconfirmedNote)
 		})
 	}
 }
@@ -91,7 +92,8 @@ func TestWhatARouteRefusesWaitsUnread(t *testing.T) {
 			t.Fatalf("%q: %v", in.Message, err)
 		}
 	}
-	e.aliceReads("msg-budget", "[failed]", "msg-window")
+	e.staysBehind("msg-budget", "[failed]", "msg-window")
+	e.readsNow("msg-budget", "[failed]", "msg-window")
 }
 
 // Bob's own message on such a route is confirmed for him, and never for Alice.

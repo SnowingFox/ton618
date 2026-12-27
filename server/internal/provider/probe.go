@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/netguard"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 const (
@@ -561,7 +562,7 @@ func sanitizeProbeMessage(msg, apiKey string) string {
 	}
 	const maxLen = 220
 	if len(s) > maxLen {
-		s = s[:maxLen-1] + "…"
+		s = textcut.Start(s, maxLen-1) + "…"
 	}
 	return s
 }

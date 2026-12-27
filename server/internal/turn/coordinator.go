@@ -59,12 +59,14 @@ type Coordinator struct {
 	runtimeCLI            runtimeCLIs        // TON-370: `ton` for agents on personal computers
 	checkouts             projectCheckouts   // per foreign target: where a project's repo is checked out
 	gitAccessSource       GitAccessSource    // the turn's person's own access to its repository (TON-371)
+	aboutAddressSource    AboutAddressSource // what this server knows about the host of an address (TON-534)
 	pushIdentity          PushIdentitySource // whose identity git uses (TON-371)
 	pushLeave             PushLeaveSource    // whether ton618 may push now (TON-505)
 	sharedSaves           SharedSaves        // the server's own save of a shared sandbox (TON-430)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	needsPersonFn         RouteNeedsPerson                                                       // SetRouteNeedsPerson
+	hostNeedsPersonFn     HostNeedsPerson                                                        // SetHostNeedsPerson
 	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck

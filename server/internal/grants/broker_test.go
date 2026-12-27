@@ -478,6 +478,10 @@ func TestStoredSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	gs := grants.NewStore(store, grants.StoreOptions{Secrets: box})
+	if without := grants.NewStore(store, grants.StoreOptions{Without: []grants.ConnectorID{grants.ConnectorGitHub}}); !gs.KnownConnector(grants.ConnectorGitHub) ||
+		without.KnownConnector(grants.ConnectorGitHub) || !without.KnownConnector(grants.ConnectorLark) {
+		t.Error("a server without GitHub still offers its connector, or no other one")
+	}
 	acct, err := gs.UpsertAccount(ctx, grants.Account{WorkspaceID: ws, Connector: grants.ConnectorLark, AccountLabel: "tenant-1", Source: "app", Status: "connected"})
 	if err != nil {
 		t.Fatal(err)

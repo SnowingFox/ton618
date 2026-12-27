@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CloudSandbox } from "../protocol/cloud";
-import { sandboxInAnswer } from "./cloud-end-question";
+import { sandboxInAnswer } from "./sandboxes-in-answers";
 import { queryKeys } from "./query-key-factory";
 
 const sandbox = { id: "sbx_1", useCount: 2 } as CloudSandbox, other = { id: "sbx_2" } as CloudSandbox;
@@ -19,6 +19,7 @@ const READS: Record<keyof typeof cloud, readonly [readonly unknown[], unknown] |
   all: null, config: null, events: null, metrics: null, logs: null, endQuestion: null, sandboxUsage: null, threadChanges: null, snapshots: null, snapshotLog: null, admin: null,
   threadUsage: null, // no use count for some readers
   kept: null, // asks its own question
+  hidden: null, usageChecked: null, // notes about answers
   sharedWork: null, // a refused deletion, not a sandbox
 };
 

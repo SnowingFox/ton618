@@ -11,7 +11,7 @@ import (
 // gitHubProjectOverview builds the overview of a project's GitHub repository (default branch)
 // as personID: README, latest commits. ok=false when they have no access.
 func (s *Server) gitHubProjectOverview(ctx context.Context, personID string, proj protocol.Project, commitLimit int, summaryOnly bool) (protocol.ProjectOverview, bool) {
-	slug := projectRepoSlug(proj)
+	slug := s.projectRepoSlug(proj)
 	ws := proj.WorkspaceID
 	if slug == "" {
 		return protocol.ProjectOverview{}, false
@@ -59,7 +59,7 @@ func (s *Server) gitHubProjectOverview(ctx context.Context, personID string, pro
 // serveAppProjectFile answers a project file read from GitHub (default branch) as the caller.
 // false when they have no access (nothing written).
 func (s *Server) serveAppProjectFile(w http.ResponseWriter, r *http.Request, proj protocol.Project, relPath string) bool {
-	slug := projectRepoSlug(proj)
+	slug := s.projectRepoSlug(proj)
 	if slug == "" {
 		return false
 	}

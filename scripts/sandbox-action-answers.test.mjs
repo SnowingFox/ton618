@@ -88,7 +88,8 @@ describe.skipIf(!hasChromium())("the answer of an action in the drawer", () => {
           t.answer();
           const seen = [];
           for (let i = 0; i < 8; i++) { await t.page.waitForTimeout(50); seen.push(await t.title()); }
-          expect([change, failing, [...new Set(seen)], t.server.posts]).toEqual([change, failing, [NO_NAME], 1]);
+          // Refused as a whole, not even the state is shown any more (TON-530).
+          expect([change, failing, seen.filter((title) => title && title !== NO_NAME), seen.at(-1), t.server.posts]).toEqual([change, failing, [], failing ? "" : NO_NAME, 1]);
           await t.close();
         }
       }

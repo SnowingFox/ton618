@@ -159,3 +159,55 @@ func TestOutcomeCrewLinksOnlyItsOwn(t *testing.T) {
 	}
 	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil)
 }
+
+// An outcome that has used up its budget stays paused when the thread that spent it is deleted, whoever deletes it.
+func TestADeletedThreadGivesNoBudgetBack(t *testing.T) {
+	f := newSharingFixture(t)
+	ws := f.teamWS.ID
+	cli, _, _, err := f.authn.CreateSessionWithKind(f.ctx, ws, f.creator.ID, "test", "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, tok := range map[string]string{"a person in the app": f.creatorTok, "the command line": cli} {
+		captain, crew := f.thread("workspace", true), f.thread("workspace", false)
+		base, target := 30.0, 10.0
+		var o protocol.Outcome
+		rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{CaptainID: captain.ID, Metric: "Latency", Unit: "ms", Baseline: &base, Target: &target, BudgetOneTimeUSD: 40})
+		if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil || rec.Code >= 300 {
+			t.Fatalf("outcome: %d %s", rec.Code, rec.Body)
+		}
+		if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{}); rec.Code != http.StatusOK {
+			t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+		}
+		if err := f.store.LinkOutcome(f.ctx, o.ID, crew.ID, "", "started", false); err != nil {
+			t.Fatal(err)
+		}
+		spend(t, f, crew.ID, 55)
+		check := func() protocol.Outcome {
+			t.Helper()
+			st, err := f.store.GetOutcome(f.ctx, ws, o.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.srv.applyOutcomeBudget(f.ctx, st)
+			var out struct{ Outcome protocol.Outcome }
+			if err := json.Unmarshal(f.do(f.creatorTok, ws, "GET", "/api/outcomes/"+o.ID, nil).Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Outcome
+		}
+		before := check()
+		if before.Status != protocol.OutcomePausedBudget || before.Budget.SpentUSD != 55 {
+			t.Fatalf("before: %s, spent %v", before.Status, before.Budget.SpentUSD)
+		}
+		if rec := f.do(tok, ws, "DELETE", "/api/threads/"+crew.ID, nil); rec.Code != http.StatusNoContent {
+			t.Fatalf("%s deletes the thread: %d %s", who, rec.Code, rec.Body)
+		}
+		if after := check(); after.Status != before.Status || after.Budget.SpentUSD != before.Budget.SpentUSD {
+			t.Errorf("%s deleted the thread: %s, spent %v", who, after.Status, after.Budget.SpentUSD)
+		}
+		if msg, err := f.srv.outcomeCrewGate(f.ctx, captain.ID, "", o.ID, ""); err != nil || msg == "" {
+			t.Errorf("%s deleted the thread, and the outcome may spend again: %v", who, err)
+		}
+	}
+}

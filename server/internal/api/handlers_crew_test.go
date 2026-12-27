@@ -86,6 +86,8 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		}
 		if acting != "" {
 			req.Header.Set(ActingThreadHeader, acting)
+		} else if tok == "" {
+			req.Header.Set("Origin", "http://127.0.0.1:8618") // a person in the browser
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

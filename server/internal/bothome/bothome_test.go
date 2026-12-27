@@ -20,6 +20,7 @@ type fakeTarget struct {
 	home  string
 	calls []target.ExecRequest
 	fail  error
+	bin   string // a folder of programs that come first
 }
 
 func newFakeTarget(t *testing.T) *fakeTarget {
@@ -41,7 +42,7 @@ func (f *fakeTarget) ExecOnce(ctx context.Context, req target.ExecRequest) (*tar
 	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", req.Command)
 	cmd.Dir = f.home
-	cmd.Env = append(os.Environ(), "HOME="+f.home)
+	cmd.Env = append(os.Environ(), "HOME="+f.home, "PATH="+f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if len(req.Stdin) > 0 {

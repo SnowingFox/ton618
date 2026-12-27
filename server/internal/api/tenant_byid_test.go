@@ -147,6 +147,7 @@ func TestByIDRoutesAreWorkspaceScoped(t *testing.T) {
 		return []route{
 			{"GET", "/api/threads/" + id, nil},
 			{"GET", "/api/threads/" + id + "/context", nil},
+			{"GET", "/api/threads/" + id + "/turns/t/blocks/b/output", nil},
 			{"GET", "/api/threads/" + id + "/prs", nil},
 			{"GET", "/api/threads/" + id + "/git", nil},
 			{"POST", "/api/threads/" + id + "/worktree", map[string]any{"branch": "pwn", "newBranch": true}},

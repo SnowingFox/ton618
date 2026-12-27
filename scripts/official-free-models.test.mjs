@@ -318,7 +318,7 @@ for(const width of [390,1440])for(const [name,first,then,cloud,before,after] of 
  try{
   const editor=t.page.locator("textarea:visible").first(),box=t.page.getByRole("dialog"),pay=box.getByRole("button",{name:"Add $20",exact:true});
   const shows=async what=>{await (what==="pay"?pay:t.page.locator(`[data-slot="${what}"]`)).waitFor();expect(await pay.count()).toBe(what==="pay"?1:0)};
-  await editor.waitFor();if(first==="fails")await t.page.waitForTimeout(4000);else await t.page.waitForTimeout(400);
+  await editor.waitFor();await t.page.waitForTimeout(400);
   await editor.fill("Keep this draft");await editor.press("Enter");await shows(before);
   entries=then;release();
   if(before==="official-unknown"&&first==="fails")await box.getByRole("button",{name:"Try again"}).click();else if(first!=="held")t.modelsUpdated();
@@ -329,9 +329,11 @@ for(const width of [390,1440])for(const [name,first,then,cloud,before,after] of 
  }finally{release();await t.close()}
 });
 for(const path of ["/settings/models","/settings/usage"])test("the model list can't be loaded, "+path,async()=>{
- const t=await open(path,{answers:{...scenario({allowance:false}),...gateway(),"/api/models":route=>route.fulfill({status:503,json:{code:"unavailable",error:"no list"}})},role:"owner"});
+ let failed;const answered=new Promise(r=>{failed=r});
+ const t=await open(path,{answers:{...scenario({allowance:false}),...gateway(),"/api/models":async route=>{await route.fulfill({status:503,json:{code:"unavailable",error:"no list"}});failed()}},role:"owner"});
  try{
-  if(path.endsWith("models"))await t.page.getByText("Not checked",{exact:true}).waitFor();else await t.page.waitForTimeout(4300);
+  await answered;await t.page.waitForTimeout(400); // this page asks only once
+  if(path.endsWith("models"))await t.page.getByText("Not checked",{exact:true}).waitFor();
   const body=await t.page.locator("body").innerText();
   for(const x of ["Connected","Official models need credits","Add credits","No models yet"])expect(body).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}
