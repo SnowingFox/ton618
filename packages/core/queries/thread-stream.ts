@@ -52,6 +52,9 @@ import {
 import {
   useThread,
 } from "./threads";
+import {
+  useReloadWhenTooOld,
+} from "./thread-too-old";
 
 /**
  * Events that end or start a turn, or need the user, apply at once instead of waiting for
@@ -125,6 +128,7 @@ export function useThreadStream(
   useEffect(() => {
     if (!threadId || !threadQuery.data) return;
     const current = useThreadStreamStore.getState().threads[threadId];
+    if (current?.tooOldToCatchUp) return; // This answer can be the old one: `useReloadWhenTooOld` takes the next.
     // Avoid rebuilding the entire thread state on equal-seq background refetches;
     // only re-hydrate on first load, newer seqs, live-status divergence, or over a snapshot.
     if (shouldHydrateFromServer(current, threadQuery.data)) {
@@ -134,6 +138,7 @@ export function useThreadStream(
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
     }
   }, [threadId, threadQuery.data, queryClient]);
+  const tooOld = useReloadWhenTooOld(threadId);
 
   // The server could not load the thread: never leave disk state standing in for it
   // (the page shows the error), and forget it for good when the thread is gone.
@@ -153,7 +158,7 @@ export function useThreadStream(
     threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
   );
   const readyToStream =
-    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !isThreadRefusal(threadQuery.error);
+    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !tooOld && !isThreadRefusal(threadQuery.error);
   // A thread that was forgotten and given back starts over on a new socket.
   const forgotten = useThreadStreamStore((state) => (threadId ? state.forgotten[threadId] : undefined));
 
@@ -197,6 +202,9 @@ export function useThreadStream(
         if (msg.type === "error" && msg.code === "forbidden") {
           // The server cut this socket off the thread: ask whether it is still theirs to see.
           void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
+        }
+        if (msg.type === "error" && msg.code === "events_shortened") {
+          useThreadStreamStore.getState().markTooOldToCatchUp(threadId); // closes this socket
         }
         if (msg.type === "hello") {
           // The server says, on every (re)subscribe, which turn is live on the thread right

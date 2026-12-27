@@ -58,6 +58,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "codex-usage" {
 		os.Exit(runCodexUsageCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "event-log" {
+		os.Exit(runEventLogCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
+	}
 	// The address first, then the database, then files: a server that can't serve changes nothing.
 	ln, inherited, err := hotreload.AcquireListener(cfg.Addr)
 	if err != nil {
