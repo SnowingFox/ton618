@@ -223,6 +223,8 @@ export interface Outcome {
   pendingApproval?: OutcomeApprovalRequest | null;
   /** Plan change waiting for approval (the running plan keeps going). */
   pendingPlan?: { summary: string; requestedAt: string } | null;
+  /** Another measuring method waiting for approval (checks keep using the current one). */
+  pendingProof?: { id: string; proof: string; requestedByName?: string; requestedAt: string } | null;
   report?: OutcomeReport | null;
   /** The captain proposed Complete with this acceptance report; the owner confirms on the card. */
   pendingCompletion?: OutcomeReport | null;
@@ -268,6 +270,9 @@ export type OutcomeEventKind =
   | "complete_offered"
   | "goal_kind"
   | "plan_change"
+  | "proof_change"
+  | "proof_set"
+  | "proof_rejected"
   | "report"
   | "completed"
   | "stopped"
@@ -400,6 +405,11 @@ export interface RequestOutcomeBudgetInput {
   recurringUsd?: number;
   recurringPeriod?: OutcomeBudgetPeriod;
   reason?: string;
+}
+
+export interface DecideOutcomeProofInput {
+  requestId: string;
+  approve: boolean;
 }
 
 export interface DecideOutcomeBudgetInput {

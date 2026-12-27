@@ -363,7 +363,7 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		s.syncOutcomeCheck(ctx, r, st.Outcome)
+		s.syncOutcomeCheck(ctx, r, st.Outcome, nil)
 	}
 	s.broadcastOutcome("outcome.created", out)
 	writeJSON(w, http.StatusCreated, out)
@@ -415,10 +415,24 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "outcome_closed", st.Outcome.Code+" is closed; its history is read-only")
 		return
 	}
+	proposed := s.takeProposedProof(r, st.Outcome, &in)
+	if proposed != nil && len(*proposed) > 1000 { // before anything else of this change is stored
+		writeError(w, http.StatusBadRequest, "validation_error", "proof is too long (1000 characters at most)")
+		return
+	}
+	waits := s.planChangeWaits(r)
+	if in.Metric != nil && waits && st.Outcome.Budget.Approved { // it is in the text of every check too
+		if strings.TrimSpace(*in.Metric) != st.Outcome.Metric {
+			writeError(w, http.StatusConflict, "goal_approved", "the metric of "+st.Outcome.Code+" is approved and in the text of every check; propose a new outcome for another one")
+			return
+		}
+		in.Metric = nil
+	}
 	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
 		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence,
 		Proof: in.Proof, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models,
-		AllowedStatuses: nonClosedOutcomeStatuses}
+		AllowedStatuses: nonClosedOutcomeStatuses,
+		BeforeApproval:  waits && (in.Proof != nil || in.Metric != nil)}
 	if in.Machine != nil && in.MachineLabel == nil {
 		ml := protocol.FormatOutcomeMachineLabel(*in.Machine)
 		u.MachineLabel = &ml
@@ -444,6 +458,12 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		writeOutcomeError(w, err, "outcome not found")
 		return
 	}
+	if proposed != nil {
+		if err := s.proposeOutcomeProof(r, st.Outcome, captain, *proposed); err != nil {
+			writeOutcomeError(w, err, "outcome not found")
+			return
+		}
+	}
 	if kindChanged || in.Target != nil || in.Direction != nil {
 		// A one-time goal already at its (new) target gets its completion card now.
 		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
@@ -451,8 +471,8 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.respondOutcome(w, r, st.Outcome.ID, &captain, func(o protocol.Outcome) {
-		if in.Cadence != nil || in.Proof != nil {
-			s.syncOutcomeCheck(r.Context(), r, o)
+		if in.Cadence != nil || in.Proof != nil || in.Metric != nil {
+			s.syncOutcomeCheck(r.Context(), r, o, &in)
 		}
 	})
 }

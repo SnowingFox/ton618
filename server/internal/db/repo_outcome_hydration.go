@@ -250,6 +250,10 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 				}
 			}
 			r.o.PendingCompletion = rep
+		case "proof":
+			pr := &protocol.OutcomeProofRequest{ID: rq.ID, RequestedByName: rq.FromName, RequestedAt: formatTS(rq.CreatedAt)}
+			pr.Proof, _ = rq.Payload["proof"].(string)
+			r.o.PendingProof = pr
 		case "approve":
 			ar := &protocol.OutcomeApprovalRequest{
 				ID: rq.ID, RequestedByName: rq.FromName, RequestedAt: formatTS(rq.CreatedAt),

@@ -337,7 +337,7 @@ func TestEnsureOutcomeCheck(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	oid := "oc-" + uuid.NewString()[:8]
-	id1, err := f.svc.EnsureOutcomeCheck(ctx, automations.OutcomeCheck{WorkspaceID: db.DefaultWorkspaceID, CaptainID: f.captain.ID, OutcomeID: oid, Metric: "CI p90", Cron: "0 9 * * *", TZ: "UTC", Prompt: "Measure", RunAsUserID: db.DefaultUserID})
+	id1, err := f.svc.EnsureOutcomeCheck(ctx, automations.OutcomeCheck{WorkspaceID: db.DefaultWorkspaceID, CaptainID: f.captain.ID, OutcomeID: oid, Metric: "CI p90", Cron: "0 9 * * *", TZ: "UTC", Prompt: "Measure", RunAsUserID: db.DefaultUserID, Missing: true})
 	if err != nil {
 		t.Fatal(err)
 	}

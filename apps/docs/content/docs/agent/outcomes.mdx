@@ -90,6 +90,8 @@ Automated outcome checks use the same retry rule as other automations. If a mode
 
 Every tracked outcome has one automation that wakes the captain on its cadence. The captain records a reading with the fixed proof method and decides whether to continue, pause or report progress. Run the check manually from Automations when you need an immediate reading. Checks continue while an ongoing outcome is at its target, and stop when an outcome is completed or stopped.
 
+`ton` and API keys can change the cadence. Once a budget is approved, a new proof method from them is a proposal: the outcome’s page shows it, and checks use the current method until you approve it. They can’t change the metric any more. If you delete the check, changing the cadence in the web or the desktop app makes a new one.
+
 ## Who decides
 
 The captain can research, propose, measure and plan. Only people can approve, dismiss, pause, resume, complete or stop an Outcome. Approving, resuming, unlinking work and changing the plan of a running Outcome happen in the web or the desktop app. These decisions belong to the captain’s owner, its editors and workspace admins with access to the thread. Inviting someone to a [Workstream](/docs/agent/workstreams#measure-a-result) makes them an editor who can approve budgets and increases.

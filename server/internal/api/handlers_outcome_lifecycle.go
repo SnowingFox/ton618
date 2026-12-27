@@ -175,12 +175,12 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 		}
 		s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
 			if action == "track" || action == "resume" {
-				s.syncOutcomeCheck(r.Context(), r, out)
+				s.syncOutcomeCheck(r.Context(), r, out, nil)
 			}
 			if action == "resume" && out.Status == protocol.OutcomeMetMonitoring {
 				s.offerOutcomeCompletion(r.Context(), r, out) // a one-time goal resumed at its target
 			}
-			if action == "pause" && out.CheckAutomationID != "" && s.outcomeScheduler != nil {
+			if action == "pause" && out.CheckAutomationID != "" && s.outcomeScheduler != nil && decidesInApp(r) {
 				_ = s.outcomeScheduler.SetEnabled(r.Context(), out.CheckAutomationID, true) // checks continue while paused
 			}
 			s.wakeCaptainForOutcome(r, out, wake)
