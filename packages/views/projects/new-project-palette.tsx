@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { ExecutionTarget } from "@ton618/core";
 import { DotGridLoader, Input, Kbd, Pressable, Skeleton, cn } from "@ton618/ui";
-import { basenameOfPath, type NewProjectSource } from "./new-project-model";
+import { basenameOfPath } from "./new-project-model";
 
 /** ton618's own clones on a device live here (TON-77); ~ is expanded on the device. */
 export const WORKBENCH_ROOT = "~/.ton618/workbench";
@@ -26,51 +26,6 @@ export function defaultCloneDir(
   if (target?.kind === "docker") return `/workspace/${name}`;
   return owner ? `${WORKBENCH_ROOT}/${owner}/${name}` : `${WORKBENCH_ROOT}/${name}`;
 }
-
-export interface NewProjectDraft {
-  source: NewProjectSource;
-  /** GitHub repo (owner/name + clone URL). */
-  repo?: {
-    owner: string;
-    name: string;
-    fullName: string;
-    cloneUrl: string;
-    defaultBranch?: string;
-  };
-  gitUrl?: string;
-  /** "cloud" or a target id. */
-  targetId?: string;
-  /** Folder on the machine (folder source), clone dir (repos), new dir (empty). */
-  path?: string;
-  name: string;
-  nameTouched: boolean;
-  branch?: string;
-  /** Folder source (TON-194): the picked folders in order; path is the first (the primary). */
-  folders?: string[];
-}
-
-/** What a draft makes the project from, whichever source it came through. */
-export function draftKind(draft: NewProjectDraft): "repo" | "git-url" | "folder" | "empty" {
-  if (draft.repo) return "repo";
-  if (draft.gitUrl) return "git-url";
-  return draft.path ? "folder" : "empty";
-}
-
-/** A new choice of what the project is made from. Nothing of an earlier one stays, only a name that the person typed. */
-export function choose(
-  draft: NewProjectDraft,
-  choice: Pick<NewProjectDraft, "repo" | "gitUrl" | "targetId" | "path" | "folders" | "branch">,
-  name = "",
-): NewProjectDraft {
-  const { source, nameTouched } = draft;
-  return { source, nameTouched, name: nameTouched ? draft.name : name, ...choice };
-}
-
-export const EMPTY_DRAFT: NewProjectDraft = {
-  source: "github",
-  name: "",
-  nameTouched: false,
-};
 
 export const ROW =
   "flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-label outline-none select-none max-sm:min-h-11";
@@ -100,11 +55,12 @@ export function useScrollActive(
 
 export function PaletteInput({
   icon,
+  bare,
   className,
   ...props
-}: React.ComponentProps<"input"> & { icon?: React.ReactNode }): React.JSX.Element {
+}: React.ComponentProps<"input"> & { icon?: React.ReactNode; /** Below other parts of the dialog: no line, no room for a notch. */ bare?: boolean }): React.JSX.Element {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2.5 border-b-[0.5px] border-border-1 px-4 max-sm:pt-[env(safe-area-inset-top)]">
+    <div className={cn("flex shrink-0 items-center gap-2.5 px-4", bare ? "h-10 max-sm:h-12" : "h-12 border-b-[0.5px] border-border-1 max-sm:pt-[env(safe-area-inset-top)]")}>
       {icon}
       <Input
         autoFocus

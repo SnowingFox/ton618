@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Repository REST calls the server makes on a user's behalf (cloud-first: no gh CLI, no online
@@ -383,7 +385,7 @@ func (x *Person) RepoReadme(ctx context.Context, ref string, max int) (path stri
 	}
 	raw, _ := f.decode()
 	if max > 0 && len(raw) > max {
-		raw = raw[:max]
+		raw = textcut.Whole(raw[:max])
 	}
 	return f.Path, raw, true, nil
 }
@@ -429,7 +431,7 @@ func (x *Person) contents(ctx context.Context, rel, ref string, max int) ([]byte
 	}
 	truncated := false
 	if max > 0 && len(raw) > max {
-		raw, truncated = raw[:max], true
+		raw, truncated = textcut.Whole(raw[:max]), true
 	}
 	return raw, f.Size, truncated, true, nil
 }

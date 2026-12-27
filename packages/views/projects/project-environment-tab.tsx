@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  useCloudConfig,
+  isLocalFolder, useCloudConfig,
   useEnvironmentVersions,
   useProjectEnvironment,
   useRollbackEnvironment,
@@ -36,7 +36,6 @@ import {
   Switch,
   Textarea,
   cn,
-  toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
@@ -60,6 +59,7 @@ import {
   type RepoDraft,
   type TaskDraft,
 } from "./environment-model";
+import { projectNotice, projectNotices } from "./project-notices";
 
 const PROJECT_SIZE_DEFAULT = "__default__";
 
@@ -94,7 +94,7 @@ function EnvironmentEditor({
 }): React.JSX.Element {
   const update = useUpdateProjectEnvironment();
   const sync = useSyncEnvironmentRepo();
-  const configQuery = useCloudConfig();
+  const configQuery = useCloudConfig(), folder = isLocalFolder(project);
 
   const saved = React.useMemo(() => specToDraft(env.spec), [env.spec]);
   const [draft, setDraft] = React.useState<EnvironmentDraft>(saved);
@@ -122,9 +122,10 @@ function EnvironmentEditor({
     e.preventDefault();
     if (!validation.valid) {
       setShowErrors(true);
-      toast.error("Fix the highlighted fields first");
+      projectNotice("error", "Fix the highlighted fields first");
       return;
     }
+    const notice = projectNotices();
     update.mutate(
       {
         projectId: project.id,
@@ -134,9 +135,9 @@ function EnvironmentEditor({
         onSuccess: (next) => {
           setShowErrors(false);
           setNote("");
-          toast.success(`Saved version ${next.currentVersion}`);
+          notice.success(`Saved version ${next.currentVersion}`);
         },
-        onError: (err) => toast.error(err.message),
+        onError: notice.failed,
       },
     );
   };
@@ -168,12 +169,10 @@ function EnvironmentEditor({
             variant="outline"
             hidden={!isAdmin}
             disabled={!isAdmin || sync.isPending}
-            onClick={() =>
-              sync.mutate(env.id, {
-                onSuccess: (next) => toast.success(`Synced version ${next.currentVersion}`),
-                onError: (err) => toast.error(err.message),
-              })
-            }
+            onClick={() => {
+              const notice = projectNotices();
+              sync.mutate(env.id, { onSuccess: (next) => notice.success(`Synced version ${next.currentVersion}`), onError: notice.failed });
+            }}
           >
             <RefreshCw className={cn("size-3.5", sync.isPending && "animate-spin")} />
             <span>Sync from repo</span>
@@ -183,7 +182,7 @@ function EnvironmentEditor({
 
       <form onSubmit={handleSave} className="flex flex-col gap-6">
         <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
-          <SettingsSection
+          {!folder && <SettingsSection
             title="Cloud"
             description="New cloud sandboxes and the project snapshot use this size. Running sandboxes keep theirs."
           >
@@ -220,7 +219,7 @@ function EnvironmentEditor({
                 }
               />
             </SettingsCard>
-          </SettingsSection>
+          </SettingsSection>}
 
           <SettingsSection
             title="Repositories"
@@ -376,7 +375,7 @@ function EnvironmentEditor({
 
         {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
             rebuild, everyone reads logs) even when the setup comes from the repository file. */}
-          <SettingsSection
+          {!folder && <SettingsSection
             title="Cloud snapshots"
             description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
               snapshotExpiry ? ` Unused snapshots expire after ${snapshotExpiry}.` : ""
@@ -397,7 +396,7 @@ function EnvironmentEditor({
                 }
               />
             </SettingsCard>
-          </SettingsSection>
+          </SettingsSection>}
 
         {!readOnly && (
           <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card/95 px-3 py-2 shadow-card backdrop-blur-xs">
@@ -873,18 +872,17 @@ function VersionHistory({
                           ? ADMIN_ONLY_HINT
                           : undefined
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      const notice = projectNotices();
                       rollback.mutate(
                         { environmentId: env.id, version: v.version },
                         {
                           onSuccess: (next) =>
-                            toast.success(
-                              `Rolled back to v${v.version} (now v${next.currentVersion})`,
-                            ),
-                          onError: (err) => toast.error(err.message),
+                            notice.success(`Rolled back to v${v.version} (now v${next.currentVersion})`),
+                          onError: notice.failed,
                         },
-                      )
-                    }
+                      );
+                    }}
                   >
                     <RotateCcw className="size-3" />
                     <span>Roll back</span>

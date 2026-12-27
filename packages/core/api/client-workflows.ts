@@ -64,6 +64,7 @@ import type {
   CompleteOutcomeInput,
   CreateOutcomeInput,
   DecideOutcomeBudgetInput,
+  DecideOutcomeProofInput,
   LinkOutcomeInput,
   ListOutcomesParams,
   Outcome,
@@ -329,6 +330,10 @@ export const workflowClientMethods = {
 
   decideOutcomeBudget(this: Ton618ApiTransport, idOrCode: string, input: DecideOutcomeBudgetInput): Promise<Outcome> {
     return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/budget/decide`, { method: "POST", body: input });
+  },
+
+  decideOutcomeProof(this: Ton618ApiTransport, idOrCode: string, input: DecideOutcomeProofInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/proof/decide`, { method: "POST", body: input });
   },
 
   linkOutcome(this: Ton618ApiTransport, idOrCode: string, input: LinkOutcomeInput): Promise<Outcome> {

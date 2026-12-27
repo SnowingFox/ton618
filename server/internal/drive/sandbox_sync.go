@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // execCheckedReader wraps a StreamProcess's stdout so reaching EOF checks proc.Wait() first.
@@ -522,7 +523,7 @@ func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, dr
 		return closeErr
 	}
 	if waitErr != nil {
-		if msg := strings.TrimSpace(stderrBuf.String()); msg != "" {
+		if msg := strings.TrimSpace(textcut.Whole(stderrBuf.String())); msg != "" {
 			return fmt.Errorf("%w: %s", waitErr, msg)
 		}
 		return waitErr

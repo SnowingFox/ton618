@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -76,7 +77,7 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 				SHA256:      row.SHA256,
 				SizeBytes:   row.SizeBytes,
 				Author:      author,
-				Note:        "Saved from chat upload",
+				Note:        db.UploadSavedFromChat,
 			})
 			if err != nil {
 				log.Printf("drive: auto-save attachment %s for captain %s: %s", blobID, thread.ID, errkind.Of(err))
@@ -103,7 +104,7 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 				MimeType:    decoded.MimeType,
 				Data:        decoded.Bytes,
 				Author:      author,
-				Note:        "Saved from chat upload",
+				Note:        db.UploadSavedFromChat,
 			})
 			if err != nil {
 				log.Printf("drive: auto-save inline image %s for captain %s: %s", att.ID, thread.ID, errkind.Of(err))

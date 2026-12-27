@@ -36,6 +36,9 @@ func (r *CodexRunner) ID() protocol.HarnessID {
 }
 
 func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
+	if err := codexKnowsModel(req); err != nil {
+		return nil, err
+	}
 	if err := req.checkComputer(protocol.HarnessCodex); err != nil {
 		return nil, err
 	}
@@ -78,6 +81,14 @@ func codexRouteProviderArgs(req TurnRequest) []string {
 		"-c", `model_providers.ton618_relay.env_key="OPENAI_API_KEY"`,
 		"-c", `model_providers.ton618_relay.wire_api="responses"`,
 	}
+}
+
+// codexKnowsModel refuses a model of another maker on Codex's own sign-in. Codex got no model at all then and used its default.
+func codexKnowsModel(req TurnRequest) error {
+	if model := EffectiveModelID(req); model != "" && codexEffectiveModelID(req) == "" {
+		return &UnknownModelError{Program: "Codex", Model: model}
+	}
+	return nil
 }
 
 func codexEffectiveModelID(req TurnRequest) string {

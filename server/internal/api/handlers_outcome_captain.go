@@ -33,6 +33,9 @@ type OutcomeCheckSpec struct {
 	TZ          string
 	Prompt      string
 	RunAsUserID string
+	// See automations.OutcomeCheck.
+	TimesOnly, Missing bool
+	Reword             func(metric, text string) (newMetric, newText string, ok bool)
 }
 
 // SetOutcomeScheduler wires the scheduled-check runner.
@@ -152,14 +155,10 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcom
 	return "", nil
 }
 
-// isAgentRequest reports whether r originates from an agent (any turn token, or a local CLI call
-// carrying ActingThreadHeader) rather than a human user.
+// isAgentRequest reports whether r comes from an agent: any turn token, or whoever calls with a person's sign-in or the local
+// secret and names its thread. What only a person decides asks requirePerson.
 func (s *Server) isAgentRequest(r *http.Request) bool {
-	p := auth.FromContext(r.Context())
-	if p.Kind == auth.PrincipalTurn {
-		return true
-	}
-	return p.Kind == auth.PrincipalLocalOwner && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) != ""
+	return auth.FromContext(r.Context()).Kind == auth.PrincipalTurn || namesItsThread(r)
 }
 
 // outcomeThreadGate checks whether sending to an existing non-captain thread linked to one or more
@@ -301,14 +300,23 @@ func (s *Server) wakeCaptainForOutcome(r *http.Request, o protocol.Outcome, msg 
 	}()
 }
 
-// syncOutcomeCheck keeps the scheduled check in step with the outcome's cadence and status.
-func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protocol.Outcome) {
+// syncOutcomeCheck keeps the scheduled check in step with the outcome's cadence and status. edit is what somebody has changed in the
+// outcome, nil when the request was something else, such as an approval.
+func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protocol.Outcome, edit *protocol.UpdateOutcomeRequest) {
 	if s.outcomeScheduler == nil || o.Cadence == "" || protocol.IsClosedOutcome(o.Status) || o.Status == protocol.OutcomeProposed {
 		return
 	}
 	cron := protocol.CadenceCron(o.Cadence)
 	if cron == "" {
 		return
+	}
+	// The check is an automation that is on. Outside of the app the first one waits for the budget, which is approved there, one that
+	// somebody has deleted doesn't come back, and what it says changes only by what the person it runs as has sent.
+	outside := r != nil && !decidesInApp(r)
+	newText := edit != nil && (edit.Metric != nil || edit.Proof != nil)
+	var reword func(metric, text string) (string, string, bool)
+	if outside && newText {
+		reword = rewordCheck(o.Code, edit.Metric, edit.Proof)
 	}
 	runAs := ""
 	if r != nil {
@@ -318,6 +326,7 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 		WorkspaceID: o.WorkspaceID, CaptainID: o.CaptainID, OutcomeID: o.ID, Metric: o.Metric, Cron: cron, TZ: "UTC",
 		Prompt:      OutcomeCheckPrompt(o),
 		RunAsUserID: runAs,
+		TimesOnly:   !newText && (edit != nil || outside), Reword: reword, Missing: !outside || (o.Budget.Approved && o.CheckAutomationID == ""),
 	})
 	if err != nil {
 		log.Printf("outcomes: schedule check for %s: %s", o.Code, errkind.Of(err))

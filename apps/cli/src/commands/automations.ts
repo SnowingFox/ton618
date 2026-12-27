@@ -360,7 +360,7 @@ export const runAutomationsCommand = async (
       writeJson(runtime, a);
       return 0;
     }
-    const state = a.approval === 'pending' ? 'waits for your owner to approve it in ton618 (it stays off until then)' : stateWord(a);
+    const state = a.approval === 'pending' ? `off until somebody approves it in the app: ${client.baseUrl}/automations/${a.id}` : stateWord(a);
     writeLine(runtime, `${verb} ${a.name} (${a.id.slice(0, 8)}): ${a.whenSummary || 'On demand'} · ${state}`);
     if (a.enabled && a.nextRunAt) writeLine(runtime, `Next run ${untilLabel(a.nextRunAt, now)} (${a.nextRunAt}).`);
     return 0;

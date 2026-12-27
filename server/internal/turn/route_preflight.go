@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // Route error codes: the turn's model route can't run. Pickers list every model without
@@ -389,7 +390,7 @@ func rawDetail(msg string) string {
 		return ""
 	}
 	if len(line) > 200 {
-		line = line[:200] + "…"
+		line = textcut.Start(line, 200) + "…"
 	}
 	return "\n\nDetails: " + line
 }

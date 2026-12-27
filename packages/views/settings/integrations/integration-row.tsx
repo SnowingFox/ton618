@@ -60,9 +60,10 @@ export interface IntegrationRowProps {
   to: string;
   icon: React.ReactNode;
   title: string;
+  /** A tooltip. */
   description: string;
   status: IntegrationStatus | undefined;
-  /** Short detail under the description (e.g. "@octocat · 2 accounts"). */
+  /** Under the title, e.g. "@octocat". */
   detail?: string;
 }
 
@@ -79,15 +80,13 @@ export function IntegrationRow({
     <AppLink
       to={to}
       data-slot="integration-row"
+      title={description}
       className="flex min-h-16 items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
     >
       <IntegrationIconTile>{icon}</IntegrationIconTile>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-medium text-foreground">{title}</span>
-        <span className="truncate text-caption text-muted-foreground-2">
-          {description}
-          {detail ? <span className="text-muted-foreground-3"> · {detail}</span> : null}
-        </span>
+        {detail && <span className="truncate text-caption text-muted-foreground-2">{detail}</span>}
       </div>
       <IntegrationStatusPill status={status} />
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />
@@ -102,7 +101,7 @@ export function IntegrationRowSkeleton(): React.JSX.Element {
       <Skeleton className="size-10 shrink-0 rounded-[10px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <Skeleton className="h-3.5 w-24 rounded-[3px]" />
-        <Skeleton className="h-3 w-64 max-w-full rounded-[3px]" />
+        <Skeleton className="h-3 w-24 rounded-[3px]" />
       </div>
       <Skeleton className="h-6 w-[92px] shrink-0 rounded-full" />
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />

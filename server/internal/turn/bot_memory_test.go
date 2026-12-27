@@ -66,7 +66,7 @@ func TestCoordinatorBotTurnStructuredMemoryAndChangeTracking(t *testing.T) {
 
 	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &shellTarget{home: home}}}, reg, nil, nil)
 	coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
-	coord.SetCaptainMemoryProvider(func(_ context.Context, _ protocol.Thread, _ string) ([]protocol.CaptainMemory, int, bool, error) {
+	coord.SetCaptainMemoryProvider(func(_ context.Context, _ protocol.Thread, _ *string) ([]protocol.CaptainMemory, int, bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		out := make([]protocol.CaptainMemory, len(memories))

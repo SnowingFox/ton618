@@ -44,8 +44,11 @@ func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
 		} else {
 			rdr = &bytes.Buffer{}
 		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Origin", "http://127.0.0.1:8618") // a person in the browser
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(method, path, rdr))
+		router.ServeHTTP(rec, req)
 		return rec
 	}
 

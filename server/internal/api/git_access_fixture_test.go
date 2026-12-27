@@ -275,9 +275,12 @@ func (f *gitPeople) nextTurn(threadID, sender string) liveTurn {
 	return liveTurn{thread: threadID, turn: rec.ID, token: tok}
 }
 
-func (f *gitPeople) session(userID string) string {
+func (f *gitPeople) session(userID string) string { return f.signedIn(userID, "cli") }
+
+// signedIn is a session of the web app, the desktop app or the command line.
+func (f *gitPeople) signedIn(userID, kind string) string {
 	f.t.Helper()
-	sess, _, _, err := f.authSvc.CreateSessionWithKind(f.ctx, f.ws, userID, "test", "cli")
+	sess, _, _, err := f.authSvc.CreateSessionWithKind(f.ctx, f.ws, userID, "test", kind)
 	if err != nil {
 		f.t.Fatal(err)
 	}

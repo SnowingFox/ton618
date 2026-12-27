@@ -244,6 +244,7 @@ export const runCaptainsCommand = async (
         runtime,
         `Created bot ${created.id} (${shortId(created.id)})  name=${JSON.stringify(created.title)}  status=${formatStatus(created.status, colorize)}${created.botHome ? `  home=${created.botHome}` : ''}`
       );
+      if (created.firstMessage?.waits) writeLine(runtime, `Its first message waits: ${created.firstMessage.waits}.`);
       return 0;
     }
 

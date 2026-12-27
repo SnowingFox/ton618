@@ -277,7 +277,7 @@ func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo)
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := tgt.ExecOnce(qctx, target.ExecRequest{
-		Command: `git remote get-url origin 2>/dev/null || git remote get-url "$(git remote | head -n1)" 2>/dev/null; ` +
+		Command: target.RemoteAddressShellFn + `name=origin; git remote get-url origin >/dev/null 2>&1 || name=$(git remote | head -n1); remote_address . "$name"; ` +
 			`echo "--"; git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true`,
 		Cwd:     p.Cwd,
 		Shell:   true,
@@ -286,8 +286,8 @@ func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo)
 	if err != nil || res == nil {
 		return repoURL, branch
 	}
-	remotePart, branchPart, _ := strings.Cut(res.Stdout, "--")
-	if u := firstLine(remotePart); u != "" && validRepoURL(u) {
+	remotePart, branchPart, _ := strings.Cut(res.Stdout, "\n--\n")
+	if u := target.ParseRemoteAddress(remotePart); u != "" && validRepoURL(u) {
 		repoURL = u
 	}
 	if branch == "" {

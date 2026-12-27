@@ -2,11 +2,14 @@ import * as React from "react";
 import {
   useCompleteOutcome,
   useDecideOutcomeBudget,
+  useDecideOutcomeProof,
+  useLinkOutcome,
   useOutcomeAction,
   useRequestOutcomeBudget,
   useUpdateOutcome,
   type Outcome,
   type OutcomeBudgetPeriod,
+  type OutcomeLink,
 } from "@ton618/core";
 import {
   Button,
@@ -34,12 +37,16 @@ import { formatMetricValue } from "./outcome-model";
 export function useOutcomeActionHandler(outcome: Outcome | undefined): {
   /** Resolves true once the server confirmed the action, false on failure or when it only opened a dialog. */
   onAction: (action: OutcomeDetailAction) => Promise<boolean>;
+  /** Takes a thread or an issue out of the outcome. Resolves true once the server confirmed it. */
+  onUnlink: (link: OutcomeLink) => Promise<boolean>;
   pending: OutcomeDetailAction | null;
   dialogs: React.ReactNode;
 } {
   const act = useOutcomeAction();
   const decide = useDecideOutcomeBudget();
+  const decideProof = useDecideOutcomeProof();
   const complete = useCompleteOutcome();
+  const { mutateAsync: link } = useLinkOutcome();
   const [pending, setPending] = React.useState<OutcomeDetailAction | null>(null);
   /** Set by a confirm dialog right before it re-runs complete / stop. */
   const confirmedRef = React.useRef(false);
@@ -73,6 +80,10 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
         case "approve-plan":
         case "reject-plan":
           return run(action, act.mutateAsync({ id, action }));
+        case "approve-proof":
+        case "reject-proof":
+          if (!outcome.pendingProof) return false;
+          return run(action, decideProof.mutateAsync({ id, input: { requestId: outcome.pendingProof.id, approve: action === "approve-proof" } }));
         case "approve-budget":
           return run(action, decide.mutateAsync({ id, input: { approve: true } }));
         case "reject-budget":
@@ -108,7 +119,22 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
       }
       return false;
     },
-    [outcome, act, decide, complete, run, nav],
+    [outcome, act, decide, decideProof, complete, run, nav],
+  );
+
+  const outcomeId = outcome?.id;
+  const onUnlink = React.useCallback(
+    async ({ kind, id }: OutcomeLink): Promise<boolean> => {
+      if (!outcomeId) return false;
+      try {
+        await link({ id: outcomeId, input: { [kind]: id, unlink: true } });
+        return true;
+      } catch (err) {
+        toast.error((err as Error).message || "That didn't work");
+        return false;
+      }
+    },
+    [outcomeId, link],
   );
 
   const confirm = React.useCallback(
@@ -152,7 +178,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
     </>
   ) : null;
 
-  return { onAction, pending, dialogs };
+  return { onAction, onUnlink, pending, dialogs };
 }
 
 function parseAmount(raw: string): number | null {

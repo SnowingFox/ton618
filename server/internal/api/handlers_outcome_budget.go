@@ -34,10 +34,10 @@ func outcomeUsagePrice(modelKey string, c protocol.UsageCounters) (float64, bool
 func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time.Time) (float64, map[string]float64, []timedCost, error) {
 	ids := s.db.OutcomeSpendThreads(ctx, o)
 	byThread := map[string]float64{}
-	if len(ids) == 0 || from.IsZero() {
+	if from.IsZero() {
 		return 0, byThread, nil, nil
 	}
-	rows, err := s.db.OutcomeUsageSince(ctx, ids, from)
+	rows, err := s.db.OutcomeUsageSince(ctx, o.ID, ids, from)
 	if err != nil {
 		log.Printf("outcomes: spend of %s: %s", o.Code, errkind.Of(err))
 		return 0, byThread, nil, err
@@ -212,6 +212,9 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if in.Approve && !s.requirePerson(w, r, approveBudget(st.Outcome)) {
+		return
+	}
 	o := st.Outcome
 	req := o.Budget.PendingRequest
 	if req == nil {
@@ -322,7 +325,7 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		wake = budgetDecisionWake(o.Code, true, *req, oneTime, rec, note)
 	}
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
-		s.syncOutcomeCheck(r.Context(), r, out)
+		s.syncOutcomeCheck(r.Context(), r, out, nil)
 		if wake != "" {
 			s.wakeCaptainForOutcome(r, out, wake)
 		}

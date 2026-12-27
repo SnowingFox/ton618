@@ -23,6 +23,7 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
+import type { FirstMessage } from "../protocol/first-message";
 import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 import {
   type Ton618ApiTransport,
@@ -139,8 +140,8 @@ export const captainClientMethods = {
     return this.request<CaptainCard>(`/api/bots/${enc(id)}`, { signal });
   },
 
-  createBot(this: Ton618ApiTransport, input: CreateCaptainInput): Promise<CaptainCard> {
-    return this.request<CaptainCard>("/api/bots", {
+  createBot(this: Ton618ApiTransport, input: CreateCaptainInput): Promise<CaptainCard & { firstMessage?: FirstMessage }> {
+    return this.request<CaptainCard & { firstMessage?: FirstMessage }>("/api/bots", {
       method: "POST",
       body: input,
     });
@@ -166,11 +167,13 @@ export const captainClientMethods = {
     botId: string,
     refresh = false,
     signal?: AbortSignal,
+    /** Only what the server knows already, at once (`stale` when that is old or not everything). */
+    known = false,
   ): Promise<BotPullRequestsResponse> {
     return this.request<BotPullRequestsResponse>(
       `/api/bots/${enc(botId)}/prs`,
       {
-        query: { refresh: refresh ? "1" : undefined },
+        query: { refresh: refresh ? "1" : undefined, known: known ? "1" : undefined },
         signal,
       },
     );

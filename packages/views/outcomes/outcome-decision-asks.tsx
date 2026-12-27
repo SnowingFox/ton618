@@ -18,7 +18,7 @@ import {
 } from "./outcome-decision-ask-model";
 
 /** The outcome actions a decision ask can run (a subset of `OutcomeDetailAction`). */
-export type OutcomeAskAction = "request-budget" | "approve-plan" | "reject-plan" | "complete" | "resume";
+export type OutcomeAskAction = "request-budget" | "approve-plan" | "reject-plan" | "approve-proof" | "reject-proof" | "complete" | "resume";
 
 interface Resolved {
   outcomeId: string;
@@ -216,6 +216,8 @@ const ACTION_FOR: Partial<Record<OutcomeAskChoice, OutcomeAskAction>> = {
   "add-budget": "request-budget",
   "approve-plan": "approve-plan",
   "reject-plan": "reject-plan",
+  "approve-proof": "approve-proof",
+  "reject-proof": "reject-proof",
   complete: "complete",
   resume: "resume",
 };

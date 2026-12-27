@@ -14,8 +14,8 @@ import (
 
 // CaptainMemoryProvider returns a captain's active structured memory entries (importing legacy
 // MEMORY.md idempotently on first read). usedDB=true indicates Postgres is authoritative for this
-// captain even when entries is empty.
-type CaptainMemoryProvider func(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) (entries []protocol.CaptainMemory, totalActive int, usedDB bool, err error)
+// captain even when entries is empty. legacyMemoryMD is nil when the file wasn't read: that is not an empty memory.
+type CaptainMemoryProvider func(ctx context.Context, bot protocol.Thread, legacyMemoryMD *string) (entries []protocol.CaptainMemory, totalActive int, usedDB bool, err error)
 
 // SetCaptainMemoryProvider wires the per-captain/workstream Postgres memory store into captain
 // and integration turn preambles (TON-245).
@@ -38,7 +38,7 @@ func QuotedStructuredMemory(rendered string) string {
 
 // loadCaptainMemoryText fetches the captain's budgeted structured memory block for preamble
 // injection and change tracking. Returns ("", false) when no DB provider is wired or the lookup fails.
-func (c *Coordinator) loadCaptainMemoryText(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) (string, bool) {
+func (c *Coordinator) loadCaptainMemoryText(ctx context.Context, bot protocol.Thread, legacyMemoryMD *string) (string, bool) {
 	c.cfgMu.RLock()
 	fn := c.captainMemoryProvider
 	c.cfgMu.RUnlock()

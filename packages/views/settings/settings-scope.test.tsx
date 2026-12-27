@@ -40,7 +40,7 @@ describe("Settings routes", () => {
     expect(SETTINGS_PAGES).toHaveLength(account.length + workspace.length);
   });
 
-  test("GitHub and GitLab are the person's own, with every older link; Lark is the workspace's", () => {
+  test("GitHub is the person's own, with every older link, also those of GitLab; Lark is the workspace's", () => {
     for (const path of [
       "account/integrations", "account/integrations/github", "account/integrations/gitlab/",
       "integrations/git-hosts/", "integrations/github", "github", "github-app", "github-app/callback",
@@ -62,7 +62,7 @@ describe("Settings routes", () => {
     for (const [from, to] of [
       ["connectors", "integrations/lark"], ["devboxes", "machines"],
       ["github", "account/integrations/github"], ["github-app", "account/integrations/github"],
-      ["integrations/github", "account/integrations/github"], ["integrations/git-hosts", "account/integrations/gitlab"],
+      ["integrations/github", "account/integrations/github"], ["integrations/git-hosts", "account/integrations"], ["account/integrations/gitlab", "account/integrations"],
     ]) {
       expect(legacySettingsRedirect({ pathname: `/settings/${from}/`, search, hash })).toEqual({
         pathname: `/settings/${to}`, search, hash,
@@ -83,10 +83,10 @@ describe("Settings routes", () => {
 
 describe("Search across Settings", () => {
   test("matching options link into the other scope, including nested pages", () => {
-    const hosts = settingsNavigation("workspace", "  GitLab  ");
+    const hosts = settingsNavigation("workspace", "  reconnect  ");
     expect(hosts.groups.map((group) => group.label)).toEqual(["Account"]);
-    expect(hosts.rows[0]?.path).toBe("/settings/account/integrations/gitlab");
-    expect(hosts.destination).toBe("/settings/account/integrations/gitlab");
+    expect(hosts.rows[0]?.path).toBe("/settings/account/integrations/github");
+    expect(hosts.destination).toBe("/settings/account/integrations/github");
     expect(settingsNavigation("workspace", "change password").destination).toBe("/settings/account");
     expect(settingsNavigation("account", "devices").destination).toBe("/settings/machines");
     expect(settingsNavigation("account", "allow private threads").destination).toBe("/settings/workspace");

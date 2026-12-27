@@ -78,6 +78,30 @@ func TestANewProjectIsForWhomItWasAsked(t *testing.T) {
 	}
 }
 
+// A computer is never picked for the person (TON-537): whoever owns it can read what is cloned there. A repository without a
+// named computer belongs to the cloud, and a folder without one is refused.
+func TestANewProjectNeverPicksAComputerItself(t *testing.T) {
+	f := newGitFolders(t)
+	for _, scope := range []string{"personal", "workspace"} {
+		for _, clone := range []bool{true, false} {
+			p := f.read(f.as(f.dan, "POST", "/api/projects/scoped", map[string]any{"name": "repo", "scope": scope, "repoUrl": gitHubPublic, "clone": clone}), http.StatusCreated)
+			if p.TargetID != "" || p.Cwd != "" {
+				t.Errorf("%s, clone %t: on %q in %q", scope, clone, p.TargetID, p.Cwd)
+			}
+		}
+		for name, body := range map[string]map[string]any{
+			"folder":              {"cwd": f.folder("unnamed-"+scope, "")},
+			"repository's folder": {"cwd": f.dir + "/clone", "repoUrl": gitHubPublic},
+			"empty":               {"empty": true},
+		} {
+			body["name"], body["scope"] = "unnamed", scope
+			if rec := f.as(f.dan, "POST", "/api/projects/scoped", body); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s, %s: %d %s", name, scope, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
 // A folder is only for the person whose computer it is on, also when everybody in the workspace may use that computer (TON-534).
 func TestAFolderIsForThePersonWhoOwnsItsComputer(t *testing.T) {
 	f := newGitFolders(t)

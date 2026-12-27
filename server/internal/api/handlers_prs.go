@@ -395,15 +395,7 @@ func (s *Server) fetchRepoPRs(ctx context.Context, personID, targetID, cwd strin
 	}
 
 	// Determine GitHub owner/repo from origin remote so we can also fall back to host `gh`.
-	fullRepo := ""
-	if remRes, rerr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
-		Command: "git",
-		Args:    []string{"remote", "get-url", "origin"},
-		Cwd:     cwd,
-		Timeout: 3 * time.Second,
-	}); rerr == nil && remRes != nil && remRes.ExitCode == 0 {
-		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
-	}
+	fullRepo, _ := parseGitHubRepoFromURL(target.OriginAddress(queryCtx, execTarget, cwd))
 
 	stdout := runGHPRList(queryCtx, execTarget, cwd, "")
 	if strings.TrimSpace(stdout) == "" && fullRepo != "" {
@@ -672,10 +664,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	const maxBotPRRoots = 8
-	type repoRoot struct {
-		targetID string
-		cwd      string
-	}
 	roots := make([]repoRoot, 0, maxBotPRRoots)
 	seenRoots := make(map[string]bool, maxBotPRRoots)
 	// addRoot schedules a checkout for scanning and returns its key ("" when there is none).
@@ -685,7 +673,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		if targetID == "" || cwd == "" {
 			return ""
 		}
-		key := targetID + "\x00" + cwd
+		key := repoRoot{targetID, cwd}.key()
 		if seenRoots[key] || len(roots) >= maxBotPRRoots {
 			return key
 		}
@@ -764,37 +752,13 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	seenPRs := make(map[string]bool)
-	combined := make([]protocol.PullRequestInfo, 0)
-
 	projects := make([]protocol.Project, 0, len(crew)+1)
 	for _, id := range append([]string{bot.ProjectID}, crewProjectIDs(crew)...) {
 		if proj, ok := getProject(id); ok {
 			projects = append(projects, proj)
 		}
 	}
-	found, missing := s.pullsOfProjects(ctx, projects, s.listAuth(r), refresh)
-	for _, pr := range found {
-		if key := prDedupKey(pr); !seenPRs[key] {
-			seenPRs[key] = true
-			combined = append(combined, pr)
-		}
-	}
-
-	rootRepo := make(map[string]string, len(roots))
-	for _, root := range roots {
-		prs, repo := s.fetchRepoPRs(ctx, s.requestGitPerson(r), root.targetID, root.cwd, refresh)
-		rootRepo[root.targetID+"\x00"+root.cwd] = repo
-		for _, pr := range prs {
-			prKey := prDedupKey(pr)
-			if seenPRs[prKey] {
-				continue
-			}
-			seenPRs[prKey] = true
-			combined = append(combined, pr)
-		}
-	}
+	combined, rootRepo, missing, stale := s.pullsOfCrew(r, projects, roots)
 
 	threadsByRepoBranch := make(map[string][]string, len(crewBranches))
 	for _, cb := range crewBranches {
@@ -824,5 +788,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		BotID:        bot.ID,
 		PullRequests: combined,
 		Missing:      missing,
+		Stale:        stale,
 	})
 }

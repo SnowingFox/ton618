@@ -51,6 +51,8 @@ type Started struct {
 	RestartedAgent bool
 	// MemoryLost: it was paused or started without its memory, so no program from before runs any more.
 	MemoryLost bool
+	// CommandsStopped: what the thread had left running was stopped for a save (replaceOlder).
+	CommandsStopped bool
 	// Reused: the sandbox was already running (a later turn on the same sandbox).
 	Reused bool
 	// agentFile is the version that the agent's file was settled for in this start ("" = it wasn't), see uploadAgent.
@@ -186,7 +188,11 @@ func (s *Service) ensure(ctx context.Context, req StartRequest) (*Started, error
 					break // it starts one of its own
 				}
 				started, rerr := s.resume(ctx, req, live)
+				replaced := rerr == nil && s.replaceOlder(ctx, req, live, started)
 				unlockShared()
+				if replaced {
+					break
+				}
 				if rerr == nil {
 					return started, nil
 				}

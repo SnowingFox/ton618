@@ -278,6 +278,7 @@ func TestConnectorsAreCaptainOnly(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, path, rdr)
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1:8618") // a person in the browser
 		router.ServeHTTP(rec, req)
 		return rec
 	}

@@ -1,8 +1,8 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import {
+  isLocalFolder,
   useAddProjectLocation,
-  useGitHostTokens,
   useMemberProjects,
   useProjects,
   useTargets,
@@ -18,7 +18,6 @@ import { parseGitHubReturn } from "../settings/integrations/integrations-model";
 import { useGitHubReturn } from "../settings/integrations/use-github-return";
 import { TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
-import { userCloudReadinessForProject } from "./new-project-model";
 import { MemberProjectDrawer, ProjectDrawer } from "./project-drawer";
 import { MemberProjectRow, ProjectRow, type ProjectActions } from "./project-row";
 import {
@@ -45,7 +44,6 @@ function ReaderProjects(): React.JSX.Element {
   const targetsQuery = useTargets();
   const threadsQuery = useThreads({ archived: false, limit: 200 });
   const { projects: members, loading: membersLoading } = useMemberProjects();
-  const gitHostTokens = useGitHostTokens({ retry: false, staleTime: 30_000 }).data;
   const addLocation = useAddProjectLocation();
   const launch = useLaunchProjectThread();
   const { pinnedSet, togglePin } = usePinnedProjects();
@@ -103,10 +101,10 @@ function ReaderProjects(): React.JSX.Element {
         <div key={p.id} data-flip-key={p.id}>
           <ProjectRow
             project={p}
-            cloudReady={userCloudReadinessForProject(p, gitHostTokens)}
             stats={stats.get(p.id)}
             pinned={pinnedSet.has(p.id)}
             targetName={targetName}
+            offline={isLocalFolder(p) && targetsById.get(p.targetId)?.status !== "online"}
             onSelect={() => setSelected(p.id)}
             actions={actionsFor(p)}
           />
@@ -159,7 +157,7 @@ function ReaderProjects(): React.JSX.Element {
           <ListEmpty
             slot="no-project"
             art={<DeviceIllustration kind="projects" className="h-16 w-24" />}
-            text="Add a folder or a repository to work in."
+            text="No projects yet"
           >
             <Button variant="plate" size="sm" onClick={() => setNewOpen(true)}>
               <Plus /> New project
@@ -209,7 +207,6 @@ function ReaderProjects(): React.JSX.Element {
         <ProjectDrawer
           key={project.id}
           project={project}
-          cloudReady={userCloudReadinessForProject(project, gitHostTokens)}
           stats={stats.get(project.id)}
           pinned={pinnedSet.has(project.id)}
           targetsById={targetsById}

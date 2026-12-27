@@ -1,10 +1,9 @@
 import * as React from "react";
-import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-react";
+import { ChevronRight, GitBranch } from "lucide-react";
 import {
   withClipboardRanges,
   messageOf,
   newThreadDraftKey,
-  projectPlaceProblem,
   useBootstrap,
   useCloudConfig,
   useComposerStore,
@@ -14,7 +13,6 @@ import {
   useTargets,
   useWorkspaceStore,
   withoutSent,
-  type ExecutionTarget,
   type Project,
 } from "@ton618/core";
 import {
@@ -36,19 +34,20 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
-import { LocalWorkRow, useLocalWorkOffer } from "../cloud/local-work-offer";
+import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
-import { PlaceProblem } from "../projects/place-problem";
-import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, pickedProject, startPlace } from "../projects/project-access-model";
-import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
+import { deviceTargetId } from "../machines/device-pairing";
+import { AddDeviceDialog } from "../machines/devices-section";
+import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
+import { DEVICES_UNKNOWN, PROJECT_GONE, pickedProject, startPlace, staysOnComputer } from "../projects/project-access-model";
+import { isAway, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
 import { ProjectGlyph } from "../projects/project-ui";
 import {
-  machineSubtitleForProject,
   projectCwdOnTarget,
   targetForPickedProject,
   threadCreateCwd,
@@ -172,8 +171,10 @@ function NewThreadPaletteBody({
     devices: targetsQuery.data && devices,
     cloudEnabled: cloudLoading ? undefined : cloudEnabled,
   });
-  const cloudProblem = projectPlaceProblem(project, "cloud");
+  const onOneComputer = staysOnComputer(project);
   const localWork = useLocalWorkOffer(project, onCloud);
+  const cantStart = isAway(target) || localWork.away || Boolean(placeProblem);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -196,10 +197,6 @@ function NewThreadPaletteBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, project]);
 
-  const pickTarget = (next: ExecutionTarget | "cloud") => {
-    setSelectedTargetId(next === "cloud" ? CLOUD_AUTO_TARGET_ID : next.id);
-  };
-
   const start = async () => {
     const { text, pasted: parts } = messageOf(draft);
     if (!text || !pasted.checkComplete() || createThread.isPending) return;
@@ -215,6 +212,7 @@ function NewThreadPaletteBody({
       toast.error(placeProblem);
       return;
     }
+    if (cantStart) return; // offline: the chip says so, and the text stays
     const resolved = model;
     if (resolved && (resolved.key !== modelKey || resolved.routeId !== routeId)) {
       setModel(resolved.key, resolved.routeId);
@@ -306,81 +304,37 @@ function NewThreadPaletteBody({
         className="block field-sizing-fixed min-h-28 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-label text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:min-h-40"
       />
 
-      <PlaceProblem className="px-4 pb-1.5">{placeProblem}</PlaceProblem>
-      {!placeProblem && <LocalWorkRow offer={localWork} className="px-4 pb-1.5" />}
       {/* Where it runs: machine, branch, model. */}
       <div className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-2 text-caption text-muted-foreground-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Pressable
-                data-slot="palette-machine"
-                className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none hover:bg-row-hover hover:text-foreground"
-              />
-            }
-          >
-            {onCloud ? <Cloud className="size-3.5 shrink-0" /> : <Laptop className="size-3.5 shrink-0" />}
-            {(placeLoading || projectState === "loading") && !deviceChosen ? (
-              <Skeleton className="h-3 w-16 rounded-[3px]" />
-            ) : (
-            <span className="max-w-[200px] truncate">
-              {onCloud ? "Cloud" : target?.name ?? "Machine"}
-              {!onCloud && project && projectCwdOnTarget(project, target?.id) ? (
-                <span className="text-muted-foreground-3"> · {machineSubtitleForProject(project, target!.id)}</span>
-              ) : null}
-            </span>
-            )}
-            {!onCloud && target && (
-              <span
-                aria-label={target.status}
-                className={cn("size-1.5 shrink-0 rounded-full", target.status === "online" ? "bg-success" : "bg-muted-foreground-3")}
-              />
-            )}
-            <ChevronDown className="size-3 shrink-0 text-muted-foreground-3" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64 flat-overlay">
-            <DropdownMenuLabel>Run in</DropdownMenuLabel>
-            {cloudEnabled && !cloudProblem ? (
-              <DropdownMenuItem data-slot="palette-cloud" onClick={() => pickTarget("cloud")}>
-                <Cloud className="size-3.5" />
-                <span className="flex-1">Cloud</span>
-                {(cloudConfigQuery.data?.running ?? 0) > 0 && (
-                  <span className="text-micro text-muted-foreground-3 tabular-nums">
-                    {cloudConfigQuery.data?.running} running
-                  </span>
-                )}
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem disabled data-slot="palette-cloud-off" className="text-muted-foreground-2">
-                <Cloud className="size-3.5" />
-                <span className="flex-1">Cloud</span>
-                <span className="text-micro text-muted-foreground-3">{cloudEnabled ? DEVICE_ONLY_HINT : "not set up"}</span>
-              </DropdownMenuItem>
-            )}
-            {devices.map((t) => (
-              <DropdownMenuItem key={t.id} disabled={Boolean(projectPlaceProblem(project, t))} onClick={() => pickTarget(t)}>
-                <Laptop className="size-3.5" />
-                <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                <span className="max-w-[45%] truncate text-micro text-muted-foreground-3">
-                  {machineSubtitleForProject(project, t.id) ?? getDevboxSubtitle(t)}
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {branch && (
+        <MachineMenu
+          slot="palette-machine"
+          className="max-w-[230px] px-1.5 font-normal"
+          value={onCloud ? IN_CLOUD : target?.id}
+          loading={(placeLoading || projectState === "loading") && !deviceChosen}
+          cloud={cloudEnabled}
+          computers={devices.map((t) => menuComputer(t, project))}
+          fixed={onOneComputer}
+          problem={placeProblem}
+          branch={project?.repoUrl?.trim() ? branch || "main" : undefined}
+          localWork={localWork}
+          onPick={(value) => setSelectedTargetId(value === IN_CLOUD ? CLOUD_AUTO_TARGET_ID : value)}
+          onAddDevice={targetsQuery.data && (() => setAddDeviceOpen(true))}
+        />
+        <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} onStartThread={(device) => setSelectedTargetId(deviceTargetId(device))} />
+        {branch && !onOneComputer && (
           <span className="inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5 font-mono" data-slot="palette-branch">
             <GitBranch className="size-3.5 shrink-0" />
             <span className="max-w-[140px] truncate">{branch}</span>
           </span>
         )}
-        <span className="ml-auto inline-flex h-7 min-w-0 items-center px-1.5" data-slot="palette-model">
+        {project?.onlyUserId && <OnlyYouLock className="ml-auto px-1.5" />}
+        <span className={cn("inline-flex h-7 min-w-0 items-center px-1.5", !project?.onlyUserId && "ml-auto")} data-slot="palette-model">
           {model ? <ModelName name={model.name || model.key} size={11} /> : <span className="text-muted-foreground-3">No model</span>}
         </span>
       </div>
 
       <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2">
-        <span className="inline-flex items-center gap-1.5">
+        <span aria-disabled={cantStart || undefined} className={cn("inline-flex items-center gap-1.5", cantStart && "opacity-50")}>
           <Kbd>↵</Kbd>
           <span>{createThread.isPending ? "Starting…" : projectState === "loading" ? "Loading the project…" : placeLoading && !targetsQuery.isError ? "Loading…" : "Start"}</span>
         </span>
