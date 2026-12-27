@@ -78,6 +78,9 @@ func (s *Server) askAboutGitAddress(ctx context.Context, r *http.Request, worksp
 	if err != nil || target.ValidateRepoURL(repoURL) != nil {
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNotCloneable, Message: "The folder's Git remote is not an https or SSH address, so the cloud can't clone it"}
 	}
+	if !s.onProvider(repoURL) {
+		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNotCloneable, Message: s.notOnProvider(ref)}
+	}
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.requestGitOwner(r), CausedBy: s.causedBy(r), RepoURL: repoURL, Shared: true, API: true})
 	switch {
 	case err != nil:
@@ -106,7 +109,7 @@ func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string)
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	res, err := exec.ExecOnce(cctx, target.ExecRequest{
-		Command: `p=` + target.ShellPathExpr(path) + `; [ -n "$(git -C "$p" rev-parse --show-prefix 2>/dev/null)" ] || git -C "$p" remote get-url origin 2>/dev/null || true`,
+		Command: target.RemoteAddressShellFn + `p=` + target.ShellPathExpr(path) + `; [ -n "$(git -C "$p" rev-parse --show-prefix 2>/dev/null)" ] || remote_address "$p" origin`,
 		Shell:   true,
 		Timeout: 5 * time.Second,
 	})
@@ -116,7 +119,7 @@ func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string)
 	if err != nil {
 		return "", err
 	}
-	return target.SanitizeRemoteURL(strings.TrimSpace(res.Stdout)), nil
+	return target.SanitizeRemoteURL(target.ParseRemoteAddress(res.Stdout)), nil
 }
 
 // folderToCheck is a folder on a device. address, when given, counts instead of its origin. name is
@@ -311,6 +314,9 @@ func (s *Server) checkGitAddressChange(w http.ResponseWriter, r *http.Request, p
 			writeError(w, http.StatusBadRequest, "validation_error", "this project has no folder on a device, so it needs its Git address")
 			return change, false
 		}
+		if !s.mayBecomeFolder(w, r, proj) {
+			return change, false
+		}
 		return gitAddressChange{set: true}, true
 	}
 	if err := target.ValidateRepoURL(next); err != nil {
@@ -319,7 +325,7 @@ func (s *Server) checkGitAddressChange(w http.ResponseWriter, r *http.Request, p
 	}
 	address, check := s.checkProjectGitAddress(r, proj.WorkspaceID, next)
 	var others *db.CheckedFolders
-	if check.OK && proj.OnlyUserID != "" && strings.TrimSpace(proj.RepoURL) == "" {
+	if check.OK && proj.LocalFolder {
 		// The address opens the project for the cloud, with everything in it.
 		var problem *protocol.ProjectGitCheck
 		if others, problem = s.checkOtherFolders(r, proj); problem != nil {

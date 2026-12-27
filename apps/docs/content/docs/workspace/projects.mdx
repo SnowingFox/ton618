@@ -16,7 +16,7 @@ Open **Projects → New project** or use **+** beside a project group in the sid
 
 Choose at the bottom of **New project** who the project is for:
 
-- **Personal** (the default): only you can open it. Workspace owners and admins see that you have it, as described below. With a [Git address](#git-address) that works it can run in Cloud and on all of your devices.
+- **Personal** (the default): only you can open it. Workspace owners and admins see that you have it, as described below. With a [Git address](#git-address) that works it can run in Cloud and on all of your devices. A [folder](#folders) is always personal.
 - **Workspace**: everyone in the workspace sees it and can work in it.
 
 The Projects page shows them apart, as **Your projects** and **Workspace projects**. Select a project for its drawer, with where it runs, who sees it and the way to its settings. Its **⋯** has the same actions.
@@ -57,7 +57,7 @@ Choose a device and browse to an existing Git checkout. You can navigate through
 
 ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved.
 
-Before you create the project, the dialog shows where it can run. If the folder has no remote, or your account can't reach it, you can still add it as a [personal project](#folders-without-a-git-address-that-works).
+If the folder has no remote, or your account can't reach it, the project is a [folder on one computer](#folders): only you see it, and it runs only there. You can add one on a computer you own, not on one that somebody shares with you.
 
 ### Project defaults
 
@@ -100,9 +100,9 @@ ton projects folders remove stack docs         # files stay
 
 ## Several machines
 
-A project can also live on more than one of your machines: **Projects → ▸ → Add a machine** records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
+A project with a [Git address](#git-address) can also live on more than one of your machines: **Projects → ▸ → Add a machine** records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
 
-A thread with a project only starts in that project's folder. If the project isn't on the thread's device and has no repository to clone, the thread doesn't start: it says which computer has the project and offers **Add a machine**. It also doesn't start when the folder is missing or isn't in a Git repository (a subfolder of a repository is fine). Threads without a project start in the device's default folder.
+A thread with a project only starts in that project's folder. A [folder](#folders) runs only on its own computer. A thread also doesn't start when the folder is missing or isn't in a Git repository (a subfolder of a repository is fine). Threads without a project start in the device's default folder.
 
 ## Where repositories are cloned
 
@@ -148,7 +148,7 @@ The project page has tabs for the **README**, the project's **Threads**, recent 
 
 ### Git address
 
-The repository a Cloud sandbox clones. Workspace admins can set, change or remove it, and so can you in your own [personal project](#personal-projects). ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
+The repository a Cloud sandbox clones. Workspace admins can set or change it, and so can you in your own [personal project](#personal-projects), where you can also remove it. The project is a [folder on one computer](#folders) then. ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
 
 An existing project is never changed on its own. When the folder has a remote that isn't saved, or its remote changed, the settings show it with **Use the folder's remote**.
 
@@ -166,15 +166,18 @@ Only you can open a [personal project](#personal-or-workspace) and see its threa
 
 You don't need to be an admin to share a personal project, to change its Git address or to delete it. If you leave the workspace, nobody there sees the project any more, and your folder stays on your computer. An Issue prefix it uses stays taken.
 
-### Folders without a Git address that works
+### Folders
 
-A Git folder may have no remote, or one your account can't reach, or its Git host doesn't answer. The dialog says which one it is and what you can do about it. With [several folders](#several-folders), one such folder is enough. The dialog names it and offers **Leave it out**.
+A project without a Git address that works is a folder on one computer. The folder may have no remote, one your account can't reach, or one on another Git host than the one this server works with. With [several folders](#several-folders), one such folder is enough.
 
-- You can add it as a personal project. It then runs only on the device you made it on, not on another computer of yours. Cloud isn't offered, and no files of the folder are uploaded. If a thread, captain or workstream was set to run somewhere else, that choice is marked and you change it before you start or save.
-- It can be a workspace project only on a device that is shared with everyone in the workspace.
-- **Settings → Git address → Check again** tries the remote again. When it works for every folder, the address is saved, and Cloud and your other devices are available.
+- Only you see it, and it runs only on that computer, with that computer's own Git sign-in. It can't run in Cloud or on another computer, and no files of the folder are uploaded. While the computer is offline, the project waits for it.
+- You can only add a folder on a computer you own. A workspace that doesn't allow private threads has no folder projects.
+- **Settings → Git address → Check again** tries the remote again. When it works for every folder, the address is saved, and Cloud, your other devices and sharing are available.
+- When the computer is removed from ton618, the project stays in the list, but nothing can run in it. Your files stay on the computer.
 
-A project that others see, or that can run in Cloud, doesn't take a Git folder your account can't reach, unless everyone can use the device it is on. Add that folder as a project of its own. Losing access to a repository later doesn't make a workspace project personal.
+A project that others see, or that can run in Cloud, doesn't take a Git folder your account can't reach. Add that folder as a project of its own. Losing access to a repository later doesn't make a workspace project personal.
+
+Folder projects that everyone in a workspace could see became personal, unless somebody else has a thread, an issue or an automation in them. Those stay visible to everyone, and run only on their computer. Threads that already worked on a copy of a folder in Cloud go on there until they end.
 
 **Context & environment**:
 
@@ -205,7 +208,8 @@ Threads created in a project start with its harness, model and route unless you 
 ton projects list
 ton projects update my-app --harness codex --model gpt-6.2-sol
 ton projects update my-app --repo-url https://github.com/acme/my-app.git   # "none" removes it
-ton projects delete my-app --yes
 ```
+
+Only a person can delete a project, in the web or the desktop app.
 
 Full reference: [`ton projects`](/docs/cli/projects).

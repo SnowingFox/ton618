@@ -218,6 +218,8 @@ type TurnIntent string
 const (
 	// TurnIntentOutcomeNew: the New outcome dialog or `/outcomes new <goal>`.
 	TurnIntentOutcomeNew TurnIntent = "outcome_new"
+	// TurnIntentReadWaiting: "Read now". The person takes in everything that waits for them, in a turn of its own (TON-541).
+	TurnIntentReadWaiting TurnIntent = "read_waiting"
 )
 
 // NormalizeTurnIntent keeps known intents and drops anything else (a client cannot store
@@ -226,6 +228,8 @@ func NormalizeTurnIntent(v string) TurnIntent {
 	switch TurnIntent(strings.TrimSpace(v)) {
 	case TurnIntentOutcomeNew:
 		return TurnIntentOutcomeNew
+	case TurnIntentReadWaiting:
+		return TurnIntentReadWaiting
 	}
 	return ""
 }
@@ -349,6 +353,10 @@ type ThreadDetail struct {
 	HasMoreTurns    bool                `json:"hasMoreTurns,omitempty"`
 	OldestTurnIndex int                 `json:"oldestTurnIndex,omitempty"`
 	UsageTotals     *ThreadUsageSummary `json:"usageTotals,omitempty"`
+	// OpenBlocks: what still waits or runs in turns older than those above. It and the totals only with includeOpen.
+	OpenBlocks  []ChatBlock `json:"openBlocks,omitempty"`
+	TotalBlocks int         `json:"totalBlocks,omitempty"`
+	TotalTasks  int         `json:"totalTasks,omitempty"`
 	// QueuedMessages: what members sent while another member's turn ran (workstreams, TON-228),
 	// oldest first. They are sent when the turn ends.
 	QueuedMessages []QueuedMessage `json:"queuedMessages,omitempty"`

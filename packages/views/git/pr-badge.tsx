@@ -133,20 +133,17 @@ export function formatPRReviewDecision(
 
 export interface PullRequestBadgeProps {
   pr: PullRequestInfo;
-  /** Compact mode renders `#137` without the repo prefix (e.g. sidebar branch header). */
-  compact?: boolean;
   /** Pill surface for TopBar / prominent headers vs inline quiet link for cards & rows. */
   variant?: "inline" | "pill";
   className?: string;
 }
 
 /**
- * Clickable GitHub Pull Request badge (`repo#137` or `#137`) with semantic state
+ * Clickable GitHub Pull Request badge (`repo#137`) with semantic state
  * icon/color, optional stack position and CI checks indicator, and hover tooltip.
  */
 export function PullRequestBadge({
   pr,
-  compact = false,
   variant = "inline",
   className,
 }: PullRequestBadgeProps): React.JSX.Element {
@@ -158,7 +155,7 @@ export function PullRequestBadge({
     pr.stackSize && pr.stackSize >= 2 && pr.stackPosition && pr.stackPosition >= 1,
   );
   const stackLabel = hasStack ? `${pr.stackPosition}/${pr.stackSize}` : null;
-  const text = formatPRLabel(pr, compact);
+  const text = formatPRLabel(pr);
   const safeUrl = safeHttpUrl(pr.url);
 
   const handleClick = (e: React.MouseEvent) => {

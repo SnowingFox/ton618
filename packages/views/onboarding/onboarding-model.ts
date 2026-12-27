@@ -30,7 +30,7 @@ export const STEP_NAMES = [
   "Device",
   "Models",
   "Skills & MCP",
-  "GitHub & essentials",
+  "Essentials",
   "Plan",
 ] as const;
 

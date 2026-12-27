@@ -54,7 +54,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 	if err != nil || (proj.WorkspaceID != "" && persona.WorkspaceID != "" && proj.WorkspaceID != persona.WorkspaceID) {
 		return info, false
 	}
-	if why := proj.PlaceProblem(tgtCfg); why != "" {
+	if why := c.PlaceProblem(ctx, l.thread, proj, tgtCfg); why != "" {
 		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
 		return info, true
 	}
@@ -88,7 +88,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 			c.failLaunch(l, "", nil)
 			return info, true
 		}
-		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
+		line, fix := c.describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
 		rep.buttonOf(coErr)
 		rep.failContinued(line, fix)
 		info.err = line

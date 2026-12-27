@@ -49,35 +49,6 @@ func (c *Coordinator) StaysWithoutCode(ctx context.Context, thread protocol.Thre
 	return withoutCodeStays, nil
 }
 
-// codeOnlyOnDevice stops a start, before there is a sandbox, when the project's code is only on a device and nobody handed it
-// over. A thread that has a sandbox goes on: what it works on is there.
-func (c *Coordinator) codeOnlyOnDevice(ctx context.Context, l turnLaunch, thread protocol.Thread, proj *protocol.Project) error {
-	ss, ok := c.store.(CloudSyncStore)
-	if !ok || proj == nil || strings.TrimSpace(proj.RepoURL) != "" || c.goesOnWithoutGit(ctx, l, thread) {
-		return nil
-	}
-	row, err := cloudThreadSync(ctx, ss, thread.ID)
-	if err != nil {
-		return err
-	}
-	name := firstNonEmptyStr(strings.TrimSpace(proj.Name), "This project")
-	if row.HandoffPending && row.Mode == "git_overlay" {
-		// Asked for were the changes on top of a clone. Without an address that would become a copy of the whole folder.
-		return &codeMissingError{line: name + " has no Git address any more, so the local work has nothing to go on top of", fix: protocol.CheckoutFixGitAddress, without: protocol.CheckoutWithoutCode}
-	}
-	device := c.projectDeviceName(ctx, *proj, &thread)
-	if device == "" {
-		return nil // empty on purpose
-	}
-	if row.HandoffPending || row.Mode == "folder" || row.Mode == cloudModeEmpty {
-		return nil
-	}
-	if c.hasLiveSandbox(ctx, thread.ID) {
-		return nil
-	}
-	return &codeMissingError{line: name + " has no Git address, and its code is only on " + device, fix: protocol.CheckoutFixGitAddress, without: protocol.CheckoutWithoutCode}
-}
-
 type liveSandboxStore interface {
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 }

@@ -8,12 +8,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ErrorCodeCheckoutFailed ends a turn whose project repository couldn't be checked out on the
@@ -143,6 +144,9 @@ func (r *checkoutReporter) cancelled() {
 func (r *checkoutReporter) fail(message, fix string) {
 	if r == nil {
 		return
+	}
+	if fix == protocol.CheckoutFixUseCloud && r.project.LocalFolder {
+		fix = protocol.CheckoutFixRetry // it runs only there
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
@@ -383,7 +387,7 @@ var (
 // describeCheckoutError turns a checkout failure into one short line ("Couldn't clone acme/web:
 // permission denied") and one fix action. Missing access has its own message, which
 // names who has to act; onMachine is true on a cloud machine (where "use a cloud machine" is no fix).
-func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (string, string) {
+func (c *Coordinator) describeCheckoutError(repo, repoURL string, err error, onMachine bool) (string, string) {
 	var denied *gitAccessError
 	if errors.As(err, &denied) {
 		return denied.message, denied.fix
@@ -394,8 +398,8 @@ func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (str
 	}
 	verb := "clone"
 	var occ *checkoutOccupiedError
-	about, ref := githost.AboutAddress(repoURL)
-	connects := ref.Host != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
+	about := c.aboutAddress(repoURL)
+	connects := about.Fix != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
 	reason, fix := "", protocol.CheckoutFixRetry
 	switch {
 	case errors.As(err, &occ):
@@ -452,10 +456,10 @@ func shortCheckoutReason(msg string) string {
 		}
 		l = strings.TrimRight(l, ". ")
 		if len(l) > 90 {
-			l = l[:87] + "…"
+			l = textcut.Start(l, 87) + "…"
 		}
 		if l != "" {
-			return strings.ToLower(l[:1]) + l[1:]
+			return withFirstLetter(l, unicode.ToLower)
 		}
 	}
 	return "something went wrong"
@@ -495,6 +499,9 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
+	if last.Intent == protocol.TurnIntentReadWaiting && input.CausedDirectly { // only a person reads now (TON-541)
+		input.Intent = last.Intent
+	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 
@@ -553,7 +560,7 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 		if ctx.Err() != nil {
 			return
 		}
-		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
+		line, fix := c.describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
 		rep.buttonOf(err)
 		rep.fail(line, fix)
 		return

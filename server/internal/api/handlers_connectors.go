@@ -338,6 +338,10 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if in.Kind == protocol.ConnectorKindGitHub && !s.hasGitHub() {
+		writeNoGitHub(w)
+		return
+	}
 	c := protocol.Connector{Kind: in.Kind, WorkspaceID: s.callerWorkspaceID(r), Enabled: true}
 	if err := applyConnectorInput(&c, in); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())

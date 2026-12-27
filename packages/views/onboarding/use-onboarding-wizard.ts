@@ -10,6 +10,7 @@ import {
   useBillingPlans,
   useCheckoutPlan,
   useCompleteOnboarding,
+  useCodeProvider,
   useConnectGitHubIntegration,
   useCore,
   useCreateProvider,
@@ -497,7 +498,9 @@ export function useOnboardingWizard() {
 
   // GitHub connects through Settings → Account → Integrations' flow: authorize the account, then
   // install the platform app (the server picks the next GitHub page and returns here).
-  const githubIntegration = useGitHubIntegration({ enabled: step === S.github, retry: false });
+  const host = useCodeProvider();
+  const codeProvider = host.loading ? undefined : host.provider;
+  const githubIntegration = useGitHubIntegration({ enabled: step === S.github && codeProvider?.id === "github", retry: false });
   const connectGitHub = useConnectGitHubIntegration();
   const githubConnectHref = "/settings/account/integrations/github";
   const isGithubExternalInstall = false;
@@ -529,7 +532,7 @@ export function useOnboardingWizard() {
   return {
     step,
     setStep,
-    stepName: STEP_NAMES[step - 1] ?? "",
+    stepName: step === S.github && codeProvider ? `${codeProvider.name} & essentials` : (STEP_NAMES[step - 1] ?? ""),
     canAdvance,
     goNext,
     goBack,
@@ -585,6 +588,7 @@ export function useOnboardingWizard() {
     runLocalDiscovery,
     handleImportSelected,
     // Step 6
+    codeProvider,
     githubConnected,
     githubAvailable,
     githubLogin,

@@ -46,7 +46,8 @@ async function open(browser, script, css, { width = 1440, height = 900 } = {}) {
     const thread = { id: `th-new-${n}`, harness: "claude-code", modelKey: "m", routeId: "r", effort: "high" };
     if (kind === "steer") return { status: 202, json: { steerId: `st-${n}`, turnId: "turn-live", status: "queued" } };
     if (kind === "withdraw") return { status: 200, json: {} };
-    if (kind === "threads" || kind === "side-threads") return { status: 201, json: thread };
+    if (kind === "threads") return { status: 201, json: { ...thread, firstMessage: { stored: true } } };
+    if (kind === "side-threads") return { status: 201, json: thread };
     return {
       status: 201,
       json: {

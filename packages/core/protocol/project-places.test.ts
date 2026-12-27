@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { projectPlaceProblem, type ProjectPlace } from "./project-places";
+import { isLocalFolder, projectPlaceProblem, type ProjectPlace } from "./project-places";
 
 // The server decides (protocol.Project.Places, TON-369); this only reads its answer.
 describe("projectPlaceProblem", () => {
@@ -35,5 +35,20 @@ describe("projectPlaceProblem", () => {
     assert.deepEqual(refused(null), []);
     assert.deepEqual(refused({}), []);
     assert.deepEqual(refused({ onlyUserId: "ada" }), Object.keys(places)); // unknown is never allowed
+  });
+});
+
+describe("isLocalFolder", () => {
+  const onlyHere = { anyDevice: false, devices: ["mac"], cloud: false, machines: false };
+
+  it("is what the server says, also for a project that others see", () => {
+    assert.equal(isLocalFolder({ localFolder: true, runsOn: onlyHere }), true);
+    assert.equal(isLocalFolder({ onlyUserId: "ada", runsOn: { anyDevice: true, cloud: true, machines: false } }), false);
+  });
+
+  it("goes by the places with a server from before the field", () => {
+    assert.equal(isLocalFolder({ onlyUserId: "ada", runsOn: onlyHere }), true);
+    assert.equal(isLocalFolder({ runsOn: { anyDevice: true, cloud: true, machines: true } }), false);
+    assert.equal(isLocalFolder({}), false);
   });
 });

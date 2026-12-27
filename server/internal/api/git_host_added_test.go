@@ -24,6 +24,7 @@ type madeUpHost struct {
 	ended []string
 	cloud []bool // of every question for access that wants a credential for another computer
 	away  error
+	needs bool // Capabilities.NeedsPerson
 }
 
 const madeUpRepo = "https://code.example.test/team/app.git"
@@ -45,12 +46,15 @@ func (h *madeUpHost) took(prefix string) (n int) {
 	return n
 }
 
+func (h *madeUpHost) ID() string { return "example" }
 func (h *madeUpHost) Match(ref githost.RepoRef) bool { return ref.Host == "code.example.test" }
 func (h *madeUpHost) About(githost.RepoRef) githost.Integration {
 	return githost.Integration{Name: "Example Code", Account: "Example Code account", Page: "Settings → Account → Integrations → Example Code",
 		Fix: protocol.CheckoutFixConnectHost, Button: protocol.FixButton{Label: "Connect Example Code", Page: "/settings/account/integrations/example-code"}}
 }
-func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities { return githost.Capabilities{} }
+func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities {
+	return githost.Capabilities{NeedsPerson: h.needs}
+}
 
 func (h *madeUpHost) Access(_ context.Context, in githost.AccessRequest) (githost.Access, error) {
 	h.note("access %s confirmed=%v turn=%v write=%v", in.ActingUserID, in.Confirmed, in.TurnID != "", in.Write)
@@ -132,7 +136,7 @@ func (p madeUpProvider) UpdateChangeRequestBase(_ context.Context, _ githost.Rep
 
 func withMadeUpHost(t *testing.T) (*gitPeople, *madeUpHost) {
 	f, h := newGitPeople(t), &madeUpHost{t: t}
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true},
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: "example", Store: f.store, Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true},
 		GitLabBaseURLOverride: func(host string) string {
 			t.Errorf("%s was asked in the way of another host", host)
 			return "http://127.0.0.1:1"
@@ -232,7 +236,7 @@ func TestAnAddedHostAnswersForItself(t *testing.T) {
 			t.Errorf("%s checks the address: %d %s", person, rec.Code, rec.Body)
 		}
 	}
-	if rec := f.call("POST", "/api/git-hosts/tokens", f.session(f.ada), `{"host":"code.example.test","token":"x"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Example Code") {
+	if rec := f.call("POST", "/api/git-hosts/tokens", f.session(f.ada), `{"host":"code.example.test","token":"x"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "git_host_no_token") {
 		t.Errorf("a token for it: %d %s", rec.Code, rec.Body)
 	}
 	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.Enabled || !info.NoSnapshots {

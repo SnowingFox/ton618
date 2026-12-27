@@ -24,7 +24,8 @@ import (
 // workspace, Eve is an admin, Bob and Dan are members.
 type gitFolders struct {
 	*gitPeople
-	dir string
+	dir  string
+	macs map[string]string // everybody's own computer
 }
 
 func newGitFolders(t *testing.T) *gitFolders {
@@ -47,9 +48,17 @@ func newGitFolders(t *testing.T) *gitFolders {
 	}
 	hub := node.NewNodeHub(f.ws, nil)
 	hub.RegisterRuntime(node.NewEmbeddedLocalNode(tgt.NodeID, f.ws, "", filepath.Join(dir, "worktrees")))
-	f.srv.nodeHub, f.srv.envs = hub, envs.NewService(f.store, envs.Options{Nodes: hub})
+	f.srv.nodeHub, f.srv.envs, f.macs = hub, envs.NewService(f.store, envs.Options{Nodes: hub}), map[string]string{}
+	for _, person := range []string{f.ada, f.bob, f.eve, f.dan} {
+		own := f.ownComputer(person)
+		hub.RegisterRuntime(node.NewEmbeddedLocalNode(own.NodeID, f.ws, "", filepath.Join(dir, "worktrees")))
+		f.macs[person] = own.ID
+	}
 	return f
 }
+
+// mac is a person's own computer. All of them read the same folders. f.target is one that everybody uses.
+func (f *gitFolders) mac(person string) string { return f.macs[person] }
 
 // folder makes a Git folder with the given origin ("" = none).
 func (f *gitFolders) folder(name, origin string) string {
@@ -79,7 +88,7 @@ func (f *gitFolders) as(person, method, path string, body any) *httptest.Respons
 		b, _ := json.Marshal(body)
 		raw = string(b)
 	}
-	return f.call(method, path, f.session(person), raw)
+	return f.call(method, path, f.signedIn(person, "web"), raw)
 }
 
 func (f *gitFolders) read(rec *httptest.ResponseRecorder, status int) protocol.Project {
@@ -93,7 +102,7 @@ func (f *gitFolders) read(rec *httptest.ResponseRecorder, status int) protocol.P
 
 func (f *gitFolders) create(person, name, origin string) protocol.Project {
 	f.t.Helper()
-	return f.read(f.as(person, "POST", "/api/projects", map[string]any{"name": name, "targetId": f.target, "cwd": f.folder(name, origin)}), http.StatusCreated)
+	return f.read(f.as(person, "POST", "/api/projects", map[string]any{"name": name, "targetId": f.mac(person), "cwd": f.folder(name, origin)}), http.StatusCreated)
 }
 
 // createShared is create for a project everybody sees, as every project from before TON-369 is.
@@ -150,7 +159,7 @@ func TestProjectFromFolderSavesItsOrigin(t *testing.T) {
 	}
 
 	// Of several folders the first one counts.
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "stack", "targetId": f.target,
+	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "stack", "targetId": f.mac(f.ada),
 		"folders": []string{f.folder("one", gitHubPrivate), f.folder("two", gitHubPublic)}}), http.StatusCreated)
 	if p.RepoURL != gitHubPrivate || len(p.Folders) != 2 {
 		t.Errorf("several folders: address %q, %d folders", p.RepoURL, len(p.Folders))
@@ -300,8 +309,14 @@ func TestProjectGitAddressSetChangeClear(t *testing.T) {
 		}
 	}
 
-	if got := f.read(set(f.ada, ""), http.StatusOK); got.RepoURL != "" || f.saved(p.ID) != "" {
-		t.Fatalf("cleared: %q", got.RepoURL)
+	// Without its address it would be a folder on Ada's computer, which is only for her (TON-534).
+	if rec := set(f.ada, ""); rec.Code != http.StatusConflict || f.saved(p.ID) != gitHubPrivate {
+		t.Errorf("cleared in a project that others see: %d %s", rec.Code, rec.Body)
+	}
+	mine := f.create(f.ada, "mine", gitHubPrivate)
+	mustExecAPI(t, f.store, `UPDATE projects SET only_user_id = $2 WHERE id = $1`, mine.ID, f.ada)
+	if got := f.read(f.as(f.ada, "PATCH", "/api/projects/"+mine.ID, map[string]any{"repoUrl": ""}), http.StatusOK); got.RepoURL != "" || !got.LocalFolder || f.saved(mine.ID) != "" {
+		t.Errorf("cleared in her own: %q, local %t", got.RepoURL, got.LocalFolder)
 	}
 	// An address and the move to the cloud it allows go in one request. Clearing it with the move doesn't.
 	both := f.createShared(f.ada, "both", "")
@@ -324,6 +339,7 @@ func TestProjectGitAddressSetChangeClear(t *testing.T) {
 func TestNewGitAddressSaysThatTheSetupScriptStays(t *testing.T) {
 	f := newGitFolders(t)
 	p := f.create(f.ada, "app", gitHubPublic)
+	mustExecAPI(t, f.store, `UPDATE projects SET only_user_id = $2 WHERE id = $1`, p.ID, f.ada)
 	env, err := f.srv.envs.GetForProject(f.ctx, p.ID)
 	if err != nil {
 		t.Fatal(err)

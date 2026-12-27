@@ -47,7 +47,6 @@ func TestLocalWorkComesOnlyFromWhereThePersonAgreed(t *testing.T) {
 		"another folder":         `UPDATE projects SET cwd = '/Users/creator/other' WHERE id = $1`,
 		"another device":         `UPDATE projects SET target_id = '` + other.ID + `' WHERE id = $1`,
 		"another Git address":    `UPDATE projects SET repo_url = 'https://github.com/octo/other.git' WHERE id = $1`,
-		"no Git address anymore": `UPDATE projects SET repo_url = '' WHERE id = $1`,
 	} {
 		t.Run(what, func(t *testing.T) {
 			proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "web " + what, TargetID: mac.ID, Cwd: "/Users/creator/web", RepoURL: address, DefaultBranch: "main"})
@@ -82,6 +81,23 @@ func TestLocalWorkComesOnlyFromWhereThePersonAgreed(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no Git address anymore", func(t *testing.T) { // a folder on one computer: nothing of it is offered or taken along
+		proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "web", TargetID: mac.ID, Cwd: "/Users/creator/web", RepoURL: address, DefaultBranch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agreed := localWorkSource(f, f.creatorTok, proj.ID)
+		mustExecAPI(t, f.store, `UPDATE projects SET repo_url = '' WHERE id = $1`, proj.ID)
+		for _, path := range []string{"/api/threads", "/api/workstreams"} {
+			rec := f.do(f.creatorTok, f.teamWS.ID, "POST", path, map[string]any{"projectId": proj.ID, "runOn": "cloud", "title": "Go on", "name": "Go on", "carryLocal": true, "localWorkSource": agreed})
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errCodeDeviceOnly) {
+				t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+			}
+		}
+		if now := localWorkSource(f, f.creatorTok, proj.ID); now != "" {
+			t.Errorf("it is still offered: %q", now)
+		}
+	})
 	t.Run("another person's agreement", func(t *testing.T) {
 		proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "web", TargetID: mac.ID, Cwd: "/Users/creator/web", RepoURL: address, DefaultBranch: "main"})
 		if err != nil {

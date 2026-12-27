@@ -238,3 +238,49 @@ func TestAMessageWhileTheProviderIsFull(t *testing.T) {
 		})
 	}
 }
+
+// Cloud has no room for anybody (TON-546): the turn waits with Stop like at any other limit, and starts by itself.
+func TestATurnWaitsWhileCloudIsFull(t *testing.T) {
+	for _, op := range []string{"create", "connect"} {
+		t.Run(op, func(t *testing.T) {
+			t.Cleanup(turn.SetPlaceWaitForTest(20*time.Millisecond, time.Minute))
+			ctx := context.Background()
+			e := newGitWaitEnv(t, func(int) (turn.GitAccess, error) { return mayRead, nil }, func(c *sandbox.Config) { c.PausedRetention = time.Hour })
+			if op == "connect" {
+				st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.th.ID, OwnerUserID: db.DefaultUserID, TurnID: "before"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.svc.Hold(ctx, st, "before", "before")(ctx)
+				if _, err = e.svc.Pause(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: db.DefaultUserID}, "user"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			full := make([]error, 5)
+			for i := range full {
+				full[i] = &sandbox.ProviderError{Op: op, Kind: sandbox.ErrNoRoom, Reason: "balance", Message: "no room at the provider right now"}
+			}
+			e.drv.FailNext(op, full...)
+			c := e.server()
+			tr := e.start(c)
+			e.waitsFor("Cloud is busy. Waiting for a place")
+			if id := e.waitStarted(); id != tr.ID {
+				t.Errorf("turn %s started, want %s", id, tr.ID)
+			}
+			th, err := e.store.GetThread(ctx, e.th.ID)
+			if err != nil || th.CheckoutStatus == nil || th.CheckoutStatus.Place != nil {
+				t.Errorf("after the wait the thread shows %+v, %v", th.CheckoutStatus, err)
+			}
+		})
+	}
+}
+
+// The wait ends at the time that the page shows, also when the next try would come later (TON-561).
+func TestTheWaitForAPlaceEndsOnTime(t *testing.T) {
+	e := newPlaceWaitEnv(t, time.Minute)
+	t.Cleanup(turn.SetPlaceWaitForTest(time.Minute, 500*time.Millisecond))
+	tr := e.start(e.c)
+	if got, _ := e.ends(e.c, tr.ID); got.Status != protocol.TurnStatusFailed || got.ErrorCode != protocol.CloudErrLimitReached {
+		t.Errorf("turn %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+	}
+}

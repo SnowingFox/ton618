@@ -324,6 +324,7 @@ export function reduceBlockEvent(
         ...existing,
         status: nextStatus,
         output: event.output !== undefined ? event.output : existing.output,
+        outputBytes: event.output !== undefined ? undefined : existing.outputBytes,
         error: event.error ?? existing.error,
         completedAt: event.completedAt ?? ts,
         diff: event.diff ?? existing.diff,

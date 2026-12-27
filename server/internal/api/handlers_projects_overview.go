@@ -18,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 const (
@@ -86,10 +87,10 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 		}
 		if errors.Is(err, errCloudProject) {
 			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, Commits: []protocol.ProjectCommit{},
-				RemoteURL: proj.RepoURL, Error: cloudProjectOverviewError(proj)})
+				RemoteURL: proj.RepoURL, Error: s.cloudProjectOverviewError(proj)})
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {
@@ -135,7 +136,7 @@ func inspectProjectOverview(
 		readmeBytes = 4096
 	}
 
-	script := target.OpenFileShellFn + fmt.Sprintf(`
+	script := target.OpenFileShellFn + target.RemoteAddressShellFn + fmt.Sprintf(`
 set -e
 dir=%s
 if [ ! -d "$dir" ]; then
@@ -147,8 +148,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "__TON_IS_GIT__=1"
   branch=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || true)
   printf '__TON_BRANCH__=%%s\n' "$branch"
-  remote=$(git remote get-url origin 2>/dev/null || true)
-  printf '__TON_REMOTE__=%%s\n' "$remote"
+  printf '__TON_REMOTE__=%%s\n' "$(remote_address . origin)"
   if [ -n "$(git status --porcelain 2>/dev/null | head -n 1)" ]; then
     echo "__TON_DIRTY__=1"
   else
@@ -257,7 +257,7 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 			case "__TON_BRANCH__":
 				out.Branch = strings.TrimSpace(v)
 			case "__TON_REMOTE__":
-				out.RemoteURL = target.SanitizeRemoteURL(v)
+				out.RemoteURL = target.SanitizeRemoteURL(target.ParseRemoteAddress(v))
 			case "__TON_DIRTY__":
 				out.Dirty = v == "1"
 			case "__TON_TOTAL_COMMITS__":
@@ -276,7 +276,7 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 
 	if readmeB64.Len() > 0 {
 		if decoded, err := base64.StdEncoding.DecodeString(readmeB64.String()); err == nil {
-			text := string(decoded)
+			text := string(textcut.Whole(decoded))
 			out.ReadmeExcerpt = extractReadmeExcerpt(text)
 			if !summaryOnly {
 				out.ReadmeContent = text
@@ -343,7 +343,7 @@ func extractReadmeExcerpt(md string) string {
 	joined = strings.ReplaceAll(joined, "__", "")
 	joined = strings.ReplaceAll(joined, "`", "")
 	if len(joined) > 240 {
-		return strings.TrimSpace(joined[:239]) + "…"
+		return strings.TrimSpace(textcut.Start(joined, 239)) + "…"
 	}
 	return joined
 }
@@ -378,10 +378,10 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeCloudProjectFilesUnavailable(w, proj, "read")
+			s.writeCloudProjectFilesUnavailable(w, proj, "read")
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {
@@ -510,6 +510,10 @@ echo "__TON_B64_END__"
 		return
 	}
 
+	truncated := size > int64(len(rawBytes))
+	if truncated {
+		rawBytes = textcut.Whole(rawBytes)
+	}
 	isBinary := looksBinary(rawBytes)
 	content := ""
 	if !isBinary {
@@ -520,7 +524,7 @@ echo "__TON_B64_END__"
 		Path:      relPath,
 		Content:   content,
 		Size:      size,
-		Truncated: size > int64(len(rawBytes)),
+		Truncated: truncated,
 		Binary:    isBinary,
 	})
 }
@@ -531,7 +535,7 @@ func looksBinary(b []byte) bool {
 	}
 	sample := b
 	if len(sample) > 8192 {
-		sample = sample[:8192]
+		sample = textcut.Whole(sample[:8192])
 	}
 	for _, ch := range sample {
 		if ch == 0 {
@@ -552,9 +556,13 @@ var (
 
 // writeNoProjectDevice reports why a project's device couldn't be read (after
 // reading it from GitHub failed): someone else's personal device (403) or an offline device (503).
-func writeNoProjectDevice(w http.ResponseWriter, err error) {
+func writeNoProjectDevice(w http.ResponseWriter, proj protocol.Project, err error) {
 	if errors.Is(err, errTeammateDevice) {
 		writeError(w, http.StatusForbidden, "teammate_device", errTeammateDevice.Error())
+		return
+	}
+	if proj.LocalFolder {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your computer is offline")
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
@@ -577,7 +585,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 	}
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
-		slug := projectRepoSlug(proj)
+		slug := s.projectRepoSlug(proj)
 		if who, aerr := s.repoReader(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug); aerr == nil {
 			entries, terr := who.RepoTree(r.Context(), proj.DefaultBranch, query, limit)
 			if terr != nil {
@@ -593,10 +601,10 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeCloudProjectFilesUnavailable(w, proj, "browse")
+			s.writeCloudProjectFilesUnavailable(w, proj, "browse")
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -33,6 +34,7 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 		return errors.Join(os.MkdirAll(filepath.Join(root, ".drive"), 0o700), os.WriteFile(filepath.Join(root, ".drive", "report.md"), []byte("work"), 0o600))
 	}
 	nothing := func(string, string) error { return nil }
+	about := func(repoURL string) githost.Integration { i, _ := githost.AboutAddress(repoURL); return i }
 	hidden := func(cwd, _ string) error { // a tracked file with a local change that git status doesn't show
 		file := filepath.Join(cwd, "settings.toml")
 		if err := os.WriteFile(file, []byte("default"), 0o600); err != nil {
@@ -62,6 +64,7 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 		"no account, a file for Drive":     {agent: forDrive, git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{"report.md"}},
 		"no account, nothing made":         {agent: nothing, git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{connect}},
 		"not enough rights":                {agent: write("work.txt"), git: "remote: Permission to octo/app.git denied to ada.", access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveRefused, texts: []string{"needs write access", onlyHere}},
+		"not enough rights, GitLab":        {agent: write("work.txt"), git: "remote: Permission to octo/app.git denied to ada.", access: turn.GitAccess{Usable: true, About: about("https://gitlab.com/octo/app.git")}, outcome: db.CloudSaveRefused, texts: []string{"Settings → Account → Integrations", onlyHere}},
 		"no such repository":               {agent: write("work.txt"), git: "remote: Repository not found.", access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveRefused, texts: []string{"doesn't exist any more", onlyHere}},
 		"the Git host doesn't answer":      {agent: write("work.txt"), git: helper + "github.com didn't answer. Try again", down: true, outcome: db.CloudSaveNoResult, texts: []string{"github.com didn't answer"}},
 		"403, and the host is limiting":    {agent: write("work.txt"), git: "The requested URL returned error: 403", down: true, outcome: db.CloudSaveNoResult, texts: []string{"github.com didn't answer"}},

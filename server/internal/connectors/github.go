@@ -76,6 +76,14 @@ type TargetGH struct {
 // ErrNoHostGH: a multi-tenant server has no host `gh` for GitHub bot connectors.
 var ErrNoHostGH = errors.New("gh on a device is off on a multi-user server; use the GitHub App")
 
+// ErrNoGitHub: GitHub isn't this server's code provider (TON-534).
+var ErrNoGitHub = errors.New("this server doesn't work with GitHub")
+
+// NoGH is the GHRunner of a server without GitHub.
+type NoGH struct{}
+
+func (NoGH) Run(context.Context, []string, []byte) (string, error) { return "", ErrNoGitHub }
+
 // HostGH is the TargetGH of the server: `gh` on the server's default node. multiTenant (jwt
 // mode) turns it off (TON-114 / TON-119): every node there is some tenant's device or the
 // operator's host, so a GitHub connector of one workspace would poll private repositories and

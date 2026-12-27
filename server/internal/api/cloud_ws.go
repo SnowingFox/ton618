@@ -527,7 +527,7 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if s.refusePlace(r.Context(), w, owner.ProjectID, newSandbox) {
+	if s.refuseSandboxOf(r.Context(), w, owner) {
 		return
 	}
 	c := s.cloudCallerOf(r)

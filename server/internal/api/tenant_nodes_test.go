@@ -199,11 +199,18 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 
 	// Rows Mallory (workspace B) owns, which an attack would re-point at A.
 	tgtB := created(do(malloryTok, "POST", "/api/targets", map[string]any{"name": "B box", "nodeId": sharedB, "kind": "local", "defaultCwd": "/tmp"}), "mallory target on own node")
-	projB := created(do(malloryTok, "POST", "/api/projects", map[string]any{"name": "B proj " + suffix, "targetId": tgtB, "cwd": "/tmp"}), "mallory project on own target")
+	project := func(ws, name, tgt, by string) string { // with an address, so that nothing but the tenant is a reason to refuse a move
+		t.Helper()
+		p, err := store.CreateProject(ctx, protocol.Project{WorkspaceID: ws, Name: name + suffix, TargetID: tgt, Cwd: "/tmp", RepoURL: "https://github.com/acme/web.git", CreatedByUserID: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	projB := project(wsB.ID, "B proj ", tgtB, mallory.ID)
 	// And rows Bob (a plain member of A) owns.
 	tgtBob := created(do(bobTok, "POST", "/api/targets", map[string]any{"name": "Bob box", "nodeId": sharedA, "kind": "local", "defaultCwd": "/tmp"}), "bob target on A's shared node")
-	projBob := created(do(bobTok, "POST", "/api/projects", map[string]any{"name": "Bob proj " + suffix, "targetId": tgtBob, "cwd": "/tmp"}), "bob project on A's shared node")
-	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, projBob) // one person's project stays on its device
+	projBob := project(wsA.ID, "Bob proj ", tgtBob, bob.ID)
 	// Clear Bob's legitimate setup verification call on his own workspace A node before testing cross-tenant attacks.
 	nodeA.reset()
 

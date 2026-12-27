@@ -13,65 +13,71 @@ import (
 
 // RegistryOptions wires the hosts inside a Registry.
 type RegistryOptions struct {
-	GitHub *githubapp.Platform
-	Store  TokenStore
-	Policy DialPolicy
-	// Hosts are more hosts. They are asked first, in this order, before GitHub and the hosts with a saved token.
+	// Provider is the id of the one host that this server works with (config.CodeProvider): "" is GitHub, ProviderNone none.
+	Provider string
+	GitHub   *githubapp.Platform
+	Store    TokenStore
+	Policy   DialPolicy
+	// Hosts are what Provider can name besides GitHub. The others among them are never asked.
 	Hosts []Host
 	// GitLabBaseURLOverride is test-only (forwarded to GitLabOptions.BaseURLOverride).
 	GitLabBaseURLOverride func(host string) string
 }
 
-// Registry knows every Git host (TON-505). The first entry that matches an address answers for it:
-//   - the hosts that a server adds (RegistryOptions.Hosts)
-//   - github.com: GitHubProvider (first-class GitHub App)
-//   - everything else: a token that the person saved, for GitLab and for plain Git hosts
+// Registry knows the Git hosts of a server (TON-505, TON-534). One of them is its code provider, and it answers for its
+// addresses. All other addresses are elsewhere's, on a server with GitHub first the tokens' that people saved for them.
 type Registry struct {
-	hosts   []Host
-	github  *GitHubProvider
-	tokens  *tokenHosts
-	policy  DialPolicy
-	baseOvr func(host string) string
+	provider Host            // nil = none
+	rest     Host            // for every other address
+	github   *GitHubProvider // the provider, when it is GitHub
+	tokens   *tokenHosts
+	policy   DialPolicy
+	baseOvr  func(host string) string
 }
 
-// NewRegistry creates a Registry with GitHub, GitLab and what opts adds.
+// NewRegistry creates the Registry of a server. A provider that isn't known (CheckProvider) is none, never GitHub.
 func NewRegistry(opts RegistryOptions) *Registry {
 	r := &Registry{policy: opts.Policy, baseOvr: opts.GitLabBaseURLOverride}
-	r.github = NewGitHubProvider(opts.GitHub)
-	r.github.ask = r.Ask
 	r.tokens = &tokenHosts{
 		gitlab:  NewGitLabProvider(GitLabOptions{Store: opts.Store, Policy: opts.Policy, BaseURLOverride: opts.GitLabBaseURLOverride}),
 		generic: NewGenericGitProvider(opts.Store), store: opts.Store, ask: r.Ask,
 	}
-	r.hosts = append(append(r.hosts, opts.Hosts...), r.github, r.tokens)
+	r.rest = &elsewhere{ask: r.Ask}
+	switch opts.Provider {
+	case "", ProviderGitHub:
+		r.github = NewGitHubProvider(opts.GitHub)
+		r.github.ask = r.Ask
+		r.provider, r.rest = r.github, r.tokens
+	case ProviderNone:
+	default:
+		for _, h := range opts.Hosts {
+			if h.ID() == opts.Provider {
+				r.provider = h
+				break
+			}
+		}
+	}
 	return r
 }
 
-// WithGitHub is r with another GitHub platform (nil = r as it is).
+// WithGitHub is r with another GitHub platform (nil = r as it is). A server without GitHub doesn't get it that way.
 func (r *Registry) WithGitHub(p *githubapp.Platform) *Registry {
-	if p == nil || r.github.platform == p {
+	if p == nil || r.github == nil || r.github.platform == p {
 		return r
 	}
 	out := *r
 	out.github = NewGitHubProvider(p)
 	out.github.ask = r.Ask
-	out.hosts = append([]Host(nil), r.hosts...)
-	for i, h := range out.hosts {
-		if h == Host(r.github) {
-			out.hosts[i] = out.github
-		}
-	}
+	out.provider = out.github
 	return &out
 }
 
-// For is the entry that answers for ref.
+// For is the entry that answers for ref. One without a host is on the provider.
 func (r *Registry) For(ref RepoRef) Host {
-	for _, h := range r.hosts {
-		if h.Match(ref) {
-			return h
-		}
+	if r.provider != nil && (ref.Host == "" || r.provider.Match(ref)) {
+		return r.provider
 	}
-	return r.tokens
+	return r.rest
 }
 
 // AboutHost is what people read about a host by its name.
@@ -79,16 +85,19 @@ func (r *Registry) AboutHost(host string) Integration {
 	return r.About(RepoRef{Host: host, HostKind: DetectHostKind(host)})
 }
 
-// builtIn tells about the hosts that every server knows.
+// builtIn tells about the hosts that a server with GitHub knows.
 var builtIn = NewRegistry(RegistryOptions{})
 
-// AboutAddress is what people read about the host of an address, on a server that adds no host.
-func AboutAddress(repoURL string) (Integration, RepoRef) {
+// AboutAddress is what people read about the host of an address, on a server with GitHub.
+func AboutAddress(repoURL string) (Integration, RepoRef) { return builtIn.AboutAddress(repoURL) }
+
+// AboutAddress is what people read about the host of an address.
+func (r *Registry) AboutAddress(repoURL string) (Integration, RepoRef) {
 	ref, err := ParseURL(repoURL)
 	if err != nil {
-		return builtIn.tokens.About(ref), ref
+		return r.rest.About(ref), ref
 	}
-	return builtIn.About(ref), ref
+	return r.About(ref), ref
 }
 
 // About is what people read about the host of ref.
@@ -128,12 +137,10 @@ func (r *Registry) TurnGit(ctx context.Context, in TurnRequest) (GitSettings, er
 	return GitSettings{}, nil
 }
 
-// TurnEnded tells every host that hands out something for a turn that it is over.
+// TurnEnded tells a provider that hands out something for a turn that it is over.
 func (r *Registry) TurnEnded(ctx context.Context, turnID string) {
-	for _, h := range r.hosts {
-		if t, ok := h.(TurnHost); ok {
-			t.TurnEnded(ctx, turnID)
-		}
+	if t, ok := r.provider.(TurnHost); ok {
+		t.TurnEnded(ctx, turnID)
 	}
 }
 
@@ -144,9 +151,6 @@ func (r *Registry) MayPush(ctx context.Context, q PushQuestion) error {
 	}
 	return nil
 }
-
-// GitHub returns the underlying GitHubProvider.
-func (r *Registry) GitHub() *GitHubProvider { return r.github }
 
 // GitLab returns the underlying GitLabProvider.
 func (r *Registry) GitLab() *GitLabProvider { return r.tokens.gitlab }

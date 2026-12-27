@@ -454,7 +454,17 @@ func (d *DB) DeleteIssue(ctx context.Context, workspaceID, idOrCode string) erro
 		return ErrNotFound
 	}
 	var primary bool
-	err := d.pool.QueryRow(ctx, `
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		// Plans before the issue, as whoever changes a plan does.
+		var id string
+		if err := tx.QueryRow(ctx, `SELECT id FROM issues WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
+			ORDER BY (id = $2) DESC LIMIT 1`, workspaceID, idOrCode).Scan(&id); err != nil {
+			return err
+		}
+		if err := lockWorkOf(ctx, tx, id, `SELECT NULL::text WHERE FALSE`, `SELECT id FROM issues WHERE id = $1`); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
         WITH target AS (
             SELECT id, workstream_id FROM issues
             WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
@@ -464,7 +474,8 @@ func (d *DB) DeleteIssue(ctx context.Context, workspaceID, idOrCode string) erro
             WHERE issues.id = target.id AND target.workstream_id IS NULL
         )
         SELECT workstream_id IS NOT NULL FROM target
-    `, workspaceID, idOrCode).Scan(&primary)
+    `, workspaceID, id).Scan(&primary)
+	})
 	if err != nil {
 		return mapNotFound(err)
 	}

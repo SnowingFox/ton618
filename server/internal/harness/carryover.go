@@ -71,6 +71,9 @@ func completeOnceClaude(ctx context.Context, execTarget target.ExecutionTarget, 
 }
 
 func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
+	if err := codexKnowsModel(req); err != nil {
+		return "", err
+	}
 	answerArgs, err := codexExecAnswerArgs(ctx, execTarget, req)
 	if err != nil {
 		return "", err

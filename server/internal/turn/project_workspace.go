@@ -34,7 +34,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		c.refuseProjectFolder(ctx, l, c.newCheckoutReporter(*thread, proj, tgtCfg), err)
 		return false
 	}
-	if why := proj.PlaceProblem(tgtCfg); why != "" && ownFolder {
+	if why := c.PlaceProblem(ctx, *thread, proj, tgtCfg); why != "" && ownFolder {
 		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
 		return false
 	}
@@ -81,7 +81,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 				c.failLaunch(l, "", nil)
 				return false
 			}
-			line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
+			line, fix := c.describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
 			rep.buttonOf(coErr)
 			rep.fail(line, fix)
 			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))

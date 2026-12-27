@@ -152,7 +152,7 @@ func (c *Coordinator) absorbBotFiles(thread protocol.Thread, execTarget target.E
 		return
 	}
 	memoryText := files.Memory
-	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, files.Memory); ok {
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, &files.Memory); ok {
 		memoryText = dbMem
 	}
 	c.botFiles.absorbAll(thread.ID, files.Soul, memoryText, files.CrewRules, files.Notes)
@@ -295,7 +295,7 @@ func (c *Coordinator) prepareBotTurn(
 	if err != nil {
 		in.Home = thread.BotHome
 		in.FilesErr = err.Error()
-		if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, ""); ok {
+		if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, nil); ok {
 			in.Memory = dbMem
 			in.HasStructuredMemory = true
 		}
@@ -311,7 +311,7 @@ func (c *Coordinator) prepareBotTurn(
 	in.Home = files.Dir
 	in.Soul = files.Soul
 	in.Memory = files.Memory
-	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, files.Memory); ok {
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, &files.Memory); ok {
 		in.Memory = dbMem
 		in.HasStructuredMemory = true
 	}
