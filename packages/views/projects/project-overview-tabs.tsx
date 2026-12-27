@@ -163,7 +163,8 @@ export function ProjectReadmeTab({
 
   return (
     <>
-      <ProjectFoldersCard project={project} targets={targets} />
+      {/* Its open dialog ends with the project it is about, and when that project gets a computer: other rules hold then. */}
+      <ProjectFoldersCard key={`${project.id} ${Boolean(project.needsComputer)}`} project={project} targets={targets} />
       <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-5">
           <span className="font-mono text-caption text-muted-foreground-2">
