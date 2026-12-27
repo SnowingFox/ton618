@@ -79,7 +79,8 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
 }
 
 function isBlockUnchanged(a: ChatBlock | undefined, b: ChatBlock): boolean {
-  if (!a || a.kind !== b.kind || a.seq !== b.seq || a.updatedAt !== b.updatedAt) {
+  // Its turn too: a retried turn takes the messages over that were added to the one before (TON-551).
+  if (!a || a.kind !== b.kind || a.turnId !== b.turnId || a.seq !== b.seq || a.updatedAt !== b.updatedAt) {
     return false;
   }
   switch (a.kind) {

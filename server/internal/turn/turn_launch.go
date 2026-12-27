@@ -43,6 +43,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		l.m.runNode = l.tgtCfg.NodeID // a woken cloud machine's node is known only now
 	}
 	c.mu.Unlock()
+	added, err := c.takeAdded(ctx, l)
+	if err != nil {
+		c.failBeforeAgent(ctx, l, err)
+		return
+	}
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
 	// A Cloud turn begins with that once it holds its sandbox, one on a computer once that answers (storesMessages).
@@ -191,6 +196,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	foldPending(ctx, nil, turnRecord.ID, &input, added) // they came before all that follows
 	c.takeNotes(ctx, l, &input)
 	// Messages sent while setup or carry-over ran are folded into this turn's prompt and
 	// attachments right before the harness starts.

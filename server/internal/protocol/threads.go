@@ -311,8 +311,10 @@ type TurnRecord struct {
 	BlocksThroughSeq *int64 `json:"-"`
 
 	// Replaces is the failed turn that this one runs again: it is removed in the transaction that stores this one, and
-	// only while it is the thread's last (db.ErrNotLastTurn). Never stored.
-	Replaces string `json:"-"`
+	// only while it is the thread's last (db.ErrNotLastTurn). What was added to it goes over to this one. ReplacesWork: a
+	// person asked for it, so what the agent did in it goes too. Never stored.
+	Replaces     string `json:"-"`
+	ReplacesWork bool   `json:"-"`
 
 	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn
 	// so a failed start shows it after a reload (TON-203). Cloud error codes:

@@ -87,8 +87,9 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	if err := refuseWhileHeld(ctx, tx); err != nil {
 		return protocol.TurnRecord{}, err
 	}
+	var added []protocol.ChatBlock
 	if turn.Replaces != "" {
-		if err := takeBackLastTurn(ctx, tx, turn.ThreadID, turn.Replaces); err != nil {
+		if added, err = takeBackLastTurn(ctx, tx, turn); err != nil {
 			return protocol.TurnRecord{}, err
 		}
 	}
@@ -166,6 +167,9 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
+	}
+	if err := keepAdded(ctx, tx, turn, added, now); err != nil {
+		return protocol.TurnRecord{}, err
 	}
 
 	if _, err := tx.Exec(ctx, `

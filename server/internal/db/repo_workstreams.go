@@ -111,6 +111,15 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_queued_messages WHERE thread_id = $1 AND after_cut = ''`, q.ThreadID).Scan(&n); err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("count queued messages: %w", err)
 	}
+	if q.Replaces != "" {
+		added, err := takeBackLastTurn(ctx, tx, protocol.TurnRecord{ThreadID: q.ThreadID, Replaces: q.Replaces, ReplacesWork: true})
+		if err != nil {
+			return protocol.QueuedMessage{}, err
+		}
+		if len(added) > 0 { // they have no place in the queue
+			return protocol.QueuedMessage{}, ErrTurnsHeld
+		}
+	}
 	limit := MaxQueuedMessagesPerThread
 	if q.Held {
 		limit = MaxHeldMessagesPerThread

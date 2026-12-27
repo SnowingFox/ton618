@@ -54,6 +54,7 @@ import {
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
 import { turnNotices } from "./turn-notices";
+import { useTurnRetry } from "./use-turn-retry";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
@@ -132,7 +133,6 @@ export const TurnView = React.memo(function TurnView({
   const room = useChatRoom();
   const { turn, blocks, isActiveTurn, ended } = useChatTurn(room, storedTurn, storedBlocks, running);
   const messageRow = useMessageRow();
-  const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
 
   /** Sent as `/outcomes new` (TON-176): shown as the command token, not as "New outcome:". */
@@ -184,9 +184,6 @@ export const TurnView = React.memo(function TurnView({
   const prevTail = useChatTail(room ? prevTurnId : undefined);
   const keptAbove = useKeptAbove(room ? prevTurnId : undefined);
 
-  // Retry a failed turn (F14): the same message and attachments, sent again in its place with
-  // the composer's current model (so a model or connection fixed meanwhile is used). The
-  // server keeps the stored attachments when none are sent.
   // A server update (restart, crash, drain cap) ended the turn, not the user (TON-145): a quiet
   // note with Retry instead of a bare "Cancelled". The next message resumes the same session.
   const interruptedByServer =
@@ -199,29 +196,7 @@ export const TurnView = React.memo(function TurnView({
     !inboundMessage &&
     turn.errorCode !== "checkout_failed" &&
     (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
-  const runSettings = useThreadRunSettings();
-  const retryTurn = () => {
-    if (editTurn.isPending) return;
-    const { harness, modelKey, routeId, effort, fastMode, permissionMode } = runSettings.read();
-    editTurn.mutate(
-      {
-        threadId,
-        turnId: turn.id,
-        input: {
-          message: turn.userMessage,
-          harness: harness || turn.harness,
-          modelKey: modelKey || turn.modelKey,
-          routeId: routeId || turn.routeId,
-          effort: effort || turn.effort,
-          fastMode,
-          planMode: turn.planMode ?? false,
-          permissionMode,
-          intent: turn.intent,
-        },
-      },
-      { onError: (err) => toast.error(`Couldn't retry: ${err.message}`) },
-    );
-  };
+  const { retry: retryTurn, retrying: retryPending } = useTurnRetry(threadId, turn);
 
   const { handleOpenDrivePath, handleUrlClick, handleFileClick } = useTurnLinks({ threadId, onOpenFile, onOpenDiff });
 
@@ -488,7 +463,7 @@ export const TurnView = React.memo(function TurnView({
     turn, setupView, setupFailedLive, segments, targetId, cwd,
     onRetry: canRetry ? retryTurn : undefined,
     canContinue: turn.status === "failed" && isLatestTurn && !isActiveTurn && !threadBusy,
-    retrying: editTurn.isPending,
+    retrying: retryPending,
   });
   const failedFallbackNode = hasTurnLevelFailure ? notices.turn ?? (
     <TurnFailedFallback
@@ -504,7 +479,7 @@ export const TurnView = React.memo(function TurnView({
       turnStatus={turn.status}
       isSettled={isSettled}
       canRetry={canRetry && !notices.turn}
-      retryingPending={editTurn.isPending}
+      retryingPending={retryPending}
       onRetry={retryTurn}
       interruptedByServer={interruptedByServer}
       fullAssistantText={fullAssistantText}

@@ -339,6 +339,14 @@ func (c *Coordinator) EditTurn(
 		}
 	}
 
+	// The Retry of an older page, and that of a failed checkout, send the same message through here. The new turn takes the
+	// place of the old one, with what somebody added to it, or nothing happens (TON-551).
+	sameAgain := input.sameAgain || !input.AttachmentsProvided && strings.TrimSpace(newMessage) == strings.TrimSpace(targetTurn.UserMessage)
+	if sameAgain && canRunAgain(targetTurn) {
+		input.Attachments = append([]protocol.TurnAttachment(nil), targetTurn.Attachments...)
+		return c.retryByEdit(ctx, targetTurn, input)
+	}
+
 	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)
 	if strings.TrimSpace(newMessage) == "" && len(resolvedAttachments) == 0 {
 		return protocol.TurnRecord{}, errors.New("message or attachments is required")
