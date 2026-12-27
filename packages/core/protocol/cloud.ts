@@ -41,6 +41,7 @@ export type CloudSandboxEndReason =
   | "max_run"
   | "thread_deleted"
   | "moved"
+  | "replaced"
   | "template_outdated"
   | "lost"
   | "orphan"
@@ -680,6 +681,7 @@ export const CLOUD_END_REASON_LABEL: Record<CloudSandboxEndReason, string> = {
   max_run: "Reached the longest run",
   thread_deleted: "Thread deleted",
   moved: "Thread moved",
+  replaced: "Replaced by a new sandbox",
   template_outdated: "Agent version outdated",
   lost: "Lost by the provider",
   orphan: "Cleaned up",
@@ -752,7 +754,7 @@ export interface CloudSandboxUsage {
   /** Every day of the range, in the asked time zone. */
   days: { date: string; seconds: number; sandboxes: number }[];
   /** Most first, at most 50. One entry without threadId: their deleted threads, those they can't open any more, and the rest. */
-  threads: { threadId?: string; threadCode?: string; threadTitle?: string; projectId?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
+  threads: { threadId?: string; threadCode?: string; threadTitle?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
   sizes: { vcpu: number; memoryMb: number; seconds: number; sandboxes: number }[];
   /** The most at once from `at` to the next point. */
   memory?: { at: string; usedMb: number }[];

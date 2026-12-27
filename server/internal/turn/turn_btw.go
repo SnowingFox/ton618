@@ -321,13 +321,8 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		extraEnv[k] = v
 	}
 	if cloud {
-		for k, v := range cloudHarnessLock(thread.Harness, routeInfo) {
+		for k, v := range cloudHarnessLock(thread.Harness) {
 			extraEnv[k] = v
-		}
-		if thread.Harness == protocol.HarnessOpenCode {
-			if m := cloudOpenCodeModel(routeInfo); m != "" {
-				routeInfo.Meta.ProviderModelID = m
-			}
 		}
 	}
 	if tgtCfg.MachineID != "" {

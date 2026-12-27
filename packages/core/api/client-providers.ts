@@ -314,14 +314,13 @@ export const providerClientMethods = {
     query: UsageQuery = {},
     signal?: AbortSignal,
   ): Promise<UsageAnalyticsResponse> {
-    const { range, from, to, harness, member, limit } = query;
+    const { range, from, to, harness, limit } = query;
     return this.request<UsageAnalyticsResponse>("/api/usage", {
       query: {
         range: range === "custom" ? undefined : range,
         from: range === "custom" ? from : undefined,
         to: range === "custom" ? to : undefined,
         harness: harness && harness !== "all" ? harness : undefined,
-        member: member || undefined,
         limit,
       },
       signal,

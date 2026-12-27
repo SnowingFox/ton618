@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Link2 } from "lucide-react";
 import {
-  Hint,
   Button,
   DotGridLoader,
   NumberRoll,
@@ -65,8 +64,6 @@ export interface KpiTileSpec {
   /** Numeric value; rolls digit by digit when it changes. */
   value: number | null;
   format: (value: number) => string;
-  /** What the label means, as a tooltip on it. */
-  hint?: string;
   /** Second line (`p95 4.8s · 120 samples`). */
   detail?: React.ReactNode;
   /** Optional 0..1 meter under the value (memory vs cap). */
@@ -95,7 +92,7 @@ export function KpiGrid({
     >
       {tiles.map((tile) => (
         <div key={tile.key} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
-          <span className="text-micro text-muted-foreground-2">{tile.hint ? <Hint text={tile.hint}>{tile.label}</Hint> : tile.label}</span>
+          <span className="text-micro text-muted-foreground-2">{tile.label}</span>
           <span className="flex h-7 items-center">
             {loading || tile.value === null ? (
               loading ? (
@@ -114,7 +111,7 @@ export function KpiGrid({
               />
             )}
           </span>
-          {(tile.detail || tile.meter != null || tiles.some((t) => t.detail)) && <span className="flex h-4 min-w-0 items-center gap-2 text-micro text-muted-foreground-3 tabular-nums">
+          <span className="flex h-4 min-w-0 items-center gap-2 text-micro text-muted-foreground-3 tabular-nums">
             {loading ? (
               <Skeleton className="h-3 w-28" />
             ) : (
@@ -123,7 +120,7 @@ export function KpiGrid({
                 <span className="min-w-0 truncate">{tile.detail}</span>
               </>
             )}
-          </span>}
+          </span>
         </div>
       ))}
     </div>

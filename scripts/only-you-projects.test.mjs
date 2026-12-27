@@ -157,16 +157,10 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
     await t.page.getByRole("textbox", { name: "Invite people" }).fill("Sam");
     await t.page.locator('[data-slot="workstream-people-search-results"]').getByText("Sam").click();
-    // A project that only its person opens can't be picked while others are invited, and the list says why (TON-535).
-    const projects = t.page.getByRole("combobox", { name: "Project", exact: true });
-    await projects.click();
-    const notes = t.page.getByRole("option", { name: "Notes" });
-    await notes.getByText("Only you").waitFor();
-    expect(await notes.getAttribute("aria-disabled")).toBe("true");
-    await t.page.keyboard.press("Escape");
-    await notes.waitFor({ state: "detached" });
-    await t.page.getByRole("button", { name: "Remove Sam" }).click();
     await pickNotes(t.page);
+    expect(await t.page.getByRole("button", { name: "Create workstream" }).isDisabled()).toBe(true);
+    await t.page.getByText("Remove the others, or pick another project").waitFor();
+    await t.page.getByRole("button", { name: "Remove Sam" }).click();
     expect(await t.page.getByRole("button", { name: "Create workstream" }).isEnabled()).toBe(true);
     expect(await t.page.getByRole("textbox", { name: "Invite people" }).count()).toBe(0);
     await t.page.locator('[data-slot="workstream-machine"]').click();

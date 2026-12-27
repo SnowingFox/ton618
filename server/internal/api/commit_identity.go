@@ -44,7 +44,7 @@ func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID s
 }
 
 // gitAccountFor is the account git signs in with as personID on ref's host away from their own
-// computer: the code provider without a host. login is "" for a GitLab token whose account isn't known.
+// computer: the code provider without a host.
 func (s *Server) gitAccountFor(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) (login string, connected bool) {
 	if personID == "" {
 		return "", false

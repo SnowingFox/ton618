@@ -402,6 +402,7 @@ type OutcomeLink struct {
 	CostUSD        float64     `json:"costUsd,omitempty"`
 	LastActivityAt string      `json:"lastActivityAt,omitempty"`
 	Via            string      `json:"via,omitempty"`
+	Linked         bool        `json:"linked,omitempty"` // beyond the plan's steps, so unlinking takes it out
 	IssueStatus    IssueStatus `json:"-"`
 }
 
@@ -426,6 +427,20 @@ type OutcomePendingPlan struct {
 	Summary     string        `json:"summary"`
 	Tasks       []OutcomeTask `json:"tasks,omitempty"`
 	RequestedAt string        `json:"requestedAt"`
+}
+
+// OutcomeProofRequest is another measuring method that waits for a person: it is in the text of every check (TON-565).
+type OutcomeProofRequest struct {
+	ID              string `json:"id"`
+	Proof           string `json:"proof"`
+	RequestedByName string `json:"requestedByName,omitempty"`
+	RequestedAt     string `json:"requestedAt"`
+}
+
+// DecideOutcomeProofRequest answers an OutcomeProofRequest.
+type DecideOutcomeProofRequest struct {
+	RequestID string `json:"requestId"`
+	Approve   bool   `json:"approve"`
 }
 
 // Outcome is a captain's measurable goal with its live numbers.
@@ -461,6 +476,7 @@ type Outcome struct {
 	Models            string                  `json:"models,omitempty"`
 	PendingApproval   *OutcomeApprovalRequest `json:"pendingApproval,omitempty"`
 	PendingPlan       *OutcomePendingPlan     `json:"pendingPlan,omitempty"`
+	PendingProof      *OutcomeProofRequest    `json:"pendingProof,omitempty"`
 	PendingCompletion *OutcomeReport      `json:"pendingCompletion,omitempty"`
 	Report            *OutcomeReport      `json:"report,omitempty"`
 	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`

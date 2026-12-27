@@ -1,6 +1,6 @@
 import * as React from "react";
 import { User, Users } from "lucide-react";
-import { Hint, IconTile, Input, Label, OptionCard, SelectionIndicator } from "@ton618/ui";
+import { IconTile, Input, Label, OptionCard, SelectionIndicator } from "@ton618/ui";
 import { StepHeader } from "./bare-route-chrome";
 import { getInitials } from "./onboarding-model";
 
@@ -23,7 +23,10 @@ export function OnboardingWorkspaceStep({
 }: OnboardingWorkspaceStepProps): React.JSX.Element {
   return (
     <div className="flex flex-col gap-5">
-      <StepHeader title="Who is this workspace for?" />
+      <StepHeader
+        title="Who is this workspace for?"
+        description="You can invite people later either way."
+      />
 
       <div
         role="radiogroup"
@@ -35,11 +38,13 @@ export function OnboardingWorkspaceStep({
             {
               id: "personal" as const,
               label: "Just me",
+              desc: "Your repos, your plan",
               Icon: User,
             },
             {
               id: "team" as const,
               label: "My team",
+              desc: "Shared threads, Cloud and reviews",
               Icon: Users,
             },
           ] as const
@@ -58,7 +63,10 @@ export function OnboardingWorkspaceStep({
                 </IconTile>
                 <SelectionIndicator checked={active} />
               </div>
-              <span className="text-label font-medium text-foreground">{opt.label}</span>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-label font-medium text-foreground">{opt.label}</span>
+                <span className="text-caption text-muted-foreground-2">{opt.desc}</span>
+              </div>
             </OptionCard>
           );
         })}
@@ -155,7 +163,10 @@ export function OnboardingProfileStep({
   const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string | null>(null);
   return (
     <div className="flex flex-col gap-5">
-      <StepHeader title="What should we call you?" />
+      <StepHeader
+        title="What should we call you?"
+        description="Used on shared threads, commits, and workspace invitations."
+      />
 
       <div className="flex items-center gap-3.5 rounded-[var(--radius-card)] bg-section px-4 py-3.5">
         {avatarUrl && failedAvatarUrl !== avatarUrl ? (
@@ -184,7 +195,7 @@ export function OnboardingProfileStep({
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="ob-display-name" className="text-caption text-muted-foreground-1">
-            <Hint text="Stands on shared threads, commits and invitations">Your name</Hint>
+            Your name
           </Label>
           <Input
             id="ob-display-name"

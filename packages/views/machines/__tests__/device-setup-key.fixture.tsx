@@ -47,12 +47,13 @@ function OnboardingWizardFixture() {
       <OnboardingDeviceStep onAdded={() => w.setDeviceAdded(true)} />
       <OnboardingFooter
         step={ONBOARDING_STEPS.device}
-        last={false}
         canAdvance
         deviceAdded={w.deviceAdded}
         official={false}
+        included={false}
         billingLoading={false}
         submittingPlan={null}
+        desktopRequired={false}
         totalSelectedImport={0}
         importing={false}
         onBack={() => undefined}

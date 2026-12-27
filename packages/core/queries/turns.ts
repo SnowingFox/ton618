@@ -13,6 +13,7 @@ import {
   type AnswerQuestionInput,
   type DecidePlanInput,
   type EditTurnInput,
+  type RetryTurnInput,
   type SendTurnInput,
   type SendTurnResult,
   type Ton618ApiClient,
@@ -126,6 +127,7 @@ async function readRewrittenThread(api: Ton618ApiClient, queryClient: QueryClien
       api.getThread(threadId, undefined, {
         limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
         compactAttachments: true,
+        shortOutput: true,
       }),
     );
     seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);
@@ -157,8 +159,8 @@ export function useEditTurn() {
 export function useRetryLastTurn() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<TurnRecord, Error, { threadId: string; turnId: string }>({
-    mutationFn: ({ threadId, turnId }) => api.retryLastTurn(threadId, turnId),
+  return useMutation<TurnRecord, Error, { threadId: string; turnId: string; input?: RetryTurnInput }>({
+    mutationFn: ({ threadId, turnId, input }) => api.retryLastTurn(threadId, turnId, input),
     onSuccess: (_turn, { threadId }) => readRewrittenThread(api, queryClient, threadId),
     onError: (_err, { threadId }) => void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) }),
   });

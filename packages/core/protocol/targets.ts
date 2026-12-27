@@ -686,6 +686,8 @@ export interface ThreadCheckoutStatus {
   fixButton?: FixButton;
   /** The thread can start anyway when a person leaves this out. Absent: it can't. */
   without?: CheckoutWithout;
+  /** The only person who may decide that. Absent: whoever may write in the thread. */
+  withoutUserId?: string;
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;
@@ -821,7 +823,7 @@ export interface MessageSource {
  * What a person's message was sent as when it was a command rather than plain chat (TON-176).
  * The harness only ever gets the text; the transcript shows the command token instead.
  */
-export type TurnIntent = "outcome_new";
+export type TurnIntent = "outcome_new" | "read_waiting";
 
 /** Reference to an earlier message in the same thread that a turn or steer replies to (TON-316). */
 export interface TurnReplyRef {

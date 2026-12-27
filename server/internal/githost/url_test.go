@@ -39,7 +39,7 @@ func TestParseURLAndHostDetection(t *testing.T) {
 		{
 			name:     "gitlab.com nested subgroups https",
 			raw:      "https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp.git",
-			wantKind: HostGitLab,
+			wantKind: HostGeneric,
 			wantHost: "gitlab.com",
 			wantPath: "gitlab-org/editor-extensions/gitlab-lsp",
 			wantOwn:  "gitlab-org/editor-extensions",
@@ -49,7 +49,7 @@ func TestParseURLAndHostDetection(t *testing.T) {
 		{
 			name:     "gitlab.com nested subgroups scp",
 			raw:      "git@gitlab.com:acme/platform/core/service.git",
-			wantKind: HostGitLab,
+			wantKind: HostGeneric,
 			wantHost: "gitlab.com",
 			wantPath: "acme/platform/core/service",
 			wantOwn:  "acme/platform/core",
@@ -59,7 +59,7 @@ func TestParseURLAndHostDetection(t *testing.T) {
 		{
 			name:     "self-hosted gitlab subdomain with ssh port",
 			raw:      "ssh://git@gitlab.example.org:2222/team/sub/repo.git",
-			wantKind: HostGitLab,
+			wantKind: HostGeneric,
 			wantHost: "gitlab.example.org",
 			wantPath: "team/sub/repo",
 			wantOwn:  "team/sub",
@@ -69,7 +69,7 @@ func TestParseURLAndHostDetection(t *testing.T) {
 		{
 			name:     "self-hosted gitlab with custom https port",
 			raw:      "https://gitlab.example.org:8443/team/repo",
-			wantKind: HostGitLab,
+			wantKind: HostGeneric,
 			wantHost: "gitlab.example.org:8443",
 			wantPath: "team/repo",
 			wantOwn:  "team",
@@ -79,7 +79,7 @@ func TestParseURLAndHostDetection(t *testing.T) {
 		{
 			name:     "gitlab browser URL stripped at /-/tree/main",
 			raw:      "https://gitlab.com/gitlab-org/gitlab-test/-/tree/master",
-			wantKind: HostGitLab,
+			wantKind: HostGeneric,
 			wantHost: "gitlab.com",
 			wantPath: "gitlab-org/gitlab-test",
 			wantOwn:  "gitlab-org",

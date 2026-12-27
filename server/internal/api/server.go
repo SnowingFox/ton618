@@ -75,6 +75,7 @@ type Server struct {
 
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
+	priceRefreshes map[string]chan struct{} // by discoveryKey, closed at the end (usage_prices.go)
 
 	disconnectedMu        sync.RWMutex
 	disconnectedProviders map[string]bool
@@ -149,6 +150,7 @@ type Server struct {
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
+	prReads   map[*pullRead]struct{} // lists that are being read from their hosts
 	// credentialMints caps App push-credential mints per turn (TON-348).
 	credentialMints credentialMintLimiter
 	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
@@ -179,6 +181,8 @@ type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
 	disc  *provider.AggregatedDiscovery
 	at    time.Time
+	// outdated: something changed since (invalidateDiscoveryCache).
+	outdated bool
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -259,6 +263,7 @@ func NewServer(deps Dependencies) *Server {
 		disconnectedProviders: make(map[string]bool),
 		ctxCache:              make(map[string]contextCacheEntry),
 		prCache:               make(map[string]prCacheEntry),
+		prReads:               make(map[*pullRead]struct{}),
 		connectors:            deps.Connectors,
 		auth:                  deps.Auth,
 		telemetry:             deps.Telemetry,
@@ -302,6 +307,9 @@ func NewServer(deps Dependencies) *Server {
 	}
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
 	s.moreGitHosts = deps.GitHosts
+	if s.db != nil {
+		s.db.SetOnProvider(s.onProvider)
+	}
 	s.wireCloneTokenSources()
 	if s.connectors != nil {
 		s.connectors.SetGitHubMentions(gitHubMentions{s})

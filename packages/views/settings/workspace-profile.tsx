@@ -101,6 +101,7 @@ export function WorkspaceProfile({
         <SettingsCard>
           <SettingsRow
             title="Default thread visibility"
+            description="Who can see new threads."
             control={!workspace ? <Skeleton className="h-7 w-28" /> : (
               <Select
                 value={visibility}
@@ -123,7 +124,7 @@ export function WorkspaceProfile({
           />
           <SettingsRow
             title="Allow private threads"
-            hint="Only its creator and the editors they invite see a private thread"
+            description="Only the creator and invited editors can see a private thread."
             control={!workspace ? <Skeleton className="h-4 w-7" /> : (
               <Switch
                 aria-label="Allow private threads"

@@ -47,10 +47,6 @@ type (
 		// MayPush returns nil for yes, and a *WaitsForPerson when only the person can push. Any other error: it can't be asked.
 		MayPush(ctx context.Context, in PushQuestion) error
 	}
-	// DetectHost says more about an address than Access does.
-	DetectHost interface {
-		Detect(ctx context.Context, auth AuthContext, ref RepoRef, probe bool) (DetectResult, error)
-	}
 	// LoginHost has a login that git can use on the host itself. The others are asked about an address with Access.
 	LoginHost interface {
 		// Login is the login the person has, whatever it reaches. The zero value is none.
@@ -74,14 +70,17 @@ type Capabilities struct {
 	WatchPulls bool
 	// LocalCLI: the host's own program can stand in on the person's own computer (gh).
 	LocalCLI bool
+	// NeedsPerson: it serves a turn only when a person is confirmed to have caused it. What others wrote then comes into a
+	// person's turn only when they take it in themselves (turn.HostNeedsPerson).
+	NeedsPerson bool
 	// CheckFirst: a project in the cloud is only made for somebody who can use its repository.
 	CheckFirst bool
 }
 
 // Integration is what people read about a host: its name, where they connect it, what is missing, and the button for it.
 type Integration struct {
-	// Name is how sentences call it. YourName is for somebody who reads about their own account ("" = Name).
-	Name, YourName string
+	// Name is how sentences call it.
+	Name string
 	// Account is what it calls an account: "GitHub account", "account on git.example.com".
 	Account string
 	// Page says in words where people connect it.
@@ -91,8 +90,6 @@ type Integration struct {
 	Button protocol.FixButton
 	// App is the app that has to be installed there, "" = none.
 	App string
-	// Tokens: people save a token here instead of signing in.
-	Tokens bool
 	// Codes are the error codes of the API for it. The empty ones have a general code.
 	Codes ErrorCodes
 	// Audit begins the names of its entries in the audit log.
@@ -101,6 +98,8 @@ type Integration struct {
 	PushNote string
 	// Words says what is missing in the host's own words. nil, or an empty message: the usual sentence.
 	Words func(a Access, person, account string, you bool) (message, fix string)
+	// CodeRequired says that nobody is offered to start a thread without the code after this refusal. nil: it is offered.
+	CodeRequired func(a Access) bool
 }
 
 // ErrorCodes are codes that clients know.
@@ -110,7 +109,6 @@ type ErrorCodes struct {
 	NoRepository string // the account doesn't reach the repository
 	Refused      string // for requests other than git's, whatever the reason ("" = as for git)
 	Failed       string // the host gave no usable answer
-	NoToken      string // somebody saves a token for a host that has a connection of its own
 }
 
 // AccessState says what a person can do with a repository.

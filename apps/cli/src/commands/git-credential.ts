@@ -8,7 +8,7 @@ import { turnEndedText } from '../turn-ended';
  *
  * `get` asks the server (turn token) for the account of the person the turn works for and prints
  * it to git on stdout in the credential-helper format: on GitHub a short-lived token limited to
- * that one repository, on GitLab their token. That is the only place it is ever written: every
+ * that one repository. That is the only place it is ever written: every
  * failure goes to stderr as a fixed message built from the request (repository) and the server's
  * error code. No response text, no token and no headers ever reach stderr, since git shows stderr
  * to the agent and it ends up in the transcript. `store` and `erase` are no-ops: nothing is
@@ -31,7 +31,7 @@ export const parseGitCredentialInput = (text: string): GitCredentialInput => {
   return out;
 };
 
-/** The repository path of a credential path ("owner/name", or "group/sub/name" on GitLab). */
+/** The repository path of a credential path ("owner/name", or "group/sub/name" on other hosts). */
 export const credentialRepo = (path: string | undefined): string | undefined => {
   const parts = (path ?? '').replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').split('/');
   const ok = (s: string): boolean => /^[A-Za-z0-9._-]+$/.test(s) && s !== '.' && s !== '..';

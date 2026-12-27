@@ -91,7 +91,7 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 	s.withProjectFolders(ctx, projects, usable)
 	for i := range projects {
 		p := &projects[i]
-		p.Shareable = p.OnlyUserID != "" && (strings.TrimSpace(p.RepoURL) != "" || s.shareableAsItIs(ctx, *p))
+		p.Shareable = p.OnlyUserID != "" && !p.LocalFolder
 		id := strings.TrimSpace(p.TargetID)
 		if _, ok := usable[id]; ok || id == "" || isCloudTargetID(id) {
 			continue
@@ -243,7 +243,7 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 			path = resolved
 		}
 	case repoURL != "":
-		cloned, cerr := s.cloneAsPerson(auth.WithCause(ctx, s.causedBy(r)), execTarget, tgtCfg, s.callerWorkspaceID(r), s.requestGitPerson(r), repoURL, path, proj.DefaultBranch)
+		cloned, cerr := s.cloneAsPerson(auth.WithCauseOf(ctx, s.cause(r)), execTarget, tgtCfg, s.callerWorkspaceID(r), s.requestGitPerson(r), repoURL, path, proj.DefaultBranch)
 		if cerr != nil {
 			writeError(w, http.StatusBadGateway, "clone_failed", cerr.Error())
 			return

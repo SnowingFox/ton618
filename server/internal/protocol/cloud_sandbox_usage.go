@@ -36,7 +36,6 @@ type CloudUsageOfThread struct {
 	ThreadID      string `json:"threadId,omitempty"`
 	ThreadCode    string `json:"threadCode,omitempty"`
 	ThreadTitle   string `json:"threadTitle,omitempty"`
-	ProjectID     string `json:"projectId,omitempty"`
 	Seconds       int64  `json:"seconds"`
 	UnitSeconds   int64  `json:"unitSeconds"`
 	Sandboxes     int    `json:"sandboxes"`

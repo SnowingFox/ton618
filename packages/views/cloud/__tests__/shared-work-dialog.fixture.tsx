@@ -26,7 +26,7 @@ function Details(): React.JSX.Element | null {
     Object.assign(window, { showDetails: () => setOpen(true) });
     return () => void Object.assign(window, { showDetails: undefined });
   }, []);
-  return open ? <NavigationProvider adapter={nav}><SandboxDrawer sandboxId="sbx_1" onClose={() => setOpen(false)} /></NavigationProvider> : null;
+  return open ? <NavigationProvider adapter={nav}><SandboxDrawer sandboxId="sbx_1" onOpen={() => undefined} onClose={() => setOpen(false)} /></NavigationProvider> : null;
 }
 
 const queryClient = createDefaultQueryClient();

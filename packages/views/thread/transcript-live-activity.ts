@@ -102,7 +102,7 @@ export function deriveLiveActivity(
       return { kind: "waiting", label: "Waiting for approval" };
     }
     if (block.kind === "question" && block.status === "pending") {
-      return { kind: "waiting", label: "Waiting" };
+      return { kind: "waiting", label: "Waiting for your answer" };
     }
     if (block.kind === "plan" && block.status === "proposed") {
       return { kind: "waiting", label: "Waiting for plan review" };

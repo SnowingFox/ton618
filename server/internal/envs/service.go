@@ -65,6 +65,8 @@ type Options struct {
 	Nodes node.NodeLookup
 	// Repos reads remote branches and .ton618/setup.json (default: HostRepos on Nodes).
 	Repos RepoInspector
+	// NoGitHub: the server's code provider is another one (TON-534), so it asks GitHub for no setup file.
+	NoGitHub bool
 	// Images resolves base image ids for build keys (default: HostImages on Nodes).
 	Images ImageResolver
 	// Builder builds prebuild snapshots (nil disables prebuild builds).
@@ -95,6 +97,7 @@ type Service struct {
 	exec            machineexec.MachineExec
 	nodes           node.NodeLookup
 	repos           RepoInspector
+	noGitHub        bool
 	images          ImageResolver
 	builder         BuildRunner
 	sink            telemetry.Sink
@@ -126,6 +129,7 @@ func NewService(store Store, opts Options) *Service {
 		exec:            opts.Exec,
 		nodes:           opts.Nodes,
 		repos:           opts.Repos,
+		noGitHub:        opts.NoGitHub,
 		images:          opts.Images,
 		builder:         opts.Builder,
 		sink:            opts.Telemetry,
@@ -273,7 +277,7 @@ func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo)
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := tgt.ExecOnce(qctx, target.ExecRequest{
-		Command: `git remote get-url origin 2>/dev/null || git remote get-url "$(git remote | head -n1)" 2>/dev/null; ` +
+		Command: target.RemoteAddressShellFn + `name=origin; git remote get-url origin >/dev/null 2>&1 || name=$(git remote | head -n1); remote_address . "$name"; ` +
 			`echo "--"; git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true`,
 		Cwd:     p.Cwd,
 		Shell:   true,
@@ -282,8 +286,8 @@ func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo)
 	if err != nil || res == nil {
 		return repoURL, branch
 	}
-	remotePart, branchPart, _ := strings.Cut(res.Stdout, "--")
-	if u := firstLine(remotePart); u != "" && validRepoURL(u) {
+	remotePart, branchPart, _ := strings.Cut(res.Stdout, "\n--\n")
+	if u := target.ParseRemoteAddress(remotePart); u != "" && validRepoURL(u) {
 		repoURL = u
 	}
 	if branch == "" {
@@ -432,6 +436,11 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 		rr := RepoSyncResult{URL: r.URL, Branch: r.Branch}
 		if _, ok := GitHubRepo(r.URL); !ok {
 			rr.Status, rr.Detail = "skipped", "only GitHub repositories can carry "+SetupFilePath
+			res.Repos = append(res.Repos, rr)
+			continue
+		}
+		if s.noGitHub {
+			rr.Status, rr.Detail = "skipped", "this server doesn't work with GitHub"
 			res.Repos = append(res.Repos, rr)
 			continue
 		}

@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ErrorCodeCheckoutFailed ends a turn whose project repository couldn't be checked out on the
@@ -125,23 +127,23 @@ func (r *checkoutReporter) cancelled() {
 		_ = store.SetThreadCheckoutStatus(ctx, r.thread.ID, nil)
 		cancel()
 	}
-	if r.c.broadcaster != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: r.thread.WorkspaceID,
-			Type:        "thread.checkout",
-			ThreadID:    r.thread.ID,
-			Checkout:    nil,
-		}
-		if !ev.ScopeToThread(r.thread) {
-			return
-		}
-		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
+	r.c.showCheckout(r.thread, nil)
+}
+
+// showCheckout sends what a thread shows about its checkout to whoever sees the thread. nil: nothing any more.
+func (c *Coordinator) showCheckout(thread protocol.Thread, st *protocol.ThreadCheckoutStatus) {
+	ev := protocol.WorkspaceEvent{WorkspaceID: thread.WorkspaceID, Type: "thread.checkout", ThreadID: thread.ID, Checkout: st}
+	if c.broadcaster != nil && ev.ScopeToThread(thread) {
+		c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
 }
 
 func (r *checkoutReporter) fail(message, fix string) {
 	if r == nil {
 		return
+	}
+	if fix == protocol.CheckoutFixUseCloud && r.project.LocalFolder {
+		fix = protocol.CheckoutFixRetry // it runs only there
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
@@ -353,18 +355,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 			cancel()
 		}
 	}
-	if r.c.broadcaster != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: r.thread.WorkspaceID,
-			Type:        "thread.checkout",
-			ThreadID:    r.thread.ID,
-			Checkout:    &snap,
-		}
-		if !ev.ScopeToThread(r.thread) {
-			return
-		}
-		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
-	}
+	r.c.showCheckout(r.thread, &snap)
 }
 
 // --- one-line errors with one fix ---
@@ -394,7 +385,7 @@ func (c *Coordinator) describeCheckoutError(repo, repoURL string, err error, onM
 	verb := "clone"
 	var occ *checkoutOccupiedError
 	about := c.aboutAddress(repoURL)
-	connects := about.Fix != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
+	connects := about.Fix != "" // a host that people connect in ton618
 	reason, fix := "", protocol.CheckoutFixRetry
 	switch {
 	case errors.As(err, &occ):
@@ -451,10 +442,10 @@ func shortCheckoutReason(msg string) string {
 		}
 		l = strings.TrimRight(l, ". ")
 		if len(l) > 90 {
-			l = l[:87] + "…"
+			l = textcut.Start(l, 87) + "…"
 		}
 		if l != "" {
-			return strings.ToLower(l[:1]) + l[1:]
+			return withFirstLetter(l, unicode.ToLower)
 		}
 	}
 	return "something went wrong"
@@ -494,6 +485,9 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
+	if last.Intent == protocol.TurnIntentReadWaiting && input.CausedDirectly { // only a person reads now (TON-541)
+		input.Intent = last.Intent
+	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 
@@ -688,7 +682,7 @@ func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
 		cp := info
 		if st.Sandbox != nil && st.Sandbox.NoCode && !cp.NoCode {
-			cp.NoCode, cp.NoCodeReason = true, st.Sandbox.NoCodeReason
+			cp.NoCode, cp.NoCodeReason, cp.GetCode = true, st.Sandbox.NoCodeReason, st.Sandbox.GetCode
 		}
 		st.Sandbox = &cp
 	})

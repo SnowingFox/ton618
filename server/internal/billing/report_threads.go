@@ -5,7 +5,6 @@ import "context"
 // ReportThread is a thread that the reader of a report may open.
 type ReportThread struct {
 	Code, Title string
-	ProjectID   string
 	ShowsCost   bool // they see its time and cost on the thread itself
 }
 

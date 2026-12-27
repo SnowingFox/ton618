@@ -46,14 +46,14 @@ func cloudOn(t *testing.T, f *sharingFixture) *sandbox.Service {
 	return svc
 }
 
-// TON-209 (captain check 1): a folder project's thread in the cloud runs in /workspace (the
+// TON-209 (captain check 1): a project's thread in the cloud runs in /workspace (the
 // coordinator writes that sandbox path to thread.cwd); moving it back to the device must run in
 // the device folder again, never /workspace.
 func TestCloudThreadBackToDeviceRunsInItsFolder(t *testing.T) {
 	f := newSharingFixture(t)
 	ctx := context.Background()
 	cloudOn(t, f)
-	proj, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "ton618-folder", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/Users/someone/ton618"})
+	proj, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "ton618-folder", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/Users/someone/ton618", RepoURL: "https://github.com/acme/web.git"})
 	if err != nil {
 		t.Fatal(err)
 	}

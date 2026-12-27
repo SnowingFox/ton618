@@ -26,19 +26,32 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wsID, uid := s.callerWorkspaceID(r), s.callerUserID(r)
-	var catalog []protocol.ModelCatalogEntry
-	if disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, "", "", false); disc != nil {
-		catalog = disc.Models
+	sum := func(known *provider.AggregatedDiscovery) (billing.UsageSummary, error) {
+		var catalog []protocol.ModelCatalogEntry
+		if known != nil {
+			catalog = known.Models
+		}
+		prices := provider.NewListPrices(catalog)
+		return s.ledger.UsageSummary(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{
+			From: from, To: to, Source: q.Get("source"), Bucket: q.Get("bucket"), Location: loc,
+			ViewerUserID: uid,
+			Threads:      s.threadsForReader(r),
+			Price:        listPriceMicros(prices),
+			ModelName:    prices.Name,
+		})
 	}
-	prices := provider.NewListPrices(catalog)
-
-	summary, err := s.ledger.UsageSummary(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{
-		From: from, To: to, Source: q.Get("source"), Bucket: q.Get("bucket"), Location: loc,
-		ViewerUserID: uid,
-		Threads:      s.threadsForReader(r),
-		Price:        listPriceMicros(prices),
-		ModelName:    prices.Name,
-	})
+	known, refreshed := s.knownModels(r.Context(), wsID, uid)
+	summary, err := sum(known)
+	if err == nil && known == nil && refreshed != nil && summary.Totals.UnpricedTokens > 0 {
+		// Nothing was found for this person since the server started, and the built-in catalog lacks a price: without it the
+		// amount would be too low, and nothing on the page would correct it.
+		select {
+		case <-refreshed:
+		case <-r.Context().Done():
+		}
+		known, _ = s.knownModels(r.Context(), wsID, uid)
+		summary, err = sum(known)
+	}
 	if err != nil {
 		writeBillingError(w, err)
 		return

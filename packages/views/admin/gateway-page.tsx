@@ -138,6 +138,7 @@ export function AdminGatewayPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Gateway"
+        description="Every model call through the official gateway and route proxies, newest first."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {apiKeyId && (

@@ -101,6 +101,7 @@ export function UpdatesSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Updates"
+        description="Check for new TON 618 releases and control automatic background updates."
       />
 
       <SettingsSection title="Application Updates">
@@ -112,9 +113,9 @@ export function UpdatesSettings(): React.JSX.Element {
                 ? `Connected ton618-server is running v${serverVersion}.`
                 : platform.isDesktop
                   ? canInstall
-                    ? undefined
-                    : "Development build"
-                  : undefined
+                    ? "Packaged Electron desktop build."
+                    : "Development desktop build (checks GitHub Releases only)."
+                  : "Web client connected to ton618-server."
             }
             control={
               <div className="flex items-center gap-2">
@@ -138,7 +139,11 @@ export function UpdatesSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Automatic updates"
-            hint={canInstall ? "Downloads in the background and installs with the next restart" : undefined}
+            description={
+              canInstall
+                ? "Automatically check for and download updates in the background, then install on next restart."
+                : "Automatically check for new TON 618 releases on startup and every hour."
+            }
             control={
               <Switch
                 checked={preferences.automaticUpdates}
@@ -153,8 +158,14 @@ export function UpdatesSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Check for updates"
-            description={status.state !== "idle" && status.state !== "checking" && (
+            description={
               <div className="flex flex-col gap-2">
+                <span>
+                  {preferences.automaticUpdates
+                    ? "Updates are checked automatically shortly after launch and once per hour."
+                    : "Automatic checks are paused. Run a manual check anytime."}
+                </span>
+
                 {status.state === "not-available" && (
                   <p className="inline-flex items-center gap-1.5 text-caption text-foreground">
                     <Check className="size-3.5 shrink-0 text-success" />
@@ -235,7 +246,7 @@ export function UpdatesSettings(): React.JSX.Element {
                   </p>
                 )}
               </div>
-            )}
+            }
             control={
               <div className="flex items-center gap-2">
                 {status.state === "downloaded" && (

@@ -51,6 +51,10 @@ export interface SetupEnvironmentView {
    * (its folder is on MacBook)"). Said once, as the settled line's note.
    */
   noCodeReason?: string;
+  /** The thread was started without its code (TON-545): it can still have it, or gets it with the next message. */
+  code?: "missing" | "coming";
+  /** The folder with files from before the code came. */
+  earlierFiles?: string;
   /**
    * Cloud threads (TON-209): the snapshot build this start queued in the background, for the quiet
    * "Building a snapshot for main in the background · View" line.
@@ -77,6 +81,8 @@ export interface SetupEnvironmentView {
   fix?: { kind: CheckoutFix; label: string; page?: string; userId?: string };
   /** phase === "error" only: the person can start the thread without this (TON-372). */
   without?: CheckoutWithout;
+  /** The only person who may decide that. */
+  withoutUserId?: string;
   /** True when rendering a side thread whose harness & runtime are locked to its parent (TON-217). */
   isSideThread?: boolean;
   /**
@@ -424,6 +430,8 @@ export function setupEnvironmentView(
     ...(sandboxNote ? { sandboxNote } : {}),
     ...(requestId ? { requestId } : {}),
     ...(noCodeReason ? { noCodeReason } : {}),
+    ...(status.sandbox?.getCode ? { code: status.sandbox.codeWanted ? ("coming" as const) : ("missing" as const) } : {}),
+    ...(status.sandbox?.earlierFiles ? { earlierFiles: status.sandbox.earlierFiles } : {}),
     ...(build ? { snapshotBuild: build } : {}),
   };
 
@@ -498,7 +506,7 @@ export function setupEnvironmentView(
         ...(connectPage(kind, kind === status.fix ? status.fixButton : undefined) ? { page: connectPage(kind, status.fixButton) } : {}),
         ...(status.fixUserId ? { userId: status.fixUserId } : {}),
       },
-      ...(status.without && !opts.isSideThread ? { without: status.without } : {}),
+      ...(status.without && !opts.isSideThread ? { without: status.without, ...(status.withoutUserId ? { withoutUserId: status.withoutUserId } : {}) } : {}),
       ...(opts.isSideThread ? { isSideThread: true } : {}),
       ...cloudExtras,
       ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),
@@ -672,7 +680,7 @@ export function setupSaysSomething(view: SetupEnvironmentView | null | undefined
   return (
     view?.phase === "ready" &&
     Boolean(
-      view.noCodeReason ||
+      (view.noCodeReason && !view.code) || // else ThreadCodeLine says it
         view.snapshotBuild ||
         view.steps.some((s) => s.id === "folder_sync" || s.id === "local_changes" || s.id === "cloud_changes_applied"),
     )

@@ -16,8 +16,8 @@ import (
 type RouteNeedsPerson func(ctx context.Context, workspaceID, userID, routeID, modelKey string) bool
 
 // SetRouteNeedsPerson says which routes do. While it isn't set none does, and the rest of this file changes nothing.
-//   - What has another cause, or none that is known, starts no turn on such a route. It is kept, and the next message
-//     that a person writes in the thread takes it along.
+//   - What has another cause, or none that is known, starts no turn on such a route. It is kept until the person takes it
+//     in with "Read now". Their other messages take only what is harmless along (harmless_notes.go).
 //   - Nor does it join a running turn there. It waits behind the turn, and then the first rule holds.
 //   - News of a pull request is not kept as a message, because it goes stale. It stays untold until the thread is on
 //     another route.
@@ -73,6 +73,7 @@ func (c *Coordinator) waitForPerson(ctx context.Context, threadID string, input 
 		return SendResult{}, err
 	}
 	q.Waits = protocol.QueuedWaitsNextTurn
+	c.showWaiting(ctx, thread, input.UserID)
 	return SendResult{Queued: &q}, nil
 }
 
@@ -82,7 +83,11 @@ func (c *Coordinator) putAsideForPerson(ctx context.Context, thread protocol.Thr
 	if !ok {
 		return ErrQueueUnavailable
 	}
-	return ns.PutAside(ctx, thread.ID, asWaited(run, UnconfirmedNote), firstNonEmptyString(run[0].SenderUserID, waitsFor(thread)), false)
+	if err := ns.PutAside(ctx, thread.ID, asWaited(run, UnconfirmedNote), firstNonEmptyString(run[0].SenderUserID, waitsFor(thread)), false); err != nil {
+		return err
+	}
+	c.showWaiting(ctx, thread, run[0].SenderUserID)
+	return nil
 }
 
 // writtenByPerson: the turn is a message that the person it acts for wrote, here, in a chat or on an issue. Any other

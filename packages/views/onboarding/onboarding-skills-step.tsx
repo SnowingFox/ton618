@@ -52,7 +52,16 @@ export function OnboardingSkillsStep({
     <div className="flex flex-col gap-5">
       <StepHeader
         title="Import your local Skills & MCP"
+        description={
+          <>
+            Bring skills and MCP servers from{" "}
+            <code className="font-mono text-foreground">~/.claude</code>,{" "}
+            <code className="font-mono text-foreground">~/.codex</code>, and{" "}
+            <code className="font-mono text-foreground">~/.agents</code>.
+          </>
+        }
         action={
+          !discovery?.desktopRequired ? (
             <Button
               type="button"
               variant="ghost"
@@ -64,6 +73,7 @@ export function OnboardingSkillsStep({
               <RefreshCw className="size-3.5" />
               <span>Rescan</span>
             </Button>
+          ) : undefined
         }
       />
 
@@ -81,11 +91,38 @@ export function OnboardingSkillsStep({
             <Skeleton className="h-10 w-full rounded-md" />
           </div>
         </div>
+      ) : discovery?.desktopRequired ? (
+        <div className="flex flex-col gap-3 rounded-[var(--radius-card)] bg-section p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <IconTile className="bg-card shadow-plate ring-[0.5px] ring-border-2">
+                <Sparkles />
+              </IconTile>
+              <span className="text-label font-medium text-foreground">
+                Optional: import local skills from the desktop app
+              </span>
+            </div>
+          </div>
+          <p className="text-caption leading-relaxed text-muted-foreground-2">
+            Import your <code className="font-mono text-foreground">~/.claude</code>,{" "}
+            <code className="font-mono text-foreground">~/.codex</code>, and{" "}
+            <code className="font-mono text-foreground">~/.agents</code> skills and MCP
+            servers anytime from TON 618 Desktop or{" "}
+            <span className="font-medium text-foreground">
+              Settings → Instructions &amp; MCP
+            </span>
+            .
+          </p>
+        </div>
       ) : groupedImportSources.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] bg-section px-4 py-8 text-center">
           <Sparkles className="size-5 text-muted-foreground-3" />
           <p className="text-label font-medium text-foreground">
             No local skills or MCP servers found
+          </p>
+          <p className="max-w-sm text-caption text-muted-foreground-2">
+            Nothing was detected in ~/.claude, ~/.codex, or ~/.agents. You can add or
+            import them anytime in Settings → Instructions &amp; MCP.
           </p>
         </div>
       ) : (

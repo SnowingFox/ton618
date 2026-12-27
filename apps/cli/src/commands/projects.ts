@@ -1,6 +1,6 @@
 import * as p from '@clack/prompts';
 import { SERVER_TOO_OLD, Ton618ApiError } from '@ton618/core/api';
-import { MAX_PROJECT_FOLDERS, projectPlaceProblem, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
+import { MAX_PROJECT_FOLDERS, isLocalFolder, projectPlaceProblem, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { canPrompt, isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -52,7 +52,7 @@ const cloudNote = (project: Project): string | undefined => {
     return project.onlyUserId ? "Personal: only you can open it. Workspace admins see its name, source, device and last use. Share it in the project's settings, or create it with --workspace" : undefined;
   }
   const why = project.gitCheck.message;
-  return project.onlyUserId ? `Only you can open it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
+  return isLocalFolder(project) ? `Only you can open it, and it runs only on its computer: ${why}` : `Not available in the cloud: ${why}`;
 };
 
 const refusePlace = (project: Project, targetId: string): void => {

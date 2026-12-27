@@ -99,7 +99,7 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		out.CloneURL = a.Ref.HTTPSURL
 	default:
 		out.Message, out.Fix = s.gitAccessHelp(ctx, a)
-		out.Button = a.ButtonFor(out.Fix)
+		out.Button, out.NeedsCode = a.ButtonFor(out.Fix), a.NeedsCode()
 	}
 	return out, nil
 }

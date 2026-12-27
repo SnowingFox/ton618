@@ -14,7 +14,7 @@ import (
 const (
 	gitHubPrivate = "https://github.com/acme/api.git"
 	gitHubPublic  = "https://github.com/open/tool.git"
-	gitLabPrivate = "https://gitlab.example.com/team/app.git"
+	gitLabPrivate = "https://gitlab.example.com/team/app.git" // not on the code provider
 	gitLabPublic  = "https://gitlab.example.com/team/open.git"
 )
 
@@ -38,10 +38,8 @@ func TestGitAccessIsEachPersonsOwn(t *testing.T) {
 		{"dan, public", f.dan, gitHubPublic, false, true, gitAccessPublic},
 		{"nobody, public", "", gitHubPublic, false, true, gitAccessPublic},
 		{"ssh address", f.ada, "git@github.com:acme/api.git", false, true, gitAccessOK},
-		{"GitLab, ada on her computer", f.ada, gitLabPrivate, true, false, gitAccessOK},
-		{"GitLab, ada on a shared one", f.ada, gitLabPrivate, true, true, gitAccessNotForShared},
-		{"GitLab, dan has no token", f.dan, gitLabPrivate, false, false, gitAccessNotConnected},
-		{"GitLab, dan, public", f.dan, gitLabPublic, false, true, gitAccessPublic},
+		{"another host", f.ada, gitLabPrivate, true, true, gitAccessNotConfigured},
+		{"another host, public", f.ada, gitLabPublic, false, true, gitAccessPublic},
 	} {
 		got, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: c.person, RepoURL: c.repo, Write: c.write, Shared: c.shared})
 		if err != nil || got.State != c.want || (got.Token != "") != (c.want == gitAccessOK) {
@@ -69,8 +67,6 @@ func TestGitAccessHelpNamesThePersonAndTheFix(t *testing.T) {
 	}{
 		{f.dan, gitHubPrivate, []string{"Dan has to connect GitHub", "acme/api", "Settings → Account → Integrations"}},
 		{f.eve, gitHubPrivate, []string{"Eve's GitHub account (@eve-gh)", "isn't installed on acme, or that account has no access"}},
-		{f.dan, gitLabPrivate, []string{"Dan has to connect gitlab.example.com", "team/app"}},
-		{f.ada, gitLabPrivate, []string{"Ada's gitlab.example.com token", "Allow it for the cloud"}},
 	} {
 		a, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: c.person, RepoURL: c.repo, Shared: true})
 		if err != nil {
@@ -114,9 +110,7 @@ func TestGitAccessAnswerSaysYouToThePersonThemself(t *testing.T) {
 	}
 	for _, c := range []struct{ person, name, repo, want string }{
 		{f.dan, "Dan", gitHubPrivate, "Connect GitHub to use acme/api: Settings → Account → Integrations → GitHub"},
-		{f.dan, "Dan", gitLabPrivate, "Connect gitlab.example.com to use team/app: Settings → Account → Integrations"},
 		{f.eve, "Eve", gitHubPrivate, "You can't use acme/api: the ton618 GitHub App isn't installed on acme, or your GitHub account (@eve-gh) has no access to it"},
-		{f.ada, "Ada", gitLabPrivate, "Your gitlab.example.com token may only be used on your own computer. Allow it for the cloud and shared computers in Settings → Account → Integrations"},
 	} {
 		if got := ask(f.session(c.person), c.person, c.repo); got != c.want {
 			t.Errorf("%s reads %q, want %q", c.name, got, c.want)

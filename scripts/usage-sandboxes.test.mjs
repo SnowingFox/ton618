@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
 
-// Settings › Usage › Sandboxes and the History behind it, on the app's real routes, with invented data (TON-425, TON-536).
+// Settings › Usage › Sandboxes on the app's real routes, with invented data (TON-425).
 let browser, script, css;
 beforeAll(async () => {
   if (!hasChromium()) return;
@@ -61,46 +61,63 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   page.on("response", (r) => { const u = new URL(r.url()); answered.push(u.pathname + u.search); });
   await before?.(page);
   await page.goto(`https://fixture.invalid${path}`);
-  return { page, posts, asked, answered, errors, section: page.locator("#sandboxes"), history: page.locator('[data-slot="sandbox-history-page"]'), rows: page.locator('[data-slot="usage-sandbox-row"]'), behind: (name) => details(page, name), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
-}
-
-const flat = async (l) => (await l.innerText()).replace(/\s+/g, " ");
-/** Opens what stands behind a number, reads it and closes it again. */
-async function details(page, name) {
-  const number = page.locator('[data-slot="usage-numbers"]').getByRole("button", { name: new RegExp(`^${name}`) });
-  await number.click();
-  const text = await flat(page.getByRole("dialog", { name }));
-  await page.keyboard.press("Escape");
-  await page.getByRole("dialog", { name }).waitFor({ state: "detached" });
-  return { number: await flat(number), text };
+  return { page, posts, asked, answered, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
 describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   test("a member sees their own sandboxes and what they used, without the operator's or an admin's part", async () => {
     const t = await open("/settings/usage#sandboxes");
-    await t.rows.first().waitFor();
-    expect(await t.rows.count()).toBe(6); // all that run
-    expect(await t.rows.getByRole("img", { name: "Running" }).count()).toBe(6);
-    await t.section.getByRole("button", { name: "2 more 5m" }).click();
-    expect((await t.rows.allInnerTexts()).slice(-2).map((x) => x.replace(/\s+/g, " ").trim())).toEqual(["Uploads", "Your other threads 5m"]);
-    expect(await t.behind("Running")).toEqual({ number: "Running 6 of 16", text: "Memory 24 of 200 GB Paused 1" });
-    expect(await t.behind("Time used")).toEqual({ number: "Time used 1h 5m", text: "Started 5 Most memory at once 12 GB Estimated cost $0.09 Whole workspace 10h Sizes 2 vCPU · 4 GB 1h 5m Counted, 130 min Free time 130 min" });
-    expect((await t.behind("Time left")).text).toContain("1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.");
-    expect(await t.page.getByText("Default size").count()).toBe(0);
+    await t.section.getByText("of 200 GB in use").waitFor();
+    await t.section.getByText("6 of 16 running", { exact: true }).waitFor();
+    expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(6); // 5 running and the paused one
+    await t.section.getByRole("region", { name: "Running" }).getByText("Show 1 more").click();
+    expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(7);
+    await t.section.getByText("kept until Dec 30").waitFor();
+    for (const text of ["1h 5m", "130 minutes counted", "2 active days"]) await t.section.getByText(text).first().waitFor();
+    await t.section.getByText("Show 2 more").click();
+    await t.section.getByText("Your other threads").waitFor();
+    await t.section.getByText("130 minutes counted").hover();
+    await t.page.getByText("1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.").first().waitFor();
+    expect(await t.page.getByText("whole workspace").count()).toBe(1); // the sum of all, where it always was
+    expect(await t.section.getByText("Default size").count()).toBe(0);
+    expect(await t.section.locator('[data-slot="cloud-service-memory"]').count()).toBe(0);
+    expect(await t.section.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(400); // the address opens the page there
     expect(t.errors).toEqual([]);
     await t.close();
   }, 30_000);
 
-  test("how many run is a number of its own, with the limit where there is one", async () => {
-    for (const [memory, want] of [[{ ...MEMORY, running: 16 }, "Running 16 of 16"], [{ ...MEMORY, allowedRunning: 0 }, "Running 6"], [{ ...MEMORY, running: undefined, allowedRunning: undefined }, "Running 6"]]) {
-      const t = await open("/settings/usage#sandboxes", { answers: { "/api/cloud/memory": memory } });
-      await t.rows.first().waitFor();
-      expect((await t.behind("Running")).number).toBe(want);
+  test("how many run stands beside the memory, only where there is a limit, and fits on a phone", async () => {
+    for (const [width, memory, want] of [[1440, { ...MEMORY, running: 16 }, "16 of 16 running"], [320, { ...MEMORY, usedMb: 190_000, running: 16 }, "16 of 16 running"], [1440, { ...MEMORY, allowedRunning: 0 }, null], [1440, { ...MEMORY, running: undefined, allowedRunning: undefined }, null]]) {
+      const t = await open("/settings/usage#sandboxes", { width, answers: { "/api/cloud/memory": memory } });
+      const card = t.section.locator('[data-slot="cloud-memory"]'), count = card.locator('[data-slot="cloud-running"]');
+      await card.getByText("GB in use").waitFor();
+      expect(await count.allInnerTexts()).toEqual(want ? [want] : []);
+      if (want) {
+        const [a, b, c] = [await card.getByText("GB in use").boundingBox(), await count.boundingBox(), await card.boundingBox()];
+        expect([width, "no overlap", a.x + a.width <= b.x || a.y + a.height <= b.y]).toEqual([width, "no overlap", true]);
+        expect([width, "inside", b.x + b.width <= c.x + c.width + 0.5, b.height < 24]).toEqual([width, "inside", true, true]);
+      }
+      expect(t.errors).toEqual([]);
       await t.close();
     }
   }, 30_000);
 
-  test("free hours are those of the default size, in the number and behind it", async () => {
+  test("the memory chart ends where the range ends, and its last step is as wide as the others", async () => {
+    // 30 days in steps of 7.2 hours. Seen at 02:26 on Dec 24 the last step began on Dec 23, seen at 23:30 the range ends at midnight.
+    const step = 7.2 * 3_600_000;
+    for (const [to, first] of [[Date.parse("2026-12-23T19:00:00Z"), "Nov 24"], [Date.parse("2026-12-24T16:00:00Z"), "Nov 25"]]) {
+      const memory = Array.from({ length: 100 }, (_, i) => ({ at: new Date(to - (100 - i) * step).toISOString(), usedMb: i === 99 ? 4096 : 0 }));
+      const t = await open("/settings/usage", { timezoneId: "Asia/Shanghai", answers: { "/api/usage/sandboxes": { ...USAGE, from: memory[0].at, to: new Date(to).toISOString(), peakMemoryMb: 4096, memory } } });
+      const chart = t.section.getByLabel("Memory over time, peak 4 GB");
+      await chart.waitFor();
+      expect(await chart.locator("path").last().getAttribute("d")).toMatch(/H396V0H400$/);
+      const card = chart.locator("xpath=../..");
+      expect((await card.innerText()).split("\n").filter(Boolean)).toEqual([first, "Dec 24"]);
+      await t.close();
+    }
+  }, 30_000);
+
+  test("free hours are those of the default size, the same in the tile, on the card and in the texts", async () => {
     const free = { usedMinutes: 8, allowedMinutes: 1200, startsAgainAt: "2027-01-01T00:00:00Z" };
     const cloudPeriod = { from: at(2880), to: at(0), seconds: 240, unitSeconds: 480, freeUnitSeconds: 480, planUnitSeconds: 0, paidUnitSeconds: 0, threads: [], free };
     const minutes = (total) => ({ key: "machine_minutes", unit: "minutes", label: "Machine minutes", remaining: 0, total, fractionLeft: 0, resetsAt: at(-2880), runsOutFirst: false });
@@ -112,14 +129,26 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
       return range.getBoundingClientRect().right - edge;
     });
     for (const [width, total] of [[1440, 0], [1024, 0], [710, 0], [390, 0], [320, 0], [1440, 600]]) {
-      const t = await open("/settings/usage#sandboxes", { width, answers: { "/api/usage/summary": { ...SUMMARY, allowances: [minutes(total)], cloudPeriod } } });
-      const left = t.page.locator('[data-slot="usage-numbers"]').getByText("9h 56m", { exact: true });
-      await left.waitFor();
-      expect([width, "number", await cut(left) <= 0.5]).toEqual([width, "number", true]);
-      const { text } = await t.behind("Time left");
-      expect(text).toContain("Free 9h 56m of 10h, again Jan 1");
-      expect(text.includes("Plan 0h of 5h")).toBe(total > 0);
-      expect(text).toContain("1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.");
+      const t = await open("/settings/usage", { width, answers: { "/api/usage/summary": { ...SUMMARY, allowances: [minutes(total)], cloudPeriod } } });
+      const tile = t.section.getByText("of 10h free, small", { exact: true });
+      await tile.waitFor();
+      expect([width, "tile", await cut(tile) <= 0.5]).toEqual([width, "tile", true]);
+      await t.section.getByText("9.9h", { exact: true }).waitFor();
+      const hint = "1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.";
+      if (width === 1440) {
+        await tile.hover();
+        await t.page.getByText(`The hours a small sandbox can run. ${hint}`).first().waitFor();
+      }
+      const card = t.page.locator('[data-slot="cloud-period"]');
+      if (total) await card.getByText("Free Cloud time: 9.9 of 10 hours left (small sandbox), starts again Jan 1").waitFor();
+      else {
+        const left = t.page.getByText("9.9 hours left", { exact: true }), of = t.page.getByText("of 10 · small sandbox", { exact: true });
+        await of.waitFor();
+        expect([width, "card", await cut(of) <= 0.5]).toEqual([width, "card", true]);
+        const bottom = async (l) => l.evaluate((el) => el.getBoundingClientRect().bottom - el.parentElement.nextElementSibling.getBoundingClientRect().top);
+        expect([width, "above the bar", Math.max(await bottom(left), await bottom(of)) <= 0]).toEqual([width, "above the bar", true]);
+      }
+      await card.getByText(hint).waitFor();
       // The counted minutes / 60, as before. Only next to the unit: a row can say "Idle since 12:20".
       expect(await t.page.locator("body").innerText()).not.toMatch(/\b(19\.9|20) ?(free )?(h|hours)\b/);
       await t.close();
@@ -147,14 +176,14 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     ["is gone from it", { noThread: true }, true],
   ]) {
     test(`an ended sandbox that was shared: when its thread ${what}, the usage by thread ${stays ? "keeps" : "drops"} the name`, async () => {
-      const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes": { sandboxes: [] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1", { threadId: undefined, thread: undefined, wasShared: true, ...patch }), events: [], canManage: true, provider: CONFIG.provider } };
+      const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1", { threadId: undefined, thread: undefined, wasShared: true, ...patch }), events: [], canManage: true, provider: CONFIG.provider } };
       const t = await open("/settings/usage#sandboxes", { answers });
       const name = t.section.locator('a[href="/threads/th-1"]'); // by its address: roles are hidden behind the open drawer
       await name.waitFor();
       const reads = () => t.asked.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
       const before = reads();
       if (!stays) answers["/api/usage/sandboxes"] = null;
-      await t.page.evaluate(() => { history.pushState({}, "", "?sandbox=sbx_1#sandboxes"); dispatchEvent(new PopStateEvent("popstate")); }); // a link to it
+      await t.section.getByRole("button", { name: "Details of the last sandbox of Checkout" }).click();
       await t.page.getByRole("dialog").locator('[data-slot="cloud-sandbox-detail"]').waitFor();
       await t.page.waitForTimeout(400);
       expect([await name.count(), reads() - before]).toEqual(stays ? [1, 0] : [0, 1]);
@@ -163,9 +192,10 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     }, 30_000);
   }
 
-  test("the first usage report was asked for before the list of sandboxes hid a thread: its name never shows", async () => {
+  test("the first usage report was asked for before the history hid a thread: its name never shows", async () => {
     const wait = Promise.withResolvers();
-    const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [row(1, { threadId: undefined, threadCode: undefined, threadTitle: undefined })] } };
+    const hidden = sandbox("sbx_1", { threadId: undefined, thread: undefined });
+    const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes": { sandboxes: [hidden] } };
     const t = await open("/settings/usage#sandboxes", { answers, before: async (page) => {
       let reads = 0;
       await page.route("**/api/usage/sandboxes?*", async (route) => {
@@ -175,7 +205,9 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
       });
     } });
     const reads = () => t.answered.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
-    await t.rows.getByText("A thread you can't open").waitFor();
+    await t.section.getByRole("button", { name: "History" }).click();
+    await t.page.locator('[data-slot="sandbox-history-row"]').getByText("A thread you can't open").waitFor();
+    await t.page.keyboard.press("Escape");
     await t.page.evaluate(() => { window.named = 0; new MutationObserver(() => { if (document.querySelector('a[href="/threads/th-1"]')) window.named++; }).observe(document.body, { childList: true, subtree: true }); });
     wait.resolve();
     await t.section.getByText("Your other threads").waitFor();
@@ -185,30 +217,27 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
-  test("the history is a page, a sandbox opens over it, and the way back is the tab", async () => {
-    const t = await open("/settings/usage?range=7d#sandboxes");
-    await t.section.getByRole("link", { name: "History" }).click();
-    const first = t.page.locator('[data-slot="sandbox-history-row"]').first();
+  test("the history opens in a drawer, a sandbox in the same one, and the way back is the list", async () => {
+    const t = await open("/settings/usage");
+    await t.section.getByRole("button", { name: "History" }).click();
+    const drawer = t.page.getByRole("dialog");
+    const first = drawer.locator('[data-slot="sandbox-history-row"]').first();
     await first.waitFor();
-    expect(t.where()).toBe("/settings/usage/history?range=7d");
     expect(await first.innerText()).toContain("Ended · ");
     await first.click();
-    const drawer = t.page.getByRole("dialog");
     await drawer.locator('[data-slot="cloud-sandbox-detail"]').waitFor();
     // The same word as in the list, once, with the reason beside it.
     expect(await drawer.locator('[data-slot="cloud-properties"]').innerText()).toMatch(/^Ended\s+by you\s/);
     expect(await drawer.getByText("Sleeping").count()).toBe(0);
-    expect(t.where()).toBe("/settings/usage/history?range=7d&sandbox=sbx_1");
-    await t.page.keyboard.press("Escape");
-    await drawer.waitFor({ state: "detached" });
-    expect(t.where()).toBe("/settings/usage/history?range=7d");
-    await t.history.getByRole("button", { name: "Filter by state" }).click();
+    expect(t.where()).toBe("/settings/usage?sandbox=sbx_1#sandboxes");
+    await drawer.getByRole("button", { name: "Back to history" }).click();
+    await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    await drawer.getByRole("button", { name: "Filter by state" }).click();
     await t.page.getByRole("menuitemradio", { name: "Ended" }).click();
     await t.page.waitForTimeout(300);
     expect(t.asked.at(-1)).toContain("state=killing%2Cended%2Cfailed");
-    await t.page.getByRole("link", { name: "Usage" }).last().click();
-    await t.section.waitFor();
-    expect(t.where()).toBe("/settings/usage?range=7d#sandboxes");
+    await t.page.keyboard.press("Escape");
+    await t.page.waitForFunction(() => !location.search.includes("sandbox="));
     await t.close();
   }, 30_000);
 
@@ -227,9 +256,9 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
 
   test("an admin's history asks for their own sandboxes, in every filter", async () => {
     const t = await open("/settings/usage?sandbox=history#sandboxes", { role: "admin" });
-    await t.history.locator('[data-slot="sandbox-history-row"]').first().waitFor();
-    expect(t.where()).toBe("/settings/usage/history"); // the old address
-    await t.history.getByRole("button", { name: "Filter by state" }).click();
+    const drawer = t.page.getByRole("dialog");
+    await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    await drawer.getByRole("button", { name: "Filter by state" }).click();
     await t.page.getByRole("menuitemradio", { name: "Paused" }).click();
     await t.page.waitForTimeout(300);
     const lists = t.asked.filter((p) => p.startsWith("/api/cloud/sandboxes?"));
@@ -238,17 +267,19 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
-  test("a sandbox in another workspace says so and offers only the way there", async () => {
-    const t = await open("/settings/usage#sandboxes", { workspaces: [{ id: "ws-a", name: "Acme" }, { id: "ws-b", name: "Home" }], answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [row(1, { workspaceId: "ws-a" }), row(2, { workspaceId: "ws-b" })] } } });
-    const line = (text) => t.rows.filter({ hasText: text });
-    await line("Home").waitFor();
-    expect([await flat(line("Home")), await line("Home").getByRole("link").count(), await line("Checkout").getByRole("link").count()]).toEqual(["Prices Home 10m", 0, 1]);
+  test("a sandbox in another workspace offers only the way there", async () => {
+    const t = await open("/settings/usage", { workspaces: [{ id: "ws-a", name: "Acme" }, { id: "ws-b", name: "Home" }], answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [row(1, { workspaceId: "ws-a" }), row(2, { workspaceId: "ws-b" })] } } });
+    const line = (text) => t.section.locator('[data-slot="sandbox-memory-row"]').filter({ hasText: text });
+    await line("in Home").waitFor();
+    expect(await line("in Home").innerText()).toContain("Prices");
+    expect(await line("in Home").getByRole("link").count()).toBe(0);
+    expect(await line("Checkout").getByRole("link").count()).toBe(1);
     await t.section.getByRole("button", { name: "Actions for Prices" }).click();
     await t.page.getByRole("menuitem", { name: "Switch to Home" }).waitFor();
     expect(await t.page.getByRole("menuitem").count()).toBe(1);
     await t.page.getByRole("menuitem", { name: "Switch to Home" }).click();
-    await line("Acme").waitFor();
-    expect([await flat(line("Acme")), t.where()]).toEqual(["Checkout Acme 10m", "/settings/usage#sandboxes"]);
+    await line("in Acme").waitFor();
+    expect(t.where()).toBe("/settings/usage");
     await t.section.getByRole("button", { name: "Actions for Prices" }).click();
     await t.page.getByRole("menuitem", { name: "Pause" }).click();
     await t.page.waitForTimeout(300);
@@ -256,7 +287,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
-  test("a shared sandbox is one row, its details name the other threads, and End names whose work goes too", async () => {
+  test("a shared sandbox is one row with its other threads below it, and End names whose work goes too", async () => {
     const thread = (i) => ({ id: `th-${i}`, code: `TH-${i}`, title: TITLES[i] });
     const long = { ...thread(1), title: "Check the wording of all empty states against the design rules" };
     const shared = row(1, { working: true, sharedWith: [thread(2), thread(3)], sharedHidden: 1, leftUnsaved: [thread(4)] });
@@ -265,20 +296,23 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     const turn = (id, i, over = {}) => ({ id, sandboxId: "sbx_1", type: "turn_started", turnId: `t${id}`, at: at(60 - id), ...(i ? { thread: thread(i) } : {}), ...over });
     const events = [turn(1, 1, { thread: long }), turn(2, 2), turn(3)];
     for (const width of [1440, 390, 320]) {
-      const t = await open("/settings/usage#sandboxes", { width, answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [shared, alone, row(0)] }, "/api/cloud/sandboxes/sbx_1": { sandbox: record, events, canManage: true, provider: CONFIG.provider } } });
-      await t.rows.filter({ hasText: "No thread uses it any more" }).waitFor();
-      expect(await t.rows.getByRole("img", { name: "Running" }).count()).toBe(3);
-      await t.section.getByRole("button", { name: "Actions for Checkout" }).click();
-      await t.page.getByRole("menuitem", { name: "End" }).click();
-      await t.page.getByText('It also holds work of "Prices", "Search", "Payments" and 1 more thread. Every turn that runs in it stops.').waitFor();
-      await t.page.getByRole("menuitem", { name: "Details" }).click();
-      const drawer = t.page.locator('[data-slot="cloud-sandbox-detail"]'), others = drawer.locator('[data-slot="cloud-shared-threads"]');
-      await others.getByText("Its time counts for the thread it was started for.").waitFor();
-      expect(await others.getByRole("listitem").allTextContents()).toEqual(["Prices", "Search", "1 more you can't open", "Paymentsleft, its work isn't saved yet"]);
-      expect(await others.getByRole("link").evaluateAll((l) => l.map((a) => a.getAttribute("href")))).toEqual(["/threads/th-2", "/threads/th-3", "/threads/th-4"]);
-      await t.page.waitForTimeout(400); // the drawer slides in
-      expect([width, await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await others.getByRole("listitem").evaluateAll((l) => l.every((el) => [el, ...el.children].every((c) => c.getBoundingClientRect().right <= innerWidth)))]).toEqual([width, true, true]);
+      const t = await open("/settings/usage", { width, answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [shared, alone, row(0)] }, "/api/cloud/sandboxes/sbx_1": { sandbox: record, events, canManage: true, provider: CONFIG.provider } } });
+      const rows = t.section.locator('[data-slot="sandbox-memory-row"]');
+      const first = rows.filter({ hasText: "Checkout" });
+      await first.getByText("shared by 4 threads, its time counts for the first").waitFor();
+      expect(await rows.count()).toBe(3);
+      expect(await first.getByRole("listitem").allTextContents()).toEqual(["Prices", "Search", "1 more you can't open", "Paymentsleft, its work isn't saved yet"]);
+      expect(await first.getByRole("link").evaluateAll((l) => l.map((a) => a.getAttribute("href")))).toEqual(["/threads/th-1", "/threads/th-2", "/threads/th-3", "/threads/th-4"]);
+      await rows.filter({ hasText: "No thread uses it any more" }).getByText("1 more left, work isn't saved yet").waitFor();
+      expect(await rows.filter({ hasText: "Readme" }).getByRole("listitem").count()).toBe(0);
+      expect([width, await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await first.getByRole("listitem").evaluateAll((l) => l.every((el) => [el, ...el.children].every((c) => c.getBoundingClientRect().right <= el.closest("ul").parentElement.getBoundingClientRect().right + 0.5)))]).toEqual([width, true, true]);
       if (width === 1440) {
+        await first.getByRole("button", { name: "Actions for Checkout" }).click();
+        await t.page.getByRole("menuitem", { name: "End" }).click();
+        await t.page.getByText('It also holds work of "Prices", "Search", "Payments" and 1 more thread. Every turn that runs in it stops.').waitFor();
+        await t.page.getByRole("menuitem", { name: "Details" }).click();
+        const drawer = t.page.locator('[data-slot="cloud-sandbox-detail"]');
+        await drawer.getByText("Also in this sandbox").waitFor();
         const turns = drawer.locator('[data-slot="cloud-turns"]');
         await turns.getByText("Prices").waitFor();
         expect(await turns.getByRole("link").evaluateAll((l) => l.map((a) => a.getAttribute("href")))).toEqual(["/threads/th-2", "/threads/th-1"]);
@@ -293,7 +327,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 40_000);
 
   test("the list is read again after Pause, also when no event comes", async () => {
-    const t = await open("/settings/usage#sandboxes");
+    const t = await open("/settings/usage");
     const reads = () => t.asked.filter((p) => p === "/api/cloud/memory").length;
     await t.section.getByRole("button", { name: "Actions for Checkout" }).click();
     const before = reads();
@@ -308,7 +342,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.page.getByRole("dialog").locator('[data-slot="cloud-sandbox-detail"]').waitFor();
     expect(t.where()).toBe("/settings/usage?sandbox=sbx_1#sandboxes");
     await t.page.goto("https://fixture.invalid/devices/cloud");
-    await t.section.getByText("6 of 16").waitFor();
+    await t.section.getByText("of 200 GB in use").waitFor();
     expect(t.where()).toBe("/settings/usage#sandboxes");
     await t.page.goto("https://fixture.invalid/devices");
     const cloudRow = t.page.locator('[data-slot="devices-cloud-row"]');
@@ -325,7 +359,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     const only = "Official models need credits", both = "Official models and Cloud pause until you add credits or your plan renews.";
     for (const [name, cloud, official, words] of [["on", CONFIG, true, both], ["off", { ...CONFIG, enabled: false }, true, only], ["no answer", undefined, true, only], ["no answer, no Official models", undefined, false, ""]]) {
       const t = await open("/settings/usage", { answers: { "/api/cloud": cloud, "/api/models": models, "/api/billing/account": { ...account, officialRoutes: official } } });
-      await t.page.getByRole("link", { name: "All turns" }).waitFor();
+      await t.page.getByText("Subscription limits").waitFor();
       const line = t.page.locator('[data-slot="usage-credits-notice"]');
       if (words) await line.getByText(words).waitFor();
       else await t.page.waitForLoadState("networkidle");
@@ -335,21 +369,17 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     }
   }, 30_000);
 
-  test("the operator's account and an admin's settings stand behind Running; without Cloud there is no tab, without the new route only no usage", async () => {
+  test("the operator's line, an admin's default size; without Cloud there is no section, without the new route only no usage", async () => {
     const service = { name: "Agent37", usedMb: 16384, allowedMb: 32768, balanceMicros: 4_990_000 };
-    const admin = await open("/settings/usage#sandboxes", { role: "owner", answers: { "/api/cloud": { ...CONFIG, canSetDefaultSize: true }, "/api/cloud/memory": { ...MEMORY, service }, "/api/usage/sandboxes": undefined } });
-    await admin.rows.first().waitFor();
-    const { text } = await admin.behind("Running");
-    for (const part of ["Agent37 16 of 32 GB", "Agent37 balance $4.99", "Default size Small"]) expect(text).toContain(part);
-    await admin.page.waitForTimeout(300);
-    expect([await admin.page.getByText("Time used").count(), await admin.page.locator('[data-slot="usage-chart"]').count()]).toEqual([0, 0]);
+    const admin = await open("/settings/usage", { role: "owner", answers: { "/api/cloud": { ...CONFIG, canSetDefaultSize: true }, "/api/cloud/memory": { ...MEMORY, service }, "/api/usage/sandboxes": undefined } });
+    await admin.section.getByText("Agent37 · 16 of 32 GB in use · 4.99 USD left").waitFor();
+    await admin.section.getByText("Default size").waitFor();
+    expect(await admin.section.getByText("Where the time came from").count()).toBe(0);
     await admin.close();
-    for (const path of ["/settings/usage#sandboxes", "/settings/usage/history"]) {
-      const off = await open(path, { answers: { "/api/cloud": { ...CONFIG, enabled: false } } });
-      await off.page.getByRole("link", { name: "All turns" }).waitFor();
-      expect([path, await off.section.count(), await off.page.getByRole("tab", { name: "Sandboxes" }).count()]).toEqual([path, 0, 0]);
-      expect(off.asked.filter((p) => p.startsWith("/api/cloud/memory") || p.startsWith("/api/usage/sandboxes"))).toEqual([]);
-      await off.close();
-    }
+    const off = await open("/settings/usage", { answers: { "/api/cloud": { ...CONFIG, enabled: false } } });
+    await off.page.getByText("Subscription limits").waitFor();
+    expect(await off.section.count()).toBe(0);
+    expect(off.asked.filter((p) => p.startsWith("/api/cloud/memory") || p.startsWith("/api/usage/sandboxes"))).toEqual([]);
+    await off.close();
   }, 30_000);
 });

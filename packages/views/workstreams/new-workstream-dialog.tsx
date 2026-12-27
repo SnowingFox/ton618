@@ -344,9 +344,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 <SelectContent align="end" className="flat-overlay">
                   <SelectItem value={NO_PROJECT}>No project</SelectItem>
                   {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id} disabled={Boolean(p.onlyUserId) && memberIds.length > 0}>
-                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                      {p.onlyUserId && memberIds.length > 0 && <span className="shrink-0 text-muted-foreground-2">Only you</span>}
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
                     </SelectItem>
                   ))}
                   <ProjectPickerFooter />

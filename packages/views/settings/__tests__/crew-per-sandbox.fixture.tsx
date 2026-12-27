@@ -1,10 +1,10 @@
-/** What an admin sets for new sandboxes. The test answers its requests. */
+/** The memory card of Settings > Usage > Sandboxes with both settings. The test answers its requests. */
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { CoreProvider, createDefaultQueryClient, queryKeys, resetClientStateForWorkspaceSwitch, useCloudConfig, useWorkspaceStore } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, resetClientStateForWorkspaceSwitch, useWorkspaceStore } from "@ton618/core";
 import { Toaster } from "@ton618/ui";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
-import { SandboxDefaults } from "../usage/sandbox-defaults";
+import { SandboxMemoryCard } from "../usage/sandbox-memory-card";
 
 const platform = { isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: "wss://fixture.invalid", openExternal: () => undefined };
 const nav: NavigationAdapter = { pathname: "/settings/usage", searchParams: new URLSearchParams(), hash: "", push: () => undefined, replace: () => undefined, back: () => undefined, forward: () => undefined };
@@ -17,15 +17,10 @@ Object.assign(window, {
   switchWorkspace: () => resetClientStateForWorkspaceSwitch({ queryClient, nextWorkspaceId: "second" }),
 });
 
-function Defaults() {
-  const config = useCloudConfig().data;
-  return <>{config && <p>Settings are read</p>}<SandboxDefaults config={config} /></>;
-}
-
 createRoot(document.getElementById("root")!).render(
   <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
     <NavigationProvider adapter={nav}>
-      <div className="mx-auto max-w-3xl p-4"><Defaults /></div>
+      <div className="mx-auto max-w-3xl p-4"><SandboxMemoryCard onOpenSandbox={() => undefined} /></div>
     </NavigationProvider>
     <Toaster />
   </CoreProvider>,

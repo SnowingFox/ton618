@@ -85,6 +85,7 @@ func folderAddressEndSandbox(t *testing.T, e *cloudSyncEnv, threadID string) {
 func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	e.foldersInTheCloud(true)
 	lookups := &folderLookups{DB: e.pg}
 	e.coord.SetStoreForTest(lookups)
 	local := filepath.Join(t.TempDir(), "notes")
@@ -235,6 +236,7 @@ func TestCloudFolderThreadClonesWhenItsCopyExpired(t *testing.T) {
 func TestSetupRunsOnlyWhereItsRepositoryIs(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	e.foldersInTheCloud(true)
 	local := filepath.Join(t.TempDir(), "notes")
 	writeFile(t, local, "notes.md", "from the device\n")
 	proj, err := e.pg.CreateProject(ctx, protocol.Project{WorkspaceID: e.wsID, TargetID: e.devTgt.ID, Name: "notes", Cwd: local, DefaultBranch: "main"})

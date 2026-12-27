@@ -399,12 +399,6 @@ export function SubscriptionConnectionRow({
                 </span>
               </div>
             )}
-            {sub.windows.filter((w) => w !== win5h && w !== win7d).map((w) => (
-              <div key={w.id} className="flex items-center gap-2">
-                <span className="text-muted-foreground-3">{w.label}</span>
-                <QuotaCell window={w} />
-              </div>
-            ))}
             {sub.balance && (
               <div className="flex items-baseline gap-2">
                 <span className="text-muted-foreground-3">Balance</span>

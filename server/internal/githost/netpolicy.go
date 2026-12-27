@@ -27,7 +27,7 @@ var (
 // may reach. By default every request goes through netguard (public internet only), blocking
 // loopback, RFC1918 private networks, CGNAT and cloud metadata endpoints (SSRF defense).
 //
-// Self-hosted enterprise deployments whose GitLab-compatible host lives on a private network can
+// Self-hosted enterprise deployments whose Git host lives on a private network can
 // explicitly allowlist specific hostnames via AllowPrivateHosts (TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS).
 // Even for allowlisted hosts, loopback (127.0.0.0/8, ::1), unspecified (0.0.0.0/8, ::), and
 // link-local / cloud metadata (169.254.0.0/16, fe80::/10) addresses remain unconditionally blocked.

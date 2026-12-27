@@ -453,15 +453,17 @@ export function IssuesPage(): React.JSX.Element {
                 <p className="text-caption font-medium text-foreground/85">
                   {narrowed
                     ? "No matching issues"
-                    : scope === "for_you" && allIssues.length > 0
+                    : scope === "for_you"
                       ? "All caught up"
-                      : allIssues.length > 0 ? "No issues in this view" : "No issues yet"}
+                      : "No issues in this view"}
                 </p>
-                {allIssues.length === 0 && !narrowed && (
-                  <Button type="button" variant="outline" size="sm" onClick={() => setComposerOpen(true)} className="mt-1">
-                    New issue
-                  </Button>
-                )}
+                <p className="max-w-xs text-micro text-muted-foreground-2">
+                  {narrowed
+                    ? "Try clearing a filter or searching for another term."
+                    : scope === "for_you" && allIssues.length > 0
+                      ? "Nothing needs you or is actively in progress right now."
+                      : "Create an issue to coordinate tasks across captains and crew threads."}
+                </p>
                 {scope === "for_you" && allIssues.length > 0 && !narrowed && (
                   <Button
                     type="button"

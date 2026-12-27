@@ -16,38 +16,37 @@ type RegistryOptions struct {
 	// Provider is the id of the one host that this server works with (config.CodeProvider): "" is GitHub, ProviderNone none.
 	Provider string
 	GitHub   *githubapp.Platform
-	Store    TokenStore
 	Policy   DialPolicy
 	// Hosts are what Provider can name besides GitHub. The others among them are never asked.
 	Hosts []Host
-	// GitLabBaseURLOverride is test-only (forwarded to GitLabOptions.BaseURLOverride).
-	GitLabBaseURLOverride func(host string) string
+	// BaseURL is for tests: where a host answers instead of at its own address, "" = there.
+	BaseURL func(host string) string
 }
 
-// Registry knows the Git hosts of a server (TON-505, TON-534). One of them is its code provider, and it answers for its
-// addresses. All other addresses are elsewhere's, on a server with GitHub first the tokens' that people saved for them.
+// Registry knows the Git hosts of a server (TON-505, TON-534): its code provider answers for its addresses, elsewhere for all
+// the others.
 type Registry struct {
 	provider Host            // nil = none
 	rest     Host            // for every other address
 	github   *GitHubProvider // the provider, when it is GitHub
-	tokens   *tokenHosts
 	policy   DialPolicy
-	baseOvr  func(host string) string
+	baseURL  func(host string) string
+	// public reaches only the internet, private also the hosts of DialPolicy.AllowPrivateHosts.
+	public, private *http.Transport
 }
 
 // NewRegistry creates the Registry of a server. A provider that isn't known (CheckProvider) is none, never GitHub.
 func NewRegistry(opts RegistryOptions) *Registry {
-	r := &Registry{policy: opts.Policy, baseOvr: opts.GitLabBaseURLOverride}
-	r.tokens = &tokenHosts{
-		gitlab:  NewGitLabProvider(GitLabOptions{Store: opts.Store, Policy: opts.Policy, BaseURLOverride: opts.GitLabBaseURLOverride}),
-		generic: NewGenericGitProvider(opts.Store), store: opts.Store, ask: r.Ask,
+	r := &Registry{policy: opts.Policy, baseURL: opts.BaseURL, public: opts.Policy.NewTransport("")}
+	if r.private = r.public; len(opts.Policy.AllowPrivateHosts) > 0 && !opts.Policy.AllowAllForTests {
+		r.private = newPrivateAllowedTransport()
 	}
 	r.rest = &elsewhere{ask: r.Ask}
 	switch opts.Provider {
 	case "", ProviderGitHub:
 		r.github = NewGitHubProvider(opts.GitHub)
 		r.github.ask = r.Ask
-		r.provider, r.rest = r.github, r.tokens
+		r.provider = r.github
 	case ProviderNone:
 	default:
 		for _, h := range opts.Hosts {
@@ -78,11 +77,6 @@ func (r *Registry) For(ref RepoRef) Host {
 		return r.provider
 	}
 	return r.rest
-}
-
-// AboutHost is what people read about a host by its name.
-func (r *Registry) AboutHost(host string) Integration {
-	return r.About(RepoRef{Host: host, HostKind: DetectHostKind(host)})
 }
 
 // builtIn tells about the hosts that a server with GitHub knows.
@@ -152,12 +146,6 @@ func (r *Registry) MayPush(ctx context.Context, q PushQuestion) error {
 	return nil
 }
 
-// GitLab returns the underlying GitLabProvider.
-func (r *Registry) GitLab() *GitLabProvider { return r.tokens.gitlab }
-
-// Policy returns the DialPolicy enforced by this registry.
-func (r *Registry) Policy() DialPolicy { return r.policy }
-
 // askTimeout bounds one question to a host.
 const askTimeout = 10 * time.Second
 
@@ -165,11 +153,11 @@ const askTimeout = 10 * time.Second
 // login or without one ("" = as anybody). An *APIError is the host's answer when it refuses; any
 // other error means it didn't answer.
 func (r *Registry) Ask(ctx context.Context, ref RepoRef, username, secret string) error {
-	if !r.policy.AllowsProbePort(ref.Host) {
-		return errPortRefused
+	root, client, err := r.GitAt(ref, askTimeout)
+	if err != nil {
+		return err
 	}
-	address, client := r.ProbeTargetURL(ref, askTimeout)
-	a, err := githttp.Ask(ctx, client, address, username, secret)
+	a, err := githttp.Ask(ctx, client, root+"/info/refs?service=git-upload-pack", username, secret)
 	if err != nil {
 		return err
 	}
@@ -192,67 +180,39 @@ func (r *Registry) Ask(ctx context.Context, ref RepoRef, username, secret string
 	return refused
 }
 
-// ProbeTargetURL builds the HTTPS Smart Git info/refs endpoint and an SSRF-guarded HTTP client
-// honoring this registry's DialPolicy (and any test-only base URL override).
-func (r *Registry) ProbeTargetURL(ref RepoRef, timeout time.Duration) (string, *http.Client) {
-	base := "https://" + ref.Host
-	targetHost := ref.Host
-	if r.baseOvr != nil {
-		if ovr := strings.TrimRight(strings.TrimSpace(r.baseOvr(ref.Host)), "/"); ovr != "" {
-			base = ovr
-			if u, err := url.Parse(ovr); err == nil && u.Host != "" {
-				targetHost = u.Host
+// GitAt is where git finds ref over https, and a client that goes nowhere else (DialPolicy). An error means that this server may
+// not talk to the host.
+func (r *Registry) GitAt(ref RepoRef, timeout time.Duration) (root string, client *http.Client, err error) {
+	if !r.policy.AllowsProbePort(ref.Host) {
+		return "", nil, errPortRefused
+	}
+	base, host := "https://"+ref.Host, ref.Host
+	if r.baseURL != nil {
+		if other := strings.TrimRight(strings.TrimSpace(r.baseURL(ref.Host)), "/"); other != "" {
+			base = other
+			if u, err := url.Parse(other); err == nil && u.Host != "" {
+				host = u.Host
 			}
 		}
 	}
-	client := r.GitLab().httpClient(ref.Host)
-	if timeout > 0 {
-		cp := *client
-		cp.Timeout = timeout
-		client = &cp
-	}
-	if targetHost != ref.Host && r.policy.AllowAllForTests {
-		client = r.policy.NewHTTPClient(targetHost, timeout)
-	}
-	return base + "/" + ref.RepoPath + ".git/info/refs?service=git-upload-pack", client
+	return base + "/" + ref.RepoPath + ".git", r.policy.NewHTTPClientWithTransport(host, timeout, r.transport(host)), nil
 }
 
-// Resolve parses repoURL and returns what reads its repository and change requests for the acting person. Its kind is
-// refined on the way, for example by the token they saved.
+// transport is shared by all requests that go out in the same way.
+func (r *Registry) transport(host string) *http.Transport {
+	if r.policy.AllowsPrivateHost(host) {
+		return r.private
+	}
+	return r.public
+}
+
+// Resolve parses repoURL and returns what reads its repository and change requests for the acting person.
 func (r *Registry) Resolve(ctx context.Context, repoURL string, auth AuthContext) (RepoRef, Provider, error) {
 	ref, err := ParseURL(repoURL)
 	if err != nil {
 		return RepoRef{}, nil, err
 	}
 	return r.For(ref).Provider(ctx, auth, ref)
-}
-
-// DetectResult describes everything known about a Git URL (static detection + saved token status
-// + optional live probe).
-type DetectResult struct {
-	Ref          RepoRef      `json:"ref"`
-	HasToken     bool         `json:"hasToken"`
-	TokenHost    string       `json:"tokenHost,omitempty"`
-	AccountLogin string       `json:"accountLogin,omitempty"`
-	CloudReady   bool         `json:"cloudReady"`
-	Probe        *ProbeResult `json:"probe,omitempty"`
-}
-
-// Detect inspects repoURL for the person of auth. probe: a host whose kind isn't known may be asked for it.
-func (r *Registry) Detect(ctx context.Context, auth AuthContext, repoURL string, probe bool) (DetectResult, error) {
-	ref, err := ParseURL(repoURL)
-	if err != nil {
-		return DetectResult{}, err
-	}
-	h := r.For(ref)
-	if d, ok := h.(DetectHost); ok {
-		return d.Detect(ctx, auth, ref, probe)
-	}
-	a, err := h.Access(ctx, AccessRequest{AuthContext: auth, Ref: ref, API: true})
-	if err != nil {
-		return DetectResult{}, err
-	}
-	return DetectResult{Ref: ref, HasToken: a.State == AccessOK, AccountLogin: a.Login, CloudReady: a.Usable()}, nil
 }
 
 // Login is the login git can use on the host itself for the person. ok is false for a host that has none: it is asked with
@@ -264,60 +224,4 @@ func (r *Registry) Login(ctx context.Context, auth AuthContext, ref RepoRef) (lo
 	}
 	login, err = h.Login(ctx, auth, ref)
 	return login, true, err
-}
-
-// DefaultBranch asks the host's API for the default branch, "" when it doesn't tell. shown is ref with the kind its answers
-// showed. A token that was saved for plain Git is never sent to an API, and a host that only looks like GitLab is asked
-// without any login.
-func (r *Registry) DefaultBranch(ctx context.Context, auth AuthContext, shown RepoRef, login Login) string {
-	var from Provider = r.GitLab()
-	switch h := r.For(shown); {
-	case h != Host(r.tokens):
-		_, p, err := h.Provider(ctx, auth, shown)
-		if err != nil {
-			return ""
-		}
-		from = p
-	case shown.HostKind != HostGitLab || login.Kind == HostGeneric:
-		return ""
-	case login.Kind != HostGitLab:
-		auth.ActingUserID = ""
-	}
-	auth.AllowAnonymous = true
-	info, err := from.RepoInfo(ctx, shown, auth)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(info.DefaultBranch)
-}
-
-// ByHeaders is ref with the kind that the headers of an answer show, when it isn't known. That is a hint for people: a saved
-// token never goes to another address because of it.
-func ByHeaders(ref RepoRef, h http.Header) RepoRef {
-	if ref.HostKind != HostGeneric {
-		return ref
-	}
-	if h.Get("X-Gitlab-Meta") != "" || h.Get("X-Gitlab-Feature-Category") != "" {
-		ref.HostKind = HostGitLab
-	}
-	for _, c := range h.Values("Set-Cookie") {
-		if strings.Contains(strings.ToLower(c), "_gitlab_session") {
-			ref.HostKind = HostGitLab
-		}
-	}
-	return ref
-}
-
-// Refine asks a host whose kind isn't known, without any login, whether it is GitLab: a token for plain Git is never sent
-// to an address of an API.
-func (r *Registry) Refine(ctx context.Context, ref RepoRef) RepoRef {
-	if ref.HostKind != HostGeneric || r.For(ref) != Host(r.tokens) {
-		return ref
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
-	if pr, err := r.GitLab().ProbeHost(ctx, ref.Host, "", TokenPAT); err == nil && pr.Detected {
-		ref.HostKind = pr.HostKind
-	}
-	return ref
 }

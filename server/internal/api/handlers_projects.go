@@ -222,7 +222,8 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		cwd = made
 	}
 
-	// gitCheck: whether the cloud can clone the project of a folder on a device.
+	// found, gitCheck: whether the cloud can clone the project of a folder on a device.
+	var found *protocol.ProjectFolderCheck
 	var gitCheck *protocol.ProjectGitCheck
 	clonedFresh := false
 	if !cloud && repoURL != "" {
@@ -246,13 +247,13 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 			}
 			// Decided before anything is cloned: a clone that only the device's own Git login can make
 			// is the person's alone (TON-369).
-			_, check := s.checkProjectGitAddress(r, wsID, repoURL)
-			gitCheck = &check
-			if _, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, gitCheck); !ok {
+			address, check := s.checkProjectGitAddress(r, wsID, repoURL)
+			found, gitCheck = &protocol.ProjectFolderCheck{Check: check, OnlyYou: !check.OK}, &check
+			if _, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, address == "", found); !ok {
 				return
 			}
 			// As the person who asks: their account, and on their own computer its git login.
-			clonedPath, err := s.cloneAsPerson(auth.WithCause(ctx, s.causedBy(r)), execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
+			clonedPath, err := s.cloneAsPerson(auth.WithCauseOf(ctx, s.cause(r)), execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, "clone_failed", err.Error())
 				return
@@ -320,11 +321,12 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		}
 		picked := selectedFolders(paths...)
 		picked[0].address = repoURL
-		addresses, check, decided := s.decideFolders(w, r, wsID, tgtForClone, execTarget, picked, scope, in.NotChecked)
-		if !decided {
-			return
+		out := protocol.ProjectFolderCheck{OnlyYou: true, Check: protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The Git remote wasn't checked"}}
+		var addresses []string
+		if !in.NotChecked {
+			addresses, out = s.checkFolders(r, wsID, execTarget, picked)
 		}
-		repoURL, gitCheck = "", check
+		repoURL, found, gitCheck = "", &out, &out.Check
 		if len(addresses) > 0 {
 			repoURL = addresses[0]
 			for i := range extraAdd {
@@ -334,11 +336,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 	} else if gitCheck != nil && !gitCheck.OK {
 		repoURL = ""
 	}
-	onlyUserID, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, gitCheck)
+	onlyUserID, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, !s.onProvider(repoURL), found)
 	if !ok {
 		return
 	}
-	if why := (protocol.Project{Name: name, TargetID: targetID, RepoURL: repoURL, OnlyUserID: onlyUserID}).PlaceProblem(tgtForClone); why != "" {
+	if why := s.withAddress(protocol.Project{Name: name, TargetID: targetID, OnlyUserID: onlyUserID}, repoURL).PlaceProblem(tgtForClone); why != "" {
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, why)
 		return
 	}
@@ -349,11 +351,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		Name:            name,
 		Slug:            strings.TrimSpace(in.Slug),
 		Description:     strings.TrimSpace(in.Description),
-		Cwd:                  cwd,
-		RepoURL:              repoURL,
-		CreatedByUserID:      s.callerUserID(r),
-		OnlyUserID:           onlyUserID,
-		DefaultBranch:        defaultBranch,
+		Cwd:             cwd,
+		RepoURL:         repoURL,
+		CreatedByUserID: s.callerUserID(r),
+		OnlyUserID:      onlyUserID,
+		DefaultBranch:   defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
 		DefaultRouteID:  strings.TrimSpace(in.DefaultRouteID),
@@ -367,7 +369,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		return
 	}
 	if len(extraAdd) > 0 {
-		if _, err := s.db.AddProjectFolders(ctx, created.ID, extraAdd); err != nil {
+		if _, err := s.db.AddProjectFolders(ctx, created, extraAdd); err != nil {
 			_ = s.db.DeleteProject(ctx, created.ID)
 			if errors.Is(err, db.ErrTooManyFolders) {
 				writeTooManyFolders(w)
@@ -452,7 +454,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if in.toCloud() && in.addressAfter(before) == "" {
+	if in.toCloud() && !s.onProvider(in.addressAfter(before)) {
 		writeError(w, http.StatusBadRequest, "validation_error", "only a project with a repository can move to the cloud")
 		return
 	}
@@ -488,13 +490,13 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	// An address that works opens other devices and the cloud, also in the same request.
 	stays := before
 	if address.set {
-		stays.RepoURL = address.address
+		stays = s.withAddress(stays, address.address)
 	}
 	if wanted.TargetID != before.TargetID && s.refuseProjectPlace(r.Context(), w, stays, wanted.TargetID) {
 		return
 	}
 
-	asItIs, oldAddress := s.shareableAsItIs(r.Context(), before), ""
+	oldAddress := ""
 	updated, err := s.db.EditCheckedProject(r.Context(), before.ID, others, func(now *protocol.Project) error {
 		saved := *now
 		oldAddress = saved.RepoURL
@@ -506,11 +508,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case in.moves() && (saved.TargetID != before.TargetID || saved.Cwd != before.Cwd),
-			(in.toCloud() || address.set) && isCloudProject(*now) && now.RepoURL == "",
+			(in.toCloud() || address.set) && isCloudProject(*now) && !s.onProvider(now.RepoURL),
 			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())),
 			!s.canAccessProject(auth.FromContext(r.Context()), saved),
-			in.Shared != nil && asItIs && saved.TargetID != before.TargetID,
-			saved.OnlyUserID != "" && now.RepoURL == "" && ((in.Shared != nil && !asItIs) || now.TargetID != saved.TargetID):
+			!s.onProvider(now.RepoURL) && (in.Shared != nil || now.TargetID != saved.TargetID || saved.OnlyUserID != before.OnlyUserID):
 			return db.ErrConflict // what was checked above isn't true any more
 		}
 		if in.Shared != nil {

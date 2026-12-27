@@ -25,24 +25,20 @@ import {
 import type {
   Outcome,
   OutcomeEvent,
-  OutcomeIssueLink,
+  OutcomeLink,
   OutcomeReading,
   OutcomeThreadLink,
   ThreadStatus,
 } from "@ton618/core";
-import { Hint, Pressable,
+import { Pressable,
   Button,
   CardEmpty,
-  DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   MetaLine,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   PropertyChip,
   SectionLabel,
   Skeleton,
@@ -57,6 +53,7 @@ import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
 import { InlineCodeText } from "./outcome-action-card";
+import { OutcomeWorkList } from "./outcome-work-list";
 import { OutcomeAnsweredRow, OutcomeDecisionCards } from "./outcome-decision-asks";
 import { budgetDecisionQaFor } from "./outcome-decision-ask-model";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
@@ -96,7 +93,9 @@ export type OutcomeDetailAction =
   | "adjust"
   | "edit-in-chat"
   | "approve-plan"
-  | "reject-plan";
+  | "reject-plan"
+  | "approve-proof"
+  | "reject-proof";
 
 export interface OutcomeDetailViewProps {
   outcome: Outcome;
@@ -109,6 +108,8 @@ export interface OutcomeDetailViewProps {
   pendingAction?: OutcomeDetailAction | null;
   onNavigateThread?: (threadId: string) => void;
   onOpenIssue?: (issue: IssueTabRef) => void;
+  /** Takes a thread or an issue out of the outcome, after a question. Without it there is no Unlink. */
+  onUnlink?: (link: OutcomeLink) => Promise<boolean>;
   /** Open the crew threads behind it (Activity "View threads"). */
   onViewThreads?: () => void;
   /** Open the owning captain (its chip). */
@@ -136,6 +137,7 @@ export function OutcomeDetailView({
   pendingAction = null,
   onNavigateThread,
   onOpenIssue,
+  onUnlink,
   onViewThreads,
   onOpenCaptain,
   showCaptain: _showCaptain = false,
@@ -160,7 +162,6 @@ export function OutcomeDetailView({
   const progress = outcome.progress ?? outcomeProgress(outcome.baseline, outcome.target, outcome.current);
   const level = budgetLevel(outcome.budget);
   const threads = outcome.links.filter((l): l is OutcomeThreadLink => l.kind === "thread");
-  const issues = outcome.links.filter((l): l is OutcomeIssueLink => l.kind === "issue");
   const canManage = outcome.canManage !== false;
   const from = rangeStartMs(range, now, trackingStart);
   const shownEvents = React.useMemo(
@@ -277,10 +278,12 @@ export function OutcomeDetailView({
           )}
           <div className="grid grid-cols-3 gap-3 border-t-[0.5px] border-border-1 pt-3">
             <Figure label="Baseline" value={formatMetricValue(outcome.baseline, outcome.unit)} />
-            <Figure
-              label={<Hint text={`${outcome.direction === "lower" ? "Lower is better" : "Higher is better"}${outcome.cadence ? ` · checks ${outcome.cadence}` : ""}`}>Target</Hint>}
-              value={formatMetricValue(outcome.target, outcome.unit)}
-            />
+            <Figure label="Target" value={formatMetricValue(outcome.target, outcome.unit)}>
+              <span data-slot="outcome-target-meta" className="text-micro text-muted-foreground-3">
+                {outcome.direction === "lower" ? "Lower is better" : "Higher is better"}
+                {outcome.cadence ? ` · checks ${outcome.cadence}` : ""}
+              </span>
+            </Figure>
             <Figure label="Progress" value={progress == null ? "–" : `${Math.round(progress * 100)}%`}>
               <span className="relative mt-1 h-1 w-full overflow-hidden rounded-full bg-secondary">
                 <span
@@ -368,47 +371,12 @@ export function OutcomeDetailView({
         </section>
       )}
 
-      {/* Work: crew threads and issues */}
-      <section className="flex flex-col gap-2">
-        <SectionLabel>Threads and issues</SectionLabel>
-        {threads.length + issues.length === 0 ? (
-          <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-            <CardEmpty>Nothing started yet</CardEmpty>
-          </div>
-        ) : (
-          <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-            {threads.map((t) => (
-              <div key={t.id} data-slot="outcome-thread-row" className="flex min-h-10 min-w-0 items-center gap-2 px-2.5 py-1.5">
-                <ThreadEntityChip
-                  variant="reference"
-                  className="min-w-0 flex-1 px-1.5 py-1 text-label"
-                  onNavigateThread={onNavigateThread ? (id) => onNavigateThread(id) : undefined}
-                  thread={{ id: t.id, code: t.code, title: t.title, status: t.status as ThreadStatus }}
-                />
-                {t.costUsd != null && t.costUsd > 0 && (
-                  <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">{formatUsd(t.costUsd, { cents: true })}</span>
-                )}
-                <span className="w-14 shrink-0 pr-1.5 text-right text-micro text-muted-foreground-3 tabular-nums">
-                  {formatRelativeTime(t.lastActivityAt)}
-                </span>
-              </div>
-            ))}
-            {issues.map((iss) => (
-              <Pressable
-                key={iss.id}
-                type="button"
-                data-slot="outcome-issue-row"
-                onClick={() => onOpenIssue?.({ id: iss.id, code: iss.code })}
-                className="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 px-4 py-2 text-left outline-none transition-colors duration-100 hover:bg-card-hover focus-visible:bg-card-hover"
-              >
-                <IssueStatusIcon status={iss.status} size={13} />
-                <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{iss.code}</span>
-                <span className="min-w-0 flex-1 truncate text-label text-foreground">{iss.title}</span>
-              </Pressable>
-            ))}
-          </div>
-        )}
-      </section>
+      <OutcomeWorkList
+        outcome={outcome}
+        onUnlink={canManage ? onUnlink : undefined}
+        onNavigateThread={onNavigateThread}
+        onOpenIssue={onOpenIssue}
+      />
 
       {/* Report */}
       {outcome.report && (
@@ -456,7 +424,7 @@ export function OutcomeDetailView({
   );
 }
 
-function Figure({ label, value, children }: { label: React.ReactNode; value: string; children?: React.ReactNode }): React.JSX.Element {
+function Figure({ label, value, children }: { label: string; value: string; children?: React.ReactNode }): React.JSX.Element {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="truncate text-caption text-muted-foreground-2">{label}</span>
@@ -532,59 +500,6 @@ export function OutcomeHeaderActions({
 function budgetChipLabel(budget: Outcome["budget"]): string {
   const t = formatBudgetSpent(budget).text;
   return t.charAt(0).toUpperCase() + t.slice(1);
-}
-
-/** A small inline confirm: the action never runs on the first click. */
-export function ConfirmButton({
-  label,
-  icon,
-  title,
-  description,
-  confirmLabel,
-  destructive = false,
-  busy = false,
-  onConfirm,
-}: {
-  label: string;
-  icon?: React.ReactNode;
-  title: string;
-  description?: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  busy?: boolean;
-  onConfirm: () => void;
-}): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="sm" intent={destructive ? "danger" : "default"} disabled={busy} />}>
-        {busy ? <DotGridLoader size={9} label={label} /> : icon}
-        {label}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64">
-        <div className="flex flex-col gap-1">
-          <span className="text-label font-medium text-foreground">{title}</span>
-          {description && <span className="text-caption text-muted-foreground-2">{description}</span>}
-        </div>
-        <div className="flex justify-end gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="outline"
-            intent={destructive ? "danger" : "default"}
-            size="sm"
-            onClick={() => {
-              setOpen(false);
-              onConfirm();
-            }}
-          >
-            {confirmLabel}
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -730,6 +645,12 @@ export function activityRows(
           return { ...base, icon: FileText, text: <>{who(ev)} updated the plan</> };
         case "plan_change":
           return { ...base, icon: FileText, text: <>{who(ev)} proposed a plan change{ev.summary ? ` · ${ev.summary}` : ""}</> };
+        case "proof_change":
+          return { ...base, icon: FileText, text: <>{who(ev)} proposed a new proof{ev.summary ? ` · ${ev.summary}` : ""}</> };
+        case "proof_set":
+          return { ...base, icon: FileText, text: <>{who(ev)} approved the new proof</> };
+        case "proof_rejected":
+          return { ...base, icon: CircleX, text: <>{who(ev)} kept the current proof</> };
         case "met":
           return {
             ...base,

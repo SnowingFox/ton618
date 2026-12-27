@@ -593,7 +593,7 @@ func TestDeleteCaptainCleansUpUniqueDriveBlobs(t *testing.T) {
 	}
 
 	tokens := map[string]auth.Principal{
-		"tok_owner": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: owner.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+		"tok_owner": {Kind: auth.PrincipalUser, SessionID: "s-owner", ClientKind: "web", WorkspaceID: ws.ID, UserID: owner.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
 	}
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"

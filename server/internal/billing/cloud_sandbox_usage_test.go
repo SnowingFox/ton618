@@ -77,7 +77,7 @@ func TestSandboxUsage(t *testing.T) {
 	run("x", theirs.ID, 8, 16384, noon, 7)                              // somebody else's
 	run("y", "", 8, 16384, noon, 3)                                     // a snapshot build, nobody's
 	// The reader may open these two; the thread of sandbox b was taken from them.
-	open := map[string]billing.ReportThread{mine.ID: {Code: mine.Code, Title: "mine", ProjectID: "prj", ShowsCost: true}, theirs.ID: {Code: theirs.Code, Title: "theirs", ShowsCost: true}}
+	open := map[string]billing.ReportThread{mine.ID: {Code: mine.Code, Title: "mine", ShowsCost: true}, theirs.ID: {Code: theirs.Code, Title: "theirs", ShowsCost: true}}
 	threads := func(context.Context, []string) (map[string]billing.ReportThread, error) { return open, nil }
 	q := billing.SummaryQuery{From: noon.Add(-24 * time.Hour), To: noon.Add(24 * time.Hour), Location: shanghai, ViewerUserID: user, Threads: threads}
 	if out, err := l.SandboxUsage(ctx, ws, q); err != nil || out != nil {
@@ -106,7 +106,7 @@ func TestSandboxUsage(t *testing.T) {
 		t.Errorf("sizes %+v", out.Sizes)
 	}
 	// A thread that they can't open any more counts, without its name or its sandbox.
-	if want := []protocol.CloudUsageOfThread{{ThreadID: mine.ID, ThreadCode: mine.Code, ThreadTitle: "mine", ProjectID: "prj", Seconds: 17 * 60, UnitSeconds: 34 * 60, Sandboxes: 3, Micros: 1700, LastSandboxID: "d" + ws},
+	if want := []protocol.CloudUsageOfThread{{ThreadID: mine.ID, ThreadCode: mine.Code, ThreadTitle: "mine", Seconds: 17 * 60, UnitSeconds: 34 * 60, Sandboxes: 3, Micros: 1700, LastSandboxID: "d" + ws},
 		{Seconds: 600, UnitSeconds: 2400, Sandboxes: 1, Micros: 1000}}; fmt.Sprint(out.Threads) != fmt.Sprint(want) {
 		t.Errorf("threads %+v", out.Threads)
 	}

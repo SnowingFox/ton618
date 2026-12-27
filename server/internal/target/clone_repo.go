@@ -16,7 +16,7 @@ func CloneRepoWithToken(ctx context.Context, execTarget ExecutionTarget, repoURL
 }
 
 // CloneRepoWithCredential clones repoURL like CloneRepo, authenticating with username + token
-// for this one clone (e.g. "x-access-token" for GitHub, "oauth2" for GitLab). The token travels
+// for this one clone (e.g. "x-access-token" for GitHub, "oauth2" elsewhere). The token travels
 // on stdin (never argv, the environment of `docker exec`, the remote URL or a git config file):
 // the script reads it into a shell variable that only a one-shot credential helper reads, and
 // the helper chain is reset (`-c credential.helper=`) so the target's own helpers (osxkeychain,

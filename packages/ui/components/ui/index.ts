@@ -205,4 +205,3 @@ export {
   type SideSheetPresentation,
 } from "./side-sheet"
 export { PropertyChip, MetaLine, PROPERTY_CHIP, PROPERTY_CHIP_STATIC, SEGMENT_CHIP, FIELD_CHIP } from "./property-chip"
-export { Hint, type HintProps } from "./hint"

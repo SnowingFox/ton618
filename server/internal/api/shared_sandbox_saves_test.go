@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -25,12 +24,13 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-const savesToken = "glpat-shared-saves-0123456789"
+const savesToken = "forge-shared-saves-0123456789"
 
 // savedDisk is a shared sandbox with real checkouts of two threads, the real saver, and a Git host that only the server can
 // reach: in the sandbox, origin leads nowhere and there is no credential.
 type savedDisk struct {
 	*sharedDisk
+	forge             *forge
 	remote, root      string
 	ownerDir, joinDir string
 	pushes            atomic.Int32
@@ -69,7 +69,7 @@ func (d *savedDisk) at(branch, name string) string {
 
 func newSavedDisk(t *testing.T) *savedDisk {
 	t.Helper()
-	d := &savedDisk{sharedDisk: newSharedDisk(t, "https://gitlab.example.com/team/app.git")}
+	d := &savedDisk{sharedDisk: newSharedDisk(t, "https://forge.example.com/team/app.git")}
 	d.mayPush.Store(true)
 	ctx := t.Context()
 	base := t.TempDir()
@@ -120,15 +120,13 @@ func newSavedDisk(t *testing.T) *savedDisk {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(host.Close)
-	d.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: d.store, Policy: githost.DialPolicy{AllowAllForTests: true}, GitLabBaseURLOverride: func(string) string { return host.URL }}))
+	d.forge = newForge(func() string { return host.URL }, map[string]string{d.creator.ID: savesToken})
+	d.srv.SetGitHosts(d.forge.reg)
 	box, err := grants.NewSecretBox(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.store.SetSecretSealer(box)
-	if _, err := d.store.SaveUserGitHostToken(ctx, db.GitHostTokenRow{UserID: d.creator.ID, Host: "gitlab.example.com", HostKind: "gitlab", TokenKind: "pat", AccessToken: savesToken, AllowSandbox: true}); err != nil {
-		t.Fatal(err)
-	}
 	coord := turn.NewCoordinator(d.store, d.srv.nodeHub, harness.NewRegistry(nil), nil, nil)
 	d.srv.coordinator = coord
 	d.srv.wireCloneTokenSources()
@@ -241,9 +239,9 @@ func TestAServerSaveAsksWhatHoldsNow(t *testing.T) {
 		says   string
 		later  func(d *savedDisk) // after that it works ("" = never)
 	}{
-		"the person lost the right to push": {func(d *savedDisk) { d.sql(`DELETE FROM user_git_host_tokens WHERE user_id = $1`, d.creator.ID) }, "gitlab.example.com", nil},
+		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "has to connect Forge to use team/app", nil},
 		"the project has another repository": {func(d *savedDisk) {
-			d.sql(`UPDATE projects SET repo_url = 'https://gitlab.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
+			d.sql(`UPDATE projects SET repo_url = 'https://forge.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
 		}, "another project, repository or branch", nil},
 		"the thread has another branch": {func(d *savedDisk) { d.sql(`UPDATE threads SET branch = 'ton/c' WHERE id = $1`, d.joined.ID) }, "another project, repository or branch",
 			func(d *savedDisk) { d.sql(`UPDATE threads SET branch = 'ton/b' WHERE id = $1`, d.joined.ID) }},
@@ -335,7 +333,7 @@ func TestCommandsGetNoCredentialFromAServerSave(t *testing.T) {
 	d := newSavedDisk(t)
 	id := node.NodeIdentity{NodeID: sandbox.NodeIDFor(d.st.Row.ID), Kind: "sandbox", MachineID: d.st.Row.ID, WorkspaceID: d.teamWS.ID}
 	ask := func(threadID string) error {
-		_, err := d.srv.brokerCredential(id, node.CredentialRequestPayload{Protocol: "https", Host: "gitlab.example.com", Path: "team/app.git", Action: "write", ThreadID: threadID})
+		_, err := d.srv.brokerCredential(id, node.CredentialRequestPayload{Protocol: "https", Host: "forge.example.com", Path: "team/app.git", Action: "write", ThreadID: threadID})
 		return err
 	}
 	if err := ask(d.joined.ID); err != nil {
@@ -492,9 +490,9 @@ func TestAServerSaveAsksAgainRightBeforeItWrites(t *testing.T) {
 	}{
 		"the thread has another branch": {func(d *savedDisk) { d.sql(`UPDATE threads SET branch = 'ton/c' WHERE id = $1`, d.joined.ID) }, "another project, repository or branch"},
 		"the project has another repository": {func(d *savedDisk) {
-			d.sql(`UPDATE projects SET repo_url = 'https://gitlab.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
+			d.sql(`UPDATE projects SET repo_url = 'https://forge.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
 		}, "another project, repository or branch"},
-		"the person lost the right to push": {func(d *savedDisk) { d.sql(`DELETE FROM user_git_host_tokens WHERE user_id = $1`, d.creator.ID) }, "gitlab.example.com"},
+		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "has to connect Forge to use team/app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newSavedDisk(t)

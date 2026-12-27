@@ -713,6 +713,7 @@ export function QuestionTray({
               {allowSkip === true && <Kbd className="hidden sm:inline-flex">Esc</Kbd>}
             </Button>
           )}
+          <span className="hidden truncate text-[11.5px] text-muted-foreground-3 md:inline">{hint}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {multi && step > 0 && (
@@ -732,7 +733,6 @@ export function QuestionTray({
               variant="primary"
               size="sm"
               data-slot="question-primary"
-              title={hint || undefined}
               className="px-3 md:px-3"
               disabled={primaryDisabled}
               onClick={handlePrimary}

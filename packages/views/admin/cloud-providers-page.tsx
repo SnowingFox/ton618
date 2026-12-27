@@ -48,11 +48,11 @@ export function AdminCloudProvidersPage(): React.JSX.Element {
     <div data-slot="admin-cloud-providers" className="flex min-w-0 flex-col gap-8">
       <AdminPageHeader
         title="Cloud providers"
+        description="New machines start on the first healthy service in priority order and fail over on errors. A machine stays on the service it started on."
       />
 
       <SettingsSection
         title="Services"
-        hint="A sandbox starts on the first healthy service, in this order, and stays there"
         description={
           overview.data?.envSeeded
             ? "The default service comes from the E2B_* environment and is read-only here."

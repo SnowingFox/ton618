@@ -81,7 +81,7 @@ describe("WorkstreamsPage", () => {
   });
 
   test("keeps the empty creation action separate from an empty personal scope", () => {
-    expect(render([])).toContain("New workstream");
+    expect(render([])).toContain("Create a workstream");
     expect(render([{ ...row, issue: { ...row.issue!, status: "done" } }])).toContain("Show all workstreams");
   });
 

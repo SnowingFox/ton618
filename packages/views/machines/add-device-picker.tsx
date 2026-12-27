@@ -61,10 +61,7 @@ export interface CliWatcherContext {
 export interface AddDeviceRow {
   id: AddDeviceWay;
   label: string;
-  /** What stands at the end of the row. */
   hint: string;
-  /** What the way needs, on hover. The next step says it too. */
-  tip?: string;
 }
 
 /** The picker's rows; hints say what each way needs, in a few words. */
@@ -85,8 +82,8 @@ export function addDeviceRows(input: {
           ? `Download · ${input.version}`
           : "Download for your OS",
     },
-    { id: "cli", label: "Command line", hint: "", tip: "One command, pairs itself" },
-    { id: "ssh", label: "SSH host", hint: "", tip: "Host, user and key" },
+    { id: "cli", label: "Command line", hint: "One command, pairs itself" },
+    { id: "ssh", label: "SSH host", hint: "Host, user and key" },
   ];
 }
 
@@ -242,6 +239,7 @@ function WayList({
         aria-activedescendant={activeRow ? `add-device-way-${activeRow.id}` : undefined}
       />
       <div id="add-device-ways" role="listbox" aria-label="How do you want to add a device?" className="flex flex-col p-1.5">
+        <SectionLabel>How do you want to add a device?</SectionLabel>
         {rows.map((row, i) => (
           <Pressable
             key={row.id}
@@ -251,7 +249,6 @@ function WayList({
             aria-selected={cursor.active === i}
             data-index={i}
             data-slot={`add-device-${row.id}`}
-            title={row.tip}
             onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
             onClick={() => onPick(row.id)}
             className={cn(ROW, "transition-colors duration-100 active:bg-row-active", cursor.active === i && "bg-popover-hover")}

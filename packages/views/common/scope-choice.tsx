@@ -14,7 +14,6 @@ export function ScopeChoice({
   onChange,
   off = {},
   frozen = false,
-  labels,
   slot,
   children,
 }: React.PropsWithChildren<{
@@ -24,8 +23,6 @@ export function ScopeChoice({
   off?: Partial<Record<Scope, string>>;
   /** Shows the choice that was sent, while that is under way. */
   frozen?: boolean;
-  /** Other words for a choice, when it has to say itself who gets access. */
-  labels?: Partial<Record<Scope, string>>;
   slot: string;
 }>): React.JSX.Element {
   const refs = React.useRef<Partial<Record<Scope, HTMLElement | null>>>({});
@@ -68,7 +65,7 @@ export function ScopeChoice({
                 checked ? "bg-row-hover text-foreground" : "text-muted-foreground-2 hover:text-foreground",
               )}
             >
-              {labels?.[scope] ?? (scope === "personal" ? "Personal" : "Workspace")}
+              {scope === "personal" ? "Personal" : "Workspace"}
             </Pressable>
           );
         })}

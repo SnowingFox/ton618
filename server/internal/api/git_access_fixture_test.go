@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,8 +36,7 @@ import (
 )
 
 // gitPeople is one workspace whose members differ in what they reach (TON-371): ada pushes to
-// acme/api, bob only reads it, eve is connected without access, and dan never connected. On
-// gitlab.example.com ada and eve have saved tokens; only ada's reaches team/app.
+// acme/api, bob only reads it, eve is connected without access, and dan never connected.
 type gitPeople struct {
 	t       *testing.T
 	ctx     context.Context
@@ -57,11 +57,6 @@ type gitPeople struct {
 	target  string // a shared computer in ws
 	secret  string // local mode: the owner's local secret
 }
-
-const (
-	adaGitLabToken = "glpat-ada-0123456789"
-	eveGitLabToken = "glpat-eve-0123456789"
-)
 
 func newGitPeople(t *testing.T) *gitPeople { return newGitPeopleMode(t, "jwt") }
 
@@ -117,8 +112,8 @@ func newGitPeopleMode(t *testing.T, mode string) *gitPeople {
 
 	gl := httptest.NewServer(http.HandlerFunc(gitLabStub))
 	t.Cleanup(gl.Close)
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{GitHub: platform, Store: store,
-		Policy: githost.DialPolicy{AllowAllForTests: true}, GitLabBaseURLOverride: func(string) string { return gl.URL }}))
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{GitHub: platform,
+		Policy: githost.DialPolicy{AllowAllForTests: true}, BaseURL: func(string) string { return gl.URL }}))
 
 	connectGitHubAs(t, f.gh, platform, f.ws, f.ada, "ada-gh", 201)
 	connectGitHubAs(t, f.gh, platform, f.ws, f.bob, "bob-gh", 202)
@@ -128,12 +123,6 @@ func newGitPeopleMode(t *testing.T, mode string) *gitPeople {
 	f.gh.SetRepo(githubstub.Repo{FullName: "acme/web", Private: true, Access: map[string]githubstub.Perm{"ada-gh": githubstub.Write, "bob-gh": githubstub.Write}})
 	f.gh.SetRepo(githubstub.Repo{FullName: "open/tool"})
 	f.gh.SetInstallations(githubstub.Installation{ID: 7, Account: "acme", AccountType: "Organization"})
-	for user, tok := range map[string]string{f.ada: adaGitLabToken, f.eve: eveGitLabToken} {
-		if _, err := store.SaveUserGitHostToken(f.ctx, db.GitHostTokenRow{UserID: user, Host: "gitlab.example.com", HostKind: "gitlab",
-			TokenKind: "pat", AccessToken: tok}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return f
 }
 
@@ -179,15 +168,11 @@ func (f *sharingFixture) connectGitHub(t *testing.T, userID, login string) *gith
 	return gh
 }
 
-// gitLabStub is gitlab.example.com: team/app is private and only ada's token reaches it;
-// team/open is public.
+// gitLabStub is another Git host: team/app is private and only forgeToken reaches it; team/open is public.
 func gitLabStub(w http.ResponseWriter, r *http.Request) {
-	tok := r.Header.Get("PRIVATE-TOKEN")
-	if _, pass, ok := r.BasicAuth(); ok {
-		tok = pass
-	}
+	_, token, _ := r.BasicAuth()
 	switch {
-	case strings.Contains(r.URL.Path, "team/open"), tok == adaGitLabToken:
+	case strings.Contains(r.URL.Path, "team/open"), token == forgeToken:
 		gitRefsAnswer(w)
 	default:
 		w.WriteHeader(http.StatusUnauthorized)
@@ -290,9 +275,12 @@ func (f *gitPeople) nextTurn(threadID, sender string) liveTurn {
 	return liveTurn{thread: threadID, turn: rec.ID, token: tok}
 }
 
-func (f *gitPeople) session(userID string) string {
+func (f *gitPeople) session(userID string) string { return f.signedIn(userID, "cli") }
+
+// signedIn is a session of the web app, the desktop app or the command line.
+func (f *gitPeople) signedIn(userID, kind string) string {
 	f.t.Helper()
-	sess, _, _, err := f.authSvc.CreateSessionWithKind(f.ctx, f.ws, userID, "test", "cli")
+	sess, _, _, err := f.authSvc.CreateSessionWithKind(f.ctx, f.ws, userID, "test", kind)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -324,4 +312,18 @@ func (f *gitPeople) credential(bearer, repo, action string) (token string, statu
 	var out struct{ Password, Code string }
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return out.Password, rec.Code, out.Code
+}
+
+// smartInfoRefsWithHead is what a Git host answers when git reads a repository's branches.
+func smartInfoRefsWithHead(headBranch string, extraRefs ...string) string {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	line := func(text string) string { return fmt.Sprintf("%04x%s", len(text)+4, text) }
+	out := line("# service=git-upload-pack\n") + "0000"
+	if headBranch != "" {
+		out += line(sha+" HEAD\x00multi_ack symref=HEAD:refs/heads/"+headBranch+" agent=git/2.40\n") + line(sha+" refs/heads/"+headBranch+"\n")
+	}
+	for _, ref := range extraRefs {
+		out += line(sha + " " + ref + "\n")
+	}
+	return out + "0000"
 }

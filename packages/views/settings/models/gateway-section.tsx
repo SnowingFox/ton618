@@ -120,15 +120,15 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
               {checking
                 ? "Checking official gateway…"
                 : noneForMe
-                  ? "It has no models for you yet"
+                  ? "It has no models for you yet. Your own subscriptions and API keys work without it."
                   : listMissing
-                    ? "Your models couldn't be loaded. Refresh to try again"
+                    ? "Your models couldn't be loaded, so it isn't known what it has for you. Refresh to try again."
                   : officialActive
-                  ? `Provider list price, from ${account?.modelFree ? "your free monthly allowance, then workspace credits" : "workspace credits"}`
+                  ? `Models with no key of your own, at provider list price, billed to ${account?.modelFree ? "your free monthly allowance, then to workspace credits" : "workspace credits"}.`
                   : officialConfigured
                     ? (status?.officialReason ??
-                      "It isn't answering right now")
-                    : "The server admin sets TON618_OFFICIAL_UPSTREAM_URL"}
+                      "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
+                    : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
             </span>
           </div>
           <ConnectionStatusPill
@@ -185,6 +185,11 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 <ArrowRight className="size-3" />
               </AppLink>
             </StatusLine>
+            <StatusLine label="Scope">
+              <span className="text-caption text-muted-foreground-1">
+                Workspace-wide · Web &amp; Desktop
+              </span>
+            </StatusLine>
             {officialMakers.length > 0 && (
               <StatusLine label="Models">
                 <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
@@ -201,6 +206,13 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                       <span>{providerLabel(m.key)}</span>
                     </span>
                   ))}
+                </span>
+              </StatusLine>
+            )}
+            {!officialActive && !listMissing && (
+              <StatusLine label="Meanwhile">
+                <span className="text-caption text-muted-foreground-2">
+                  {noneForMe ? "Add an API key under Your models." : "Add an API key under Your models to use these models."}
                 </span>
               </StatusLine>
             )}

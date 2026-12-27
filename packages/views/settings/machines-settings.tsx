@@ -14,7 +14,7 @@ import {
   SettingsSection,
   toast,
 } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { AppLink, useNavigation } from "../navigation";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -33,6 +33,7 @@ export function MachinesSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Machines"
+        description="Choose the default execution target and inspect connected daemon nodes. Devices, SSH hosts and Cloud live on the Devices page."
         actions={
           <Button size="sm" variant="ghost" onClick={() => nav.push("/devices")}>
             <span>Manage devices</span>
@@ -41,10 +42,14 @@ export function MachinesSettings(): React.JSX.Element {
         }
       />
 
-      {targets.length > 0 && (
-        <SettingsSection title="Targets">
-          <SettingsCard>
-            {targets.map((target) => (
+      <SettingsSection title="Targets">
+        <SettingsCard>
+          {targets.length === 0 ? (
+            <div className="px-4 py-8 text-center text-caption text-muted-foreground-2">
+              No execution targets configured.
+            </div>
+          ) : (
+            targets.map((target) => (
               <SettingsRow
                 key={target.id}
                 icon={<Server className="size-4" />}
@@ -81,11 +86,11 @@ export function MachinesSettings(): React.JSX.Element {
                   )
                 }
               />
-            ))}
-            {!isAdmin && targets.length > 1 && <AdminOnlyNote className="px-4 py-2.5" />}
-          </SettingsCard>
-        </SettingsSection>
-      )}
+            ))
+          )}
+          {!isAdmin && targets.length > 1 && <AdminOnlyNote className="px-4 py-2.5" />}
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection title="Nodes">
         <SettingsCard>
@@ -108,6 +113,44 @@ export function MachinesSettings(): React.JSX.Element {
               }
             />
           ))}
+        </SettingsCard>
+      </SettingsSection>
+    </div>
+  );
+}
+
+export function GitSettings(): React.JSX.Element {
+  return (
+    <div className="flex flex-col gap-6">
+      <SettingsPageHeader
+        title="Git & Worktrees"
+        description="Diff viewer layout, color accessibility, and worktree isolation notes."
+      />
+
+      <SettingsSection title="Diff Presentation">
+        <SettingsCard>
+          <SettingsRow
+            title="Diff layout and colors"
+            description="Your display preferences apply across all workspaces."
+            control={
+              <AppLink
+                to="/settings/appearance"
+                className="inline-flex items-center gap-1.5 text-caption font-medium hover:underline"
+              >
+                Appearance <ArrowRight className="size-3.5" />
+              </AppLink>
+            }
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Worktree Isolation">
+        <SettingsCard>
+          <SettingsRow
+            title="Per-thread git worktrees"
+            description="Pick a branch or an isolated worktree from the Home branch selector (git repositories only; plain folders run in place)."
+            control={<Badge variant="secondary">Per-thread</Badge>}
+          />
         </SettingsCard>
       </SettingsSection>
     </div>

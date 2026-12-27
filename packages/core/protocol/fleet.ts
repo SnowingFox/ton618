@@ -204,6 +204,8 @@ export interface BotPullRequestsResponse {
   pullRequests: PullRequestInfo[];
   /** Repositories whose Git host gave no answer in time: nobody knows what is there. */
   missing?: string[];
+  /** Only what the server knew already (`known`): a request without it reads the lists again. */
+  stale?: boolean;
 }
 
 /**
@@ -301,8 +303,6 @@ export interface UsageQuery {
   from?: string;
   to?: string;
   harness?: HarnessId | "all";
-  /** Only the turns of this person (a key of byMember, which still has all of them). */
-  member?: string;
   limit?: number;
 }
 
@@ -368,8 +368,6 @@ export interface UsageAnalyticsResponse {
   totals: UsageTotals;
   byHarness: UsageBreakdownRow[];
   byModel: UsageBreakdownRow[];
-  /** By the person who sent the turn. Older servers leave it out. */
-  byMember?: UsageBreakdownRow[];
   daily: UsageDailyPoint[];
   turns: UsageTurnRow[];
 }

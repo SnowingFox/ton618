@@ -18,7 +18,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Hint,
   Input,
   Label,
   SettingsCard,
@@ -58,6 +57,11 @@ export function ApiKeysSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="API keys"
+        description={
+          officialOff
+            ? "Keys for scripts, CI and other tools: the Ton618 API. A key is shown once, when you create it."
+            : "Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
+        }
         actions={
           <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
             <Plus />
@@ -77,7 +81,7 @@ export function ApiKeysSettings(): React.JSX.Element {
           ) : keys.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <KeyRound className="size-6 text-muted-foreground-3" />
-              <p className="text-caption text-muted-foreground-2">No API keys yet</p>
+              <p className="text-caption text-muted-foreground-2">No API keys yet.</p>
               <Button size="xs" variant="outline" onClick={() => setCreateOpen(true)}>
                 Create key
               </Button>
@@ -91,7 +95,7 @@ export function ApiKeysSettings(): React.JSX.Element {
       {!officialOff && (
         <SettingsSection
           title="Official API"
-          hint="For an Anthropic or OpenAI SDK: one of these base URLs, and a key with the Model gateway scope"
+          description="Call models through Ton618 with a key that has the gateway scope. Usage is metered to this workspace."
         >
           <SettingsCard>
             <div className="flex flex-col gap-3 px-4 py-3">
@@ -101,6 +105,10 @@ export function ApiKeysSettings(): React.JSX.Element {
                   <CopyField key={entry.label} label={entry.label} value={entry.url} />
                 ))}
               </div>
+              <p className="text-micro text-muted-foreground-2">
+                Point an Anthropic or OpenAI SDK at these base URLs and pass the key
+                as the API key.
+              </p>
             </div>
           </SettingsCard>
         </SettingsSection>
@@ -266,6 +274,9 @@ function CreateApiKeyDialog({
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>Create API key</DialogTitle>
+            <DialogDescription>
+              Give the key only the scopes it needs.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="flex flex-col gap-1.5">
@@ -302,7 +313,10 @@ function CreateApiKeyDialog({
                       onChange={() => toggleScope(opt.id)}
                       className="mt-0.5 accent-[var(--color-primary)]"
                     />
-                    <span className="min-w-0 text-caption font-medium text-foreground"><Hint text={opt.description} side="right">{opt.label}</Hint></span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-caption font-medium text-foreground">{opt.label}</span>
+                      <span className="text-micro text-muted-foreground-2">{opt.description}</span>
+                    </span>
                   </label>
                 );
               })}

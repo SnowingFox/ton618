@@ -52,6 +52,8 @@ type OutcomeUpdate struct {
 	// AllowedStatuses, when non-empty, requires the outcome's current status (checked atomically
 	// under the row lock AND in the UPDATE WHERE clause) to be one of these, else returns ErrConflict.
 	AllowedStatuses []protocol.OutcomeStatus
+	// BeforeApproval applies it only while no budget is approved, else returns ErrConflict.
+	BeforeApproval bool
 	// CancelPendingReason, when non-empty, declines pending outcome_requests inside the same tx.
 	CancelPendingReason string
 	Events              []OutcomeEventInput
@@ -72,9 +74,13 @@ func (d *DB) UpdateOutcome(ctx context.Context, outcomeID string, u OutcomeUpdat
 
 func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u OutcomeUpdate) error {
 	var ws, currentStatus string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id, status FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
-		Scan(&ws, &currentStatus); err != nil {
+	var approved bool
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status, budget_approved_at IS NOT NULL FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&ws, &currentStatus, &approved); err != nil {
 		return mapNotFound(err)
+	}
+	if u.BeforeApproval && approved {
+		return ErrConflict
 	}
 	if len(u.AllowedStatuses) > 0 {
 		allowed := false
@@ -108,6 +114,9 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		m := strings.TrimSpace(*u.Metric)
 		if m == "" {
 			return outcomeInvalid("metric can't be empty")
+		}
+		if len(m) > 200 {
+			return outcomeInvalid("metric is too long (200 characters at most)")
 		}
 		set("metric", m)
 	}

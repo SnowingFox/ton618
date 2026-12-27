@@ -4,7 +4,7 @@ const AUTOMATIONS_NOTE =
   'An automation is a stored prompt that runs on a schedule (cron in an IANA timezone, at most every 5 minutes, DST-safe) or once at a time, and on demand (Run now). It runs as its owner, with their access and models. A captain automation wakes the captain (one standing thread) or starts a crew thread per run; a project automation starts a project thread per run or reuses one. Runs missed while ton618 was down fold into one run; over --max-per-day a run is recorded as skipped. Every run is a normal thread turn.';
 
 const AUTOMATIONS_AGENT =
-  'Captains: when your owner wants something done on a schedule, confirm the name, schedule and instructions with them first, then `ton automations create`. Created from a turn, it waits for your owner to approve it in ton618 and stays off until then.';
+  'Captains: when your owner wants something done on a schedule, confirm the name, schedule and instructions with them first, then `ton automations create`. What `ton` or an API key creates or copies is a draft: it stays off until your owner approves it in the web or the desktop app. So does an automation whose instructions, schedule, place or model you change.';
 
 export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
   name: 'automations',
@@ -13,13 +13,13 @@ export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['automations list [--captain <id|me>] [--project <id>] [--all] [--mine]', "Automations (inside a captain: that captain's), with schedule, state and next run"],
     ['automations show <id>', 'Settings, instructions and the latest runs'],
-    ["automations create --name '...' --instructions '...' [--captain <id|me> | --project <id>] <schedule>", 'Create one (from a captain turn it waits for approval)'],
-    ['automations update <id> [same flags]', 'Change it; schedule flags replace its triggers'],
+    ["automations create --name '...' --instructions '...' [--captain <id|me> | --project <id>] <schedule>", 'Create a draft. It is switched on in the web or the desktop app'],
+    ['automations update <id> [same flags]', 'Change it; schedule flags replace its triggers. A changed automation is a draft again, except for its name and description'],
     ['automations run <id>', 'Run now, as its owner (skipped when the daily cap is reached)'],
     ['automations test <id>', 'A test run in a fresh thread, ignoring the daily cap'],
-    ['automations enable|disable|restore <id>', 'Turn it on or off (turning on restarts the schedule from now)'],
+    ['automations enable|disable|restore <id>', 'Turn it off. Turning it on is done in the web or the desktop app'],
     ['automations runs <id> [--limit N]', 'Run history: ran, skipped + reason, failed + reason, folded runs, thread, cost'],
-    ['automations approve|reject <id>', "Decide a captain's draft (people only)"],
+    ['automations approve|reject <id>', "Decide a captain's draft. Only a person can approve it, in the web or the desktop app"],
     ['automations delete <id> [--yes]', 'Delete it and its run history (people only)'],
   ],
   optionGroups: [

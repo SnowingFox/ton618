@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ---------------------------------------------------------------------------
@@ -90,10 +91,7 @@ func (d *Driver) do(ctx context.Context, meta sandbox.CallMeta, op, method, path
 	_ = json.Unmarshal(raw, &ae)
 	msg := strings.TrimSpace(ae.Message)
 	if msg == "" {
-		msg = strings.TrimSpace(string(raw))
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
+		msg = textcut.Start(strings.TrimSpace(string(raw)), 200)
 	}
 	pe := &sandbox.ProviderError{Op: op, Status: resp.StatusCode, Message: msg, ProviderRequestID: res.ProviderRequestID}
 	switch {

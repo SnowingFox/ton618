@@ -505,7 +505,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
 		var ok bool
-		created, first, ok = s.sendFirstMessage(w, r, created, nil, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
+		created, first, ok = s.sendFirstMessage(w, r, created, nil, nil, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			return turn.StartTurnInput{Message: in.InitialMessage, Attachments: s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), UserID: uid}.CausedAs(s.cause(r))
 		})
 		if !ok {
@@ -573,6 +573,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			in.Archived != nil || in.BotConfig != nil || in.IsCaptain != nil) {
 		s.auditDenied(r, auth.FromContext(ctx), "agent changing its own runtime settings "+existing.ID)
 		writeError(w, http.StatusForbidden, "forbidden", "an agent may change only its own name, description, avatar and pin; ask your owner to change runtime, model, permissions, project or crew settings")
+		return
+	}
+
+	if raisesCrewLimit(existing, in.BotConfig) && !s.requirePerson(w, r, appAction{"raise the crew limit", "Raise it", captainPage(existing.ID)}) {
+		return
+	}
+	if in.IsCaptain != nil && !*in.IsCaptain && !s.requirePerson(w, r, demoteCaptain(existing.ID)) {
 		return
 	}
 

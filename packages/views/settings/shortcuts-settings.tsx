@@ -9,18 +9,18 @@ import {
 import { SettingsPageHeader } from "./settings-page-header";
 
 const GLOBAL_SHORTCUTS = [
-  { title: "Open Command Palette", keys: ["⌘", "K"] },
-  { title: "New Thread", keys: ["⌘", "N"] },
-  { title: "Toggle Sidebar", keys: ["⌘", "B"] },
-  { title: "Open Settings", keys: ["⌘", ","] },
+  { title: "Open Command Palette", description: "Search threads, switch themes, and jump anywhere.", keys: ["⌘", "K"] },
+  { title: "New Thread", description: "Jump straight to the Home composer.", keys: ["⌘", "N"] },
+  { title: "Toggle Sidebar", description: "Collapse or expand the thread sidebar.", keys: ["⌘", "B"] },
+  { title: "Open Settings", description: "Open searchable workbench preferences.", keys: ["⌘", ","] },
 ];
 
-const COMPOSER_SHORTCUTS: { title: string; hint?: string; keys: string[] }[] = [
-  { title: "Submit Prompt", keys: ["Enter"] },
-  { title: "Insert Newline", keys: ["⇧", "Enter"] },
-  { title: "Force Submit", hint: "Sends also when Enter makes a new line", keys: ["⌘", "Enter"] },
-  { title: "Slash Commands", keys: ["/"] },
-  { title: "File Mentions", keys: ["@"] },
+const COMPOSER_SHORTCUTS = [
+  { title: "Submit Prompt", description: "Send prompt (or steer when running).", keys: ["Enter"] },
+  { title: "Insert Newline", description: "Add a line break inside the composer.", keys: ["⇧", "Enter"] },
+  { title: "Force Submit", description: "Submit regardless of Enter-to-send setting.", keys: ["⌘", "Enter"] },
+  { title: "Slash Commands", description: "Toggle /plan, /fast, /compact, or /clear.", keys: ["/"] },
+  { title: "File Mentions", description: "Fuzzy-search files on the selected Devbox target.", keys: ["@"] },
 ];
 
 export function ShortcutsSettings(): React.JSX.Element {
@@ -28,6 +28,7 @@ export function ShortcutsSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Shortcuts"
+        description="Keyboard bindings for fast navigation across web and desktop."
       />
 
       <SettingsSection title="Global">
@@ -36,6 +37,7 @@ export function ShortcutsSettings(): React.JSX.Element {
             <SettingsRow
               key={item.title}
               title={item.title}
+              description={item.description}
               control={
                 <KbdGroup>
                   {item.keys.map((k) => (
@@ -54,7 +56,7 @@ export function ShortcutsSettings(): React.JSX.Element {
             <SettingsRow
               key={item.title}
               title={item.title}
-              hint={item.hint}
+              description={item.description}
               control={
                 <KbdGroup>
                   {item.keys.map((k) => (

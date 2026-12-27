@@ -115,6 +115,7 @@ export function AdminRunsPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Executions"
+        description="Agent runs across every thread and machine. Open one for its trace."
         actions={<Segmented label="Status" options={STATUS_FILTERS} value={status} onChange={setStatus} />}
       />
       <AdminTable

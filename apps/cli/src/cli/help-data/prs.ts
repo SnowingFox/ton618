@@ -8,7 +8,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['prs list [options]', 'List pull requests with state, stack position, checks, branches, and diff'],
     ['prs stack [options]', 'Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew\'s layers'],
-    ['prs create --title "..." [options]', 'Push HEAD and open a PR with your connected GitHub or GitLab account (no gh login), optionally stack on another PR and link an issue'],
+    ['prs create --title "..." [options]', 'Push HEAD and open a PR with your connected GitHub account (no gh login), optionally stack on another PR and link an issue'],
     ['prs restack [options]', 'Rebase stacked layers bottom-up onto their parents, branch chains first, else PR stacks (--dry-run, --push)'],
     ['prs land [<branch>] [options]', 'Merge a finished layer into its parent or batch branch (fast-forward or --squash), then re-parent and restack its children'],
     ['prs track [<branch>] --base <parent>', 'Record a branch as a layer on <parent> (done for you by --base on crew/worktree creation)'],

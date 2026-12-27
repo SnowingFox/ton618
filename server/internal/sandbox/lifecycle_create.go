@@ -111,10 +111,15 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 				return nil, &GateError{Code: protocol.CloudErrLimitReached, Err: failed[len(failed)-1], Place: p, transient: true}
 			}
 			if !slices.ContainsFunc(failed, func(err error) bool { return !errors.Is(err, ErrNoRoom) }) {
+				if req.Waits {
+					return nil, accountFull(req, db.CloudSandboxRow{}, ErrCloudFull)
+				}
 				return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
 			}
 			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.ReplaceAll(errors.Join(failed...).Error(), "\n", "; "))
 			return refuse(protocol.CloudErrSandboxStartFailed, protocol.CloudEndCreateFailed, protocol.CloudEventCreateFailed, err)
+		case full && req.Waits:
+			return nil, accountFull(req, db.CloudSandboxRow{}, ErrCloudFull)
 		case full:
 			return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
 		case deletes:
@@ -127,7 +132,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		return nil, err
 	}
 	limits := s.limitsFor(req.OwnerUserID)
-	limits.Waits = req.Waits
+	limits.Waits, limits.KeptTaken = req.Waits, s.keptTaken(req)
 	outcome, err := s.admitCreate(ctx, row, limits, s.serviceAdmissions(usable, sizeID),
 		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
 			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
@@ -151,7 +156,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 	row = outcome.Row
 	s.emit(row)
 	if outcome.RefusedCode != "" {
-		if outcome.Place != nil {
+		if outcome.Place != nil && outcome.Place.PauseHelps() {
 			s.logSandbox(row, "admission refused: %s", outcome.RefusedCode)
 			req.progress(protocol.SandboxStageFailed, row.Error, &row)
 			return nil, placeErr(outcome.Place, row)

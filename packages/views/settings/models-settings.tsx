@@ -79,6 +79,7 @@ function ReaderModelsSettings(): React.JSX.Element {
     <div className="flex flex-col gap-8">
       <SettingsPageHeader
         title="Models"
+        description={<span className="block text-balance max-sm:max-w-[calc(100vw-96px)]">Your models are private. Workspace models are shared.</span>}
         actions={
           <Button
             variant="ghost"

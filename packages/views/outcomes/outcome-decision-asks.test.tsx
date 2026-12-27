@@ -133,6 +133,15 @@ describe("outcome decision asks (TON-341)", () => {
     expect(outcomeDecisionAsks(withApproval)).toEqual([]);
   });
 
+  test("a new proof is asked with its whole text, and each request is a question of its own", () => {
+    const ask = (id: string, requestedByName?: string) =>
+      outcomeDecisionAsks(outcome({ status: "running", pendingProof: { id, proof: "p90 of the last 14 days", requestedByName, requestedAt: "2026-12-27T09:00:00Z" } }, { approved: true }))[0]!;
+    expect(ask("p1", "Nora")).toMatchObject({ kind: "proof", key: "proof:p1", title: "New proof", prompt: "p90 of the last 14 days", askedBy: "Nora" });
+    expect(ask("p1").options.map((o) => [o.label, o.answer])).toEqual([["Approve", "Approved"], ["Keep current", "Kept the current proof"]]);
+    expect(ask("p2").key).not.toBe(ask("p1").key);
+    expect(ask("p2").askedBy).toBeTruthy();
+  });
+
   test("answers read like the issue's answered ask", () => {
     expect(budgetAnswer({ approve: true, asked: "$5" })).toBe("Approved $5");
     expect(budgetAnswer({ approve: true, asked: "$80", granted: "$40", note: " start small " })).toBe(

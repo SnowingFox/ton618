@@ -40,9 +40,9 @@ func TestFirstMessageWaitsForItsComputer(t *testing.T) {
 			off.Store(true)
 			c := e.serverOnNodes(switchedNodes{stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, off})
 			th := e.thread(false)
-			res, offline, err := c.StartOrKeep(ctx, th.ID, turn.StartTurnInput{Message: "count the refunds", UserID: db.DefaultUserID, Source: src})
-			if err != nil || !offline || res.Turn != nil || res.Queued == nil || res.Queued.Held {
-				t.Fatalf("first message = %+v, offline %v, %v, want it stored", res, offline, err)
+			res, why, err := c.StartOrKeep(ctx, th.ID, turn.StartTurnInput{Message: "count the refunds", UserID: db.DefaultUserID, Source: src})
+			if err != nil || why != turn.KeptOffline || res.Turn != nil || res.Queued == nil || res.Queued.Held {
+				t.Fatalf("first message = %+v, %q, %v, want it stored", res, why, err)
 			}
 			for range 12 { // other start errors are given up after 5
 				c.SweepQueues(ctx)
@@ -66,16 +66,37 @@ func TestFirstMessageWaitsForItsComputer(t *testing.T) {
 	}
 }
 
-// Only an offline computer makes it wait. Anything else is an error, and nothing is stored.
+// Somebody found the new thread and was faster: the first message waits behind that turn and is not lost.
+func TestFirstMessageBehindAnotherTurn(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	c := e.server()
+	th := e.thread(false)
+	if _, err := c.StartOrHold(ctx, th.ID, turn.StartTurnInput{Message: "faster", UserID: db.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	res, why, err := c.StartOrKeep(ctx, th.ID, turn.StartTurnInput{Message: "first", UserID: db.DefaultUserID})
+	if err != nil || why != turn.KeptBehind || res.Queued == nil {
+		t.Fatalf("first message = %+v, %q, %v, want it stored", res, why, err)
+	}
+	e.finish <- struct{}{}
+	e.waitStarted()
+	if got := e.messages(th.ID); len(got) != 2 || got[1] != "first" {
+		t.Fatalf("turns = %q", got)
+	}
+}
+
+// Anything else is an error, and nothing is stored.
 func TestFirstMessageThatCannotBeSentIsNotKept(t *testing.T) {
 	e := newHoldEnv(t)
 	ctx := context.Background()
 	c := e.server()
 	th := e.thread(false)
 	bad := []protocol.TurnAttachment{{ID: "a", Kind: "image", Name: "a.png", MimeType: "image/png"}}
-	res, offline, err := c.StartOrKeep(ctx, th.ID, turn.StartTurnInput{Message: "look", UserID: db.DefaultUserID, Attachments: bad})
-	if !errors.Is(err, turn.ErrInvalidInput) || offline || res.Queued != nil {
-		t.Fatalf("first message = %+v, offline %v, %v", res, offline, err)
+	res, why, err := c.StartOrKeep(ctx, th.ID, turn.StartTurnInput{Message: "look", UserID: db.DefaultUserID, Attachments: bad})
+	if !errors.Is(err, turn.ErrInvalidInput) || why != "" || res.Queued != nil {
+		t.Fatalf("first message = %+v, %q, %v", res, why, err)
 	}
 	if q := c.QueuedMessages(ctx, th.ID); len(q) != 0 || len(e.messages(th.ID)) != 0 {
 		t.Fatalf("queue = %+v", q)

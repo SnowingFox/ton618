@@ -278,129 +278,135 @@ export function WorkspaceSettings(): React.JSX.Element {
       {canAdmin && <WorkspaceInviteLinks workspaceId={workspaceId} />}
 
       {/* Invitations */}
-      {(canAdmin || invitations.length > 0) && (
-        <SettingsSection
-          title="Invitations"
-          hint={inviteEmails ? undefined : "This server sends no email. They see it when they sign in with that address"}
-        >
-          <SettingsCard>
-            {canAdmin && (
-              <form
-                onSubmit={handleSendInvite}
-                className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-end"
-              >
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <Label htmlFor="ws-invite-email" className="text-micro text-muted-foreground-2">
-                    Email address
+      <SettingsSection
+        title="Invitations"
+        description={
+          inviteEmails
+            ? "Invite teammates by email."
+            : "Invite teammates by email address. This server doesn't send email, so they see the invitation when they sign in with that address. Use an invite link to share it yourself."
+        }
+      >
+        <SettingsCard>
+          {canAdmin && (
+            <form
+              onSubmit={handleSendInvite}
+              className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-end"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Label htmlFor="ws-invite-email" className="text-micro text-muted-foreground-2">
+                  Email address
+                </Label>
+                <Input
+                  id="ws-invite-email"
+                  className="h-7"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="teammate@company.com"
+                  required
+                />
+              </div>
+
+              <div className="flex items-end gap-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="ws-invite-role" className="text-micro text-muted-foreground-2">
+                    Role
                   </Label>
-                  <Input
-                    id="ws-invite-email"
-                    className="h-7"
-                    type="email"
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    placeholder="teammate@company.com"
-                    required
-                  />
-                </div>
-
-                <div className="flex items-end gap-2">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ws-invite-role" className="text-micro text-muted-foreground-2">
-                      Role
-                    </Label>
-                    <Select
-                      value={inviteRole}
-                      onValueChange={(v) => {
-                        if (v === "member" || v === "admin") setInviteRole(v);
-                      }}
-                    >
-                      <SelectTrigger size="sm" id="ws-invite-role" className="w-28 capitalize">
-                        <SelectValue>{inviteRole}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="member">Member</SelectItem>
-                        <SelectItem value="admin">Admin</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <Button variant="plate" size="sm"
-                    type="submit"
-                    disabled={createInvitation.isPending || !inviteEmail.trim() || !workspaceId}
+                  <Select
+                    value={inviteRole}
+                    onValueChange={(v) => {
+                      if (v === "member" || v === "admin") setInviteRole(v);
+                    }}
                   >
-                    {createInvitation.isPending ? (
-                      <>
-                        <DotGridLoader size={12} label="Sending invitation" />
-                        <span>Sending…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="size-3.5" />
-                        <span>{inviteEmails ? "Send invite" : "Invite"}</span>
-                      </>
-                    )}
-                  </Button>
+                    <SelectTrigger size="sm" id="ws-invite-role" className="w-28 capitalize">
+                      <SelectValue>{inviteRole}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="member">Member</SelectItem>
+                      <SelectItem value="admin">Admin</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-              </form>
-            )}
 
-            {loading || invitationsQuery.isLoading ? (
-              <RowsSkeleton count={1} />
-            ) : (
-              invitations.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                <Button variant="plate" size="sm"
+                  type="submit"
+                  disabled={createInvitation.isPending || !inviteEmail.trim() || !workspaceId}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <IconTile className="rounded-full text-muted-foreground-1">
-                      <Mail className="size-3.5" />
-                    </IconTile>
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-label font-medium text-foreground">
-                          {inv.email}
-                        </span>
-                        <Pill tone="outline" className="capitalize">
-                          {inv.role}
-                        </Pill>
-                      </div>
-                      <span className="truncate text-micro text-muted-foreground-2">
-                        {inv.invitedByName ? `Invited by ${inv.invitedByName} · ` : ""}
-                        Expires {formatDate(inv.expiresAt)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {canAdmin && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      disabled={revokeInvitation.isPending}
-                      onClick={() => {
-                        if (!workspaceId) return;
-                        revokeInvitation.mutate(
-                          { workspaceId, invId: inv.id },
-                          {
-                            onSuccess: () =>
-                              toast.success(`Revoked invitation for ${inv.email}`),
-                            onError: (err) => toast.error(err.message),
-                          },
-                        );
-                      }}
-                    >
-                      <X className="size-3.5" />
-                      <span>Revoke</span>
-                    </Button>
+                  {createInvitation.isPending ? (
+                    <>
+                      <DotGridLoader size={12} label="Sending invitation" />
+                      <span>Sending…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="size-3.5" />
+                      <span>{inviteEmails ? "Send invite" : "Invite"}</span>
+                    </>
                   )}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {loading || invitationsQuery.isLoading ? (
+            <RowsSkeleton count={1} />
+          ) : invitations.length === 0 ? (
+            <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
+              No pending invitations.
+            </div>
+          ) : (
+            invitations.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <IconTile className="rounded-full text-muted-foreground-1">
+                    <Mail className="size-3.5" />
+                  </IconTile>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-label font-medium text-foreground">
+                        {inv.email}
+                      </span>
+                      <Pill tone="outline" className="capitalize">
+                        {inv.role}
+                      </Pill>
+                    </div>
+                    <span className="truncate text-micro text-muted-foreground-2">
+                      {inv.invitedByName ? `Invited by ${inv.invitedByName} · ` : ""}
+                      Expires {formatDate(inv.expiresAt)}
+                    </span>
+                  </div>
                 </div>
-              ))
-            )}
-          </SettingsCard>
-        </SettingsSection>
-      )}
+
+                {canAdmin && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={revokeInvitation.isPending}
+                    onClick={() => {
+                      if (!workspaceId) return;
+                      revokeInvitation.mutate(
+                        { workspaceId, invId: inv.id },
+                        {
+                          onSuccess: () =>
+                            toast.success(`Revoked invitation for ${inv.email}`),
+                          onError: (err) => toast.error(err.message),
+                        },
+                      );
+                    }}
+                  >
+                    <X className="size-3.5" />
+                    <span>Revoke</span>
+                  </Button>
+                )}
+              </div>
+            ))
+          )}
+        </SettingsCard>
+      </SettingsSection>
     </div>
   );
 }

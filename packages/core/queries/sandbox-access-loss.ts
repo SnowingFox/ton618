@@ -86,7 +86,7 @@ function asShownBy(detail: CloudSandboxDetail, { queryKey: [, kind, of], state: 
         const { thread, threadId } = sandbox;
         const shared = Object.fromEntries(SHARED_THREAD_FIELDS.map((field) => [field, sandbox[field]]));
         const memory = data as CloudMemory;
-        return { ...memory, sandboxes: memory.sandboxes.map((sb) => (sb.id === sandbox.id ? { ...sb, threadId, threadCode: thread?.code, threadTitle: thread?.title, projectId: thread && sb.projectId, ...shared } : sb)) };
+        return { ...memory, sandboxes: memory.sandboxes.map((sb) => (sb.id === sandbox.id ? { ...sb, threadId, threadCode: thread?.code, threadTitle: thread?.title, ...shared } : sb)) };
       }
     }
   };

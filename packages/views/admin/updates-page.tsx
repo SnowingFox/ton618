@@ -21,6 +21,7 @@ import {
 import { AdminNotice, AdminPageHeader, KeyValueGrid, useNow } from "./admin-shared";
 
 const MINUTES = [5, DEFAULT_TURN_HOLD_MINUTES, 30, 45, MAX_TURN_HOLD_MINUTES];
+const DESCRIPTION = "Hold new turns while you install an update, so none is cut off.";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -46,8 +47,8 @@ export function turnHoldSummary(hold: TurnHold, check: { now: number; checkedAt:
     return `${held} A sandbox is starting. Wait for it before you install the update.`;
   }
   if (hold.waitingMessages > 0) return "New turns start again. The waiting ones start a few at a time.";
-  if (hold.endedReason === "expired") return `The last hold ended by itself at ${clock(hold.endedAt)}.`;
-  return "";
+  if (hold.endedReason === "expired") return `New turns start normally. The last hold ended by itself at ${clock(hold.endedAt)}.`;
+  return "New turns start normally.";
 }
 
 /** Holding new turns for an update (TON-386, server operator only). */
@@ -62,7 +63,7 @@ export function AdminUpdatesPage(): React.JSX.Element {
   if (forbidden) {
     return (
       <div className="flex min-w-0 flex-col gap-6">
-        <AdminPageHeader title="Updates" />
+        <AdminPageHeader title="Updates" description={DESCRIPTION} />
         <AdminNotice title="Server operator only">Updates are installed by whoever runs this server, not by workspace admins.</AdminNotice>
       </div>
     );
@@ -74,10 +75,10 @@ export function AdminUpdatesPage(): React.JSX.Element {
     : "";
   return (
     <div data-slot="admin-updates" className="flex min-w-0 flex-col gap-8">
-      <AdminPageHeader title="Updates" />
+      <AdminPageHeader title="Updates" description={DESCRIPTION} />
       <SettingsSection
         title="New turns"
-        hint="Hold them while you install an update, so that none is cut off. Running turns finish, and what arrives meanwhile runs afterwards, in order"
+        description="While they are held, running turns finish. New messages, crew updates, automations and timers are saved and run afterwards, in order."
       >
         <SettingsCard>
           <div className="flex flex-col gap-4 px-4 py-4">

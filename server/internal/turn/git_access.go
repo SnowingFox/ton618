@@ -74,6 +74,7 @@ type GitAccess struct {
 	// opens when the host has a page of its own.
 	Message, Fix string
 	Button       *protocol.FixButton
+	NeedsCode    bool // with this refusal nobody is offered to start without the code
 	// About is what people read about the host. Without it (tests) the hosts that every server knows count.
 	About githost.Integration
 	// Left: the person isn't in the workspace any more, in words. A public repository is usable all the same.
@@ -132,6 +133,7 @@ type gitAccessError struct {
 	message, fix string
 	button       *protocol.FixButton
 	problem      *GitHostProblem // the host couldn't be asked
+	needsCode    bool            // see GitAccess.NeedsCode
 }
 
 func (e *gitAccessError) Error() string { return e.message }
@@ -152,7 +154,7 @@ func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, 
 		return a, &gitAccessError{fix: protocol.CheckoutFixRetry, problem: p,
 			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": " + why}
 	case !a.OwnComputer && !a.Usable:
-		return a, &gitAccessError{message: a.Message, fix: a.Fix, button: a.Button}
+		return a, &gitAccessError{message: a.Message, fix: a.Fix, button: a.Button, needsCode: a.NeedsCode}
 	}
 	return a, nil
 }
@@ -181,9 +183,12 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	if err != nil || strings.TrimSpace(proj.RepoURL) == "" {
 		return true
 	}
+	parent, empty := strings.TrimSpace(thread.ParentThreadID), false
 	if isCloudTarget(l.tgtCfg) {
 		// A side chat works in its parent's sandbox, so the choice is the parent's.
-		if empty, err := c.startsWithoutCode(ctx, firstNonEmptyStr(strings.TrimSpace(thread.ParentThreadID), thread.ID)); err == nil && empty {
+		row, err := c.codeChoice(ctx, firstNonEmptyStr(parent, thread.ID))
+		empty = err == nil && row.Mode == cloudModeEmpty
+		if empty && (parent != "" || !row.CodeWanted) {
 			return true // a person let it start without the repository
 		}
 	}
@@ -204,8 +209,8 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)
 	rep.fixUserID = gitperson.From(ctx)
 	rep.buttonOf(err)
-	if isCloudTarget(l.tgtCfg) && strings.TrimSpace(thread.ParentThreadID) == "" && !c.hasLiveSandbox(ctx, thread.ID) {
-		rep.failMissing(&codeMissingError{line: denied.message, fix: denied.fix, without: protocol.CheckoutWithoutCode})
+	if isCloudTarget(l.tgtCfg) && parent == "" && (empty || !c.hasLiveSandbox(ctx, thread.ID)) {
+		rep.failMissing(&codeMissingError{line: denied.message, fix: denied.fix, without: withoutAfter(err, empty), back: empty})
 	} else {
 		rep.fail(denied.message, denied.fix)
 	}

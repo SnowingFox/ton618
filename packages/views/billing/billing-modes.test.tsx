@@ -15,8 +15,7 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { BillingSettings } from "../settings/billing-settings";
-import { cloudTimeLeft } from "../settings/usage/cloud-time-left";
-import { creditsLeft } from "../settings/usage/credits-left";
+import { UsageSummarySections } from "../settings/usage/usage-summary-sections";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import { FALLBACK_PLANS } from "./billing-shared";
 
@@ -156,7 +155,8 @@ describe("Billing and Usage modes (TON-214)", () => {
     const qc = seedClient(account);
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml.split("can’t be bought on this server yet")).toHaveLength(2); // said once
+    expect(billingHtml).toContain("Payments aren’t set up yet");
+    expect(billingHtml).toContain("Paid plans open once payments are set up on this server.");
     expect(billingHtml).toContain("Included machine minutes");
     expect(billingHtml).toContain("Included model credits");
     expect(billingHtml).toContain("Model credits");
@@ -166,11 +166,14 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("$100");
     expect(billingHtml).toContain("$200");
     expect(billingHtml).toContain("Current plan");
-    expect(billingHtml).toContain("When credits run out");
+    expect(billingHtml).toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    expect(creditsLeft(account, makeSummary(account))).toMatchObject({ label: "Credits left", value: "$0" });
-    expect(cloudTimeLeft(makeSummary(account), undefined).lines).toEqual([["Your plan", "No Cloud time"]]);
+    const usageHtml = renderWithClient(qc, <UsageSummarySections />);
+    expect(usageHtml).toContain("Workspace credits");
+    expect(usageHtml).toContain("Cloud time");
+    expect(usageHtml).toContain("Your plan has no Cloud time");
+    expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
   });
 
   test("included Max plan with Official off hides sales copy, prices, downgrade buttons and Official credits", () => {
@@ -199,11 +202,17 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).not.toContain("Current plan");
     expect(billingHtml).not.toContain("$200");
     expect(billingHtml).not.toContain("$20");
-    expect(billingHtml).not.toContain("When credits run out");
+    expect(billingHtml).not.toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    expect(creditsLeft(account, makeSummary(account, true))).toBeNull();
-    expect(cloudTimeLeft(makeSummary(account, true), undefined).value).toBe("300,000 min");
+    const usageHtml = renderWithClient(qc, <UsageSummarySections />);
+    expect(usageHtml).toContain("Cloud time");
+    expect(usageHtml).toContain("300,000 minutes left");
+    expect(usageHtml).toContain("Cloud charges");
+    expect(usageHtml).not.toContain("Workspace credits");
+    expect(usageHtml).not.toContain("Runs out first");
+    expect(usageHtml.toLowerCase()).not.toContain("workspace credits");
+    expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
   });
 
   test("local-mode included Lite plan marks only Free and Lite as Included, not Pro or Max", () => {

@@ -13,31 +13,23 @@ import {
 
 const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 
-export interface DateRangePickerProps<P extends string> {
+export interface DateRangePickerProps {
   from?: string;
   to?: string;
   active: boolean;
   onApply: (range: { from: string; to: string }) => void;
-  /** Ranges without days of their own, above the calendar. */
-  presets: readonly { id: P; label: string }[];
-  /** The range that is chosen now, also when it is none of them. */
-  preset: string;
-  onPreset: (id: P) => void;
 }
 
 /**
  * Single-month range calendar: first click sets the start, second the end
  * (hover previews the span); Apply commits. Future days are disabled.
  */
-export function DateRangePicker<P extends string>({
+export function DateRangePicker({
   from,
   to,
   active,
   onApply,
-  presets,
-  preset,
-  onPreset,
-}: DateRangePickerProps<P>): React.JSX.Element {
+}: DateRangePickerProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const isPhone = useIsPhone();
   const today = React.useMemo(() => toLocalISODate(new Date()), []);
@@ -83,8 +75,7 @@ export function DateRangePicker<P extends string>({
       ? from === to
         ? formatDay(from)
         : `${formatDay(orderDays(from, to).from)} – ${formatDay(orderDays(from, to).to)}`
-      : presets.find((p) => p.id === preset)?.label;
-  const chosen = label !== undefined;
+      : "Custom";
 
   const monthLabel = new Date(view.year, view.month0, 1).toLocaleDateString(undefined, {
     month: "long",
@@ -94,37 +85,19 @@ export function DateRangePicker<P extends string>({
   // Matches a ViewTabs chip (TON-171): hairline plate at rest, secondary fill when selected.
   const triggerClass = cn(
     "inline-flex h-(--h-control-sm) shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 px-2.5 text-caption font-medium transition-[color,background-color,box-shadow] duration-100 ease-out max-sm:px-2",
-    chosen
+    active
       ? "bg-secondary text-foreground"
       : "bg-button text-muted-foreground-1 shadow-plate hover:bg-button-hover hover:text-foreground",
   );
   const triggerContent = (
     <>
       <CalendarDays className="size-3.5" />
-      {chosen && <span className="tabular-nums">{label}</span>}
+      <span className={cn("tabular-nums", !active && "max-sm:sr-only")}>{label}</span>
     </>
   );
 
   const calendar = (
     <>
-        <div className="flex gap-1 border-b-[0.5px] border-border-1 pb-1.5">
-          {presets.map((p) => (
-            <Button
-              key={p.id}
-              type="button"
-              variant="ghost"
-              size={isPhone ? "sm" : "xs"}
-              aria-pressed={preset === p.id}
-              className={cn("flex-1", preset === p.id ? "bg-secondary text-foreground" : "text-muted-foreground-1")}
-              onClick={() => {
-                onPreset(p.id);
-                setOpen(false);
-              }}
-            >
-              {p.label}
-            </Button>
-          ))}
-        </div>
         <div className={cn("flex items-center gap-1", isPhone ? "h-11 px-1" : "h-7")}>
           <Button
             type="button"
@@ -236,10 +209,10 @@ export function DateRangePicker<P extends string>({
   if (isPhone) {
     return (
       <>
-        <Pressable type="button" className={triggerClass} onClick={() => setOpen(true)} aria-label={label ? `Range: ${label}` : "Choose a range"}>
+        <Pressable type="button" className={triggerClass} onClick={() => setOpen(true)} aria-label="Custom range">
           {triggerContent}
         </Pressable>
-        <PhoneSheet open={open} onOpenChange={setOpen} title="Range">
+        <PhoneSheet open={open} onOpenChange={setOpen} title="Custom range">
           <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pt-2">{calendar}</div>
         </PhoneSheet>
       </>
@@ -248,7 +221,7 @@ export function DateRangePicker<P extends string>({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Pressable type="button" className={triggerClass} aria-label={label ? `Range: ${label}` : "Choose a range"} />}>
+      <PopoverTrigger render={<Pressable type="button" className={triggerClass} />}>
         {triggerContent}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 gap-1 p-2">

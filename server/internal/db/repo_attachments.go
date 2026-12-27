@@ -221,14 +221,6 @@ func (d *DB) DeleteUploadedAttachment(ctx context.Context, id string) error {
 	return nil
 }
 
-// ReleaseThreadUploads gives the uploads bound to a thread back to those who uploaded them, as before it was created.
-func (d *DB) ReleaseThreadUploads(ctx context.Context, threadID string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE uploaded_attachments SET thread_id = NULL, attached_at = NULL WHERE thread_id = $1`, threadID); err != nil {
-		return fmt.Errorf("release uploads of a thread: %w", err)
-	}
-	return nil
-}
-
 // CountUploadedAttachmentsByBlobKey returns how many uploaded_attachments rows reference blobKey.
 // Used before deleting a content-addressed blob from storage so deduplicated attachments keep
 // their shared bytes intact while any row still references the key.

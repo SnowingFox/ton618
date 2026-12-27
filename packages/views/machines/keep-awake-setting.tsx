@@ -12,7 +12,7 @@ export function KeepAwakeSetting({ nodeId }: { nodeId: string }): React.JSX.Elem
     <SettingsGroup label="Power">
       <SettingsRow
         title="Keep awake while agents work"
-        hint="Only on the charger. On battery the Mac sleeps as usual"
+        description="Only on the charger. On battery the Mac sleeps as usual."
         control={
           <Switch
             aria-label="Keep awake while agents work"

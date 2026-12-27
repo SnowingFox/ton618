@@ -20,7 +20,9 @@ const (
 	CloudPermitPerson CloudEndPermit = "person" // a person chose to delete exactly this disk and use
 	CloudPermitDate   CloudEndPermit = "date"   // its date has passed, and so has its last save
 	CloudPermitMoved  CloudEndPermit = "moved"  // the last of the threads that shared it has moved out, right after everything on it was saved
-	CloudPermitGone   CloudEndPermit = "gone"   // the provider no longer has it: nothing is deleted
+	// CloudPermitReplaced: it was created with older settings, and everything in it was saved right before. A new one takes its place.
+	CloudPermitReplaced CloudEndPermit = "replaced"
+	CloudPermitGone     CloudEndPermit = "gone" // the provider no longer has it: nothing is deleted
 )
 
 // ErrCloudNoPermit: the sandbox was used and nothing allows its deletion. It is kept.
@@ -145,7 +147,11 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)
 					AND EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id)
 					AND NOT EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.saved_at IS NULL)
-				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)
+				WHEN 'replaced' THEN NOT nobodys AND state = 'running' AND kind = 'thread' AND settings_version < $7 AND `+cloudHolder+` = '' AND NOT `+cloudPublishes+`
+					AND NOT COALESCE(op_until > clock_timestamp(), FALSE) AND save_outcome = 'saved' AND save_use = use_count
+					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)
+					AND NOT EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id)
+				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds(), CloudSettingsNow).Scan(&ok)
 		if err != nil {
 			return fmt.Errorf("store end permit: %w", err)
 		}

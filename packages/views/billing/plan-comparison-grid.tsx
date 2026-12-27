@@ -142,7 +142,14 @@ export function PlanComparisonGrid({
   return (
     <section className="flex min-w-0 flex-col gap-2.5">
       <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
-        <h2 className="text-label font-medium text-foreground">Plans</h2>
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-label font-medium text-foreground">Plans</h2>
+          <p className="text-caption text-muted-foreground-2">
+            {official
+              ? "Included machine minutes and official model credits reset every billing cycle."
+              : "Included machine minutes reset every billing cycle."}
+          </p>
+        </div>
         {!loading && !included && (
           <BillingIntervalToggle value={interval} onChange={setInterval} />
         )}
@@ -282,8 +289,14 @@ export function PlanComparisonGrid({
               );
             })}
       </div>
-      {!loading && account && !included && checkoutAvailable && interval === "annual" && (
-        <p className="px-0.5 text-micro text-muted-foreground-2">Annual prices are shown per month and billed yearly.</p>
+      {!loading && account && !included && (
+        <p className="px-0.5 text-micro text-muted-foreground-2">
+          {!checkoutAvailable
+            ? "Paid plans open once payments are set up on this server."
+            : interval === "annual"
+              ? "Annual prices are shown per month and billed yearly."
+              : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
+        </p>
       )}
     </section>
   );

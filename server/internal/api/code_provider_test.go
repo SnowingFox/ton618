@@ -24,8 +24,8 @@ func onServerAt(t *testing.T, provider, at string) (*gitPeople, *madeUpHost) {
 	t.Helper()
 	t.Setenv("TON618_CODE_PROVIDER", provider)
 	f, h := newGitPeople(t), &madeUpHost{t: t}
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: provider, GitHub: f.srv.github, Store: f.store, Hosts: []githost.Host{h},
-		Policy: githost.DialPolicy{AllowAllForTests: true}, GitLabBaseURLOverride: func(string) string { return at }}))
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: provider, GitHub: f.srv.github, Hosts: []githost.Host{h},
+		Policy: githost.DialPolicy{AllowAllForTests: true}, BaseURL: func(string) string { return at }}))
 	return f, h
 }
 
@@ -125,7 +125,6 @@ func TestAServerWithoutGitHubNeverAsksIt(t *testing.T) {
 				{http.MethodGet, "/api/github/repos/acme/api/branches", "", http.StatusNotFound},
 				{http.MethodGet, "/api/integrations/github/repos", "", http.StatusNotFound},
 				{http.MethodPost, "/api/integrations/github/connect", "{}", http.StatusNotFound},
-				{http.MethodPost, "/api/git-hosts/tokens", `{"host":"gitlab.example.com","token":"glpat-0123456789"}`, http.StatusBadRequest},
 				{http.MethodPost, "/api/connectors", `{"kind":"github","botId":"b","github":{"repos":["acme/api"]}}`, http.StatusNotFound},
 				{http.MethodGet, "/api/projects/" + proj + "/github-issues", "", http.StatusBadGateway},
 			} {
@@ -184,6 +183,35 @@ func TestAnAddressThatIsNotOnTheProvider(t *testing.T) {
 	}
 	if h.took("access") != 0 {
 		t.Errorf("the provider was asked: %v", h.calls)
+	}
+}
+
+// A project whose address isn't on the provider is a folder on one computer: nobody can add one for the cloud, and one that is
+// there runs only where its folder is.
+func TestAnAddressElsewhereMakesAFolder(t *testing.T) {
+	f := newGitFolders(t)
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: githost.ProviderNone, GitHub: f.srv.github, Policy: githost.DialPolicy{AllowAllForTests: true}}))
+	before := len(f.gh.Calls())
+	mine := f.read(f.as(f.ada, "POST", "/api/projects/scoped", map[string]any{"name": "mine", "targetId": f.mac(f.ada), "cwd": f.folder("mine", gitHubPrivate), "scope": "personal"}), http.StatusCreated)
+	if !mine.LocalFolder || mine.RepoURL != "" || mine.OnlyUserID != f.ada || mine.RunsOn.Cloud || mine.GitCheck == nil || mine.GitCheck.Message != "This server works with no Git host" {
+		t.Errorf("her folder: local %t, %q, only for %q, runs on %+v, check %+v", mine.LocalFolder, mine.RepoURL, mine.OnlyUserID, mine.RunsOn, mine.GitCheck)
+	}
+	if rec := f.as(f.ada, "POST", "/api/projects/scoped", map[string]any{"name": "repo", "repoUrl": gitHubPublic, "scope": "personal"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no code provider") {
+		t.Errorf("a repository without a computer: %d %s", rec.Code, rec.Body)
+	}
+	old, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.ws, TargetID: f.mac(f.ada), Name: "old", Cwd: f.folder("old", gitHubPrivate), RepoURL: gitHubPrivate, CreatedByUserID: f.ada})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.read(f.as(f.ada, "GET", "/api/projects/"+old.ID, nil), http.StatusOK)
+	if !got.LocalFolder || got.RepoURL != gitHubPrivate || got.RunsOn.Cloud || got.RunsOn.AnyDevice || got.RunsOn.Devices[0] != f.mac(f.ada) {
+		t.Errorf("one from before: local %t, %q, runs on %+v", got.LocalFolder, got.RepoURL, got.RunsOn)
+	}
+	if rec := f.as(f.ada, "POST", "/api/threads", map[string]any{"projectId": old.ID, "runOn": "cloud"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errCodeDeviceOnly) {
+		t.Errorf("a thread in the cloud: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(f.gh.Calls()); n != before {
+		t.Errorf("GitHub was asked %d times", n-before)
 	}
 }
 

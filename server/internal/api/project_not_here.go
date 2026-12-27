@@ -41,7 +41,7 @@ type threadFolderFunc func(ctx context.Context, thread protocol.Thread, tgtCfg p
 // projectNotHere reports that err says the project has no folder on the thread's device.
 func projectNotHere(err error) bool {
 	var folder *turn.ProjectFolderError
-	return errors.As(err, &folder) && folder.Fix == protocol.CheckoutFixAddMachine
+	return errors.As(err, &folder) && (folder.NotHere || folder.Fix == protocol.CheckoutFixAddMachine)
 }
 
 // projectFolderFor is the project's folder when it is a place for th on its computer, by the rule its turns use, else "".

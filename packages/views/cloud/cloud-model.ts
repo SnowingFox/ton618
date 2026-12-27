@@ -258,6 +258,7 @@ const END_REASON: Record<string, string> = {
   max_run: "Reached the longest run",
   thread_deleted: "Thread deleted",
   moved: "Thread moved",
+  replaced: "Replaced by a new sandbox",
   template_outdated: "Agent version outdated",
   lost: "Lost by the provider",
   orphan: "Cleaned up",
@@ -726,11 +727,10 @@ export function gbText(mb: number): string {
   return String(Math.round(mb / 102.4) / 10);
 }
 
-/** What stands for the history in place of a sandbox's id. */
+/** `?sandbox=` of the history itself, without one opened. */
 export const SANDBOX_HISTORY = "history";
 
 /** Where the person's sandboxes are: Settings › Usage › Sandboxes, with one of them (or the history) opened. */
 export function sandboxesPath(sandbox?: string): string {
-  if (sandbox === SANDBOX_HISTORY) return "/settings/usage/history";
   return `/settings/usage${sandbox ? `?sandbox=${encodeURIComponent(sandbox)}` : ""}#sandboxes`;
 }

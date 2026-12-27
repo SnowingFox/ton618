@@ -67,14 +67,6 @@ func TestCloudMemory(t *testing.T) {
 	defer svc.Hold(ctx, st, "t", "t")(ctx)
 	hidden, theirs := start(f.viewer.ID) // the thread is the creator's own, and private
 
-	project, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", RepoURL: "https://github.com/acme/repo"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.Pool().Exec(ctx, `UPDATE threads SET project_id = $1 WHERE id = ANY($2)`, project.ID, []string{resting.ID, working.ID, hidden.ID}); err != nil {
-		t.Fatal(err)
-	}
-
 	read := func(tok string) (protocol.CloudMemory, string) {
 		t.Helper()
 		rec := f.do(tok, f.teamWS.ID, "GET", "/api/cloud/memory", nil)
@@ -99,14 +91,14 @@ func TestCloudMemory(t *testing.T) {
 		if since, err := time.Parse(time.RFC3339, u.Since); err != nil || (busy && (time.Since(since) < 9*time.Minute || time.Since(since) > 11*time.Minute)) {
 			t.Errorf("since %s, %v", u.Since, err)
 		}
-		if (!busy && u.ThreadID != resting.ID) || u.Working != busy || (u.State == protocol.CloudSandboxRunning) != busy || u.MemoryMB != size || u.Since == "" || u.ThreadCode == "" || u.ProjectID != project.ID {
+		if (!busy && u.ThreadID != resting.ID) || u.Working != busy || (u.State == protocol.CloudSandboxRunning) != busy || u.MemoryMB != size || u.Since == "" || u.ThreadCode == "" {
 			t.Errorf("%+v", u)
 		}
 	}
 	if strings.Contains(raw, "service") || strings.Contains(raw, "balance") {
 		t.Errorf("the account's numbers go to somebody who isn't the operator: %s", raw)
 	}
-	if got, raw := read(f.viewerTok); got.UsedMB != size || len(got.Sandboxes) != 1 || got.Sandboxes[0].ID != theirs.Row.ID || strings.Contains(raw, hidden.ID) || got.Sandboxes[0].ThreadTitle != "" || strings.Contains(raw, project.ID) {
+	if got, raw := read(f.viewerTok); got.UsedMB != size || len(got.Sandboxes) != 1 || got.Sandboxes[0].ID != theirs.Row.ID || strings.Contains(raw, hidden.ID) || got.Sandboxes[0].ThreadTitle != "" {
 		t.Errorf("a thread that they can't open: %s", raw)
 	}
 	if got, raw := read(f.adminTok); got.Service != nil || got.UsedMB != 0 || len(got.Sandboxes) != 0 {

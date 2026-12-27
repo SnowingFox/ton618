@@ -170,7 +170,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 		s.mountSSHHostRoutes(api)
 
-		// GitHub (first-class App) & Git host compatibility (TON-230: GitLab / self-hosted).
+		// GitHub, and the pull requests of whatever Git host the server works with.
 		s.mountGitHubRepoRoutes(api)
 		s.mountGitHubCredentialRoutes(api) // TON-348: agent pushes through the App
 		s.mountGitHostRoutes(api)
@@ -179,7 +179,6 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects", s.handleListProjects)
 		api.Post("/projects", s.handleCreateProject)
 		api.Post("/projects/scoped", s.handleCreateScopedProject)
-		api.Post("/projects/probe-git-url", s.handleProbeProjectGitURL)
 		api.Post("/projects/check-folder", s.handleCheckProjectFolder)
 		api.Get("/projects/members", s.handleListMemberProjects)
 		api.Get("/projects/{id}", s.handleGetProject)
@@ -241,6 +240,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/outcomes/{id}/readings/{rid}", s.handleEditOutcomeReading(true))
 		api.Post("/outcomes/{id}/budget/request", s.handleRequestOutcomeBudget)
 		api.Post("/outcomes/{id}/budget/decide", s.handleDecideOutcomeBudget)
+		api.Post("/outcomes/{id}/proof/decide", s.handleDecideOutcomeProof)
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
@@ -329,6 +329,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
 		api.Get("/threads/{id}/turns/{turnId}/reactions", s.handleListTurnReactions)
+		api.Get("/threads/{id}/turns/{turnId}/blocks/{blockId}/output", s.handleGetToolOutput)
 		api.Get("/threads/{id}/crew-replies/{callId}", s.handleGetCrewReply)
 		api.Post("/threads/{id}/for-owner", s.handleMarkTurnForOwner)
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
@@ -338,6 +339,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
 		api.Post("/threads/{id}/checkout/retry", s.handleRetryCheckout)
+		api.Post("/threads/{id}/checkout/code", s.handleGetThreadCode)
 		api.Post("/threads/{id}/steer", s.handleSteerTurn)
 		api.Delete("/threads/{id}/steers/{steerId}", s.handleCancelSteer)
 		api.Get("/threads/{id}/side-threads", s.handleListSideThreads)

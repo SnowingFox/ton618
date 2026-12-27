@@ -9,7 +9,7 @@ import (
 
 type key struct{}
 
-// With records the ton618 user whose GitHub or GitLab access work under ctx uses ("" = nobody).
+// With records the ton618 user whose access to the Git host work under ctx uses ("" = nobody).
 func With(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, key{}, strings.TrimSpace(userID))
 }

@@ -106,7 +106,7 @@ describe('ton automations', () => {
       preflight: 'there are open PRs',
       triggers: [{ kind: 'schedule', cron: '0 9 * * 1-5', timezone: 'Asia/Shanghai' }],
     });
-    expect(stripAnsi(output.stdout)).toContain('waits for your owner to approve it');
+    expect(stripAnsi(output.stdout)).toContain(`off until somebody approves it in the app: http://127.0.0.1:8618/automations/${AID}`);
   });
 
   test('idempotency key covers the whole request (review #9)', async () => {

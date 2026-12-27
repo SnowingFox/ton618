@@ -89,7 +89,7 @@ export function WorkspaceInviteLinks({
   return (
     <SettingsSection
       title="Invite link"
-      description="Anyone with the link can join."
+      description="Anyone with the link can sign in and request access."
     >
       <SettingsCard>
         <form
@@ -157,6 +157,10 @@ export function WorkspaceInviteLinks({
         ) : linksQuery.isError ? (
           <div className="px-4 py-6 text-caption text-destructive">
             {linksQuery.error?.message || "Could not load invite links."}
+          </div>
+        ) : links.length === 0 ? (
+          <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
+            No active invite links.
           </div>
         ) : (
           links.map((link) => (

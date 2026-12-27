@@ -331,7 +331,8 @@ type CloudThreadSyncRow struct {
 	ThreadID                string
 	WorkspaceID             string
 	ProjectID               string
-	Mode                    string // "" | "folder" | "git_overlay"
+	Mode                    string // "" | "folder" | "git_overlay" | "empty"
+	CodeWanted              bool   // the next turn gets the code (WantThreadCode), or says that it came
 	GitImported             bool
 	HandoffPending          bool
 	HandoffRequestedBy      string
@@ -364,7 +365,7 @@ type CloudThreadSyncRow struct {
 	ExpiresAt               *time.Time
 }
 
-const threadSyncSelectCols = `thread_id, workspace_id, COALESCE(project_id, ''), mode, git_imported,
+const threadSyncSelectCols = `thread_id, workspace_id, COALESCE(project_id, ''), mode, code_wanted, git_imported,
 	handoff_pending, handoff_requested_by, handoff_source_target_id, handoff_source_device_name,
 	handoff_source_path, handoff_source_branch, handoff_blob_key, handoff_sha256, handoff_summary, handoff_at,
 	folder_copy_id, folder_name, base_blob_key, base_sha256, base_summary, base_uploaded_at,
@@ -376,7 +377,7 @@ func scanCloudThreadSync(row pgx.Row) (CloudThreadSyncRow, error) {
 	var r CloudThreadSyncRow
 	var hSumRaw, bSumRaw, cSumRaw, applyRaw []byte
 	err := row.Scan(
-		&r.ThreadID, &r.WorkspaceID, &r.ProjectID, &r.Mode, &r.GitImported,
+		&r.ThreadID, &r.WorkspaceID, &r.ProjectID, &r.Mode, &r.CodeWanted, &r.GitImported,
 		&r.HandoffPending, &r.HandoffRequestedBy, &r.HandoffSourceTargetID, &r.HandoffSourceDeviceName,
 		&r.HandoffSourcePath, &r.HandoffSourceBranch, &r.HandoffBlobKey, &r.HandoffSHA256, &hSumRaw, &r.HandoffAt,
 		&r.FolderCopyID, &r.FolderName, &r.BaseBlobKey, &r.BaseSHA256, &bSumRaw, &r.BaseUploadedAt,
@@ -438,16 +439,17 @@ func (d *DB) UpsertCloudThreadSync(ctx context.Context, r CloudThreadSyncRow) (C
 			folder_copy_id, folder_name, base_blob_key, base_sha256, base_summary, base_uploaded_at,
 			base_source_target_id, base_source_device_name, base_source_path,
 			changeset_blob_key, changeset_sha256, changeset_bytes, changeset_summary, changeset_at,
-			changeset_applied_at, changeset_apply_result, pending_return_target_id, updated_at, expires_at
+			changeset_applied_at, changeset_apply_result, pending_return_target_id, updated_at, expires_at, code_wanted
 		) VALUES (
 			$1,$2,$3,$4,$5,
 			$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
 			$16,$17,$18,$19,$20,$21,$22,$23,$24,
-			$25,$26,$27,$28,$29,$30,$31,$32,NOW(),$33
+			$25,$26,$27,$28,$29,$30,$31,$32,NOW(),$33,$34
 		)
 		ON CONFLICT (thread_id) DO UPDATE SET
 			project_id = EXCLUDED.project_id,
 			mode = EXCLUDED.mode,
+			code_wanted = EXCLUDED.code_wanted,
 			git_imported = EXCLUDED.git_imported,
 			handoff_pending = EXCLUDED.handoff_pending,
 			handoff_requested_by = EXCLUDED.handoff_requested_by,
@@ -485,7 +487,7 @@ func (d *DB) UpsertCloudThreadSync(ctx context.Context, r CloudThreadSyncRow) (C
 		r.FolderCopyID, r.FolderName, r.BaseBlobKey, r.BaseSHA256, bSum, r.BaseUploadedAt,
 		r.BaseSourceTargetID, r.BaseSourceDeviceName, r.BaseSourcePath,
 		r.ChangesetBlobKey, r.ChangesetSHA256, r.ChangesetBytes, cSum, r.ChangesetAt,
-		r.ChangesetAppliedAt, applyRaw, r.PendingReturnTargetID, r.ExpiresAt))
+		r.ChangesetAppliedAt, applyRaw, r.PendingReturnTargetID, r.ExpiresAt, r.CodeWanted))
 }
 
 // --- Retention sweep (7-day expiry & orphan blob GC) ---

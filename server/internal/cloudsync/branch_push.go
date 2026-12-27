@@ -11,6 +11,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // ErrWrongBranch: the checkout is not on the thread's own branch, or that is the default branch.
@@ -202,10 +204,7 @@ func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (strin
 	case res.ExitCode == 5:
 		return "", fmt.Errorf("%w: %s", errChanged, strings.TrimSpace(res.Stderr))
 	case res.ExitCode != 0:
-		msg := strings.TrimSpace(res.Stderr)
-		if len(msg) > 400 {
-			msg = msg[:400]
-		}
+		msg := textcut.Start(strings.TrimSpace(res.Stderr), 400)
 		return "", fmt.Errorf("exit %d: %s", res.ExitCode, msg)
 	}
 	return res.Stdout, nil

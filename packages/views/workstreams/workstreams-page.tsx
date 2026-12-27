@@ -102,6 +102,7 @@ export function WorkstreamsPage(): React.JSX.Element {
               <Workflow className="size-5 text-muted-foreground-3" />
               {all.length === 0 ? (
                 <>
+                  Create a workstream to track a task on your own or with your team.
                   <Button variant="outline" size="sm" onClick={openNewWorkstreamDialog}><Plus />New workstream</Button>
                 </>
               ) : (

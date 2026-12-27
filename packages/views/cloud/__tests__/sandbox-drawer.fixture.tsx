@@ -23,7 +23,7 @@ window.drawer = {
     root.render(
       <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
         <NavigationProvider adapter={nav}>
-          <SandboxDrawer sandboxId="sbx_1" onClose={() => undefined} />
+          <SandboxDrawer sandboxId="sbx_1" onOpen={() => undefined} onClose={() => undefined} />
         </NavigationProvider>
       </CoreProvider>,
     );

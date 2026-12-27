@@ -3,7 +3,7 @@ import type { WaitsForOwner } from "@ton618/core";
 import { Notice, NoticeAction } from "@ton618/ui";
 import { waitsForOwnerText } from "./waits-for-owner-model";
 
-/** The quiet line at the end of a captain's chat, for its owner: another person set something off, and it waits. */
+/** The quiet line at the end of the chat for what waits for its reader. */
 export function WaitsForOwnerLine({ items, onRead }: {
   items: readonly WaitsForOwner[];
   onRead: () => void;

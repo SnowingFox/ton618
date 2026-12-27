@@ -21,8 +21,8 @@ export { ONBOARDING_STEPS };
 const S = ONBOARDING_STEPS;
 
 /**
- * /onboarding: the wizard with Workspace, Profile, Device, Subscriptions/BYOK, Local Skills & MCP import, Essentials (with the
- * Git host), and Plan. The skills come only where the server can read them, the plan only where one can buy (TON-535).
+ * /onboarding: 7-step monochrome TON 618 onboarding wizard covering Workspace,
+ * Profile, Device, Subscriptions/BYOK, Local Skills & MCP import, Essentials (with the Git host), and Plan.
  */
 export function OnboardingPage(): React.JSX.Element {
   const w = useOnboardingWizard();
@@ -49,8 +49,6 @@ export function OnboardingPage(): React.JSX.Element {
           {/* Step progress: integrated into the panel header */}
           <OnboardingStepProgress
             step={w.step}
-            steps={w.steps}
-            known={w.stepsKnown}
             stepName={w.stepName}
             canAdvance={w.canAdvance}
             onSelectStep={w.setStep}
@@ -83,7 +81,10 @@ export function OnboardingPage(): React.JSX.Element {
 
             {w.step === S.device && (
               <div className="flex flex-col gap-5">
-                <StepHeader title="Set up a device" />
+                <StepHeader
+                  title="Set up a device"
+                  description="Run threads on your own computer or server, with the tools and logins already there. Optional: Cloud works without one."
+                />
                 <OnboardingDeviceStep onAdded={() => w.setDeviceAdded(true)} />
               </div>
             )}
@@ -168,6 +169,8 @@ export function OnboardingPage(): React.JSX.Element {
             {w.step === S.plan && (
               <OnboardingPlanStep
                 loading={w.billingLoading}
+                included={w.included}
+                includedPlanName={w.includedPlanName}
                 official={w.official}
                 paidPlansAvailable={w.paidPlansAvailable}
                 interval={w.interval}
@@ -182,12 +185,13 @@ export function OnboardingPage(): React.JSX.Element {
           {/* Footer actions */}
           <OnboardingFooter
             step={w.step}
-            last={w.lastStep}
             canAdvance={w.canAdvance}
             deviceAdded={w.deviceAdded}
             official={w.official}
+            included={w.included}
             billingLoading={w.billingLoading}
             submittingPlan={w.submittingPlan}
+            desktopRequired={Boolean(w.discovery?.desktopRequired)}
             totalSelectedImport={w.totalSelectedImport}
             importing={w.importing}
             onBack={w.goBack}

@@ -32,12 +32,11 @@ function row(node: NodeInfo) {
 }
 
 describe("Keep awake while agents work (TON-473)", () => {
-  test("shows what is stored, and an explanation that isn't on the page", () => {
+  test("shows what is stored and says that it needs the charger", () => {
     expect(row({ ...mac, keepAwake: false })).toContain('aria-checked="false"');
     const on = row({ ...mac, keepAwake: true });
     expect(on).toContain('aria-checked="true"');
-    expect(on).toContain('data-slot="hint"');
-    expect(on).not.toContain("Only on the charger");
+    expect(on).toContain("Only on the charger. On battery the Mac sleeps as usual.");
   });
 
   test("shows nothing where the server doesn't offer it", () => {

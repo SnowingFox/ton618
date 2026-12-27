@@ -205,6 +205,11 @@ export function AdminMachinesPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Machines"
+        description={
+          machinesOff
+            ? "Cloud machines are off on this server. Machines made before still show here."
+            : "Every cloud machine in the workspace. Refreshes every 10s."
+        }
         actions={<Segmented label="Filter" options={FILTERS} value={filter} onChange={setFilter} />}
       />
       <AdminTable

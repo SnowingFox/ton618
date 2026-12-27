@@ -338,7 +338,13 @@ function OutcomesEmpty({ onCreate }: { onCreate: () => void }): React.JSX.Elemen
       <span className="grid size-9 place-items-center rounded-[var(--radius-card)] border-[0.5px] border-border-2 text-muted-foreground-2">
         <Target className="size-4" />
       </span>
-      <span className="text-label font-medium text-foreground">No outcomes yet</span>
+      <div className="flex max-w-sm flex-col gap-1">
+        <span className="text-label font-medium text-foreground">No outcomes yet</span>
+        <span className="text-caption text-muted-foreground-2">
+          Give a captain a number to move, like CI time or open bugs. It measures, plans and asks for a budget before it
+          spends anything.
+        </span>
+      </div>
       <Button size="sm" variant="outline" onClick={onCreate}>
         <Plus />
         New outcome
@@ -380,6 +386,7 @@ function OutcomeDetailRoute({
         readings={detail.data.readings}
         events={detail.data.events}
         onAction={actions.onAction}
+        onUnlink={actions.onUnlink}
         pendingAction={actions.pending}
         showCaptain
         range={range}
@@ -450,6 +457,7 @@ export function CaptainsCanvas(): React.JSX.Element {
         className="flex cursor-pointer flex-col items-center gap-2 rounded-[var(--radius-panel)] border-[0.5px] border-dashed border-border-3 bg-popover px-8 py-12 text-center transition-colors hover:bg-card-hover"
       >
         <span className="text-label font-medium text-foreground">Create a captain</span>
+        <span className="text-caption text-muted-foreground-2">It keeps its own memory and hands work to crew.</span>
       </Pressable>
     );
   }

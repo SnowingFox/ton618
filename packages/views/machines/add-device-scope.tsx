@@ -27,9 +27,12 @@ export function AddDeviceScope({
       value={workspace ? "workspace" : "personal"}
       onChange={(next) => onChange(next === "personal" ? PERSONAL : { access: "shared" })}
       off={canShare ? undefined : { workspace: "Only admins can share devices" }}
-      labels={{ personal: "Personal, only you" }}
     >
-      {workspace && <AudiencePicker value={value} onChange={onChange} />}
+      {workspace ? (
+        <AudiencePicker value={value} onChange={onChange} />
+      ) : (
+        <span className="truncate text-muted-foreground-3 max-sm:hidden">Only you can use it</span>
+      )}
     </ScopeChoice>
   );
 }

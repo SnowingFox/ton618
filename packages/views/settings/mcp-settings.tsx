@@ -299,8 +299,13 @@ export function McpSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Instructions & MCP"
+        description="Manage shared Skills and Model Context Protocol servers exposed to Claude Code, Codex, and OpenCode sessions."
         actions={
           <>
+            <Button variant="outline" size="sm" onClick={handleOpenImport}>
+              <Download className="size-3.5" />
+              <span>Import local</span>
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
               <Plus className="size-3.5" />
               <span>Add MCP Server</span>
@@ -311,8 +316,8 @@ export function McpSettings(): React.JSX.Element {
 
       {/* Shared Skills & Local Import */}
       <SettingsSection
-        title="Skills"
-        hint="Enabled skills are in Cloud sandboxes too, from the next turn"
+        title="Shared Skills & Local Import"
+        description="Enabled skills automatically sync to Cloud sandboxes on turn start."
         action={
           <div className="flex items-center gap-2">
             {discovery?.desktopRequired && (
@@ -320,7 +325,7 @@ export function McpSettings(): React.JSX.Element {
             )}
             <Button variant="outline" size="xs" onClick={handleOpenImport}>
               <Sparkles className="size-3.5" />
-              <span>Import</span>
+              <span>Import from Claude Code / Codex / ~/.agents</span>
             </Button>
           </div>
         }
@@ -329,7 +334,25 @@ export function McpSettings(): React.JSX.Element {
           {skillsQuery.isLoading ? (
             <ListSkeleton count={2} />
           ) : skills.length === 0 ? (
-            <div className="px-4 py-9 text-center text-caption text-muted-foreground-2">No skills yet</div>
+            <div className="flex flex-col items-center gap-2.5 px-4 py-9 text-center">
+              <FileCode2 className="size-5 text-muted-foreground-3" />
+              <div className="flex flex-col gap-0.5">
+                <p className="text-caption font-medium text-foreground">
+                  No skills imported yet
+                </p>
+                <p className="max-w-md text-caption text-muted-foreground-2">
+                  Import skills and MCP configs from{" "}
+                  <code className="font-mono text-foreground">~/.claude</code>,{" "}
+                  <code className="font-mono text-foreground">~/.codex</code>, or{" "}
+                  <code className="font-mono text-foreground">~/.agents</code> to share
+                  them across your workspace and Cloud sandboxes.
+                </p>
+              </div>
+              <Button variant="outline" size="xs" onClick={handleOpenImport}>
+                <Download className="size-3.5" />
+                <span>Import from Claude Code / Codex / ~/.agents</span>
+              </Button>
+            </div>
           ) : (
             skills.map((skill) => {
               const locked = skill.scope === "workspace" && !canShare;
@@ -418,7 +441,8 @@ export function McpSettings(): React.JSX.Element {
             <ListSkeleton count={2} />
           ) : servers.length === 0 ? (
             <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
-              No MCP servers
+              No MCP servers registered. Add a stdio command, remote HTTP/SSE
+              endpoint, or import from local configs.
             </div>
           ) : (
             servers.map((srv) => {
@@ -468,6 +492,20 @@ export function McpSettings(): React.JSX.Element {
           {!canShare && servers.some((srv) => !isPersonalScope(srv.scope)) && (
             <AdminOnlyNote className="px-4 py-2.5" />
           )}
+        </SettingsCard>
+      </SettingsSection>
+
+      {/* Repository Instructions */}
+      <SettingsSection
+        title="Repository Instructions"
+        description="Harnesses automatically pick up CLAUDE.md and AGENTS.md from the active project working directory."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Instruction file precedence"
+            description="Project-level CLAUDE.md / AGENTS.md overrides global user instructions."
+            control={<Badge variant="secondary">Automatic</Badge>}
+          />
         </SettingsCard>
       </SettingsSection>
 
@@ -737,6 +775,9 @@ export function McpSettings(): React.JSX.Element {
           <form onSubmit={handleAdd} className="flex flex-col gap-4">
             <DialogHeader>
               <DialogTitle>Add MCP Server</DialogTitle>
+              <DialogDescription>
+                Register a Model Context Protocol server for agent tool access.
+              </DialogDescription>
             </DialogHeader>
 
             <div className="flex flex-col gap-3">

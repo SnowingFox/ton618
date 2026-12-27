@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // Personal Git access (TON-371). Whether a repository can be used, and with which credential, is
@@ -53,7 +54,7 @@ type gitAccessRequest struct {
 	RepoURL  string
 	Write    bool
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
-	// cloud). A GitLab token can't be narrowed to a repository, so its owner has to allow that.
+	// cloud). A host whose tokens open more than one repository lets their owner decide about that.
 	Shared bool
 	Cloud  bool // Shared, and that computer is a sandbox or a cloud machine
 	// API: only the host's API is used. The answer holds no token.
@@ -74,7 +75,7 @@ func (s *Server) gitPersonIn(ctx context.Context, workspaceID, personID string) 
 }
 
 // gitAccessFor resolves a person's access to a repository and, when they have it, a credential:
-// on GitHub one limited to that repository, on GitLab their own token. An error means the host
+// on GitHub one limited to that repository. An error means the host
 // or the database couldn't be asked, never that access is missing.
 func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAccess, error) {
 	ref, err := githost.ParseURL(in.RepoURL)
@@ -92,13 +93,24 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 
 // gitAuth names the person of in to a Git host, "" when they aren't a member any more.
 func (s *Server) gitAuth(ctx context.Context, in gitAccessRequest) githost.AuthContext {
-	person, cause := s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID), firstNonEmpty(in.CausedBy, auth.CauseFrom(ctx))
-	return githost.AuthContext{WorkspaceID: in.WorkspaceID, ActingUserID: person, Confirmed: person != "" && person == cause, TurnID: in.TurnID, Write: in.Write, ForSandbox: in.Shared}
+	person, cause := s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID), auth.CauseOf(ctx)
+	if in.CausedBy != "" {
+		cause = protocol.Cause{By: in.CausedBy}
+	}
+	return githost.AuthContext{WorkspaceID: in.WorkspaceID, ActingUserID: person, Confirmed: person != "" && person == cause.By, SignIn: signInOf(person, cause), TurnID: in.TurnID, Write: in.Write, ForSandbox: in.Shared}
 }
 
-// causeOf is r's context with who is confirmed to have caused it. A Git host may insist on that.
+// signInOf is how person was signed in when cause is their own request, and not known otherwise.
+func signInOf(person string, cause protocol.Cause) protocol.SignIn {
+	if person == "" || person != cause.By || !cause.Directly {
+		return protocol.SignInUnknown
+	}
+	return cause.Via
+}
+
+// causeOf is r's context with who is confirmed to have caused it, and how. A Git host may insist on that.
 func (s *Server) causeOf(r *http.Request) context.Context {
-	return auth.WithCause(r.Context(), s.causedBy(r))
+	return auth.WithCauseOf(r.Context(), s.cause(r))
 }
 
 var errNoGitHubToken = githost.ErrNoGitHubToken

@@ -238,6 +238,7 @@ export function NoDeviceRow({ onAddDevice }: { onAddDevice: () => void }) {
     <ListEmpty
       slot="no-device"
       art={<DeviceIllustration kind="empty" className="h-16 w-24" />}
+      text="Connect a computer to run threads on it."
     >
       <Button variant="plate" size="sm" onClick={onAddDevice}>
         <Plus /> Add a device

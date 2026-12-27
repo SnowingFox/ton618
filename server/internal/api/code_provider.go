@@ -23,6 +23,26 @@ func (s *Server) CheckCodeProvider() error {
 	return githost.CheckProvider(s.cfg.CodeProvider(), ids...)
 }
 
+// onProvider reports whether a project's address is on a host that this server works with.
+func (s *Server) onProvider(repoURL string) bool {
+	ref, err := githost.ParseURL(githost.Address(repoURL)) // old projects have GitHub's short addresses too
+	return err == nil && s.storedGitHosts().Knows(ref)
+}
+
+// notOnProvider is why a repository can't be used in the cloud.
+func (s *Server) notOnProvider(ref githost.RepoRef) string {
+	if name := s.codeProviderName(); name != "" {
+		return ref.Host + " isn't " + name + ", and this server works with " + name + " only"
+	}
+	return "This server works with no Git host"
+}
+
+// withAddress is proj with another address, as it would be read afterwards.
+func (s *Server) withAddress(proj protocol.Project, repoURL string) protocol.Project {
+	proj.RepoURL, proj.LocalFolder = repoURL, !s.onProvider(repoURL)
+	return proj
+}
+
 // hasGitHub reports whether GitHub is the code provider.
 func (s *Server) hasGitHub() bool { return s.storedGitHosts().HasGitHub() }
 
@@ -58,7 +78,7 @@ func (s *Server) codeProviderName() string {
 	return ""
 }
 
-// codeIntegrations are the entries of GET /api/integrations about Git hosts: the provider, and where tokens are saved.
+// codeIntegrations is the entry of GET /api/integrations about the provider.
 func (s *Server) codeIntegrations(ctx context.Context, workspaceID, userID string) []IntegrationSummary {
 	reg, out := s.gitHostRegistry(), []IntegrationSummary{}
 	switch h := reg.Provider(); {
@@ -81,18 +101,12 @@ func (s *Server) codeIntegrations(ctx context.Context, workspaceID, userID strin
 		}
 		out = append(out, row)
 	}
-	if reg.TakesTokens() {
-		out = append(out, s.gitHostsIntegrationSummary(ctx, userID))
-	}
 	return out
 }
 
 // cloudProjectNeeds says which repositories a project in the cloud can have.
 func cloudProjectNeeds(reg *githost.Registry) string {
-	switch h := reg.Provider(); {
-	case reg.TakesTokens():
-		return "a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token"
-	case h != nil:
+	if h := reg.Provider(); h != nil {
 		return "a cloud project needs a repository on " + h.About(githost.RepoRef{}).Name
 	}
 	return "this server has no code provider, so a project is a folder on one of your computers"

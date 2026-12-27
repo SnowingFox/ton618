@@ -13,7 +13,6 @@ import {
   formatCloudCost,
   formatCloudSize,
   sandboxesPath,
-  SANDBOX_HISTORY,
 } from "./cloud-model";
 
 const NOW = Date.parse("2026-12-18T14:20:00Z");
@@ -211,10 +210,9 @@ describe("cloudTimeline", () => {
   });
 });
 
-test("one address for the tab, a sandbox over it and the history", () => {
+test("one address for the section, the history and a sandbox in it", () => {
   expect(sandboxesPath()).toBe("/settings/usage#sandboxes");
   expect(sandboxesPath("sbx_1&x")).toBe("/settings/usage?sandbox=sbx_1%26x#sandboxes");
-  expect(sandboxesPath(SANDBOX_HISTORY)).toBe("/settings/usage/history");
 });
 
 describe("review nits (captain)", () => {

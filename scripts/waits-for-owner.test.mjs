@@ -48,7 +48,7 @@ describe.skipIf(!hasChromium())("what waits for the captain's owner (TON-499)", 
         await line.getByRole("button", { name: "Read now" }).click();
         await page.getByText("Read what is waiting for you.").waitFor();
         await line.waitFor({ state: "detached" });
-        expect(sent.message).toBe("Read what is waiting for you.");
+        expect([sent.message, sent.intent]).toEqual(["Read what is waiting for you.", "read_waiting"]);
       } finally {
         await page.close();
       }

@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import type { CodeProvider, ThemeMode } from "@ton618/core";
 import {
-  Hint,
   GitHubLogo,
   IconTile,
   Input,
@@ -85,10 +84,11 @@ export function OnboardingGitHubStep({
     <div className="flex flex-col gap-5">
       <StepHeader
         title={codeProvider ? `Connect ${codeProvider.name} & essentials` : codeProvider === null ? "Essentials" : <Skeleton className="h-7 w-64 max-w-full" />}
+        description={codeProvider !== null ? "Give cloud agents scoped repository access and tune your workspace defaults." : "Tune your workspace defaults."}
       />
 
       {/* The Git host of this server */}
-      {codeProvider === undefined && <Skeleton className="h-14 w-full rounded-[var(--radius-card)]" />}
+      {codeProvider === undefined && <Skeleton className="h-[158px] w-full rounded-[var(--radius-card)]" />}
       {codeProvider && (
         <div className={ONBOARDING_GROUP_CLASS}>
           <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -96,9 +96,12 @@ export function OnboardingGitHubStep({
               <IconTile>
                 {codeProvider.id === "github" ? <GitHubLogo /> : <FolderGit2 />}
               </IconTile>
-              <span className="min-w-0 text-label font-medium text-foreground">
-                <Hint text="Agents see only the repositories you pick, and changes arrive as pull requests">{codeProvider.name}</Hint>
-              </span>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-label font-medium text-foreground">{codeProvider.name}</span>
+                <span className="truncate text-caption text-muted-foreground-2">
+                  Repository access for cloud agents
+                </span>
+              </div>
             </div>
             {codeProvider.id !== "github" ? (
               <ConnectHost provider={codeProvider} />
@@ -124,6 +127,21 @@ export function OnboardingGitHubStep({
               <Pill tone="neutral">Not configured</Pill>
             )}
           </div>
+
+          <ul className="flex flex-col gap-2 bg-section px-4 py-3">
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>Only the repositories you pick</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>Changes arrive as pull requests</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span>No token on the machine</span>
+            </li>
+          </ul>
         </div>
       )}
 
@@ -133,6 +151,9 @@ export function OnboardingGitHubStep({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-label font-medium text-foreground">Theme</span>
+            <span className="text-caption text-muted-foreground-2">
+              Applied live to this workspace
+            </span>
           </div>
           <SegmentedControl aria-label="Theme">
             {(
@@ -162,6 +183,9 @@ export function OnboardingGitHubStep({
         <div className="flex items-center justify-between gap-4 px-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-label font-medium text-foreground">Paper grain</span>
+            <span className="text-caption text-muted-foreground-2">
+              A subtle film texture over the workspace
+            </span>
           </div>
           <Switch
             size="sm"

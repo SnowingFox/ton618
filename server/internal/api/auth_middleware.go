@@ -416,7 +416,7 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeRead}
 	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
 		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") || strings.HasPrefix(p, "/invite-links/") ||
-		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/") || p == "/git-hosts/tokens" || strings.HasPrefix(p, "/git-hosts/tokens/") || p == "/git-hosts/detect":
+		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
 		// Sessions (TON-118) are refused to every API key in the handler as well.
 		// The person's own account: mint a `ton login` session, create a workspace, switch,
 		// accept or decline invitations, open or accept an invite link (TON-197). A key does

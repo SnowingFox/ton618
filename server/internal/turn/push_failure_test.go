@@ -38,3 +38,15 @@ func TestPushRefusalSaysWhatToDo(t *testing.T) {
 		t.Errorf("a push that worked: %v", err)
 	}
 }
+
+// Only a server that works with GitHub sends people to its app (TON-572).
+func TestTheGitHubAppIsNamedOnlyWhereGitHubIsTheProvider(t *testing.T) {
+	refused := errors.New("exit 128: remote: Permission to team/app.git denied to bob.\nfatal: unable to access 'https://code.example.com/team/app.git/': The requested URL returned error: 403")
+	for provider, named := range map[string]bool{"": true, "github": true, "example": false, "none": false} {
+		t.Setenv("TON618_CODE_PROVIDER", provider)
+		got := pushRefusal(cloudsync.PushResult{}, refused)
+		if !errors.Is(got, sandbox.ErrNoAccess) || !strings.Contains(got.Error(), "It needs write access there") || strings.Contains(got.Error(), "GitHub") != named || !strings.HasSuffix(got.Error(), onlyHere) {
+			t.Errorf("%q: %v", provider, got)
+		}
+	}
+}

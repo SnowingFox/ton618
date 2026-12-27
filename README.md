@@ -100,7 +100,7 @@ Every thread grouped by what it needs: working, waiting, idle, and the ones that
 <td width="50%" valign="top">
 <img src="docs/images/machines.webp" alt="The Devices page with this computer, a shared SSH host and the Cloud row" />
 <h3>Your devices, or Cloud</h3>
-Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. Each person connects their own GitHub or GitLab account, and agents push as them. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
+Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. Each person connects their own GitHub account, and agents push as them. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/drive-fl20-light.webp" alt="The Drive tab of a Workstream beside its chat, with four files" />
@@ -123,7 +123,7 @@ Attachments, checkpoints and Drive share one provider. Local files are the defau
 <tr>
 <td width="50%" valign="top">
 <h3>Git projects</h3>
-Add a Git URL from GitHub, GitLab or a self-hosted Git host before choosing a device. You can also select an existing Git repository folder on a device. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/projects">Projects →</a>
+Add a GitHub repository before choosing a device, or select an existing Git repository folder on your own computer. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/projects">Projects →</a>
 </td>
 <td width="50%" valign="top">
 <h3>Workspace settings</h3>
@@ -149,7 +149,7 @@ You can also reach agents through Lark (Feishu) and GitHub `@ton618` mentions, r
 ### Use it
 
 1. **Sign in** at [ton618.ai-skills.sh](https://ton618.ai-skills.sh), or run your own server (below).
-2. **Add a project** from a Git URL and choose Cloud when you run a thread. To use a local Git checkout or CLI, add your computer first. Download the desktop app for macOS or Linux from the [latest release](https://github.com/SnowingFox/ton618/releases/latest), sign in, and choose **Add this Mac**. For a computer without a desktop, install the daemon and pair it with the command from `ton devices setup-key`:
+2. **Add a project** from a GitHub repository and choose Cloud when you run a thread. To use a local Git checkout or CLI, add your computer first. Download the desktop app for macOS or Linux from the [latest release](https://github.com/SnowingFox/ton618/releases/latest), sign in, and choose **Add this Mac**. For a computer without a desktop, install the daemon and pair it with the command from `ton devices setup-key`:
 
    ```bash
    curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
@@ -286,7 +286,7 @@ flowchart LR
 
 One Go server stores threads, turns, captains, Workstreams, issues, flows, outcomes, automations, devices, credentials and billing in PostgreSQL. The server coordinates turns and schedules Automations, wake-ups and Outcome checks. Drive files use the configured storage provider. Paired devices and Cloud sandboxes join through `ton618-daemon` over `/ws/nodes`. The server connects to SSH hosts directly with the key you add.
 
-Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git uses the GitHub account of the person the turn works for, through a short-lived token for the project's repository only. GitLab and other Git hosts use a token that person saved and allowed for Cloud. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
+Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git uses the GitHub account of the person the turn works for, through a short-lived token for the project's repository only. Other Git hosts get no credentials: a repository there is used from a folder on your own computer. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
 
 ```text
 apps/
@@ -357,7 +357,7 @@ ton outcomes propose --metric "PR required-CI p90" --unit min --direction lower 
   --baseline 7.9 --target 5 --kind ongoing --cadence daily \
   --budget-tiers "20:Pilot,60:Full:suggested,150:Extended" \
   --machine cloud:medium --proof "p90 over 14 days, n>=30"
-ton outcomes approve OC-1 --tier 2
+# Then approve the goal and its budget on the card, in the web or the desktop app.
 ```
 
 See [Captain Drive](https://docs-ton618.ai-skills.sh/docs/workspace/drive), [Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) and [Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes) for the UI and lifecycle.

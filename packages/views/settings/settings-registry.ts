@@ -175,6 +175,16 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
+    slug: "git",
+    path: "/settings/git",
+    group: "machines",
+    title: "Git & Worktrees",
+    description: "Worktree isolation and a link to diff display preferences.",
+    rows: [
+      { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
+    ],
+  },
+  {
     slug: "api-keys",
     path: "/settings/api-keys",
     group: "administration",
@@ -189,15 +199,18 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "usage",
     path: "/settings/usage",
     group: "administration",
-    title: "Usage",
-    description: "What models and sandboxes used, what is left, every turn and the history of your sandboxes.",
+    title: "Usage & Quotas",
+    description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
     rows: [
-      { title: "Models", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache", "credits", "remaining", "runs out", "token mix", "members", "billed", "own keys", "quotas", "24h", "7d", "30d", "90d", "custom range"] },
-      { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "running", "paused", "default size", "crew per sandbox", "compute", "hours", "minutes"] },
+      { title: "What's left", keywords: ["credits", "remaining", "machine minutes", "runs out", "reset", "period", "billing"] },
+      { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
+      { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
+      { title: "Sandboxes", keywords: ["cloud", "sandbox", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
+      { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
+      { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
+      { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
       { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
-      { title: "All turns", path: "/settings/usage/turns", keywords: ["per-turn usage", "table", "thread", "model", "duration", "harness"] },
-      { title: "Subscription limits", path: "/settings/models", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
-      { title: "Sandbox history", path: "/settings/usage/history", keywords: ["ended", "size", "sandbox details", "copies"] },
+      { title: "Subscription limits", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
     ],
   },
   {
@@ -242,7 +255,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
 
 const MOVED: Readonly<Record<string, string>> = {
   "/settings/devboxes": "/settings/machines",
-  "/settings/git": "/settings/appearance",
   "/settings/account/integrations/gitlab": "/settings/account/integrations",
   "/settings/integrations/git-hosts": "/settings/account/integrations",
 };

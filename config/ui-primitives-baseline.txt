@@ -66,6 +66,7 @@ packages/views/settings/mcp-settings.tsx 4
 packages/views/settings/models/model-catalog-section.tsx 1
 packages/views/settings/signin-page.tsx 2
 packages/views/settings/updates-settings.tsx 2
+packages/views/settings/usage/budget-card.tsx 1
 packages/views/setup/magpie-guide.tsx 4
 packages/views/setup/setup-checklist.tsx 1
 packages/views/shell/route-error-boundary.tsx 1

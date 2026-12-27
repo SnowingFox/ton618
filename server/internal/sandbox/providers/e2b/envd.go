@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/textcut"
 )
 
 // envd speaks Connect-RPC on port 49983. Streaming calls (process.Process/Start, Connect) use
@@ -298,9 +299,7 @@ type capBuffer struct{ b []byte }
 
 func (c *capBuffer) Write(p []byte) {
 	c.b = append(c.b, p...)
-	if len(c.b) > maxCapture {
-		c.b = c.b[len(c.b)-maxCapture:]
-	}
+	c.b = textcut.End(c.b, maxCapture)
 }
 func (c *capBuffer) String() string { return string(c.b) }
 
@@ -411,10 +410,7 @@ func (d *Driver) envdUnary(ctx context.Context, meta sandbox.CallMeta, c sandbox
 	_ = json.Unmarshal(body, &ce)
 	msg := strings.TrimSpace(ce.Message)
 	if msg == "" {
-		msg = strings.TrimSpace(string(body))
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
+		msg = textcut.Start(strings.TrimSpace(string(body)), 200)
 	}
 	if ce.Code != "" && msg != "" {
 		msg = ce.Code + ": " + msg
