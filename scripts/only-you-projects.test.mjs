@@ -459,6 +459,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
       await composer.where.getByText("No computer").waitFor();
       expect(await composer.send()).toEqual([]);
       expect(await composer.field.inputValue()).toBe("Review my notes");
+      if (place === "home") await t.page.getByRole("alert").getByText(`${REMOVED}.`).waitFor(); // also on a phone, where nothing has a tooltip
       await t.close();
     }, 30_000);
 

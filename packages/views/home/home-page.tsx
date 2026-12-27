@@ -1,5 +1,6 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { PlaceProblem } from "../projects/place-problem";
 import { DEVICES_UNKNOWN, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace, staysOnComputer } from "../projects/project-access-model";
 import { isAway } from "../devboxes/devbox-utils";
 import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
@@ -597,6 +598,7 @@ export function HomePage(): React.JSX.Element {
             }
           />
 
+          <PlaceProblem className="mb-2 px-1">{placeProblem}</PlaceProblem>
           {/* Shared Composer Card */}
           <ComposerCard
             draftKey={draftKey}
