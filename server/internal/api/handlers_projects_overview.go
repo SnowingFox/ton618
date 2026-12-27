@@ -136,7 +136,7 @@ func inspectProjectOverview(
 		readmeBytes = 4096
 	}
 
-	script := target.OpenFileShellFn + fmt.Sprintf(`
+	script := target.OpenFileShellFn + target.RemoteAddressShellFn + fmt.Sprintf(`
 set -e
 dir=%s
 if [ ! -d "$dir" ]; then
@@ -148,8 +148,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "__TON_IS_GIT__=1"
   branch=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || true)
   printf '__TON_BRANCH__=%%s\n' "$branch"
-  remote=$(git remote get-url origin 2>/dev/null || true)
-  printf '__TON_REMOTE__=%%s\n' "$remote"
+  printf '__TON_REMOTE__=%%s\n' "$(remote_address . origin)"
   if [ -n "$(git status --porcelain 2>/dev/null | head -n 1)" ]; then
     echo "__TON_DIRTY__=1"
   else
@@ -258,7 +257,7 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 			case "__TON_BRANCH__":
 				out.Branch = strings.TrimSpace(v)
 			case "__TON_REMOTE__":
-				out.RemoteURL = target.SanitizeRemoteURL(v)
+				out.RemoteURL = target.SanitizeRemoteURL(target.ParseRemoteAddress(v))
 			case "__TON_DIRTY__":
 				out.Dirty = v == "1"
 			case "__TON_TOTAL_COMMITS__":

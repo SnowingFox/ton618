@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // ManifestVersion is the manifest format version.
@@ -295,7 +296,7 @@ func ParseCaptureTar(ctx context.Context, r io.Reader, store blobstore.Store, wo
 			WorktreeOf: rm.fields["worktree_of"],
 			Head:       rm.fields["head"],
 			Branch:     rm.fields["branch"],
-			Remote:     rm.fields["remote"],
+			Remote:     target.ParseRemoteAddress(rm.fields["remote"]),
 			Upstream:   rm.fields["upstream"],
 			Untracked:  []FileEntry{},
 			Skipped:    parseSkipped(rm.fields["skipped"], p, "untracked file over the size limit"),
