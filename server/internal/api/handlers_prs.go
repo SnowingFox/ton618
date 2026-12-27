@@ -395,15 +395,7 @@ func (s *Server) fetchRepoPRs(ctx context.Context, personID, targetID, cwd strin
 	}
 
 	// Determine GitHub owner/repo from origin remote so we can also fall back to host `gh`.
-	fullRepo := ""
-	if remRes, rerr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
-		Command: "git",
-		Args:    []string{"remote", "get-url", "origin"},
-		Cwd:     cwd,
-		Timeout: 3 * time.Second,
-	}); rerr == nil && remRes != nil && remRes.ExitCode == 0 {
-		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
-	}
+	fullRepo, _ := parseGitHubRepoFromURL(target.OriginAddress(queryCtx, execTarget, cwd))
 
 	stdout := runGHPRList(queryCtx, execTarget, cwd, "")
 	if strings.TrimSpace(stdout) == "" && fullRepo != "" {

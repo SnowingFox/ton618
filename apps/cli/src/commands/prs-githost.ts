@@ -2,11 +2,32 @@ import type { Ton618ApiClient } from '@ton618/core/api';
 import { SilentError } from '../errors';
 import type { TonCommandRuntime } from '../runtime';
 
-/** Raw origin remote URL (if configured). */
+/** Host and path of a Git address. "gh:owner/name" names no host: it looks like an ssh address, but a real host has a dot. */
+const hostAndPath = (address: string): { host: string; path: string } | undefined => {
+  const m =
+    /^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/(.*)$/i.exec(address) ??
+    /^(?:[^/:@]+@)?([^/:@]+\.[^/:@]+):(.*)$/.exec(address);
+  return m ? { host: m[1]!.toLowerCase(), path: m[2]!.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '').toLowerCase() } : undefined;
+};
+
+/**
+ * The address of the repository that the checkout belongs to: the one in its config. `git remote get-url` says where git goes
+ * after the insteadOf rules of the computer, which can be another server. That one counts only when the plain address is a
+ * short form, or when the rule leads to GitHub or to another path on the same host. The server has the same rule in
+ * target/repository_address.go (TON-572).
+ */
 export const originRemoteUrl = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
-  if (res.exitCode !== 0) return undefined;
-  return res.stdout.trim() || undefined;
+  const [config, used] = await Promise.all([
+    runtime.runGit(['config', '--get-all', 'remote.origin.url'], runtime.cwd),
+    runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd),
+  ]);
+  const plain = config.exitCode === 0 ? (config.stdout.split('\n')[0] ?? '').trim() : '';
+  const rewritten = used.exitCode === 0 ? used.stdout.trim() : '';
+  if (!plain) return /[/:]/.test(rewritten) ? rewritten : undefined; // git says "origin" for an origin without an address
+  const from = hostAndPath(plain);
+  const to = hostAndPath(rewritten);
+  const names = !from || (from.host === to?.host ? from.path !== to.path : to?.host === 'github.com');
+  return rewritten && names ? rewritten : plain;
 };
 
 /** owner/name of the origin remote when it is on github.com. */

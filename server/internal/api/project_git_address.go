@@ -106,7 +106,7 @@ func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string)
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	res, err := exec.ExecOnce(cctx, target.ExecRequest{
-		Command: `p=` + target.ShellPathExpr(path) + `; [ -n "$(git -C "$p" rev-parse --show-prefix 2>/dev/null)" ] || git -C "$p" remote get-url origin 2>/dev/null || true`,
+		Command: target.RemoteAddressShellFn + `p=` + target.ShellPathExpr(path) + `; [ -n "$(git -C "$p" rev-parse --show-prefix 2>/dev/null)" ] || remote_address "$p" origin`,
 		Shell:   true,
 		Timeout: 5 * time.Second,
 	})
@@ -116,7 +116,7 @@ func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string)
 	if err != nil {
 		return "", err
 	}
-	return target.SanitizeRemoteURL(strings.TrimSpace(res.Stdout)), nil
+	return target.SanitizeRemoteURL(target.ParseRemoteAddress(res.Stdout)), nil
 }
 
 // folderToCheck is a folder on a device. address, when given, counts instead of its origin. name is
