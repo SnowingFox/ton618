@@ -209,7 +209,7 @@ func pullListKey(auth githost.AuthContext, account githost.Account, ref githost.
 	}
 	asked := "for them"
 	if auth.Confirmed {
-		asked = "themself"
+		asked = "themself " + string(auth.SignIn)
 	}
 	return "host\x00" + auth.WorkspaceID + "\x00" + owner + "\x00" + asked + "\x00" + strings.ToLower(ref.NormalizedRemote())
 }

@@ -2,6 +2,8 @@ package githost
 
 import (
 	"context"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // AuthContext names the person an operation is for. Every provider uses that person's own
@@ -12,6 +14,9 @@ type AuthContext struct {
 	// Confirmed: this person is known to have caused what happens now. False also means "not known". GitHub
 	// doesn't ask; a host may insist on it.
 	Confirmed bool
+	// SignIn is how they were signed in when they asked for this themself. "" = not known, or not their own request: a turn,
+	// and an agent whatever sign-in it uses. The server takes it from the credential.
+	SignIn protocol.SignIn
 	// TurnID is the turn it is for, "" = none.
 	TurnID string
 	// Write requests write-scoped credentials (push, PR/MR create, merge, update).

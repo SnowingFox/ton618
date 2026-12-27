@@ -196,15 +196,21 @@ func (c *Coordinator) codeTold(ctx context.Context, cl *cloudLaunch, threadID st
 }
 
 // earlierFiles names what lies in the sandbox's workspace beside the checkout and its worktrees, at most 20 entries. Folders
-// without a file in them don't count, and in a home folder neither do hidden ones.
+// without a file in them don't count, and in a home folder neither do hidden ones. Git also lists a worktree that was moved away
+// by hand, so a folder is left out only while it is one of this checkout.
 func earlierFiles(ctx context.Context, tgt target.ExecutionTarget, root, checkout string) ([]string, error) {
 	if root == "" {
 		return nil, errors.New("the sandbox's workspace is unknown")
 	}
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Shell: true, Timeout: 30 * time.Second, Command: `cd ` + target.ShellQuote(root) + ` || exit 1
 here=$(pwd -P); home=$(cd "$HOME" 2>/dev/null && pwd -P); n=0
+inside() { git -C "$1" rev-parse --path-format=absolute "$2" 2>/dev/null; }
+repo=$(inside ` + target.ShellQuote(checkout) + ` --git-common-dir)
 set --
-while IFS= read -r tree; do if [ -n "$tree" ]; then set -- "$@" -path "$tree" -prune -o; fi; done <<EOF
+while IFS= read -r tree; do
+  if [ -z "$tree" ] || [ "$(inside "$tree" --show-toplevel)" != "$tree" ] || [ "$(inside "$tree" --git-common-dir)" != "$repo" ]; then continue; fi
+  set -- "$@" -path "$(printf '%s\n' "$tree" | sed 's/[][*?\\]/\\&/g')" -prune -o # -path reads a pattern
+done <<EOF
 $(git -C ` + target.ShellQuote(checkout) + ` worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 EOF
 for e in * .*; do

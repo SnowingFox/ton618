@@ -67,7 +67,7 @@ func (s *Server) startWithout(w http.ResponseWriter, r *http.Request, threadID s
 	if in.Without == "" {
 		return false, true
 	}
-	if s.isAgentRequest(r) {
+	if s.isAgentRequest(r) || namesItsThread(r) {
 		writeError(w, http.StatusForbidden, "forbidden", "a person decides to start without the code")
 		return false, false
 	}
@@ -113,7 +113,7 @@ func (s *Server) handleGetThreadCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.isAgentRequest(r) {
+	if s.isAgentRequest(r) || namesItsThread(r) {
 		writeError(w, http.StatusForbidden, "forbidden", "a person decides to get the code")
 		return
 	}

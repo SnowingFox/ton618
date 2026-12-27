@@ -46,6 +46,10 @@ func TestWhoGetsTheCodeOfAThread(t *testing.T) {
 		}
 		return row.CodeWanted
 	}
+	named := f.callWith("POST", "/api/threads/"+th.ID+"/checkout/code", map[string]string{"Authorization": "Bearer " + f.session(f.ada), ActingThreadHeader: th.ID}, "")
+	if named.Code != http.StatusForbidden || wanted() {
+		t.Errorf("an agent with ada's sign-in: %d %s", named.Code, named.Body)
+	}
 	for name, c := range map[string]struct {
 		token string
 		code  int
@@ -91,6 +95,10 @@ func TestTheOwnerOfAWorkstreamStartsItWithoutTheCode(t *testing.T) {
 		if rec := start(person); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "owner_only") {
 			t.Errorf("%s decided: %d %s", person, rec.Code, rec.Body)
 		}
+	}
+	named := f.callWith("POST", "/api/threads/"+th.ID+"/checkout/retry", map[string]string{"Authorization": "Bearer " + f.session(f.ada), ActingThreadHeader: th.ID}, `{"without":"code"}`)
+	if named.Code != http.StatusForbidden {
+		t.Errorf("an agent with the owner's sign-in decided: %d %s", named.Code, named.Body)
 	}
 	if rec := start(f.ada); rec.Code != http.StatusAccepted {
 		t.Errorf("the owner: %d %s", rec.Code, rec.Body)

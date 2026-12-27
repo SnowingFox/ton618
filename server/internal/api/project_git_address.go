@@ -81,7 +81,7 @@ func (s *Server) askAboutGitAddress(ctx context.Context, r *http.Request, worksp
 	if !s.onProvider(repoURL) {
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNotCloneable, Message: s.notOnProvider(ref)}
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.requestGitOwner(r), CausedBy: s.causedBy(r), RepoURL: repoURL, Shared: true, API: true})
+	a, err := s.gitAccessFor(auth.WithCauseOf(ctx, s.cause(r)), gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.requestGitOwner(r), RepoURL: repoURL, Shared: true, API: true})
 	switch {
 	case err != nil:
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: gitHostProblem(ref.Host, err)}

@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
@@ -61,6 +64,60 @@ func TestAListIsKeptApartFromWhatThePersonAskedThemself(t *testing.T) {
 	list(f.liveTurn(proj, f.ada, f.ada, nil).token) // nobody knows who caused it
 	if h.took("list "+f.ada+" confirmed=false") != 1 {
 		t.Errorf("a turn as ada got what she had asked for herself: %v", h.calls)
+	}
+}
+
+// signInHost notes how the person was signed in who asked for access or a list.
+type signInHost struct {
+	*madeUpHost
+	mu   sync.Mutex
+	seen []string
+}
+
+func (h *signInHost) saw(what string, a githost.AuthContext) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = append(h.seen, what+" "+string(a.SignIn))
+}
+func (h *signInHost) Access(ctx context.Context, in githost.AccessRequest) (githost.Access, error) {
+	h.saw("access", in.AuthContext)
+	return h.madeUpHost.Access(ctx, in)
+}
+func (h *signInHost) Provider(ctx context.Context, a githost.AuthContext, ref githost.RepoRef) (githost.RepoRef, githost.Provider, error) {
+	h.saw("list", a)
+	return h.madeUpHost.Provider(ctx, a, ref)
+}
+
+// A host hears how a person was signed in who asks themself, from their credential. An agent is never one of these, whatever
+// sign-in it uses, and neither is a turn.
+func TestAHostHearsHowAPersonIsSignedIn(t *testing.T) {
+	f, made := withMadeUpHost(t)
+	h := &signInHost{madeUpHost: made}
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: "example", Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true}}))
+	proj := f.project(madeUpRepo)
+	turnOfHers := f.liveTurn(proj, f.ada, f.ada, nil)
+	mustExecAPI(t, f.store, `UPDATE turns SET caused_by = $2, caused_via = 'web', caused_directly = TRUE WHERE id = $1`, turnOfHers.turn, f.ada) // and yet its agent isn't her
+	last := func() string { return h.seen[len(h.seen)-1] }
+	for want, headers := range map[string]map[string]string{
+		"web":     {"Authorization": "Bearer " + f.signedIn(f.ada, "web")},
+		"desktop": {"Authorization": "Bearer " + f.signedIn(f.ada, "desktop")},
+		"cli":     {"Authorization": "Bearer " + f.session(f.ada)},
+		"":        {"Authorization": "Bearer " + f.session(f.ada), ActingThreadHeader: turnOfHers.thread, ActingTurnHeader: turnOfHers.turn},
+	} {
+		if f.callWith("GET", "/api/projects/"+proj+"/prs", headers, ""); last() != "list "+want {
+			t.Errorf("a list, signed in %q: %q", want, last())
+		}
+		if rec := f.callWith("PATCH", "/api/projects/"+f.project(""), headers, `{"repoUrl":"`+madeUpRepo+`"}`); rec.Code != http.StatusOK || last() != "access "+want {
+			t.Errorf("an address, signed in %q: %d, %q", want, rec.Code, last())
+		}
+	}
+	h.seen = nil
+	f.call("GET", "/api/projects/"+proj+"/prs?refresh=1", turnOfHers.token, "")
+	if _, err := f.srv.turnGitAccess(f.ctx, turn.GitAccessInput{WorkspaceID: f.ws, PersonID: f.ada, Target: inTheCloud, Project: protocol.Project{RepoURL: madeUpRepo}, Turn: turn.GitTurn{ID: "t1", CausedBy: f.ada}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.seen) < 2 || slices.ContainsFunc(h.seen, func(s string) bool { return !strings.HasSuffix(s, " ") }) {
+		t.Errorf("a turn that she caused: %q", h.seen)
 	}
 }
 
