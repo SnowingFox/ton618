@@ -103,6 +103,8 @@ type QueuedMessage struct {
 	PlanMode bool `json:"planMode,omitempty"`
 	// Options are the settings a waiting message was sent with. Server only.
 	Options *QueuedTurnOptions `json:"-"`
+	// Replaces: TurnRecord.Replaces, of a person's Retry that waits. It is not stored: the turn goes when the message comes.
+	Replaces string `json:"-"`
 }
 
 // QueuedWaits is what a message waits for that is neither held nor behind a running turn.

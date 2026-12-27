@@ -84,6 +84,21 @@ func TestRetryLastTurn(t *testing.T) {
 		t.Fatalf("retry behind new work: %d %s, turns %+v", rec.Code, rec.Body, turns)
 	}
 
+	// The agent has worked in it. A page that asks by itself leaves that, a person's Retry doesn't, and it brings its settings.
+	path, old = failed()
+	if _, err := store.UpsertBlock(ctx, protocol.ChatBlock{ID: "said-" + old.ID, ThreadID: old.ThreadID, TurnID: old.ID, Kind: protocol.BlockKindText, Seq: 2, Content: "I start"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post(path+"/turns/"+old.ID+"/retry", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "turn_has_more") {
+		t.Fatalf("retry by itself behind work: %d %s", rec.Code, rec.Body)
+	}
+	rec = post(path+"/turns/"+old.ID+"/retry", `{"dropWork":true,"modelKey":"claude-sonnet-5-6","effort":"low"}`)
+	turns, _ = store.ListTurns(ctx, old.ThreadID)
+	if rec.Code != http.StatusCreated || len(turns) != 1 || turns[0].ID == old.ID || turns[0].ModelKey != "claude-sonnet-5-6" || turns[0].Effort != "low" || !turns[0].PlanMode {
+		t.Fatalf("a person's retry: %d %s, turns %+v", rec.Code, rec.Body, turns)
+	}
+	<-runner.started
+
 	// While new turns are held nothing is removed either.
 	path, old = failed()
 	if _, err := store.StartTurnHold(ctx, "u-op", 5); err != nil {
@@ -106,5 +121,11 @@ func TestRetryLastTurn(t *testing.T) {
 	turns, _ = store.ListTurns(ctx, old.ThreadID)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_last_turn") || len(turns) != 2 || coord.IsTurnActive(old.ThreadID) {
 		t.Fatalf("retry behind finished work: %d %s, turns %+v", rec.Code, rec.Body, turns)
+	}
+	// The Retry of an older page is an edit with the same message.
+	rec = post(path+"/turns/"+old.ID+"/edit", `{"message":"Fix the upload","planMode":true}`)
+	turns, _ = store.ListTurns(ctx, old.ThreadID)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_last_turn") || len(turns) != 2 {
+		t.Fatalf("an older page behind finished work: %d %s, turns %+v", rec.Code, rec.Body, turns)
 	}
 }

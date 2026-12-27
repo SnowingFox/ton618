@@ -20,7 +20,7 @@ const LONGEST = ["run_limit_reached", "On free Cloud time a sandbox runs for at 
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, worked, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
@@ -40,6 +40,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       if (p.endsWith("/retry")) {
         if (retry) return json({ code: retry.code, error: retry.code, message: retry.code }, retry.status);
         if (turn.id !== "turn-1") return json({ code: "not_last_turn", error: "something newer", message: "something newer" }, 409);
+        if (worked && !request.postDataJSON()?.dropWork) return json({ code: "turn_has_more", error: "worked", message: "worked" }, 409);
       }
       if (p.endsWith("/edit") && turn.id !== "turn-1") lost.push(turn.userMessage); // what the real server would remove
       const message = p.endsWith("/retry") ? turn.userMessage : request.postDataJSON().message;
@@ -49,10 +50,11 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     }
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
     if (p === "/api/threads") return json([thread]);
-    if (p === "/api/threads/th-a") return json({ thread, turns: [turn], blocks: added && turn.id === "turn-1" ? [
-      { id: "steer-1", turnId: "turn-1", kind: "steer", seq: 2, steerId: "s1", text: added, steerText: added, fromPerson: true, createdAt: at, updatedAt: at },
-      { id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at },
-    ] : [], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
+    // The server takes what was added over to the turn that replaces it.
+    if (p === "/api/threads/th-a") return json({ thread, turns: [turn], blocks: [
+      ...(added ? [{ id: "steer-1", turnId: turn.id, kind: "steer", seq: 2, steerId: "s1", text: added, steerText: added, fromPerson: true, createdAt: at, updatedAt: at }] : []),
+      ...(added && turn.id === "turn-1" ? [{ id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at }] : []),
+    ], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
     if (p === "/api/threads/th-a/sandbox") return json(sandbox);
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
@@ -105,20 +107,48 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     await t.close();
   }, 20_000);
 
-  test("a message added while the turn started stays, and nothing is sent again without it", async () => {
-    // The page may not have it yet. Then the server refuses, and the page says so without another try.
-    for (const known of [true, false]) {
-      const t = await open(BLOCKED, { enable: () => ({ enabled: true }), added: known ? "Keep all examples" : undefined, retry: { status: 409, code: "turn_has_more" } });
-      await t.page.getByRole("button", { name: "Turn on" }).click();
-      await t.page.getByText(known ? "Skip permissions is on. Send your messages again." : "Skip permissions is on. Send a message to go on.").waitFor();
-      await t.page.waitForTimeout(300);
-      expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", ...(known ? [] : ["threads/th-a/turns/turn-1/retry"])]);
-      expect(await t.page.getByRole("button", { name: "Retry" }).count()).toBe(0);
-      if (known) await t.chat.getByText("Keep all examples", { exact: true }).waitFor();
-      await t.shot(`permissions-added-${known}`);
-      expect(t.errors).toEqual([]);
+  test("a message added to the failed turn runs again with it, by itself and with Retry", async () => {
+    for (const how of ["Turn on", "Retry"]) {
+      const code = how === "Retry" ? ["user_gateway_error", "502 Bad Gateway"] : BLOCKED;
+      const t = await open(code, { enable: () => ({ enabled: true }), added: "Keep all examples" });
+      await t.page.getByRole("button", { name: how }).click();
+      await t.chat.locator('[data-transcript-turn="turn-2"]').waitFor();
+      await t.chat.getByText("Keep all examples", { exact: true }).waitFor();
+      const [path, body] = t.sent.at(-1);
+      expect([path, body?.dropWork, body?.modelKey]).toEqual(["threads/th-a/turns/turn-1/retry", how === "Retry" ? true : undefined, how === "Retry" ? "m" : undefined]);
+      await t.shot(`added-again-${how === "Retry" ? "retry" : "turn-on"}`);
+      expect([t.lost, t.errors]).toEqual([[], []]);
       await t.close();
     }
+  }, 20_000);
+
+  test("Turn on leaves what the agent has done, and Retry is there for the person", async () => {
+    const t = await open(BLOCKED, { enable: () => ({ enabled: true }), worked: true });
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await t.page.getByText("Skip permissions is on").waitFor();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.map(([path, body]) => [path, body?.dropWork])).toEqual([["targets/local/enable-bypass-permissions", undefined], ["threads/th-a/turns/turn-1/retry", undefined]]);
+    await t.page.getByRole("button", { name: "Retry" }).click();
+    await t.chat.locator('[data-transcript-turn="turn-2"]').waitFor();
+    expect([t.sent.length, t.sent.at(-1)[1].dropWork]).toEqual([3, true]);
+    await t.close();
+  }, 20_000);
+
+  test("Retry behind something that this page has not heard of: that stays, and the page shows it", async () => {
+    const t = await open(["user_gateway_error", "502 Bad Gateway"]);
+    const other = await t.page.context().newPage();
+    await other.goto(t.page.url());
+    const box = other.locator('[data-slot="conversation-column"] textarea').first();
+    await box.fill("New work");
+    const saved = other.waitForResponse((r) => r.url().endsWith("/threads/th-a/turns") && r.status() === 201);
+    await box.press("Enter");
+    await saved;
+    await t.page.getByRole("button", { name: "Retry" }).click();
+    await t.chat.getByText("New work").waitFor();
+    await t.page.getByText("Couldn't retry: something newer").waitFor();
+    expect(t.sent.map(([path]) => path)).toEqual(["threads/th-a/turns", "threads/th-a/turns/turn-1/retry"]);
+    expect([t.lost, t.errors]).toEqual([[], []]);
+    await t.close();
   }, 20_000);
 
   test("on a server without the careful retry nothing is sent by itself, and Retry is there for the person", async () => {
@@ -129,7 +159,7 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     expect(t.sent.some(([path]) => path.endsWith("/edit"))).toBe(false);
     await t.page.getByRole("button", { name: "Retry" }).click();
     await t.page.waitForTimeout(300);
-    expect(t.sent.at(-1)[0]).toBe("threads/th-a/turns/turn-1/edit");
+    expect([t.sent.at(-1)[0], t.sent.at(-1)[1].message]).toEqual(["threads/th-a/turns/turn-1/edit", "Fix the upload"]);
     await t.close();
   }, 20_000);
 
@@ -192,7 +222,7 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     await t.shot("computer-offline");
     await t.page.getByRole("button", { name: "Retry" }).tap();
     await t.page.waitForTimeout(300);
-    expect(t.sent.map(([path, body]) => [path, body.message])).toEqual([["threads/th-a/turns/turn-1/edit", "Fix the upload"]]);
+    expect(t.sent.map(([path, body]) => [path, body.dropWork])).toEqual([["threads/th-a/turns/turn-1/retry", true]]);
     await t.close();
   }, 20_000);
 });

@@ -79,6 +79,7 @@ export {
   type AnswerQuestionInput,
   type DecidePlanInput,
   type EditTurnInput,
+  type RetryTurnInput,
   type SendTurnInput,
   type SendTurnResult,
   type SteeredTurnResponse,

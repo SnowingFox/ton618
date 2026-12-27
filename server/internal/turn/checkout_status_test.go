@@ -115,6 +115,7 @@ func (s *checkoutTestStore) StartThreadTurn(_ context.Context, tr protocol.TurnR
 	}
 	t.Status = protocol.ThreadStatusRunning
 	s.threads[tr.ThreadID] = t
+	delete(s.turns, tr.Replaces)
 	max := 0
 	for _, e := range s.turns {
 		if e.ThreadID == tr.ThreadID && e.TurnIndex > max {

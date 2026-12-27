@@ -288,7 +288,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		Status:         protocol.TurnStatusRunning,
 	}
 	if input.replaces != nil {
-		next.Replaces = input.replaces.ID
+		next.Replaces, next.ReplacesWork = input.replaces.ID, input.dropWork
 	}
 	turnRecord, err := c.store.StartThreadTurn(ctx, next, queued, settings)
 	ctx = context.WithoutCancel(ctx) // from here on the turn may be stored, and then it runs, whoever leaves

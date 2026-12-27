@@ -73,6 +73,9 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		Held:           held,
 		PlanMode:       isPlanInput(input),
 	}
+	if input.replaces != nil {
+		msg.Replaces = input.replaces.ID
+	}
 	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
 	} else { // behind another member's turn it runs with the workstream's settings, but a plan stays a plan

@@ -386,6 +386,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	}.CausedAs(s.cause(r)))
 	if err != nil {
 		switch {
+		case writeRetryRefused(w, err):
 		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
 			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):

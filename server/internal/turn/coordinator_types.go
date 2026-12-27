@@ -215,8 +215,11 @@ type StartTurnInput struct {
 	// ReplyTo references an earlier message in the same thread that this message replies to
 	// (TON-316). Persisted on the turn/steer/queue and injected into the harness prompt only.
 	ReplyTo *protocol.TurnReplyRef
-	// replaces is the failed turn that this one runs again (RetryLastTurn).
+	// replaces is the failed turn that this one runs again (RetryLastTurn), dropWork: with all that its agent did.
 	replaces *protocol.TurnRecord
+	dropWork bool
+	// sameAgain (EditTurn): it is the turn's own message, sent again.
+	sameAgain bool
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID

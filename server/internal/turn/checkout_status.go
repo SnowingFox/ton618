@@ -484,7 +484,7 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 		return protocol.TurnRecord{}, ErrRetryNotYours
 	}
 	input.Attachments = last.Attachments
-	input.AttachmentsProvided = true
+	input.AttachmentsProvided, input.sameAgain = true, true
 	if last.Intent == protocol.TurnIntentReadWaiting && input.CausedDirectly { // only a person reads now (TON-541)
 		input.Intent = last.Intent
 	}

@@ -107,6 +107,12 @@ export interface EditTurnInput {
   replyTo?: TurnReplyRef;
 }
 
+/** Without it a page asks by itself: the thread's settings, and a turn in which the agent has worked stays (409 `turn_has_more`). */
+export interface RetryTurnInput extends Pick<EditTurnInput, "harness" | "modelKey" | "routeId" | "effort" | "fastMode"> {
+  /** A person has clicked Retry: what the agent did in the turn goes. */
+  dropWork: true;
+}
+
 export interface DecidePlanInput {
   decision: PlanDecision;
   markdown?: string;
@@ -224,11 +230,12 @@ export const turnClientMethods = {
   },
 
   /**
-   * Runs a failed turn again in its place, only while it is the thread's last: 409 `not_last_turn` otherwise, and nothing is
-   * changed. An edit takes away whatever came after the turn, so nothing may send one by itself (TON-535).
+   * Runs a failed turn again in its place, with all messages that were added to it (TON-551), only while it is the thread's
+   * last: 409 `not_last_turn` otherwise, and nothing is changed. An edit takes away whatever came after the turn, so nothing
+   * may send one by itself (TON-535).
    */
-  retryLastTurn(this: Ton618ApiTransport, threadId: string, turnId: string): Promise<TurnRecord> {
-    return this.request<TurnRecord>(`/api/threads/${enc(threadId)}/turns/${enc(turnId)}/retry`, { method: "POST" });
+  retryLastTurn(this: Ton618ApiTransport, threadId: string, turnId: string, input?: RetryTurnInput): Promise<TurnRecord> {
+    return this.request<TurnRecord>(`/api/threads/${enc(threadId)}/turns/${enc(turnId)}/retry`, { method: "POST", ...(input ? { body: input } : {}) });
   },
 
   cancelTurn(this: Ton618ApiTransport, threadId: string): Promise<void> {
