@@ -57,7 +57,7 @@ func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *check
 		if now == nil || ctx.Err() != nil {
 			return err
 		}
-		if errors.Is(err, sandbox.ErrNoRoom) {
+		if errors.Is(err, sandbox.ErrNoRoom) || now.Account {
 			pause = placeWaitNoRoom
 		}
 		full = now

@@ -204,12 +204,12 @@ func TestMemoryLimitOfTheAccount(t *testing.T) {
 	if _, err := e.svc.Ensure(ctx, req); err != nil {
 		t.Fatalf("after the top-up: %v", err)
 	}
-	// Something else runs in the account, so it refuses although we counted a place. That passes, a lack of money doesn't.
-	for reason, waits := range map[string]bool{"memory": true, "count": true, "balance": false} {
+	// Something else runs in the account, so it refuses although we counted a place. A turn waits, whatever is missing there.
+	for reason, account := range map[string]bool{"memory": false, "count": false, "balance": true, "disk": true} {
 		e.drv.set(func(d *accountDriver) {
 			d.refuse = &sandbox.ProviderError{Op: "create sandbox", Message: "no room", Kind: sandbox.ErrNoRoom, Reason: reason}
 		})
-		if _, err := e.svc.Ensure(ctx, e.req("usr-d", "trn_"+reason)); err == nil || (sandbox.FullPlace(err) != nil) != waits {
+		if _, err := e.svc.Ensure(ctx, e.req("usr-d", "trn_"+reason)); sandbox.FullPlace(err) == nil || sandbox.FullPlace(err).Account != account {
 			t.Errorf("no room because of %s: %v, to wait for %+v", reason, err, sandbox.FullPlace(err))
 		}
 	}
@@ -488,8 +488,78 @@ func TestKeptLimitOfTheServiceSaysWhatHelps(t *testing.T) {
 	for user, want := range map[string]string{"usr-a": protocol.CloudErrKeptLimitReached, "usr-b": protocol.CloudErrFull} {
 		_, err := e.svc.Ensure(ctx, e.req(user, "two-"+user))
 		code, text := codeAndText(err)
-		if code != want || sandbox.FullPlace(err) != nil || (user == "usr-a") != strings.Contains(text, "End one of yours") {
-			t.Errorf("%s: %s %q", user, code, text)
+		p := sandbox.FullPlace(err)
+		if code != want || (p != nil) != (user == "usr-b") || (user == "usr-a") != strings.Contains(text, "End one of yours") {
+			t.Errorf("%s: %s %q, to wait for %+v", user, code, text, p)
 		}
+	}
+}
+
+// A turn waits also when every service keeps as many sandboxes as it may, or the account has no money or disk left (TON-546).
+// It keeps its place in front of later new sandboxes, holds up no wake, and nobody's sandbox is paused for it.
+func TestATurnWaitsWhenCloudIsFull(t *testing.T) {
+	ctx := context.Background()
+	for name, full := range map[string]struct {
+		limit      func(*sandbox.Config)
+		begin, end func(e *placeEnv, old db.CloudSandboxRow)
+		inOrder    bool
+	}{
+		"kept": {limit: func(c *sandbox.Config) { c.MaxKeptService = 2 }, inOrder: true, end: func(e *placeEnv, old db.CloudSandboxRow) {
+			if _, err := e.svc.Kill(ctx, old.ID, seenNow(e.t, e.store, old.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr-a"}, protocol.CloudEndRequest); err != nil {
+				e.t.Fatal(err)
+			}
+		}},
+		"balance": {limit: func(c *sandbox.Config) { c.Person.BalanceStop, c.Person.BalanceLow = 2, 2 },
+			begin: func(e *placeEnv, _ db.CloudSandboxRow) { e.drv.set(func(d *accountDriver) { d.usd = 1 }) },
+			end:   func(e *placeEnv, _ db.CloudSandboxRow) { e.drv.set(func(d *accountDriver) { d.usd = 100 }) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPlaceEnv(t, full.limit)
+			old, endOld := e.used("usr-a", "old")
+			endOld()
+			idle, endIdle := e.used("usr-b", "idle")
+			endIdle()
+			if _, err := e.svc.Pause(ctx, old.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr-a"}, "user"); err != nil {
+				t.Fatal(err)
+			}
+			if full.begin != nil {
+				full.begin(e, old)
+			}
+			first, later := e.req("usr-c", "first"), e.req("usr-d", "later")
+			_, err := e.svc.Ensure(ctx, first)
+			p := sandbox.FullPlace(err)
+			if p == nil || p.Scope != "service" || p.PauseHelps() {
+				t.Fatalf("what is full: %+v (%v)", p, err)
+			}
+			w := e.svc.WaitForPlace(first, *p)
+			defer w.Leave()
+			if !w.First() || w.MakeRoom(ctx) || e.get(idle.ID).State != protocol.CloudSandboxRunning {
+				t.Errorf("first %v, the idle one is %s", w.First(), e.get(idle.ID).State)
+			}
+			wake := sandbox.StartRequest{WorkspaceID: old.WorkspaceID, OwnerUserID: "usr-a", ThreadID: old.ThreadID, TurnID: "wake", Waits: true}
+			if _, err := e.svc.Ensure(ctx, wake); err != nil {
+				t.Errorf("a wake is held up: %v", err)
+			}
+			if full.inOrder { // somebody with an own sandbox reads what helps, also while others wait
+				if _, err := e.svc.Ensure(ctx, e.req("usr-a", "own")); sandbox.FullPlace(err) != nil {
+					t.Errorf("with an own sandbox: %v", err)
+				} else if code, _ := codeAndText(err); code != protocol.CloudErrKeptLimitReached {
+					t.Errorf("with an own sandbox: %s, %v", code, err)
+				}
+			}
+			full.end(e, e.get(old.ID))
+			if full.inOrder {
+				if _, err := e.svc.Ensure(ctx, later); sandbox.FullPlace(err) == nil {
+					t.Errorf("a later one overtook it: %v", err)
+				}
+			}
+			if _, err := e.svc.Ensure(ctx, first); err != nil {
+				t.Errorf("with room: %v", err)
+			}
+			var failed int
+			if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1 AND state = 'failed' AND owner_user_id IN ('usr-c', 'usr-d')`, e.ws).Scan(&failed); err != nil || failed != 0 {
+				t.Errorf("%d rows of tries that only waited, %v", failed, err)
+			}
+		})
 	}
 }
