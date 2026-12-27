@@ -1,3 +1,4 @@
+import { askForScreen } from "./screen-asks";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
@@ -568,6 +569,7 @@ describe("TON-294 cold Cloud Desktop tab mount stability", () => {
     qc.setQueryData(queryKeys.threads.prs(threadId), { pullRequests: [] });
     qc.setQueryData(previewQueryKeys.byThread(threadId), { previews: [] });
 
+    askForScreen(threadId, "desktop", "sbx_old_paused"); // as the click in the menu does
     getWorkspacePanelStore().openDesktopTab(threadId, "sbx_old_paused", {
       isBot: false,
       hasProject: false,

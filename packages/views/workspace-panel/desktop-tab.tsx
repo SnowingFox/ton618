@@ -35,13 +35,10 @@ import {
   cn,
   copyText,
   toast,
-  Notice,
-  NoticeAction,
 } from "@ton618/ui";
 import type RFB from "@novnc/novnc";
 import {
   DESKTOP_MAX_AUTO_RECONNECTS,
-  DESKTOP_RESIZE_DEBOUNCE_MS,
   clampDesktopGeometry,
   classifyDesktopError,
   desktopReconnectDelayMs,
@@ -53,6 +50,11 @@ import {
   type DesktopPhase,
 } from "./desktop-tab-model";
 import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
+import { wasScreenAskedFor } from "./screen-asks";
+import { DESKTOP_ASLEEP, DesktopStopped } from "./desktop-stopped";
+import { readDesktopFrame, type SleepNews } from "./sleep-news";
+import { SleepPill } from "./sleep-pill";
+import { useDesktopPaneSize } from "./use-desktop-pane-size";
 import { DESKTOP_PENDING_SANDBOX_ID } from "./workspace-panel-store";
 
 export interface DesktopTabProps {
@@ -136,10 +138,17 @@ export function DesktopTab({
   const rfbRef = React.useRef<RFB | null>(null);
   const activeSessionSandboxRef = React.useRef<string>("");
   const lastRemoteGeomRef = React.useRef<DesktopGeometry | null>(null);
-  const resizeDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = React.useRef(0);
   const reconnectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const hadLiveFrameRef = React.useRef(false);
+  // Somebody clicked for the next connection. Every other one wakes nothing and is no input (TON-583).
+  const [askedAtFirst] = React.useState(() => isPendingSandbox || wasScreenAskedFor(threadId, "desktop", sandboxId));
+  const askedRef = React.useRef(askedAtFirst);
+  const wsRef = React.useRef<WebSocket | null>(null);
+  const programsEndedRef = React.useRef(false);
+  const hadFocusRef = React.useRef(false);
+  const stoppedRef = React.useRef<HTMLDivElement>(null);
+  const [sleepNews, setSleepNews] = React.useState<SleepNews | null>(null);
 
   // When `desktop:new` resolves in place to `desktop:<id>` mid-startup, keep the running effect
   // alive rather than tearing it down and starting over.
@@ -167,42 +176,13 @@ export function DesktopTab({
     rfb.clipViewport = !scaleToFit;
   }, [scaleToFit]);
 
-  // Follow the pane size cleanly via debounced `ton618-desktop resize WxH` (paired with noVNC's
-  // native RFB `resizeSession`), so docked panels, fullscreen, and 390px mobile fill edge-to-edge
-  // with zero letterbox bands.
-  React.useEffect(() => {
-    const host = canvasHostRef.current;
-    if (!host || typeof ResizeObserver === "undefined") return;
-    if (phase !== "live" || effectiveViewOnly) return;
-
-    const scheduleResize = () => {
-      const targetId = activeSessionSandboxRef.current;
-      if (!targetId) return;
-      const geom = clampDesktopGeometry(host.clientWidth, host.clientHeight);
-      if (!geom || !shouldResizeDesktop(lastRemoteGeomRef.current, geom)) return;
-      if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
-      resizeDebounceRef.current = setTimeout(() => {
-        resizeDebounceRef.current = null;
-        const fresh = clampDesktopGeometry(host.clientWidth, host.clientHeight);
-        if (!fresh || !shouldResizeDesktop(lastRemoteGeomRef.current, fresh)) return;
-        lastRemoteGeomRef.current = fresh;
-        void resizeRef.current({ id: targetId, width: fresh.width, height: fresh.height }).catch(() => {
-          // If the remote cannot resize, scaleViewport keeps the framebuffer cleanly fitted.
-        });
-      }, DESKTOP_RESIZE_DEBOUNCE_MS);
-    };
-
-    const ro = new ResizeObserver(scheduleResize);
-    ro.observe(host);
-    scheduleResize();
-    return () => {
-      ro.disconnect();
-      if (resizeDebounceRef.current) {
-        clearTimeout(resizeDebounceRef.current);
-        resizeDebounceRef.current = null;
-      }
-    };
-  }, [phase, effectiveViewOnly]);
+  useDesktopPaneSize({
+    hostRef: canvasHostRef,
+    sandboxIdRef: activeSessionSandboxRef,
+    remoteRef: lastRemoteGeomRef,
+    enabled: phase === "live" && !effectiveViewOnly,
+    resizeRef,
+  });
 
   // React calmly when the underlying machine pauses, ends, or disappears (nextThreadSandbox sets
   // `sandbox` to null when a machine hits idle stop or fails).
@@ -212,39 +192,42 @@ export function DesktopTab({
       ((!isPendingSandbox && sandbox.id === sandboxId) ||
         (activeSessionSandboxRef.current && sandbox.id === activeSessionSandboxRef.current)),
   );
+  const disconnectFor = React.useCallback((note: string) => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (rfbRef.current) {
+      hadFocusRef.current = Boolean(canvasHostRef.current?.contains(document.activeElement));
+      try {
+        rfbRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      rfbRef.current = null;
+    }
+    hadLiveFrameRef.current = false;
+    activeSessionSandboxRef.current = "";
+    lastRemoteGeomRef.current = null;
+    setSleepNews(null);
+    setDisconnectNote(note);
+    setPhase("disconnected");
+  }, []);
   React.useEffect(() => {
-    const disconnectFor = (note: string) => {
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
-      if (rfbRef.current) {
-        try {
-          rfbRef.current.disconnect();
-        } catch {
-          // ignore
-        }
-        rfbRef.current = null;
-      }
-      hadLiveFrameRef.current = false;
-      activeSessionSandboxRef.current = "";
-      lastRemoteGeomRef.current = null;
-      setDisconnectNote(note);
-      setPhase("disconnected");
-    };
     if (sandboxLoaded && !sandbox && hadLiveFrameRef.current) {
       disconnectFor("Machine ended");
       return;
     }
     if (!sandboxMatchesSession || !sandboxState) return;
     if (sandboxState === "paused" || sandboxState === "pausing") {
-      disconnectFor("Machine sleeping");
+      disconnectFor(DESKTOP_ASLEEP);
     } else if (sandboxState === "killed" || sandboxState === "killing" || sandboxState === "failed") {
       disconnectFor(sandboxState === "failed" ? "Machine unavailable" : "Machine ended");
     }
-  }, [sandboxLoaded, sandbox, sandboxMatchesSession, sandboxState]);
+  }, [sandboxLoaded, sandbox, sandboxMatchesSession, sandboxState, disconnectFor]);
 
-  const handleReconnect = React.useCallback(() => {
+  const reconnect = React.useCallback((asked: boolean) => {
+    askedRef.current = asked;
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -256,6 +239,23 @@ export function DesktopTab({
     setConnectTarget(sandboxId);
     setConnectEpoch((n) => n + 1);
   }, [sandboxId]);
+  const handleReconnect = React.useCallback(() => reconnect(true), [reconnect]);
+
+  const asleep = phase === "disconnected" && disconnectNote === DESKTOP_ASLEEP;
+  // Somebody or something else woke it: connect again.
+  const lastStateRef = React.useRef(sandboxState);
+  React.useEffect(() => {
+    const before = lastStateRef.current;
+    lastStateRef.current = sandboxState;
+    if (asleep && sandboxState === "running" && before !== "running") reconnect(false);
+  }, [asleep, sandboxState, reconnect]);
+  // The keys went to the desktop until now: the next one wakes it, unless somebody is typing elsewhere.
+  React.useEffect(() => {
+    if (asleep && canEdit && hadFocusRef.current) stoppedRef.current?.focus({ preventScroll: true });
+  }, [asleep, canEdit]);
+  const stayAwake = () => {
+    if (sleepNews && wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify({ type: "here" }));
+  };
 
   // Main lifecycle: wake (if needed) -> start desktop at exact pane geometry -> lazy-load noVNC -> connect WS.
   React.useEffect(() => {
@@ -302,6 +302,10 @@ export function DesktopTab({
         const needsWake = !targetSandboxId;
 
         const wakeFresh = async () => {
+          if (!askedRef.current) { // the page did this by itself
+            disconnectFor(sandbox === null ? "Machine ended" : DESKTOP_ASLEEP);
+            return null;
+          }
           setPhase("waking");
           const woken = await wakeRef.current({ threadId });
           if (cancelled) return null;
@@ -393,13 +397,22 @@ export function DesktopTab({
           platformRef.current.wsBaseUrl,
           targetSandboxId,
           "desktop",
-          { getAuthToken: platformRef.current.getAuthToken },
+          { params: { asked: askedRef.current ? 1 : undefined }, getAuthToken: platformRef.current.getAuthToken },
         );
 
-        const rfb = new RFBCtor(host, wsUrl, {
-          shared: true,
-          wsProtocols: ["binary"],
+        // noVNC takes no notice of text frames: those are the server's word on the sleep.
+        const ws = new WebSocket(wsUrl, ["binary"]);
+        ws.addEventListener("message", (ev) => {
+          const news = typeof ev.data === "string" ? readDesktopFrame(ev.data) : undefined;
+          if (cancelled || news === undefined) return;
+          if (news === "asleep") disconnectFor(DESKTOP_ASLEEP);
+          else {
+            if (news) programsEndedRef.current = news.ends;
+            setSleepNews(news);
+          }
         });
+        wsRef.current = ws;
+        const rfb = new RFBCtor(host, ws, { shared: true });
         rfb.scaleViewport = scaleToFit;
         rfb.clipViewport = !scaleToFit;
         rfb.resizeSession = !userViewOnly;
@@ -412,6 +425,8 @@ export function DesktopTab({
           if (cancelled || rfbRef.current !== rfb) return;
           reconnectAttemptsRef.current = 0;
           hadLiveFrameRef.current = true;
+          askedRef.current = false;
+          programsEndedRef.current = false;
           setErrorView(null);
           setPhase("live");
         };
@@ -419,6 +434,8 @@ export function DesktopTab({
         const onDisconnect = (ev: CustomEvent<{ clean: boolean }>) => {
           if (cancelled || rfbRef.current !== rfb) return;
           rfbRef.current = null;
+          askedRef.current = false;
+          setSleepNews(null);
           if (ev.detail?.clean) {
             hadLiveFrameRef.current = false;
             setDisconnectNote("Desktop disconnected");
@@ -554,6 +571,8 @@ export function DesktopTab({
     <div
       data-slot="desktop-tab"
       data-desktop-phase={phase}
+      onKeyDownCapture={stayAwake}
+      onPointerDownCapture={stayAwake}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-panel select-none"
     >
       {/* noVNC canvas mount target: fills pane edge-to-edge without letterbox bands */}
@@ -581,32 +600,17 @@ export function DesktopTab({
 
       {/* Disconnected / Error calm state (no icon tile, restrained one-line + action) */}
       {(phase === "disconnected" || phase === "error") && (
-        <div
-          data-slot={phase === "error" ? "desktop-error" : "desktop-disconnected"}
-          className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center"
-        >
-          {(() => {
-            const machineStopped =
-              disconnectNote === "Machine sleeping" ||
-              disconnectNote === "Machine ended" ||
-              disconnectNote === "Machine unavailable";
-            const failed = phase === "error";
-            const canRetryAction = failed ? errorView?.canRetry !== false : canEdit || !machineStopped;
-            const title = failed ? (errorView?.title ?? "Couldn't connect to desktop") : disconnectNote;
-            return (
-              <Notice
-                form="block"
-                live
-                tone={failed && !errorView?.refused ? "error" : "neutral"}
-                details={failed && errorView?.detail ? [{ label: "Message", value: errorView.detail }] : []}
-                action={canRetryAction ? <NoticeAction onClick={handleReconnect}>{!failed && machineStopped ? "Wake machine" : "Reconnect"}</NoticeAction> : undefined}
-              >
-                {title}.
-              </Notice>
-            );
-          })()}
-        </div>
+        <DesktopStopped
+          ref={stoppedRef}
+          error={phase === "error" ? (errorView ?? { title: "Couldn't connect to desktop", canRetry: true }) : null}
+          note={disconnectNote}
+          canEdit={canEdit}
+          programsEnded={programsEndedRef.current}
+          onReconnect={handleReconnect}
+        />
       )}
+
+      {showCanvas && sleepNews && <SleepPill news={sleepNews} screen="desktop" className="right-3 bottom-3" />}
 
       {/* Clean floating top-right Live status + options pill (no drag handle) */}
       {showCanvas && (

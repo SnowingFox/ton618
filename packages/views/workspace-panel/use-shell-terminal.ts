@@ -25,6 +25,8 @@ export interface UseShellTerminalOptions {
   containerRef: React.RefObject<HTMLDivElement | null>;
   wsRef: React.MutableRefObject<WebSocket | null>;
   readOnlyRef: React.MutableRefObject<boolean>;
+  /** Whether the connection has a shell yet. Before that the server takes no input. */
+  takesInputRef: React.MutableRefObject<boolean>;
   lastSizeRef: React.MutableRefObject<{ cols: number; rows: number }>;
   oscTitleRef: React.MutableRefObject<string | null>;
   sessionKey: string;
@@ -34,6 +36,10 @@ export interface UseShellTerminalOptions {
   connected: boolean;
   updateTooltip: (connected: boolean) => void;
   onHasOutput: () => void;
+  /** Input that has no connection to go to. */
+  onUnsent: (data: string) => void;
+  /** Any key, also one that types nothing. */
+  onKeyDown: () => void;
 }
 
 /**
@@ -44,6 +50,7 @@ export function useShellTerminal({
   containerRef,
   wsRef,
   readOnlyRef,
+  takesInputRef,
   lastSizeRef,
   oscTitleRef,
   sessionKey,
@@ -53,6 +60,8 @@ export function useShellTerminal({
   connected,
   updateTooltip,
   onHasOutput,
+  onUnsent,
+  onKeyDown,
 }: UseShellTerminalOptions) {
   const termRef = React.useRef<Terminal | null>(null);
   const fitRef = React.useRef<FitAddon | null>(null);
@@ -64,6 +73,10 @@ export function useShellTerminal({
   sessionKeyRef.current = sessionKey;
   const onHasOutputRef = React.useRef(onHasOutput);
   onHasOutputRef.current = onHasOutput;
+  const onUnsentRef = React.useRef(onUnsent);
+  onUnsentRef.current = onUnsent;
+  const onKeyDownRef = React.useRef(onKeyDown);
+  onKeyDownRef.current = onKeyDown;
 
   const sendResize = React.useCallback(
     (cols: number, rows: number, force = false) => {
@@ -157,6 +170,7 @@ export function useShellTerminal({
       lastSizeRef.current = { cols: term.cols || 80, rows: term.rows || 24 };
 
       term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type === "keydown") onKeyDownRef.current();
         const action = classifyShellKeyEvent(ev, term.hasSelection());
         if (action === "copy") {
           const sel = term.getSelection();
@@ -177,7 +191,7 @@ export function useShellTerminal({
       term.onData((data) => {
         if (readOnlyRef.current) return;
         const ws = wsRef.current;
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !takesInputRef.current) return onUnsentRef.current(data);
         for (const chunk of encodeShellInputChunks(data)) {
           if (ws.readyState !== WebSocket.OPEN) break;
           ws.send(chunk);
@@ -258,7 +272,7 @@ export function useShellTerminal({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [containerRef, wsRef, readOnlyRef, lastSizeRef, oscTitleRef, updateTooltip, sendResize]);
+  }, [containerRef, wsRef, readOnlyRef, takesInputRef, lastSizeRef, oscTitleRef, updateTooltip, sendResize]);
 
   React.useEffect(() => {
     if (termRef.current) {

@@ -167,7 +167,6 @@ export function WorkspacePanel({
   const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
-  const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
   const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
   const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
@@ -259,6 +258,7 @@ export function WorkspacePanel({
     shellTooltips,
     activatedShellKeys,
     handleOpenShell,
+    handleOpenDesktop,
     handleShellSandboxResolved,
     handleShellTooltipChange,
     handleRegisterShellTerminate,
@@ -299,7 +299,7 @@ export function WorkspacePanel({
       const latest = activePreviews[0];
       if (latest) openTab(threadId, previewTabId(latest.id), defaults);
     } else if (id === "shell") handleOpenShell();
-    else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
+    else if (id === "desktop") handleOpenDesktop();
     else openTab(threadId, id, defaults);
   };
   const openOutcome = (ref?: string) => {

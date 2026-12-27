@@ -4,11 +4,13 @@ import { createRoot } from "react-dom/client";
 import { CoreProvider, createDefaultQueryClient, type CloudSandbox } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { DesktopTab } from "../desktop-tab";
+import { askForScreen } from "../screen-asks";
 import { ShellTab } from "../shell-tab";
 
 declare global {
   interface Window {
     setCanEdit?: (may: boolean) => void;
+    setSandboxState?: (state: CloudSandbox["state"]) => void;
     /** noVNC takes no replaced socket, so a desktop needs a real server. */
     desktopServer?: string;
   }
@@ -24,14 +26,32 @@ function Desktop({ may }: { may: boolean }) {
   React.useEffect(() => {
     window.setCanEdit = setCanEdit;
   }, []);
-  return <DesktopTab threadId="t-1" sandboxId="sbx_1" sandbox={{ id: "sbx_1", state: "running" } as CloudSandbox} canEdit={canEdit} />;
+  return <DesktopTab threadId="t-1" sandboxId="sbx_1" sandbox={useSandbox(query.has("paused") ? "paused" : "running")} canEdit={canEdit} />;
+}
+
+/** ?asked: somebody clicked for the tab. Without it the page opens it by itself, as after a reload. */
+const query = new URLSearchParams(location.search);
+if (query.has("asked")) for (const screen of ["shell", "desktop"] as const) askForScreen("t-1", screen, "sbx_1");
+
+/** The thread's sandbox, as the app hears about it. */
+function useSandbox(first: CloudSandbox["state"]): CloudSandbox {
+  const [state, setState] = React.useState(first);
+  React.useEffect(() => {
+    window.setSandboxState = setState;
+  }, []);
+  return React.useMemo(() => ({ id: "sbx_1", state }) as CloudSandbox, [state]);
+}
+
+function Shell() {
+  const sandbox = useSandbox("running");
+  return <ShellTab tabId="shell:sbx_1" threadId="t-1" sandboxId="sbx_1" sandbox={sandbox} sandboxLoaded instance={1} active readOnly={query.has("reader")} onSandboxResolved={() => undefined} />;
 }
 
 createRoot(document.getElementById("root")!).render(
   <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
     <TooltipProvider>
       <div className="flex h-dvh flex-col">
-        {location.search.startsWith("?desktop") ? <Desktop may={location.search !== "?desktop-reader"} /> : <ShellTab tabId="shell:sbx_1" threadId="t-1" sandboxId="sbx_1" instance={1} active readOnly={location.search === "?reader"} onSandboxResolved={() => undefined} />}
+        {query.has("desktop") || query.has("desktop-reader") ? <Desktop may={!query.has("desktop-reader")} /> : <Shell />}
       </div>
     </TooltipProvider>
   </CoreProvider>,

@@ -10,6 +10,7 @@ import {
 } from "@ton618/core";
 import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import { canOpenCloudShell, canOpenDeviceShell } from "./shell-model";
+import { askForScreen } from "./screen-asks";
 import { isShellTabId, type ShellTabId } from "./shell-tab-ids";
 import {
   useWorkspacePanelStore,
@@ -42,6 +43,7 @@ export function usePanelShell({
 }: UsePanelShellInput) {
   const openShellTab = useWorkspacePanelStore((s) => s.openShellTab);
   const openDeviceShellTab = useWorkspacePanelStore((s) => s.openDeviceShellTab);
+  const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
   const replaceShellTab = useWorkspacePanelStore((s) => s.replaceShellTab);
   const closeShellTab = useWorkspacePanelStore((s) => s.closeShellTab);
 
@@ -102,6 +104,7 @@ export function usePanelShell({
     if (isCloudThread) {
       const live = threadSandboxQuery.data;
       const liveId = live && !isCloudSandboxTerminal(live.state) ? live.id : null;
+      askForScreen(threadId, "shell", liveId);
       openShellTab(threadId, liveId, defaults);
       return;
     }
@@ -109,6 +112,12 @@ export function usePanelShell({
       openDeviceShellTab(threadId, deviceNode.id, defaults);
     }
   }, [isCloudThread, threadSandboxQuery.data, openShellTab, deviceNode?.id, openDeviceShellTab, threadId, defaults]);
+
+  const liveId = liveSandbox?.id ?? null;
+  const handleOpenDesktop = React.useCallback(() => {
+    askForScreen(threadId, "desktop", liveId);
+    openDesktopTab(threadId, liveId, defaults);
+  }, [openDesktopTab, threadId, liveId, defaults]);
 
   const handleShellSandboxResolved = React.useCallback(
     (fromTab: ShellTabId, sandboxId: string) => {
@@ -172,6 +181,7 @@ export function usePanelShell({
     shellTooltips,
     activatedShellKeys,
     handleOpenShell,
+    handleOpenDesktop,
     handleShellSandboxResolved,
     handleShellTooltipChange,
     handleRegisterShellTerminate,

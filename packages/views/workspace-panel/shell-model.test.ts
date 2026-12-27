@@ -389,6 +389,8 @@ describe("parseShellServerFrame", () => {
       cwd: "/workspace",
       readOnly: true,
       reattached: true,
+      replays: false,
+      keepsShell: false,
     });
     expect(parseShellServerFrame('{"type":"exit","exitCode":130,"status":"SIGINT"}')).toEqual({
       type: "exit",

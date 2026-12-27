@@ -6,6 +6,7 @@ import {
   type ExecutionTarget,
   type NodeInfo,
 } from "@ton618/core";
+import { readSleepNews, type SleepNews } from "./sleep-news";
 
 export const SHELL_TERMINAL_FONT_FAMILY =
   '"JetBrainsMono Nerd Font Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -384,9 +385,14 @@ export type ShellServerFrame =
       cwd?: string;
       readOnly?: boolean;
       reattached?: boolean;
+      /** What the shell wrote lately comes again, also what the page has. */
+      replays?: boolean;
+      /** The shell goes on after its sandbox slept. */
+      keepsShell?: boolean;
       /** One line for the person, e.g. that the earlier shell has ended. */
       message?: string;
     }
+  | { type: "sleeps"; news: SleepNews | null }
   | { type: "exit"; exitCode?: number; status?: string; message?: string }
   | { type: "error"; code?: string; message?: string }
   | { type: "pong" };
@@ -413,8 +419,12 @@ export function parseShellServerFrame(raw: string): ShellServerFrame | null {
           cwd: typeof parsed.cwd === "string" ? parsed.cwd : undefined,
           readOnly: parsed.readOnly === true,
           reattached: parsed.reattached === true,
+          replays: parsed.replays === true,
+          keepsShell: parsed.keepsShell === true,
           message: typeof parsed.message === "string" ? parsed.message : undefined,
         };
+      case "sleeps":
+        return { type: "sleeps", news: readSleepNews(parsed) };
       case "exit":
         return {
           type: "exit",

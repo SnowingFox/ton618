@@ -1,6 +1,5 @@
 /// <reference path="../css.d.ts" />
 import * as React from "react";
-import { Plus, RotateCw } from "lucide-react";
 import {
   buildCloudSandboxWsUrl,
   buildThreadShellWsUrl,
@@ -13,31 +12,27 @@ import {
   useWakeThreadSandbox,
   type CloudSandbox,
 } from "@ton618/core";
-import {
-  Button,
-  DotGridLoader,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  cn,
-  toast,
-} from "@ton618/ui";
-import { ShellCloudError } from "./shell-cloud-error";
-import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
+import { cn, toast } from "@ton618/ui";
+import { MACHINE_STATE_COPY } from "./machine-state";
 import {
   SHELL_WS_CLOSE_DETACH,
   closeShellSocket,
   deriveShellTabTooltip,
+  encodeShellInputChunks,
   parseShellServerFrame,
   resolveShellSandboxRecovery,
   shellWakeErrorCode,
-  shouldOfferShellWake,
 } from "./shell-model";
+import { askForScreen, wasScreenAskedFor } from "./screen-asks";
+import { HeldInput, NOT_SENT, isTypedInput, settleHeldInput, shellReconnectDelayMs } from "./shell-held-input";
 import {
   appendCachedShellBytes,
   shellCacheKey,
   shellSessionCache,
 } from "./shell-session-cache";
+import { ShellCenterOverlay, ShellQuickActions, ShellReconnectingPill, ShellStatusBar } from "./shell-tab-status";
+import type { SleepNews } from "./sleep-news";
+import { SleepPill } from "./sleep-pill";
 import { useShellTerminal } from "./use-shell-terminal";
 import type { ShellTabId } from "./workspace-panel-store";
 
@@ -51,7 +46,8 @@ type ShellPhase =
   | "error";
 
 const WS_CLOSE_ACCESS_REVOKED = 4403;
-const MAX_AUTO_RECONNECTS = 3;
+/** For a computer. A sandbox's terminal goes on trying: its shell outlives a server that starts again. */
+const MAX_DEVICE_RECONNECTS = 3;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
 export interface ShellTabProps {
@@ -126,6 +122,8 @@ export function ShellTab({
   const [serverReadOnly, setServerReadOnly] = React.useState<boolean>(readOnly);
   const [hasOutput, setHasOutput] = React.useState<boolean>(false);
   const [connectSeq, setConnectSeq] = React.useState<number>(0);
+  const [sleepNews, setSleepNews] = React.useState<SleepNews | null>(null);
+  const [holding, setHolding] = React.useState<boolean>(false);
 
   const sessionKey = shellCacheKey(threadId, tabId);
   const initialCached = React.useMemo(() => {
@@ -147,6 +145,14 @@ export function ShellTab({
   const wakeInFlightRef = React.useRef<boolean>(false);
   const reconnectAttemptRef = React.useRef<number>(0);
   const reconnectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Somebody clicked for the next connection. Every other one wakes nothing and is no input (TON-583).
+  const [askedAtFirst] = React.useState(() => wasScreenAskedFor(threadId, "shell", sandboxId));
+  const askedRef = React.useRef<boolean>(askedAtFirst);
+  const keepsShellRef = React.useRef<boolean>(false);
+  const hadShellRef = React.useRef<boolean>(Boolean(initialCached?.pid));
+  const wokenByKeyRef = React.useRef<boolean>(false);
+  const takesInputRef = React.useRef<boolean>(false);
+  const [held] = React.useState(() => new HeldInput());
 
   const effectiveReadOnly = readOnly || serverReadOnly;
   readOnlyRef.current = effectiveReadOnly;
@@ -168,6 +174,12 @@ export function ShellTab({
   activeRef.current = active;
   const phaseRef = React.useRef<ShellPhase>(phase);
   phaseRef.current = phase;
+  const asleep = !isDevice && errorCode === "sandbox_sleeping" && (phase === "disconnected" || phase === "error");
+  const asleepRef = React.useRef(asleep);
+  asleepRef.current = asleep;
+  const triggerWakeRef = React.useRef<() => Promise<void>>(async () => undefined);
+  const sleepNewsRef = React.useRef(sleepNews);
+  sleepNewsRef.current = sleepNews;
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -185,6 +197,40 @@ export function ShellTab({
     },
     [tabId, instance],
   );
+
+  const forgetShell = React.useCallback(() => {
+    pidRef.current = null;
+    shellSessionCache.delete(sessionKey);
+  }, [sessionKey]);
+
+  // What is typed without a connection waits for it, and a key wakes a sandbox that sleeps.
+  const handleUnsent = React.useCallback(
+    (data: string) => {
+      if (!isTypedInput(data)) return;
+      const over = ["disconnected", "error", "exited"].includes(phaseRef.current);
+      if (over && !asleepRef.current) return; // the tab says that nothing is there
+      if (!held.add(data)) {
+        toast.error("Too much was typed or pasted while the terminal had no connection. The last part was left out.");
+        return;
+      }
+      setHolding(true);
+      if (!asleepRef.current) return;
+      wokenByKeyRef.current = true;
+      void triggerWakeRef.current();
+    },
+    [held],
+  );
+  // The tab goes away, or gets another sandbox, before there was a connection again.
+  React.useEffect(
+    () => () => {
+      if (!manualCloseRef.current && held.matters(wokenByKeyRef.current)) toast.info(NOT_SENT);
+    },
+    [held],
+  );
+  const stayAwake = React.useCallback(() => {
+    if (!sleepNewsRef.current || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: "here" }));
+  }, []);
 
   // Register explicit terminate handler (used only when clicking the tab's X close button).
   React.useEffect(() => {
@@ -218,6 +264,7 @@ export function ShellTab({
     containerRef,
     wsRef,
     readOnlyRef,
+    takesInputRef,
     lastSizeRef,
     oscTitleRef,
     sessionKey,
@@ -227,6 +274,8 @@ export function ShellTab({
     connected: phase === "connected",
     updateTooltip,
     onHasOutput: markHasOutput,
+    onUnsent: handleUnsent,
+    onKeyDown: stayAwake,
   });
 
   // Trigger wake when waking a thread that has no live sandbox yet (or after an ended sandbox).
@@ -239,7 +288,8 @@ export function ShellTab({
     }
     if (wakeInFlightRef.current) return;
     wakeInFlightRef.current = true;
-    pidRef.current = null;
+    askedRef.current = true;
+    if (!keepsShellRef.current) pidRef.current = null;
     setPhase("waking");
     setStatusMessage(MACHINE_STATE_COPY.waking);
     setErrorCode(null);
@@ -254,6 +304,7 @@ export function ShellTab({
         reconnectAttemptRef.current = 0;
         setConnectSeq((n) => n + 1);
       } else {
+        askForScreen(threadId, "shell", sb.id);
         onSandboxResolvedRef.current(tabId, sb.id);
       }
     } catch (err) {
@@ -265,6 +316,7 @@ export function ShellTab({
       wakeInFlightRef.current = false;
     }
   }, [readOnly, threadId, tabId, sandboxId, updateTooltip]);
+  triggerWakeRef.current = triggerWake;
 
   // Auto-wake pending cloud shell tabs on mount (device shells never wake a cloud sandbox).
   React.useEffect(() => {
@@ -281,8 +333,7 @@ export function ShellTab({
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    pidRef.current = null;
-    shellSessionCache.delete(sessionKey);
+    forgetShell();
     const ws = wsRef.current;
     wsRef.current = null;
     if (ws) {
@@ -293,7 +344,7 @@ export function ShellTab({
     setErrorCode("device_offline");
     setErrorMessage("Device is offline");
     updateTooltip(false);
-  }, [isDevice, deviceLoaded, deviceOnline, sessionKey, updateTooltip]);
+  }, [isDevice, deviceLoaded, deviceOnline, forgetShell, updateTooltip]);
 
   // React immediately when the thread's live cloud sandbox ends, sleeps, or disappears.
   const sandboxState = sandbox?.state;
@@ -314,8 +365,9 @@ export function ShellTab({
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    pidRef.current = null;
-    shellSessionCache.delete(sessionKey);
+    if (ended || !keepsShellRef.current) forgetShell();
+    setSleepNews(null);
+    takesInputRef.current = false;
     const ws = wsRef.current;
     wsRef.current = null;
     if (ws) {
@@ -326,7 +378,16 @@ export function ShellTab({
     setErrorCode(sleeping ? "sandbox_sleeping" : "sandbox_ended");
     setErrorMessage(sleeping ? "Machine is sleeping" : "Machine ended");
     updateTooltip(false);
-  }, [sandboxId, sandboxLoaded, sandbox, sandboxIdMatches, sandboxState, sessionKey, updateTooltip]);
+  }, [sandboxId, sandboxLoaded, sandbox, sandboxIdMatches, sandboxState, forgetShell, updateTooltip]);
+
+  // Somebody or something else woke it: connect again, which is no use of it.
+  const lastStateRef = React.useRef(sandboxState);
+  React.useEffect(() => {
+    const before = lastStateRef.current;
+    lastStateRef.current = sandboxState;
+    if (sandboxState !== "running" || before === "running" || !sandboxIdMatches) return;
+    if (asleepRef.current && !wakeInFlightRef.current) setConnectSeq((n) => n + 1);
+  }, [sandboxState, sandboxIdMatches]);
 
   const refreshSandboxRecovery = React.useCallback(async () => {
     const latest = await apiRef.current.getThreadSandbox(threadId);
@@ -337,7 +398,7 @@ export function ShellTab({
   // 2. WebSocket bridge connection: browser ⇄ server ⇄ envd / daemon PTY.
   React.useEffect(() => {
     if (!scopeId || !termReady) return;
-    if (!isDevice && !readOnlyRef.current) clearCloudThreadManuallySlept(threadId);
+    if (!isDevice && !readOnlyRef.current && askedRef.current) clearCloudThreadManuallySlept(threadId);
     if (isDevice && deviceLoaded && !deviceOnline) {
       setPhase("disconnected");
       setErrorCode("device_offline");
@@ -347,6 +408,7 @@ export function ShellTab({
 
     let cancelled = false;
     manualCloseRef.current = false;
+    takesInputRef.current = false;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let terminalError = false;
     let processExited = false;
@@ -379,6 +441,7 @@ export function ShellTab({
             rows,
             cwd: cwdRef.current || "/workspace",
             pid: pidRef.current ?? undefined,
+            asked: askedRef.current ? 1 : undefined,
           },
           () => getAuthTokenRef.current?.(),
         );
@@ -428,6 +491,12 @@ export function ShellTab({
           reconnectAttemptRef.current = 0;
           if (frame.pid) pidRef.current = frame.pid;
           if (frame.cwd) cwdRef.current = frame.cwd;
+          askedRef.current = false;
+          keepsShellRef.current = Boolean(frame.keepsShell);
+          if (frame.replays) { // the server sends it all again, with what was written during the break
+            termRef.current?.reset();
+            shellSessionCache.delete(sessionKey);
+          }
           const prev = shellSessionCache.get(sessionKey);
           shellSessionCache.set(sessionKey, {
             scopeId,
@@ -442,17 +511,28 @@ export function ShellTab({
           setErrorCode(null);
           setErrorMessage(null);
           updateTooltip(true);
-          if (frame.message) termRef.current?.writeln(`\r\n\x1b[2m${frame.message}\x1b[0m`);
+          const { send, note } = settleHeldInput(held, {
+            reattached: Boolean(frame.reattached), hadShell: hadShellRef.current, woke: wokenByKeyRef.current, message: frame.message,
+          });
+          hadShellRef.current = true;
+          wokenByKeyRef.current = false;
+          takesInputRef.current = true;
+          setHolding(false);
+          if (note) termRef.current?.writeln(`\r\n\x1b[2m${note}\x1b[0m`);
+          for (const chunk of encodeShellInputChunks(send)) ws.send(chunk);
           requestAnimationFrame(() => {
             fitAndSync({ forceResize: !frame.readOnly });
             if (activeRef.current) termRef.current?.focus();
           });
           break;
         }
+        case "sleeps":
+          setSleepNews(frame.news);
+          break;
         case "exit":
           processExited = true;
-          pidRef.current = null;
-          shellSessionCache.delete(sessionKey);
+          hadShellRef.current = false; // the person ended it
+          forgetShell();
           setExitCode(frame.exitCode ?? 0);
           setPhase("exited");
           break;
@@ -462,9 +542,15 @@ export function ShellTab({
             break;
           }
           terminalError = true;
-          if (frame.code === "idle_timeout" || frame.code === "node_disconnected") {
-            pidRef.current = null;
-            shellSessionCache.delete(sessionKey);
+          if (frame.code === "sandbox_sleeping") {
+            takesInputRef.current = false; // the socket is open a moment longer
+            void refreshSandboxRecovery().catch(() => undefined); // so that the rest of the page says the same
+          }
+          if (
+            frame.code === "idle_timeout" || frame.code === "node_disconnected" ||
+            (frame.code === "sandbox_sleeping" && !keepsShellRef.current)
+          ) {
+            forgetShell();
           }
           setErrorCode(frame.code ?? "shell_error");
           setErrorMessage(frame.message ?? "Shell error");
@@ -487,6 +573,9 @@ export function ShellTab({
       if (wsRef.current === ws) {
         wsRef.current = null;
       }
+      askedRef.current = false; // what follows is no click any more
+      takesInputRef.current = false;
+      setSleepNews(null);
       if (cancelled || manualCloseRef.current || processExited || terminalError) return;
 
       if (ev.code === WS_CLOSE_ACCESS_REVOKED) {
@@ -496,11 +585,10 @@ export function ShellTab({
         return;
       }
 
-      const scheduleRetryOrDisconnect = () => {
+      const scheduleRetryOrDisconnect = (givesUp = false) => {
         if (cancelled || !mountedRef.current || manualCloseRef.current) return;
         if (isDevice && !deviceOnlineRef.current) {
-          pidRef.current = null;
-          shellSessionCache.delete(sessionKey);
+          forgetShell();
           setPhase("disconnected");
           setErrorCode("device_offline");
           setErrorMessage("Device is offline");
@@ -517,8 +605,8 @@ export function ShellTab({
           );
           return;
         }
-        if (reconnectAttemptRef.current < MAX_AUTO_RECONNECTS) {
-          const delayMs = 1000 * Math.pow(2, reconnectAttemptRef.current);
+        if (!givesUp && (!isDevice || reconnectAttemptRef.current < MAX_DEVICE_RECONNECTS)) {
+          const delayMs = shellReconnectDelayMs(reconnectAttemptRef.current);
           reconnectAttemptRef.current += 1;
           setPhase("reconnecting");
           setStatusMessage("Reconnecting…");
@@ -544,8 +632,7 @@ export function ShellTab({
         .then((recovery) => {
           if (cancelled || !mountedRef.current || manualCloseRef.current) return;
           if (recovery.action === "wake_needed") {
-            pidRef.current = null;
-            shellSessionCache.delete(sessionKey);
+            if (recovery.errorCode === "sandbox_ended" || !keepsShellRef.current) forgetShell();
             reconnectAttemptRef.current = 0;
             setPhase("disconnected");
             setErrorCode(recovery.errorCode);
@@ -554,16 +641,16 @@ export function ShellTab({
             return;
           }
           if (recovery.action === "rebind") {
-            pidRef.current = null;
-            shellSessionCache.delete(sessionKey);
+            forgetShell();
             reconnectAttemptRef.current = 0;
             onSandboxResolvedRef.current(tabId, recovery.sandboxId);
             return;
           }
           scheduleRetryOrDisconnect();
         })
-        .catch(() => {
-          scheduleRetryOrDisconnect();
+        .catch((err: unknown) => {
+          const status = (err as { status?: number } | null)?.status ?? 0; // an answer, and not a server that is away
+          scheduleRetryOrDisconnect(status === 401 || status === 403 || status === 404);
         });
     };
 
@@ -583,7 +670,7 @@ export function ShellTab({
       }
       closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "detached");
     };
-  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery, fitAndSync]);
+  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery, fitAndSync, forgetShell, held]);
 
   const handleReconnect = React.useCallback(async () => {
     if (reconnectTimerRef.current) {
@@ -591,10 +678,10 @@ export function ShellTab({
       reconnectTimerRef.current = null;
     }
     reconnectAttemptRef.current = 0;
+    askedRef.current = true;
     if (isDevice) {
       if (phase === "exited" || phase === "error" || errorCode === "device_offline") {
-        pidRef.current = null;
-        shellSessionCache.delete(sessionKey);
+        forgetShell();
         if (phase === "exited") termRef.current?.writeln("");
       }
       setConnectSeq((n) => n + 1);
@@ -606,8 +693,7 @@ export function ShellTab({
       errorCode === "sandbox_sleeping" ||
       errorCode === "wake_failed"
     ) {
-      pidRef.current = null;
-      shellSessionCache.delete(sessionKey);
+      if (!keepsShellRef.current) forgetShell();
       void triggerWake();
       return;
     }
@@ -615,14 +701,13 @@ export function ShellTab({
       const recovery = await refreshSandboxRecovery();
       if (!mountedRef.current) return;
       if (recovery.action === "wake_needed") {
-        pidRef.current = null;
-        shellSessionCache.delete(sessionKey);
+        if (!keepsShellRef.current) forgetShell();
         void triggerWake();
         return;
       }
       if (recovery.action === "rebind") {
-        pidRef.current = null;
-        shellSessionCache.delete(sessionKey);
+        forgetShell();
+        askForScreen(threadId, "shell", recovery.sandboxId);
         onSandboxResolvedRef.current(tabId, recovery.sandboxId);
         return;
       }
@@ -630,12 +715,11 @@ export function ShellTab({
       // Fall through to redialing current sandbox if status lookup itself failed transiently.
     }
     if (phase === "exited") {
-      pidRef.current = null;
-      shellSessionCache.delete(sessionKey);
+      forgetShell();
       termRef.current?.writeln("");
     }
     setConnectSeq((n) => n + 1);
-  }, [isDevice, sandboxId, errorCode, phase, sessionKey, tabId, triggerWake, refreshSandboxRecovery]);
+  }, [isDevice, sandboxId, errorCode, phase, threadId, tabId, triggerWake, refreshSandboxRecovery, forgetShell]);
 
   const showCenterOverlay =
     phase === "waking" ||
@@ -659,6 +743,8 @@ export function ShellTab({
         data-slot="shell-terminal-frame"
         onClick={() => {
           if (phase === "connected") termRef.current?.focus();
+          stayAwake();
+          if (asleep && hasOutput && !effectiveReadOnly && !termRef.current?.hasSelection()) void triggerWake();
         }}
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2.5 pb-3 transition-opacity duration-150 ease-out motion-reduce:transition-none",
@@ -672,38 +758,20 @@ export function ShellTab({
         />
       </div>
 
-      {/* Shared waking / connecting state (UI-REVIEW A8) or calm initial error */}
-      {showCenterOverlay &&
-        (phase === "error" && !isDevice ? (
-          <ShellCloudError
-            code={errorCode}
-            message={errorMessage}
-            onRetry={readOnly ? undefined : () => void (sandboxId && errorCode !== "wake_failed" ? handleReconnect() : triggerWake())}
-          />
-        ) : phase === "error" ? (
-          <div
-            data-slot="shell-overlay"
-            className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
-          >
-            <p className="max-w-xs text-[13px] text-muted-foreground-1">
-              {errorMessage || "Couldn't open shell"}
-            </p>
-            {!readOnly && errorCode !== "access_revoked" && (
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => void handleReconnect()}>
-                  <RotateCw className="size-3.5" />
-                  Retry
-                </Button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <MachineConnectingState
-            label={statusMessage}
-            dataSlot="shell-overlay"
-            className="absolute inset-0"
-          />
-        ))}
+      {showCenterOverlay && (
+        <ShellCenterOverlay
+          failed={phase === "error"}
+          isDevice={isDevice}
+          label={statusMessage}
+          code={errorCode}
+          message={errorMessage}
+          onRetry={
+            readOnly
+              ? undefined
+              : () => void (isDevice || (sandboxId && errorCode !== "wake_failed") ? handleReconnect() : triggerWake())
+          }
+        />
+      )}
 
       {/* Read-only pill for thread viewers */}
       {effectiveReadOnly && phase === "connected" && (
@@ -715,91 +783,23 @@ export function ShellTab({
         </div>
       )}
 
-      {/* Subtle reconnecting pill */}
-      {phase === "reconnecting" && (
-        <div
-          data-slot="shell-reconnecting-badge"
-          className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-1 bg-panel/95 px-2.5 py-1 text-[11.5px] text-muted-foreground-1 shadow-xs backdrop-blur-xs"
-        >
-          <DotGridLoader size={9} label="Reconnecting" className="text-muted-foreground-2" />
-          <span>Reconnecting…</span>
-        </div>
+      {phase === "reconnecting" && <ShellReconnectingPill keeps={holding} />}
+      {phase === "connected" && sleepNews && <SleepPill news={sleepNews} screen="shell" className="right-3 bottom-3" />}
+      {phase === "connected" && !sleepNews && !effectiveReadOnly && (
+        <ShellQuickActions onNewShell={onNewShell} onReconnect={() => void handleReconnect()} />
       )}
-
-      {/* Quiet hover controls (bottom-right, never covering the top-left shell prompt) */}
-      {phase === "connected" && !effectiveReadOnly && (
-        <div
-          data-slot="shell-quick-actions"
-          className="absolute right-2.5 bottom-2.5 flex items-center gap-0.5 rounded-md border-[0.5px] border-border-1 bg-panel/90 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-150 group-hover/shell:opacity-100 focus-within:opacity-100"
-        >
-          {onNewShell && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label="New shell"
-                    onClick={onNewShell}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-                  />
-                }
-              >
-                <Plus className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="top">New shell</TooltipContent>
-            </Tooltip>
-          )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label="Reconnect shell"
-                  onClick={() => void handleReconnect()}
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-                />
-              }
-            >
-              <RotateCw className="size-3" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Reconnect</TooltipContent>
-          </Tooltip>
-        </div>
-      )}
-
-      {/* Calm bottom hairline bar on exit / disconnect / mid-session error */}
       {showBottomBar && (
-        <div
-          data-slot="shell-status-bar"
-          className="flex h-9 shrink-0 items-center justify-between gap-2 border-t-[0.5px] border-border-1 bg-panel px-3 text-[12px] text-muted-foreground-1"
-        >
-          <span className="truncate">
-            {phase === "exited"
-              ? `Shell exited${exitCode !== null && exitCode !== 0 ? ` (code ${exitCode})` : ""}`
-              : errorMessage || "Disconnected"}
-          </span>
-          {!readOnly && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              {!isDevice && (errorCode === "sandbox_ended" || errorCode === "sandbox_sleeping") ? (
-                <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
-                  Wake machine
-                </Button>
-              ) : (
-                <>
-                  {!isDevice && shouldOfferShellWake(errorCode) && (
-                    <Button variant="ghost" size="sm" onClick={() => void triggerWake()}>
-                      Wake machine
-                    </Button>
-                  )}
-                  <Button variant="outline" size="sm" onClick={() => void handleReconnect()}>
-                    <RotateCw className="size-3" />
-                    Reconnect
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        <ShellStatusBar
+          exited={phase === "exited"}
+          exitCode={exitCode}
+          errorCode={errorCode}
+          errorMessage={errorMessage}
+          isDevice={isDevice}
+          readOnly={readOnly}
+          shellGoesOn={keepsShellRef.current}
+          onWake={() => void triggerWake()}
+          onReconnect={() => void handleReconnect()}
+        />
       )}
     </div>
   );
