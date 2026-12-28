@@ -117,6 +117,7 @@ export type {
   AdminRange,
   AdminRunsQuery,
   AdminStorageStatus,
+  AdminUsageOverviewQuery,
   AuditLogQuery,
   BillingUsageParams,
   BillingUsageQuery,

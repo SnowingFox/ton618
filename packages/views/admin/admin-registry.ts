@@ -7,6 +7,10 @@ export interface AdminPageEntry {
   title: string;
   description: string;
   keywords: readonly string[];
+  /** Only server operators (and local owner) may see or open this page. */
+  operatorOnly?: boolean;
+  /** Hidden unless the corresponding server feature is turned on. */
+  requiresFeature?: "machines";
 }
 
 export const ADMIN_GROUPS: readonly { id: AdminGroupId; label: string }[] = [
@@ -21,8 +25,8 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     path: "/admin/overview",
     group: "observability",
     title: "Overview",
-    description: "Machines, runs, cold starts, gateway traffic and spend at a glance.",
-    keywords: ["kpi", "dashboard", "cold start", "wake", "spend", "errors"],
+    description: "Users, turns, tokens, model spend, cloud sandboxes and health at a glance.",
+    keywords: ["kpi", "dashboard", "usage", "users", "people", "spend", "tokens", "sandboxes", "errors"],
   },
   {
     slug: "machines",
@@ -31,6 +35,8 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     title: "Machines",
     description: "Operator-only cloud machines (legacy) with live state, leases and resource use.",
     keywords: ["cpu", "memory", "disk", "lease", "checkpoint", "instance", "generation"],
+    operatorOnly: true,
+    requiresFeature: "machines",
   },
   {
     slug: "runs",
@@ -63,6 +69,7 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     title: "Cloud providers",
     description: "Sandbox services for Cloud: health, priority and failover, plus a search across every sandbox by request ID.",
     keywords: ["sandbox", "e2b", "provider", "service", "request id", "failover", "health"],
+    operatorOnly: true,
   },
   {
     slug: "updates",
@@ -71,6 +78,7 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     title: "Updates",
     description: "Hold new turns while an update is installed, and see what still runs and what waits.",
     keywords: ["maintenance", "hold", "resume", "deploy", "restart", "queue"],
+    operatorOnly: true,
   },
   {
     slug: "billing",
@@ -89,6 +97,23 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     keywords: ["github", "lark", "grant", "connector", "audit", "access"],
   },
 ];
+
+export interface AdminPageVisibility {
+  operator: boolean;
+  machines: boolean;
+}
+
+/** Admin pages visible to this caller, hiding operator-only and disabled legacy pages. */
+export function visibleAdminPages(
+  visibility: AdminPageVisibility,
+  pages: readonly AdminPageEntry[] = ADMIN_PAGES,
+): AdminPageEntry[] {
+  return pages.filter((page) => {
+    if (page.operatorOnly && !visibility.operator) return false;
+    if (page.requiresFeature === "machines" && !visibility.machines) return false;
+    return true;
+  });
+}
 
 export function findAdminPage(pathname: string): AdminPageEntry | undefined {
   return ADMIN_PAGES.find((page) => pathname === page.path || pathname.startsWith(`${page.path}/`));

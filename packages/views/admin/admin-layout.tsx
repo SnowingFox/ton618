@@ -13,13 +13,24 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
-import { isAdminPrincipal, usePlatform, useWhoAmI } from "@ton618/core";
+import {
+  canOpenAdmin,
+  isOperatorPrincipal,
+  useMachinesConfig,
+  usePlatform,
+  useWhoAmI,
+} from "@ton618/core";
 import { PageTopBar, Skeleton, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { COMPACT_QUERY, useMediaQuery } from "../settings/responsive";
 import { COMPACT_BAR, CompactBack } from "../settings/compact-bar";
 import { SettingsErrorBoundary } from "../settings/settings-error-boundary";
-import { ADMIN_GROUPS, ADMIN_PAGES, findAdminPage } from "./admin-registry";
+import {
+  ADMIN_GROUPS,
+  findAdminPage,
+  visibleAdminPages,
+  type AdminPageEntry,
+} from "./admin-registry";
 import { AdminNotice } from "./admin-shared";
 import { AdminBillingPage } from "./billing-page";
 import { AdminCloudProvidersPage } from "./cloud-providers-page";
@@ -56,16 +67,38 @@ export function AdminLayout(): React.JSX.Element {
   const atIndex = /^\/admin\/?$/.test(nav.pathname);
   const activePage = findAdminPage(nav.pathname);
 
-  const allowed = isAdminPrincipal(whoami.data);
+  const allowed = canOpenAdmin(whoami.data);
+  const isOperator = isOperatorPrincipal(whoami.data);
+  const machinesConfig = useMachinesConfig({ enabled: allowed && isOperator });
+  const pages = React.useMemo(
+    () =>
+      visibleAdminPages({
+        operator: isOperator,
+        machines: Boolean(machinesConfig.data?.enabled),
+      }),
+    [isOperator, machinesConfig.data?.enabled],
+  );
+
   const gate = whoami.isLoading ? null : allowed ? null : (
     <AdminNotice title="Admin access required">
       {whoami.isError
         ? `Couldn't check your role: ${whoami.error.message}`
-        : "Only the workspace owner and admins can open the admin area."}
+        : "Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas."}
     </AdminNotice>
   );
 
-  const navList = <AdminNavList activePath={compact ? undefined : nav.pathname} touch={compact} />;
+  const operatorGate = (element: React.JSX.Element) =>
+    isOperator ? (
+      element
+    ) : (
+      <AdminNotice title="Operator access required">
+        Only the server operator can open this page.
+      </AdminNotice>
+    );
+
+  const navList = (
+    <AdminNavList pages={pages} activePath={compact ? undefined : nav.pathname} touch={compact} />
+  );
 
   const routes = whoami.isLoading ? (
     <AdminPageSkeleton />
@@ -75,14 +108,14 @@ export function AdminLayout(): React.JSX.Element {
         <Routes>
           <Route index element={<Navigate to="overview" replace />} />
           <Route path="overview" element={<AdminOverviewPage />} />
-          <Route path="machines" element={<AdminMachinesPage />} />
-          <Route path="machines/:machineId" element={<AdminMachineDetailPage />} />
+          <Route path="machines" element={operatorGate(<AdminMachinesPage />)} />
+          <Route path="machines/:machineId" element={operatorGate(<AdminMachineDetailPage />)} />
           <Route path="runs" element={<AdminRunsPage />} />
           <Route path="runs/:turnId" element={<AdminRunDetailPage />} />
           <Route path="stability" element={<AdminStabilityPage />} />
           <Route path="gateway" element={<AdminGatewayPage />} />
-          <Route path="cloud" element={<AdminCloudProvidersPage />} />
-          <Route path="updates" element={<AdminUpdatesPage />} />
+          <Route path="cloud" element={operatorGate(<AdminCloudProvidersPage />)} />
+          <Route path="updates" element={operatorGate(<AdminUpdatesPage />)} />
           <Route path="billing" element={<AdminBillingPage />} />
           <Route path="permissions" element={<AdminPermissionsPage />} />
           {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
@@ -93,7 +126,20 @@ export function AdminLayout(): React.JSX.Element {
   );
 
   // Phones and narrow windows: list → page push navigation, like Settings.
+  // Apply loading and eligibility gating before rendering any admin navigation.
   if (compact) {
+    if (whoami.isLoading || !allowed) {
+      return (
+        <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+          <PageTopBar className={COMPACT_BAR} leading={<CompactBack to="/new" label="Back to app" />} title="Admin" />
+          <div className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
+            <div className="mx-auto w-full max-w-6xl min-w-0">
+              {whoami.isLoading ? <AdminPageSkeleton /> : gate}
+            </div>
+          </div>
+        </div>
+      );
+    }
     if (atIndex) {
       return (
         <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -129,7 +175,17 @@ export function AdminLayout(): React.JSX.Element {
         <div className="flex h-8 items-center px-5 pb-3 text-label font-semibold tracking-[-0.01em] text-foreground">
           Admin
         </div>
-        <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">{navList}</div>
+        <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
+          {whoami.isLoading ? (
+            <div className="flex flex-col gap-2 px-2 py-1" aria-hidden="true">
+              <Skeleton className="h-5 w-28" />
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-5 w-20" />
+            </div>
+          ) : allowed ? (
+            navList
+          ) : null}
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -145,11 +201,20 @@ export function AdminLayout(): React.JSX.Element {
   );
 }
 
-function AdminNavList({ activePath, touch }: { activePath?: string; touch: boolean }): React.JSX.Element {
+function AdminNavList({
+  pages: allowedPages,
+  activePath,
+  touch,
+}: {
+  pages: readonly AdminPageEntry[];
+  activePath?: string;
+  touch: boolean;
+}): React.JSX.Element {
   return (
     <div className={cn("flex flex-col", touch ? "gap-5" : "gap-4")}>
       {ADMIN_GROUPS.map((group) => {
-        const pages = ADMIN_PAGES.filter((page) => page.group === group.id);
+        const pages = allowedPages.filter((page) => page.group === group.id);
+        if (pages.length === 0) return null;
         return (
           <div key={group.id} className="flex flex-col gap-0.5">
             <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">{group.label}</div>

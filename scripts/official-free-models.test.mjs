@@ -31,7 +31,7 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+async function open(path, { role = "member", operator = false, workspaceKind = "team", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
   const posts = [], asked = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
@@ -50,7 +50,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
       return route.fulfill({ json: p === "/api/workspaces/switch" ? workspaces.find((w) => w.id === request.postDataJSON().workspaceId) : {} });
     }
     asked.push(p + url.search);
-    if (p === "/api/auth/me" || p === "/api/auth/whoami") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
+    if (p === "/api/auth/me" || p === "/api/auth/whoami") return route.fulfill({ json: { userId: "u-me", kind: "user", role, operator, workspaceKind, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
     if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
     if (typeof api[p] === "function") return api[p](route);
     if (api[p]) return route.fulfill({ json: api[p] });
@@ -106,7 +106,7 @@ for(const [name,options,yes,no] of [
  });
 }
 for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[false,"America/Los_Angeles"]])test("operator "+op+" "+zone,async()=>{
- const t=await open("/admin/billing",{role:"owner",answers:scenario({op}),timezoneId:zone});
+ const t=await open("/admin/billing",{role:"owner",operator:op,workspaceKind:"team",answers:scenario({op}),timezoneId:zone});
  try{
   await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
   const card=t.page.locator('[data-slot="free-models-service"]');

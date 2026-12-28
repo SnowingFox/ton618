@@ -20,7 +20,8 @@ import {
   X,
 } from "lucide-react";
 import {
-  isAdminPrincipal,
+  canOpenAdmin,
+  isOperatorPrincipal,
   useCaptains,
   useMachinesConfig,
   useComposerStore,
@@ -71,8 +72,10 @@ export function CommandPalette(): React.JSX.Element {
   const captains = (captainsQuery.data ?? []).filter((c) => !c.archived);
   const discoverProviders = useDiscoverProviders();
   const updatePrefs = useUpdatePreferences();
-  const isAdmin = isAdminPrincipal(useWhoAmI().data);
-  const machinesConfig = useMachinesConfig({ enabled: open && isAdmin });
+  const whoami = useWhoAmI().data;
+  const isAdmin = canOpenAdmin(whoami);
+  const isOperator = isOperatorPrincipal(whoami);
+  const machinesConfig = useMachinesConfig({ enabled: open && isAdmin && isOperator });
   const [search, setSearch] = React.useState("");
   React.useEffect(() => {
     if (!open) setSearch("");
@@ -80,9 +83,12 @@ export function CommandPalette(): React.JSX.Element {
   const adminPages = React.useMemo(
     () =>
       isAdmin
-        ? adminPaletteEntries(ADMIN_PAGES, search, { machines: Boolean(machinesConfig.data?.enabled) })
+        ? adminPaletteEntries(ADMIN_PAGES, search, {
+            machines: Boolean(machinesConfig.data?.enabled),
+            operator: isOperator,
+          })
         : [],
-    [isAdmin, search, machinesConfig.data?.enabled],
+    [isAdmin, isOperator, search, machinesConfig.data?.enabled],
   );
 
   const harness = useComposerStore((s) => s.harness);

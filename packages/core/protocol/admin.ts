@@ -161,3 +161,84 @@ export interface MachineMetricsSeries {
   machineId: string;
   samples: MachineMetricSample[];
 }
+
+export type AdminUsageRange = "24h" | "7d" | "30d" | "all";
+export type AdminUsageScope = "workspace" | "all";
+
+export interface AdminUsageTotals {
+  activeUsers: number;
+  totalUsers: number;
+  activeWorkspaces: number;
+  totalWorkspaces: number;
+  turns: number;
+  completedTurns: number;
+  failedTurns: number;
+  successRate: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  modelSpendUsd: number;
+  runningSandboxes: number;
+  pausedSandboxes: number;
+  liveMemoryMb: number;
+  cloudMinutes: number;
+  cloudCostUsd: number;
+}
+
+export interface AdminUsageDay {
+  day: string;
+  turns: number;
+  failedTurns: number;
+  tokens: number;
+  modelSpendUsd: number;
+  cloudMinutes: number;
+  intensity: number;
+}
+
+export interface AdminUsagePerson {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  workspaceName?: string;
+  turns: number;
+  failedTurns: number;
+  tokens: number;
+  modelSpendUsd: number;
+  cloudMinutes: number;
+  runningSandboxes: number;
+  pausedSandboxes: number;
+  lastActiveAt?: string;
+}
+
+export interface AdminUsageBreakdown {
+  key: string;
+  label: string;
+  turns: number;
+  sessions: number;
+  tokens: number;
+  spendUsd: number;
+}
+
+export interface AdminUsageError {
+  code: string;
+  count: number;
+  lastSeenAt: string;
+}
+
+/** GET /api/admin/usage-overview?range=24h|7d|30d|all&scope=workspace|all&tz=<IANA> */
+export interface AdminUsageOverview {
+  range: AdminUsageRange;
+  scope: AdminUsageScope;
+  timeZone: string;
+  from?: string;
+  to: string;
+  totals: AdminUsageTotals;
+  daily: AdminUsageDay[];
+  people: AdminUsagePerson[];
+  totalPeople: number;
+  byModel: AdminUsageBreakdown[];
+  byHarness: AdminUsageBreakdown[];
+  errors: AdminUsageError[];
+}

@@ -41,7 +41,10 @@ async function visited(path: string): Promise<string[]> {
   }
   const queryClient = createDefaultQueryClient();
   queryClient.setQueryData(queryKeys.auth.me(), me);
-  queryClient.setQueryData(queryKeys.auth.whoami(), { kind: "user", role: "owner", userId: "alex", workspaceId: "a" } as WhoAmI);
+  queryClient.setQueryData(
+    queryKeys.auth.whoami(),
+    { kind: "user", role: "owner", operator: true, userId: "alex", workspaceId: "a", workspaceKind: "team", workspaceMemberCount: 2 } as WhoAmI,
+  );
   queryClient.setQueryData(workspaceKeys.all, [workspace]);
   const platform = {
     isDesktop: false, os: "web", apiBaseUrl: "https://example.com", wsBaseUrl: "wss://example.com", openExternal: () => undefined,
