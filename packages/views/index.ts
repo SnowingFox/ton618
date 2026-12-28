@@ -53,6 +53,13 @@ export { DevTool, MockSessionMarker, MockSignInPanel, type DevToolProps } from "
 export { SignInPage } from "./settings/signin-page";
 export { CliAuthPage } from "./settings/cli-auth-page";
 export { OnboardingPage } from "./onboarding/onboarding-page";
+export {
+  onboardingModelPanels,
+  type OnboardingModelPanel,
+  type OnboardingModelPanelProps,
+} from "./onboarding/onboarding-model-panels";
+export { StepHeader as OnboardingStepHeader } from "./onboarding/bare-route-chrome";
+export { ONBOARDING_GROUP_CLASS } from "./onboarding/onboarding-model";
 export { InvitationsPage } from "./onboarding/invitations-page";
 export { InviteLinkPage } from "./onboarding/invite-link-page";
 export { BillingSettings } from "./settings/billing-settings";

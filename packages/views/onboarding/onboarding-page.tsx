@@ -11,7 +11,6 @@ import {
 import { ONBOARDING_STEPS } from "./onboarding-model";
 import { OnboardingProfileStep, OnboardingWorkspaceStep } from "./onboarding-workspace-steps";
 import { OnboardingModelsStep } from "./onboarding-models-step";
-import { OnboardingSkillsStep } from "./onboarding-skills-step";
 import { OnboardingGitHubStep } from "./onboarding-github-step";
 import { OnboardingPlanStep } from "./onboarding-plan-step";
 import { OnboardingFooter, OnboardingStepProgress } from "./onboarding-wizard-nav";
@@ -21,8 +20,8 @@ export { ONBOARDING_STEPS };
 const S = ONBOARDING_STEPS;
 
 /**
- * /onboarding: 7-step monochrome TON 618 onboarding wizard covering Workspace,
- * Profile, Device, Subscriptions/BYOK, Local Skills & MCP import, Essentials (with the Git host), and Plan.
+ * /onboarding: 6-step monochrome TON 618 onboarding wizard covering Workspace,
+ * Profile, Device, Subscriptions/BYOK, Essentials (with the Git host), and Plan.
  */
 export function OnboardingPage(): React.JSX.Element {
   const w = useOnboardingWizard();
@@ -113,27 +112,7 @@ export function OnboardingPage(): React.JSX.Element {
                 savedByokLabels={w.savedByokLabels}
                 savingByok={w.savingByok}
                 onSaveByok={w.handleSaveByok}
-              />
-            )}
-
-            {w.step === S.skills && (
-              <OnboardingSkillsStep
-                discovering={w.discovering}
-                discovery={w.discovery}
-                groupedImportSources={w.groupedImportSources}
-                canShareImport={w.canShareImport}
-                importScope={w.importScope}
-                onImportScopeChange={w.setImportScope}
-                selectedSkills={w.selectedSkills}
-                onToggleSkill={(key, checked) =>
-                  w.setSelectedSkills((prev) => ({ ...prev, [key]: checked }))
-                }
-                selectedMcps={w.selectedMcps}
-                onToggleMcp={(key, checked) =>
-                  w.setSelectedMcps((prev) => ({ ...prev, [key]: checked }))
-                }
-                importDone={w.importDone}
-                onRescan={w.runLocalDiscovery}
+                onNext={w.goNext}
               />
             )}
 
@@ -191,12 +170,8 @@ export function OnboardingPage(): React.JSX.Element {
             included={w.included}
             billingLoading={w.billingLoading}
             submittingPlan={w.submittingPlan}
-            desktopRequired={Boolean(w.discovery?.desktopRequired)}
-            totalSelectedImport={w.totalSelectedImport}
-            importing={w.importing}
             onBack={w.goBack}
             onNext={w.goNext}
-            onImportSelected={() => void w.handleImportSelected()}
             onFinishFree={() => void w.handleFinishFree()}
           />
         </div>

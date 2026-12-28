@@ -4,7 +4,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   useApi,
   useAuthMe,
-  canChangeWorkspaceConfig,
   useAuthProviders,
   useBillingAccount,
   useBillingPlans,
@@ -14,14 +13,10 @@ import {
   useConnectGitHubIntegration,
   useCore,
   useCreateProvider,
-  useDiscoverLocalSkillsAndMCP,
   useGitHubIntegration,
-  useImportMCPServers,
-  useImportWorkspaceSkills,
   usePlatform,
   useThemeStore,
   type BillingPlan,
-  type LocalDiscoveryResult,
   type OnboardingCompleteInput,
   useDesktopDownloadInfo,
 } from "@ton618/core";
@@ -39,7 +34,6 @@ import {
   STEP_NAMES,
   TOTAL_STEPS,
   clearOnboardingDraft,
-  groupLocalImportSources,
   isValidEmail,
   loadOnboardingDraft,
   saveOnboardingDraft,
@@ -47,6 +41,11 @@ import {
 } from "./onboarding-model";
 
 const S = ONBOARDING_STEPS;
+
+function parseStepParam(search: string): number | null {
+  const raw = Number(new URLSearchParams(search).get("step"));
+  return Number.isInteger(raw) && raw >= 1 && raw <= TOTAL_STEPS ? raw : null;
+}
 
 export function useOnboardingWizard() {
   // This server's download page (TON-190): its own hosted build or its GitHub release.
@@ -70,24 +69,22 @@ export function useOnboardingWizard() {
   // TON-106: without a payment provider, paid plans can't be bought here (checkout is 503).
   const paidPlansAvailable = !included && paidPlansAvailableFor(providers.data);
   const createProvider = useCreateProvider();
-  const discoverLocal = useDiscoverLocalSkillsAndMCP();
-  const importSkills = useImportWorkspaceSkills();
-  const importMcps = useImportMCPServers();
 
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
   const bgEffect = useThemeStore((s) => s.bgEffect);
   const setBgEffect = useThemeStore((s) => s.setBgEffect);
 
-  const initialStep = React.useMemo(() => {
-    const raw = Number(new URLSearchParams(location.search).get("step"));
-    if (Number.isInteger(raw) && raw >= 1 && raw <= TOTAL_STEPS) return raw;
-    return 1;
-  }, [location.search]);
-
   const initialDraft = React.useMemo(() => loadOnboardingDraft(), []);
 
-  const [step, setStep] = React.useState<number>(initialStep);
+  const [step, setStep] = React.useState<number>(() => parseStepParam(location.search) ?? 1);
+  const prevSearchRef = React.useRef(location.search);
+  React.useEffect(() => {
+    if (prevSearchRef.current === location.search) return;
+    prevSearchRef.current = location.search;
+    const next = parseStepParam(location.search);
+    if (next !== null) setStep(next);
+  }, [location.search]);
   const [workspaceKind, setWorkspaceKind] = React.useState<"personal" | "team">(
     initialDraft.workspaceKind ?? "personal",
   );
@@ -121,22 +118,6 @@ export function useOnboardingWizard() {
   const [byokScope, setByokScope] = React.useState<"personal" | "workspace">("personal");
   const [savedByokLabels, setSavedByokLabels] = React.useState<string[]>([]);
 
-  // Step 5 (Skills): local Skills & MCP import state
-  const [discovery, setDiscovery] = React.useState<LocalDiscoveryResult | null>(null);
-  const [discoveryAttempted, setDiscoveryAttempted] = React.useState(false);
-  const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
-  const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
-  // TON-126: sharing into the active workspace needs owner/admin there (an invited member
-  // onboards into the team they joined); everyone else imports to their personal library.
-  const canShareImport = canChangeWorkspaceConfig(authMe.data);
-  const [importScope, setImportScope] = React.useState<"workspace" | "personal">(
-    workspaceKind === "team" && canShareImport ? "workspace" : "personal",
-  );
-  const [importDone, setImportDone] = React.useState<{
-    skills: number;
-    mcps: number;
-  } | null>(null);
-
   // Step 3: a device connected or was added in the current workspace/identity session (Skip becomes Continue, L3).
   const deviceSession = useDeviceSessionKey();
   const [deviceAddedSession, setDeviceAddedSession] = React.useState<string | null>(null);
@@ -149,7 +130,7 @@ export function useOnboardingWizard() {
     setDeviceAddedSession((prev) => (prev && prev !== deviceSession ? null : prev));
   }, [deviceSession]);
 
-  // Step 7: Billing plan state
+  // Step 6: Billing plan state
   const [interval, setInterval] = React.useState<"monthly" | "annual">("monthly");
   const [submittingPlan, setSubmittingPlan] = React.useState<string | null>(null);
 
@@ -163,7 +144,7 @@ export function useOnboardingWizard() {
     }
   }, [authMe.data, displayName]);
 
-  // Keep draft persisted across OAuth redirects (e.g. GitHub link on Step 6)
+  // Keep draft persisted across OAuth redirects (e.g. GitHub link on Step 5)
   React.useEffect(() => {
     saveOnboardingDraft({
       workspaceKind,
@@ -173,13 +154,6 @@ export function useOnboardingWizard() {
       inviteEmails,
     });
   }, [workspaceKind, workspaceName, defaultThreadVisibility, displayName, inviteEmails]);
-
-  // Sync default import scope with workspace kind before user touches it
-  React.useEffect(() => {
-    if (!discoveryAttempted) {
-      setImportScope(workspaceKind === "team" && canShareImport ? "workspace" : "personal");
-    }
-  }, [workspaceKind, discoveryAttempted, canShareImport]);
 
   // Models step: probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {
@@ -208,39 +182,6 @@ export function useOnboardingWizard() {
       void runLocalAuthProbe();
     }
   }, [step, platform.isDesktop, platform.probeLocalAuth, runLocalAuthProbe]);
-
-  // Skills step: discover local skills & MCP servers
-  const discoverMutateRef = React.useRef(discoverLocal.mutate);
-  discoverMutateRef.current = discoverLocal.mutate;
-
-  const runLocalDiscovery = React.useCallback(() => {
-    setDiscoveryAttempted(true);
-    setImportDone(null);
-    discoverMutateRef.current(undefined, {
-      onSuccess: (res) => {
-        setDiscovery(res);
-        const skillMap: Record<string, boolean> = {};
-        for (const sk of res.skills) {
-          skillMap[`${sk.source}:${sk.name}`] = true;
-        }
-        const mcpMap: Record<string, boolean> = {};
-        for (const srv of res.mcpServers) {
-          mcpMap[`${srv.source}:${srv.name}`] = true;
-        }
-        setSelectedSkills(skillMap);
-        setSelectedMcps(mcpMap);
-      },
-      onError: () => {
-        setDiscovery({ desktopRequired: !platform.isDesktop, skills: [], mcpServers: [] });
-      },
-    });
-  }, [platform.isDesktop]);
-
-  React.useEffect(() => {
-    if (step === S.skills && !discoveryAttempted) {
-      runLocalDiscovery();
-    }
-  }, [step, discoveryAttempted, runLocalDiscovery]);
 
   const canAdvance = React.useMemo(() => {
     if (step === 1 && workspaceKind === "team") {
@@ -356,39 +297,6 @@ export function useOnboardingWizard() {
     );
   };
 
-  const chosenSkills = React.useMemo(() => {
-    if (!discovery) return [];
-    return discovery.skills.filter((sk) => selectedSkills[`${sk.source}:${sk.name}`]);
-  }, [discovery, selectedSkills]);
-
-  const chosenMcps = React.useMemo(() => {
-    if (!discovery) return [];
-    return discovery.mcpServers.filter((srv) => selectedMcps[`${srv.source}:${srv.name}`]);
-  }, [discovery, selectedMcps]);
-
-  const totalSelectedImport = chosenSkills.length + chosenMcps.length;
-
-  const handleImportSelected = async () => {
-    if (totalSelectedImport === 0) return;
-    try {
-      const [skillsRes, mcpsRes] = await Promise.all([
-        chosenSkills.length > 0
-          ? importSkills.mutateAsync({ scope: importScope, skills: chosenSkills })
-          : Promise.resolve({ imported: 0, skills: [] }),
-        chosenMcps.length > 0
-          ? importMcps.mutateAsync({ scope: importScope, servers: chosenMcps })
-          : Promise.resolve({ imported: 0, servers: [] }),
-      ]);
-      setImportDone({ skills: skillsRes.imported, mcps: mcpsRes.imported });
-      toast.success(
-        `Imported ${skillsRes.imported} skill${skillsRes.imported === 1 ? "" : "s"} and ${mcpsRes.imported} MCP server${mcpsRes.imported === 1 ? "" : "s"}`,
-      );
-      setStep(S.github);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Import failed");
-    }
-  };
-
   const commitInviteTokens = (raw: string) => {
     const pieces = raw
       .split(/[,\s]+/)
@@ -491,11 +399,6 @@ export function useOnboardingWizard() {
     [probeState.result, probeState.relayOnline, connectedSources, connectingSources],
   );
 
-  const groupedImportSources = React.useMemo(
-    () => groupLocalImportSources(discovery),
-    [discovery],
-  );
-
   // GitHub connects through Settings → Account → Integrations' flow: authorize the account, then
   // install the platform app (the server picks the next GitHub page and returns here).
   const host = useCodeProvider();
@@ -572,22 +475,6 @@ export function useOnboardingWizard() {
     savingByok: createProvider.isPending,
     handleSaveByok,
     // Step 5
-    discovering: discoverLocal.isPending,
-    discovery,
-    groupedImportSources,
-    canShareImport,
-    importScope,
-    setImportScope,
-    selectedSkills,
-    setSelectedSkills,
-    selectedMcps,
-    setSelectedMcps,
-    importDone,
-    totalSelectedImport,
-    importing: importSkills.isPending || importMcps.isPending,
-    runLocalDiscovery,
-    handleImportSelected,
-    // Step 6
     codeProvider,
     githubConnected,
     githubAvailable,
@@ -605,7 +492,7 @@ export function useOnboardingWizard() {
     commitInviteTokens,
     inviteEmails,
     setInviteEmails,
-    // Step 7
+    // Step 6
     billingLoading: billing.isLoading,
     included,
     includedPlanName: billing.data?.plan.name,

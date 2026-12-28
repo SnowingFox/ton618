@@ -73,12 +73,8 @@ export interface OnboardingFooterProps {
   included: boolean;
   billingLoading: boolean;
   submittingPlan: string | null;
-  desktopRequired: boolean;
-  totalSelectedImport: number;
-  importing: boolean;
   onBack: () => void;
   onNext: () => void;
-  onImportSelected: () => void;
   onFinishFree: () => void;
 }
 
@@ -90,12 +86,8 @@ export function OnboardingFooter({
   included,
   billingLoading,
   submittingPlan,
-  desktopRequired,
-  totalSelectedImport,
-  importing,
   onBack,
   onNext,
-  onImportSelected,
   onFinishFree,
 }: OnboardingFooterProps): React.JSX.Element {
   return (
@@ -146,44 +138,6 @@ export function OnboardingFooter({
           </Button>
         )}
 
-        {step === S.skills && (
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onNext}
-              className="text-muted-foreground-1 hover:text-foreground"
-            >
-              Skip for now
-            </Button>
-            {!desktopRequired && totalSelectedImport > 0 ? (
-              <Button
-                type="button"
-                variant="plate"
-                disabled={importing}
-                onClick={onImportSelected}
-              >
-                {importing ? (
-                  <>
-                    <DotGridLoader size={12} label="Importing" />
-                    <span>Importing…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Import selected ({totalSelectedImport})</span>
-                    <ArrowRight className="size-3.5" />
-                  </>
-                )}
-              </Button>
-            ) : (
-              <Button type="button" variant="outline" onClick={onNext}>
-                <span>Continue</span>
-                <ArrowRight className="size-3.5" />
-              </Button>
-            )}
-          </>
-        )}
-
         {step === S.plan && (
           <Button
             type="button"
@@ -207,7 +161,7 @@ export function OnboardingFooter({
           </Button>
         )}
 
-        {step !== S.skills && step !== S.plan && step !== S.device && (
+        {step !== S.plan && step !== S.device && (
           <Button type="button" variant="outline" disabled={!canAdvance} onClick={onNext}>
             <span>Continue</span>
             <ArrowRight className="size-3.5" />

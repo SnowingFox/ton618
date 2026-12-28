@@ -20,6 +20,7 @@ import {
   type DevPersona,
   type DevToolRequestRecord,
 } from "@ton618/core";
+import { TOTAL_STEPS } from "../onboarding/onboarding-model";
 import { DevButton, Folder, MockTag, Note, Row, Status, useCopied } from "./controls";
 import type { DevToolPage, DevToolPlatform } from "./types";
 
@@ -399,7 +400,7 @@ export function FlowsFolder({ page }: { page: DevToolPage }): React.JSX.Element 
       </div>
       <Row label="Onboarding">
         <span className="tdt-buttons" style={{ flexWrap: "nowrap" }}>
-          {[1, 2, 3, 4, 5, 6, 7].map((step) => (
+          {Array.from({ length: TOTAL_STEPS }, (_, idx) => idx + 1).map((step) => (
             <DevButton key={step} onClick={() => page.navigate(`/onboarding?step=${step}`)}>
               {step}
             </DevButton>
