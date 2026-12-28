@@ -152,11 +152,13 @@ function AddConnectorBody({
   // useLarkQrSetup owns unmount QR cancellation so Escape only cancels once (L2).
   const mountedRef = React.useRef(true);
   const attemptRef = React.useRef(0);
+  const manualSubmittingRef = React.useRef(false);
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       attemptRef.current += 1;
+      manualSubmittingRef.current = false;
     };
   }, []);
 
@@ -321,17 +323,21 @@ function AddConnectorBody({
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canContinue) return;
+    if (!canContinue || createConnector.isPending || manualSubmittingRef.current) return;
     const trimmedAppId = manualAppId.trim();
     const trimmedSecret = manualAppSecret.trim();
     if (!trimmedAppId || !trimmedSecret) {
       toast.error("App ID and App Secret are required");
       return;
     }
+    manualSubmittingRef.current = true;
     const myAttempt = ++attemptRef.current;
     const myScope = useWorkspaceStore.getState().scopeRevision;
     const agent = await ensureAgent(myAttempt, myScope);
-    if (!agent || !isAttemptAlive(myAttempt, myScope)) return;
+    if (!agent || !isAttemptAlive(myAttempt, myScope)) {
+      manualSubmittingRef.current = false;
+      return;
+    }
     setActiveAgent(agent);
     const connectorName = manualName.trim() || `${larkRegionLabel(region)} · ${agent.title || "Agent"}`;
     createConnector.mutate(
@@ -345,11 +351,13 @@ function AddConnectorBody({
       },
       {
         onSuccess: (created) => {
+          manualSubmittingRef.current = false;
           if (!isAttemptAlive(myAttempt, myScope)) return;
           setManualDoneBotName(created.lark?.botName || created.name || connectorName);
           setStep("done");
         },
         onError: (err) => {
+          manualSubmittingRef.current = false;
           if (isAttemptAlive(myAttempt, myScope)) toast.error(err.message);
         },
       },

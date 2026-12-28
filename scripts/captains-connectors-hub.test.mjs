@@ -398,12 +398,30 @@ describe.skipIf(!existsSync(chromium.executablePath()))("Captains Scoped List & 
         const drawer = page.getByRole("dialog", { name: "Acme Support Bot connector settings" });
         await drawer.waitFor();
         await page.waitForTimeout(220);
-        expect(await drawer.innerText()).toContain("Managed agent");
-        expect(await drawer.innerText()).toContain("Feishu Support Agent");
-        expect(await drawer.innerText()).toContain("Who can use it");
+        const drawerText = await drawer.innerText();
+        expect(drawerText).toContain("Agent");
+        expect(drawerText).toContain("Feishu Support Agent");
+        expect(drawerText).toContain("6 chats");
+        expect(drawerText).toContain("Who can use it");
+        // Close button must not receive initial focus on open (no blue focus ring).
+        const closeFocused = await drawer.getByRole("button", { name: "Close", exact: true }).evaluate((el) => document.activeElement === el);
+        expect(closeFocused).toBe(false);
+        // Connection action strip stays cleanly on ONE single line on desktop.
+        if (vp.width >= 1440) {
+          const actionTops = await drawer
+            .locator('[data-slot="connector-drawer-actions"] > *')
+            .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+          expect(new Set(actionTops).size).toBe(1);
+        }
 
-        if (screenshotsDir && vp.id === "1440-light") {
-          await page.screenshot({ path: path.join(screenshotsDir, `connector-drawer-${vp.id}.png`) });
+        if (screenshotsDir) {
+          const shotName =
+            vp.id === "1440-light"
+              ? "drawer-v2-light.png"
+              : vp.id === "1440-dark"
+                ? "drawer-v2-dark.png"
+                : "drawer-v2-mobile.png";
+          await page.screenshot({ path: path.join(screenshotsDir, shotName) });
         }
 
         await page.keyboard.press("Escape");

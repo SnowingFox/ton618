@@ -1,12 +1,5 @@
 import * as React from "react";
-import {
-  ExternalLink,
-  MessageSquare,
-  Pencil,
-  Settings2,
-  Unplug,
-  Zap,
-} from "lucide-react";
+import { MessageSquare, Settings2, Unplug, X } from "lucide-react";
 import {
   projectPlaceProblem,
   useCloudConfig,
@@ -35,10 +28,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SideSheetBack,
+  SideSheetBody,
   Skeleton,
-  Switch,
   TextShimmer,
-  buttonVariants,
   cn,
   toast,
 } from "@ton618/ui";
@@ -47,7 +40,7 @@ import { FLAT_SELECT_TRIGGER, NO_PROJECT, isHarnessInstalled } from "../captains
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
-import { FactRow, SettingsDrawer, SettingsDrawerFooter, SettingsDrawerHeader, SettingsGroup } from "../common/settings-drawer";
+import { SettingsDrawerFrame } from "../common/settings-drawer";
 import { AddDeviceDialog } from "../machines/devices-section";
 import { ModelPicker } from "../model-picker/model-picker";
 import { captainRoutePath, useNavigation } from "../navigation";
@@ -56,14 +49,14 @@ import { PlaceProblem } from "../projects/place-problem";
 import { ProjectPicker } from "../projects/project-picker";
 import { ConnectorDialog } from "../settings/connectors/connector-dialog";
 import { LarkAccessSection } from "../settings/connectors/lark-access";
-import { larkBotChatUrl, larkConsoleUrl, larkRegionLabel } from "../settings/connectors/lark-integration-model";
-import { CopyButton } from "../settings/connectors/lark-qr-setup";
+import { larkRegionLabel } from "../settings/connectors/lark-integration-model";
 import { StatusDot } from "../settings/settings-page-header";
 import {
   defaultConnectorRuntime,
   diffConnectorAgentPatch,
   isConnectorRuntimeReady,
 } from "./connector-agent-patch";
+import { ConnectorConnectionSection, DrawerPropertyRow } from "./connector-connection-section";
 import {
   connectorStatusSummary,
   type ConnectorWithAgentMeta,
@@ -71,6 +64,12 @@ import {
 } from "./connectors-hub-model";
 import { useUpdateConnectorAgent } from "./use-connector-agents";
 
+const SECTION_HEADING = "mb-2 text-[11.5px] font-medium text-muted-foreground-2";
+
+/**
+ * Flat Capy 0.13.1 connector inspector drawer: single `bg-panel` surface, borderless sections
+ * divided only by 0.5px hairlines, compact 34px property rows, and a calm bottom hairline footer.
+ */
 export function ConnectorDetailDrawer({
   connector: c,
   agent,
@@ -104,7 +103,6 @@ export function ConnectorDetailDrawer({
   const botName = c.lark?.botName || c.name || "Connector";
   const region = c.lark?.domain ?? "feishu";
   const cloudRegion = larkRegionLabel(region);
-  const appId = c.lark?.appId ?? "";
   const summary = connectorStatusSummary(c);
   const busy = summary.phase === "waiting" || summary.phase === "connecting";
   const canManage = c.canManage !== false;
@@ -239,151 +237,156 @@ export function ConnectorDetailDrawer({
       onError: (err) => toast.error(err.message),
     });
 
+  const chatsLabel =
+    typeof c.conversationCount === "number" && c.conversationCount > 0
+      ? `${c.conversationCount} ${c.conversationCount === 1 ? "chat" : "chats"}`
+      : null;
+
   return (
     <>
-      <SettingsDrawer
-        label={`${botName} connector settings`}
-        onClose={onClose}
-        header={
-          <SettingsDrawerHeader
-            badge={
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary">
-                <LarkLogo size={16} />
-              </span>
-            }
-            title={botName}
-          >
-            <span className="flex items-center gap-1.5 text-caption text-muted-foreground-2">
+      <SettingsDrawerFrame label={`${botName} connector settings`} onClose={onClose}>
+        <header className="flex min-h-14 shrink-0 items-center gap-2.5 border-b-[0.5px] border-border-1/75 bg-panel px-5 py-3">
+          <SideSheetBack />
+          <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-secondary/75">
+            <LarkLogo size={16} />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
+              {botName}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
               {busy ? <DotGridLoader size={8} /> : <StatusDot tone={summary.tone} />}
               {busy ? (
                 <TextShimmer tone="tertiary">{summary.label}</TextShimmer>
               ) : (
-                <span className={cn(summary.phase === "error" && "text-destructive")}>{summary.label}</span>
+                <span className={cn(summary.phase === "error" && "text-destructive")}>
+                  {summary.label}
+                </span>
               )}
               <span className="text-muted-foreground-3">· {cloudRegion}</span>
+              {chatsLabel && (
+                <span className="text-muted-foreground-3 tabular-nums">· {chatsLabel}</span>
+              )}
             </span>
-          </SettingsDrawerHeader>
-        }
-        footer={
-          pendingPatch && canManage ? (
-            <SettingsDrawerFooter slot="connector-agent-footer">
-              <Button
-                type="button"
-                variant="plate"
-                size="sm"
-                disabled={!canSaveAgent}
-                onClick={handleSaveAgent}
-              >
-                {updateAgent.isPending ? "Saving…" : "Save changes"}
-              </Button>
-            </SettingsDrawerFooter>
-          ) : undefined
-        }
-      >
-        <SettingsGroup label="Managed agent">
-          <div className="flex items-center gap-3 px-4 py-3">
-            {agent ? (
-              <CaptainAvatar avatar={agent.avatar} name={agent.title} seed={agent.id} size={32} />
-            ) : (
-              <span className="size-8 shrink-0 rounded-lg bg-secondary" />
-            )}
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-label font-medium text-foreground">
-                {agent?.title || "No agent bound"}
-              </span>
-              <span className="truncate text-caption text-muted-foreground-2">
-                Managed agent · Hidden from sidebar
-              </span>
-            </div>
-            {agent && (
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => {
-                    onClose();
-                    nav.push(captainRoutePath({ id: agent.id }));
-                  }}
-                >
-                  <MessageSquare className="size-3" strokeWidth={1.55} />
-                  Open
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Open agent settings"
-                  onClick={() => openCaptainSettings(agent.id, "general")}
-                >
-                  <Settings2 className="size-3.5" strokeWidth={1.55} />
-                </Button>
-              </div>
-            )}
           </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close"
+            onClick={onClose}
+            className="-mr-1.5 text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground"
+          >
+            <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          </Button>
+        </header>
 
-          {canManage && agents.length > 0 && (
-            <FactRow label="Bound agent">
-              <Select
-                value={c.botId || ""}
-                onValueChange={(v) => {
-                  if (v) handleRebind(v);
-                }}
-                disabled={updateConnector.isPending}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label="Bound managed agent"
-                  className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[220px]")}
-                >
-                  <SelectValue className="min-w-0 justify-end">
-                    <span className="truncate">{agent?.title || "Select agent"}</span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent align="end" className="flat-overlay">
-                  {agents.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      <span className="flex min-w-0 items-center gap-2">
-                        <CaptainAvatar avatar={a.captainAvatar} name={a.title || "Agent"} seed={a.id} size={16} />
-                        <span className="truncate">{a.title || "Managed agent"}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FactRow>
-          )}
+        <SideSheetBody className="flex flex-col divide-y-[0.5px] divide-border-1/75 bg-panel text-caption">
+          <section aria-label="Agent" className="px-5 py-4">
+            <h3 className={SECTION_HEADING}>Agent</h3>
 
-          {agent && canManage && !loadedCard && (
-            agentsError ? (
-              <div className="flex items-center justify-between gap-3 px-4 py-3 text-caption text-muted-foreground-2">
-                <span>Couldn’t load agent settings.</span>
-                {onRetryAgents && (
-                  <Button type="button" variant="outline" size="xs" onClick={onRetryAgents}>
-                    Retry
-                  </Button>
+            <div className="flex items-center gap-2.5 pb-2">
+              {agent ? (
+                <CaptainAvatar avatar={agent.avatar} name={agent.title} seed={agent.id} size={28} />
+              ) : (
+                <span className="size-7 shrink-0 rounded-[6px] bg-secondary" />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col">
+                {canManage && agents.length > 0 ? (
+                  <Select
+                    value={c.botId || ""}
+                    onValueChange={(v) => {
+                      if (v) handleRebind(v);
+                    }}
+                    disabled={updateConnector.isPending}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Bound managed agent"
+                      className="h-7 -ml-1.5 w-fit max-w-full justify-start gap-1 rounded-[6px] border-transparent bg-transparent px-1.5 text-[13px] font-medium text-foreground shadow-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/35 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3"
+                    >
+                      <SelectValue className="min-w-0">
+                        <span className="truncate">{agent?.title || "Select agent"}</span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="start" className="flat-overlay">
+                      {agents.map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <CaptainAvatar avatar={a.captainAvatar} name={a.title || "Agent"} seed={a.id} size={16} />
+                            <span className="truncate">{a.title || "Managed agent"}</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <span className="truncate text-[13px] font-medium text-foreground">
+                    {agent?.title || "No agent bound"}
+                  </span>
                 )}
+                <span className="truncate text-[11.5px] text-muted-foreground-3">
+                  Managed agent · Hidden from sidebar
+                </span>
               </div>
-            ) : agentsLoading ? (
-              <div aria-hidden="true" className="flex flex-col gap-2 px-4 py-3">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="flex h-8 items-center justify-between">
-                    <Skeleton className="h-3 w-16" />
-                    <Skeleton className="h-3.5 w-28" />
-                  </div>
-                ))}
-              </div>
-            ) : null
-          )}
+              {agent && (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 rounded-[6px] px-2 text-caption font-normal text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
+                    onClick={() => {
+                      onClose();
+                      nav.push(captainRoutePath({ id: agent.id }));
+                    }}
+                  >
+                    <MessageSquare className="size-3.5" strokeWidth={1.5} />
+                    Open
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Open agent settings"
+                    className="size-7 rounded-[6px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+                    onClick={() => openCaptainSettings(agent.id, "general")}
+                  >
+                    <Settings2 className="size-3.5" strokeWidth={1.5} />
+                  </Button>
+                </div>
+              )}
+            </div>
 
-          {loadedCard && canManage && (
-            <>
-              <div className="flex flex-col">
-                <FactRow label="Runtime">
+            {agent && canManage && !loadedCard && (
+              agentsError ? (
+                <div className="flex items-center justify-between gap-3 pt-2 text-caption text-muted-foreground-2">
+                  <span>Couldn’t load agent settings.</span>
+                  {onRetryAgents && (
+                    <Button type="button" variant="ghost" size="xs" onClick={onRetryAgents}>
+                      Retry
+                    </Button>
+                  )}
+                </div>
+              ) : agentsLoading ? (
+                <div aria-hidden="true" className="flex flex-col gap-1 pt-1">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="flex h-[34px] items-center justify-between">
+                      <Skeleton className="h-3 w-14" />
+                      <Skeleton className="h-3.5 w-28" />
+                    </div>
+                  ))}
+                </div>
+              ) : null
+            )}
+
+            {loadedCard && canManage && (
+              <div className="mt-1 flex flex-col">
+                <DrawerPropertyRow label="Runtime">
                   <MachineMenu
                     slot="connector-agent-runtime"
                     align="end"
-                    className="-mr-2 max-w-[220px] font-normal"
+                    className="-mr-2 max-w-[230px] text-[12.5px] font-medium"
                     value={runtime || undefined}
                     loading={targetsQuery.isPending || cloud.isLoading}
                     cloud={cloudOn}
@@ -398,189 +401,128 @@ export function ConnectorDetailDrawer({
                     onPick={setRuntime}
                     onAddDevice={targetsQuery.data ? () => setAddDeviceOpen(true) : undefined}
                   />
-                </FactRow>
+                </DrawerPropertyRow>
                 {placeProblem && (
-                  <PlaceProblem className="px-4 pb-2.5 text-right">{placeProblem}</PlaceProblem>
+                  <PlaceProblem className="pb-1.5 text-right">{placeProblem}</PlaceProblem>
                 )}
-              </div>
 
-              <FactRow label="Project">
-                <ProjectPicker
-                  projects={projects}
-                  value={projectId}
-                  noneValue={NO_PROJECT}
-                  selectedProject={selectedProject}
-                  targets={targetsQuery.isPending ? undefined : targets}
-                  cloudEnabled={cloudOn}
-                  triggerClassName="-mr-2 max-w-[220px]"
-                  onSelect={(val) => setProjectId(val)}
-                />
-              </FactRow>
+                <DrawerPropertyRow label="Project">
+                  <ProjectPicker
+                    projects={projects}
+                    value={projectId}
+                    noneValue={NO_PROJECT}
+                    selectedProject={selectedProject}
+                    targets={targetsQuery.isPending ? undefined : targets}
+                    cloudEnabled={cloudOn}
+                    triggerClassName="-mr-2 max-w-[230px] text-[12.5px]"
+                    onSelect={(val) => setProjectId(val)}
+                  />
+                </DrawerPropertyRow>
 
-              <FactRow label="Harness">
-                <Select
-                  value={harness}
-                  onValueChange={(v) => {
-                    if (v) setHarness(v as HarnessId);
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Harness"
-                    className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[200px]")}
+                <DrawerPropertyRow label="Harness">
+                  <Select
+                    value={harness}
+                    onValueChange={(v) => {
+                      if (v) setHarness(v as HarnessId);
+                    }}
                   >
-                    <SelectValue className="min-w-0 justify-end">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <HarnessLogo harness={harness} size={13} />
-                        <span className="truncate">{HARNESS_META[harness]?.label ?? harness}</span>
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent align="end" className="flat-overlay">
-                    {HARNESS_ORDER.map((h) => {
-                      const installed = runtime === IN_CLOUD || isHarnessInstalled(selectedTarget, h);
-                      return (
-                        <SelectItem key={h} value={h} disabled={!installed}>
-                          <span className="flex w-full items-center gap-1.5">
-                            <HarnessLogo harness={h} size={13} />
-                            <span>{HARNESS_META[h].label}</span>
-                          </span>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </FactRow>
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Harness"
+                      className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[210px] text-[12.5px]")}
+                    >
+                      <SelectValue className="min-w-0 justify-end">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <HarnessLogo harness={harness} size={13} />
+                          <span className="truncate">{HARNESS_META[harness]?.label ?? harness}</span>
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" className="flat-overlay">
+                      {HARNESS_ORDER.map((h) => {
+                        const installed = runtime === IN_CLOUD || isHarnessInstalled(selectedTarget, h);
+                        return (
+                          <SelectItem key={h} value={h} disabled={!installed}>
+                            <span className="flex w-full items-center gap-1.5">
+                              <HarnessLogo harness={h} size={13} />
+                              <span>{HARNESS_META[h].label}</span>
+                            </span>
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                </DrawerPropertyRow>
 
-              <FactRow label="Model">
-                <ModelPicker
-                  harness={harness}
-                  targetId={runtime === IN_CLOUD ? null : selectedTarget?.id ?? null}
-                  modelKey={modelKey}
-                  routeId={routeId}
-                  effort="high"
-                  fastMode={false}
-                  className="-mr-2 max-w-[230px] text-caption hover:bg-secondary/65"
-                  onSelectModel={(entry) => {
-                    setModelKey(entry.key);
-                    setRouteId(entry.routeId);
-                  }}
-                  onEffortChange={() => {}}
-                  onFastModeChange={() => {}}
-                />
-              </FactRow>
-            </>
-          )}
-        </SettingsGroup>
-
-        <SettingsGroup label="Connection">
-          <FactRow label="Enabled">
-            <Switch
-              aria-label={c.enabled ? "Pause connector" : "Resume connector"}
-              checked={c.enabled}
-              disabled={!canManage || updateConnector.isPending}
-              onCheckedChange={(checked) => toggleEnabled(Boolean(checked))}
-            />
-          </FactRow>
-
-          {appId && (
-            <FactRow label="App ID">
-              <span className="font-mono text-caption text-muted-foreground-1">{appId}</span>
-              <CopyButton text={appId} label="Copy App ID" />
-            </FactRow>
-          )}
-
-          {typeof c.conversationCount === "number" && (
-            <FactRow label="Conversations">
-              <span className="tabular-nums">{c.conversationCount}</span>
-            </FactRow>
-          )}
-
-          {(c.lastError || c.notice) && (
-            <div className="px-4 py-2.5 text-caption">
-              <p className={c.lastError ? "text-destructive" : "text-muted-foreground-2"}>
-                {c.lastError || c.notice}
-              </p>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-            {canManage && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={testConnector.isPending}
-                onClick={runTest}
-              >
-                <Zap className="size-3" strokeWidth={1.55} />
-                {testConnector.isPending ? "Testing…" : "Test"}
-              </Button>
+                <DrawerPropertyRow label="Model">
+                  <ModelPicker
+                    harness={harness}
+                    targetId={runtime === IN_CLOUD ? null : selectedTarget?.id ?? null}
+                    modelKey={modelKey}
+                    routeId={routeId}
+                    effort="high"
+                    fastMode={false}
+                    className="-mr-2 max-w-[240px] text-[12.5px] hover:bg-secondary"
+                    onSelectModel={(entry) => {
+                      setModelKey(entry.key);
+                      setRouteId(entry.routeId);
+                    }}
+                    onEffortChange={() => {}}
+                    onFastModeChange={() => {}}
+                  />
+                </DrawerPropertyRow>
+              </div>
             )}
-            {c.kind === "lark" && appId && (
-              <a
-                href={larkBotChatUrl(region, appId)}
-                target="_blank"
-                rel="noreferrer"
-                className={buttonVariants({ variant: "outline", size: "xs" })}
-              >
-                <MessageSquare className="size-3" strokeWidth={1.55} />
-                Open in {cloudRegion}
-              </a>
-            )}
-            {c.kind === "lark" && appId && (
-              <a
-                href={larkConsoleUrl(region, appId)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary/70 hover:text-foreground"
-              >
-                Console
-                <ExternalLink className="size-3" strokeWidth={1.55} />
-              </a>
-            )}
-            {canManage && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => setEditingCredentials(true)}
-              >
-                <Pencil className="size-3" strokeWidth={1.55} />
-                Credentials
-              </Button>
-            )}
-          </div>
-        </SettingsGroup>
+          </section>
 
-        {c.kind === "lark" && (
-          <SettingsGroup label="Access">
-            <LarkAccessSection connector={c} />
-          </SettingsGroup>
-        )}
+          <ConnectorConnectionSection
+            connector={c}
+            region={region}
+            canManage={canManage}
+            toggling={updateConnector.isPending}
+            testing={testConnector.isPending}
+            onToggleEnabled={toggleEnabled}
+            onTest={runTest}
+            onEditCredentials={() => setEditingCredentials(true)}
+          />
+
+          {c.kind === "lark" && (
+            <section aria-label="Access" className="px-5 py-4">
+              <h3 className={SECTION_HEADING}>Access</h3>
+              <LarkAccessSection connector={c} compact />
+            </section>
+          )}
+        </SideSheetBody>
 
         {canManage && (
-          <SettingsGroup label="Danger zone">
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-label font-medium text-foreground">Disconnect connector</span>
-                <span className="text-caption text-muted-foreground-2">
-                  Stops receiving messages from {cloudRegion}. Past threads remain intact.
-                </span>
-              </div>
+          <footer
+            data-slot="connector-agent-footer"
+            className="flex shrink-0 items-center justify-between gap-2 border-t-[0.5px] border-border-1/75 bg-panel px-5 py-3 max-sm:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+          >
+            <Button
+              type="button"
+              variant="destructiveGhost"
+              size="xs"
+              className="-ml-2 h-7 rounded-[6px] px-2 text-caption font-normal"
+              onClick={() => setConfirmDisconnect(true)}
+            >
+              <Unplug className="size-3.5" strokeWidth={1.5} />
+              Disconnect
+            </Button>
+            {pendingPatch && (
               <Button
                 type="button"
-                variant="destructiveGhost"
-                size="xs"
-                onClick={() => setConfirmDisconnect(true)}
+                variant="plate"
+                size="sm"
+                disabled={!canSaveAgent}
+                onClick={handleSaveAgent}
               >
-                <Unplug className="size-3" strokeWidth={1.55} />
-                Disconnect
+                {updateAgent.isPending ? "Saving…" : "Save changes"}
               </Button>
-            </div>
-          </SettingsGroup>
+            )}
+          </footer>
         )}
-      </SettingsDrawer>
+      </SettingsDrawerFrame>
 
       {editingCredentials && (
         <ConnectorDialog
