@@ -73,6 +73,22 @@ func (d docker) inspect(ctx context.Context, name string) (container, error) {
 	return all[0], nil
 }
 
+// image reads a snapshot.
+func (d docker) image(ctx context.Context, ref string) (snapshotView, error) {
+	out, err := d.run(ctx, "image", "inspect", ref)
+	if err != nil {
+		return snapshotView{}, err
+	}
+	var all []struct {
+		Created string
+		Size    int64
+	}
+	if err := json.Unmarshal([]byte(out), &all); err != nil || len(all) != 1 {
+		return snapshotView{}, errors.New("docker image inspect: unreadable answer")
+	}
+	return snapshotView{ID: ref, SizeBytes: all[0].Size, CreatedAt: all[0].Created}, nil
+}
+
 // execResult is a finished command. Each stream is cut at maxOutput.
 type execResult struct {
 	exitCode       int

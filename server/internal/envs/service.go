@@ -362,6 +362,7 @@ func (s *Service) Update(ctx context.Context, envID string, spec machines.Enviro
 	if err := Validate(next); err != nil {
 		return machines.Environment{}, err
 	}
+	next = keepNoSize(cur.Spec, spec, next)
 	if author == "" {
 		author = "user"
 	}
@@ -427,22 +428,15 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 	return s.syncRepo(ctx, envID, s.repos)
 }
 
-// SyncProject is SyncRepo for a project's environment, with repos to read the files. A project without an environment gets none
-// from it, only one with a setup file does.
-func (s *Service) SyncProject(ctx context.Context, projectID string, repos RepoInspector) (SyncResult, error) {
-	env, err := s.store.GetEnvironmentByProject(ctx, projectID)
-	if err != nil {
-		return SyncResult{}, mapStoreErr(err)
-	}
-	return s.syncRepo(ctx, env.ID, repos)
-}
-
 func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspector) (SyncResult, error) {
 	cur, err := s.store.GetEnvironment(ctx, envID)
 	if err != nil {
 		return SyncResult{}, mapStoreErr(err)
 	}
-	spec := Normalize(cur.Spec)
+	normal := func(spec machines.EnvironmentSpec) machines.EnvironmentSpec {
+		return keepNoSize(cur.Spec, spec, Normalize(spec))
+	}
+	spec := normal(cur.Spec)
 	res := SyncResult{Repos: []RepoSyncResult{}}
 	var shas []string
 	var invalid []string
@@ -500,8 +494,8 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 		}
 		res.Repos = append(res.Repos, rr)
 	}
-	spec = Normalize(spec)
-	if jsonEqual(spec, Normalize(cur.Spec)) {
+	spec = normal(spec)
+	if jsonEqual(spec, normal(cur.Spec)) {
 		res.Environment = s.withPrebuild(ctx, cur)
 		if len(invalid) > 0 {
 			return res, &ValidationError{Problems: invalid}
@@ -511,7 +505,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 		}
 		return res, nil
 	}
-	if err := Validate(spec); err != nil {
+	if err := Validate(Normalize(spec)); err != nil {
 		return res, err
 	}
 	env, err := s.store.AddEnvironmentVersion(ctx, envID, cur.CurrentVersion, spec, SpecSource(spec), "repo@"+strings.Join(shas, ","), "synced "+SetupFilePath)

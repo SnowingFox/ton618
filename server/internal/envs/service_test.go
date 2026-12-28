@@ -311,7 +311,7 @@ func TestSyncRepoAppliesSetupFile(t *testing.T) {
 		t.Fatalf("the same file at another commit: %+v %v", res, err)
 	}
 	if _, err := h.svc.SyncProject(ctx, "p-without", h.repos); !errors.Is(err, envs.ErrNotFound) {
-		t.Fatalf("a project without an environment: %v", err)
+		t.Fatalf("a project that isn't there: %v", err)
 	}
 	// The app can't edit the file-owned repo.
 	spec := res.Environment.Spec

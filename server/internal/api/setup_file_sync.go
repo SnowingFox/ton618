@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -57,10 +58,10 @@ func (r setupReader) ResolveBranch(ctx context.Context, repoURL, branch string) 
 		}
 	}
 	commits, err := who.RepoCommits(ctx, branch, 1)
-	if err != nil {
+	if err != nil && !githubapp.IsStatus(err, http.StatusNotFound) {
 		return "", "", err
 	}
-	if len(commits) == 0 {
+	if len(commits) == 0 { // the reader can see the repository, so it is the branch that is missing
 		return "", "", fmt.Errorf("%w: %q", envs.ErrBranchNotFound, branch)
 	}
 	return branch, commits[0].SHA, nil

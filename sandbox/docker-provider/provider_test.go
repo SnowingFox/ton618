@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -19,6 +21,7 @@ case "$*" in
   "container inspect ton618-sbx-aaaaaaaaaaaaaaaaaaaaaaaa") echo '[{"Config":{"Labels":{"ton618.provider":"1","ton618.provider.meta.ton618.scope":"s"},"Image":"base:1"},"State":{"Running":true}}]' ;;
   "container inspect ton618-sbx-bbbbbbbbbbbbbbbbbbbbbbbb") echo '[{"Config":{"Labels":{}},"State":{"Running":true}}]' ;;
   "container inspect"*) if [ -e "$0.made" ]; then echo '[{"Config":{"Labels":{"ton618.provider":"1"}},"State":{"Running":true}}]'; else echo "Error: No such container: x" >&2; exit 1; fi ;;
+  "image inspect"*) if grep -q "^commit .* $3\$" "$0.calls"; then echo '[{"Created":"2026-12-28T00:00:00Z","Size":7}]'; else echo "Error: No such image: $3" >&2; exit 1; fi ;;
   run*) touch "$0.made" ;;
   exec*) cat <&3 > "$0.env"; echo out; exit 3 ;;
 esac
@@ -122,5 +125,59 @@ func TestExecKeepsTheEnvironmentOutOfTheArguments(t *testing.T) {
 	}
 	if status, _ := call(http.MethodPost, ours+"/exec", `{"command":["x"],"env":{"A":"1\nLD_PRELOAD=x"}}`); status != 422 {
 		t.Errorf("a line break in a value: %d", status)
+	}
+}
+
+// A caller that lost the answer asks again with the same key, maybe after the sandbox is gone. There is one snapshot.
+func TestTheSameKeyGivesTheSameSnapshot(t *testing.T) {
+	_, bin := start(t, config{})
+	srv := httptest.NewServer(newProvider(config{key: testKey, image: "base:1", network: "bridge"}, docker{bin: bin}))
+	defer srv.Close()
+	save := func(key, sandbox string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/snapshots", strings.NewReader(`{"sandboxId":"`+sandbox+`"}`))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return 0, ""
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Snapshot struct {
+				ID        string
+				SizeBytes int64
+			}
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out.Snapshot.ID
+	}
+	const box, gone = "aaaaaaaaaaaaaaaaaaaaaaaa", "dddddddddddddddddddddddd"
+	ids := make([]string, 4)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ids[i] = save("k1", box)
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatalf("different snapshots: %v", ids)
+		}
+	}
+	if status, id := save("k1", gone); status != http.StatusCreated || id != ids[0] {
+		t.Errorf("after the sandbox is gone: %d %s", status, id)
+	}
+	if n := strings.Count(read1(t, bin+".calls"), "commit "); n != 1 {
+		t.Errorf("%d commits", n)
+	}
+	if status, id := save("k2", box); status != http.StatusCreated || id == ids[0] {
+		t.Errorf("another key: %d %s", status, id)
+	}
+	if status, _ := save("k3", gone); status != http.StatusNotFound {
+		t.Errorf("a sandbox that is gone: %d", status)
 	}
 }

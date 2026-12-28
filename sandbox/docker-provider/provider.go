@@ -187,11 +187,7 @@ func (p *provider) create(ctx context.Context, key string, r createRequest) (san
 	if err := p.checkCreate(r); err != nil {
 		return sandboxView{}, err
 	}
-	id := randomID()
-	if key != "" {
-		sum := sha256.Sum256([]byte(key))
-		id = hex.EncodeToString(sum[:12])
-	}
+	id := idFor(key)
 	defer p.lock(id)()
 	if c, err := p.find(ctx, id); err == nil {
 		return p.view(id, c), nil
@@ -229,6 +225,39 @@ func (p *provider) create(ctx context.Context, key string, r createRequest) (san
 	p.setExpiry(id, r.TimeoutSeconds)
 	c, err := p.find(ctx, id)
 	return p.view(id, c), err
+}
+
+// idFor makes the same id for the same key, and a new one without a key.
+func idFor(key string) string {
+	if key == "" {
+		return randomID()
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:12])
+}
+
+type snapshotView struct {
+	ID        string `json:"id"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// snapshot saves the disk of a sandbox. The same key again gives the snapshot that it made, also when its sandbox is gone by now.
+func (p *provider) snapshot(ctx context.Context, key, sandboxID string) (snapshotView, error) {
+	id := idFor(key)
+	ref := snapshotRepo + ":" + id
+	defer p.lock("snapshot " + id)()
+	v, err := p.d.image(ctx, ref)
+	if !errors.Is(err, errNoSuch) {
+		return v, err
+	}
+	if _, err := p.find(ctx, sandboxID); err != nil {
+		return snapshotView{}, err
+	}
+	if _, err := p.d.run(ctx, "commit", "--change", "LABEL "+labelOurs+"=1", namePrefix+sandboxID, ref); err != nil {
+		return snapshotView{}, err
+	}
+	return p.d.image(ctx, ref)
 }
 
 func keys(m map[string]string) func(func(string) bool) {

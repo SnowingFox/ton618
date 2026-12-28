@@ -75,6 +75,9 @@ func TestLiveProvider(t *testing.T) {
 		if snap, _, err = d.CreateSnapshot(ctx, meta, conn, sandbox.SnapshotSpec{Name: scope}); err != nil {
 			t.Fatalf("snapshot: %v", err)
 		}
+		if again, _, err := d.CreateSnapshot(ctx, meta, conn, sandbox.SnapshotSpec{Name: scope}); err != nil || again.Ref != snap.Ref {
+			t.Fatalf("the same Idempotency-Key made another snapshot: %s and %s, %v", snap.Ref, again.Ref, err)
+		}
 	}
 	for range 2 { // the second pause finds it paused
 		if _, _, err := d.Pause(ctx, meta, conn.Ref); err != nil {

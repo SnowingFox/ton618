@@ -122,14 +122,8 @@ func (p *provider) snapshots(ctx context.Context, r *http.Request, rest []string
 		if err := read(r, &in); err != nil {
 			return 0, nil, err
 		}
-		if _, err := p.find(ctx, in.SandboxID); err != nil {
-			return 0, nil, err
-		}
-		ref := snapshotRepo + ":" + randomID()
-		if _, err := p.d.run(ctx, "commit", "--change", "LABEL "+labelOurs+"=1", namePrefix+in.SandboxID, ref); err != nil {
-			return 0, nil, err
-		}
-		return http.StatusCreated, map[string]any{"snapshot": map[string]any{"id": ref, "createdAt": time.Now().UTC().Format(time.RFC3339)}}, nil
+		v, err := p.snapshot(ctx, r.Header.Get("Idempotency-Key"), in.SandboxID)
+		return http.StatusCreated, map[string]any{"snapshot": v}, err
 	case r.Method == http.MethodGet && len(rest) == 0:
 		out, err := p.d.run(ctx, "images", snapshotRepo, "--format", "{{.Repository}}:{{.Tag}}")
 		list := []map[string]string{}
