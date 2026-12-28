@@ -395,6 +395,7 @@ func (s *Service) Rollback(ctx context.Context, envID string, version int, autho
 	if err := Validate(spec); err != nil {
 		return machines.Environment{}, err
 	}
+	spec = keepNoSize(old.Spec, old.Spec, spec)
 	if author == "" {
 		author = "user"
 	}
@@ -495,7 +496,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 		res.Repos = append(res.Repos, rr)
 	}
 	spec = normal(spec)
-	if jsonEqual(spec, normal(cur.Spec)) {
+	if sameButCommit(spec, normal(cur.Spec)) {
 		res.Environment = s.withPrebuild(ctx, cur)
 		if len(invalid) > 0 {
 			return res, &ValidationError{Problems: invalid}

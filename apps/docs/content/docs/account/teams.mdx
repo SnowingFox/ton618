@@ -13,7 +13,7 @@ icon: UsersRound
 | `local` (default) | A single-user install on your own computer | The person at this computer is the owner. No sign-in; the CLI and apps use the [local secret](/docs/account/security#local-owner-and-the-local-secret). |
 | `jwt` | A shared or hosted server (`TON618_AUTH_MODE=jwt`) | Everyone signs in. |
 
-In `jwt` mode people sign in with **GitHub**, **Google**, or a configured **SSO (OIDC / OAuth2)** provider. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with any enabled provider and comes back through the `ton618://` link.
+In `jwt` mode people sign in with **GitHub**, **Google**, a configured **SSO (OIDC / OAuth2)** provider or an email code, depending on the server. New users get their own personal workspace and go through a short setup: workspace, profile, device, models, essentials (GitHub, appearance and invitations) and plan. A device is optional. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with any enabled provider and comes back through the `ton618://` link. A [desktop build of your own](/docs/get-started/install#a-desktop-build-for-your-own-server) can use another link or none.
 
 ## Sign-in methods
 
@@ -42,8 +42,8 @@ A GitHub account without a verified primary email gets an account of its own. To
 | Role | Can |
 | --- | --- |
 | **Owner** | Everything, including granting or removing the owner role. The last owner cannot be demoted or removed. |
-| **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
-| **Member** | Work: threads, captains, issues, projects, personal devices and keys. |
+| **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices, workspace models, skills and MCP servers, `admin` API keys, billing changes, the observability console. |
+| **Member** | Work: threads, captains, issues, projects, personal devices, model connections and keys. |
 
 Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Their open app windows, desktop app and `ton` sessions stop receiving the workspace's live updates at once.
 
@@ -74,7 +74,7 @@ Open **Settings**. At the top, **Account** appears next to the active workspace�
 - From **Account**, select the workspace name to open its settings.
 - To switch workspaces, select the arrow beside the name and choose **Personal** or a team workspace.
 
-Integrations, [models](/docs/get-started/models), harnesses, members and [billing](/docs/account/billing) apply to the selected workspace. For example, check the workspace name before connecting a team’s GitHub App. Your role determines what you can change. Open **Workspace & Members** to manage the name, privacy defaults, members and invitations.
+The Lark / Feishu integration, [models](/docs/get-started/models), harnesses, members and [billing](/docs/account/billing) apply to the selected workspace, so check its name before you change them. Your GitHub account is yours alone: connect it under **Account → Integrations**. Your role determines what you can change. Open **Workspace & Members** to manage the name, privacy defaults, members and invitations.
 
 **Search all settings** finds options in both your account and the selected workspace. On desktop, press `/` to focus the search field.
 

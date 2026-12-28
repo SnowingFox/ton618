@@ -54,6 +54,9 @@ func TestTheFirstSetupFile(t *testing.T) {
 		if env, err = h.svc.Update(ctx, env.ID, spec, "u", ""); err != nil || env.Spec.Size != "large" {
 			t.Fatalf("saved with a size: %+v, %v", env.Spec, err)
 		}
+		if env, err = h.svc.Rollback(ctx, env.ID, 1, "u"); err != nil || env.Spec.Size != "" {
+			t.Fatalf("back to a version without a size: %q, %v", env.Spec.Size, err)
+		}
 	})
 	t.Run("a branch that is only on a computer", func(t *testing.T) {
 		h := project(t, "local-work")

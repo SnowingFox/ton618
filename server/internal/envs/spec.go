@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/machines"
@@ -444,32 +445,50 @@ func ApplySetupFile(spec machines.EnvironmentSpec, repoURL string, f SetupFile, 
 	r.SourceRef = sha
 	owner := r.URL
 
+	// Its entries stay where they were: with two such repositories they would change places at every sync, and each new order
+	// would be a new version.
 	startup := make([]machines.StartupTask, 0, len(out.Startup)+len(f.Startup))
+	place := -1
 	for _, t := range out.Startup {
 		if t.Repo == "" || RepoKey(t.Repo) != key {
 			startup = append(startup, t)
+		} else if place < 0 {
+			place = len(startup)
 		}
 	}
+	var own []machines.StartupTask
 	for _, t := range f.Startup {
 		t.Repo = owner
 		if t.Cwd == "" {
 			t.Cwd = RepoPath(*r)
 		}
-		startup = append(startup, t)
+		own = append(own, t)
 	}
+	if place < 0 {
+		place = len(startup)
+	}
+	startup = slices.Insert(startup, place, own...)
 	commands := make([]machines.NamedCommand, 0, len(out.Commands)+len(f.Commands))
+	place = -1
 	for _, c := range out.Commands {
 		if c.Repo == "" || RepoKey(c.Repo) != key {
 			commands = append(commands, c)
+		} else if place < 0 {
+			place = len(commands)
 		}
 	}
+	var ownCommands []machines.NamedCommand
 	for _, c := range f.Commands {
 		c.Repo = owner
 		if c.Cwd == "" {
 			c.Cwd = RepoPath(*r)
 		}
-		commands = append(commands, c)
+		ownCommands = append(ownCommands, c)
 	}
+	if place < 0 {
+		place = len(commands)
+	}
+	commands = slices.Insert(commands, place, ownCommands...)
 	out.Startup = startup
 	out.Commands = commands
 	return out, nil

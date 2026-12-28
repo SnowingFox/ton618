@@ -94,6 +94,9 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if err == nil {
 		err = out.Sandbox.about(op, "")
 	}
+	if err == nil {
+		err = d.untilStarted(ctx, meta, op, &out)
+	}
 	if err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, res, err
 	}
@@ -110,11 +113,42 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	if err == nil {
 		err = out.Sandbox.about(op, ref)
 	}
+	if err == nil {
+		err = d.untilStarted(ctx, meta, op, &out)
+	}
 	if err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, res, err
 	}
 	info, err := out.Sandbox.info()
 	return sandbox.Conn{Ref: ref}, info, res, err
+}
+
+// untilStarted asks until a sandbox that is still starting runs: the first command follows at once.
+func (d *Driver) untilStarted(ctx context.Context, meta sandbox.CallMeta, op string, out *oneSandbox) error {
+	ctx, cancel := d.limited(ctx)
+	defer cancel()
+	ref := out.Sandbox.ID
+	for wait := d.poll; out.Sandbox.State == "starting"; wait = min(2*wait, pollLonger) {
+		select {
+		case <-ctx.Done():
+			return &sandbox.ProviderError{Op: op, Message: "it is still starting", Kind: sandbox.ErrRetryable}
+		case <-time.After(wait):
+		}
+		var next oneSandbox
+		_, err := d.do(ctx, meta, call{op: op, method: http.MethodGet, path: sandboxPath(ref, ""), out: &next})
+		if err == nil {
+			err = next.Sandbox.about(op, ref)
+		}
+		switch {
+		case err == nil:
+			*out = next
+		case errors.Is(err, sandbox.ErrNotFound):
+			return &sandbox.ProviderError{Op: op, Message: "it was gone before it ran", Kind: sandbox.ErrRetryable}
+		case !errors.Is(err, sandbox.ErrRetryable):
+			return err
+		}
+	}
+	return nil
 }
 
 // SetTimeout implements sandbox.Driver. It never wakes a sandbox.

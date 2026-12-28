@@ -1,10 +1,8 @@
 import * as React from "react";
 import {
-  FileCode2,
   GitBranch,
   History,
   Plus,
-  RefreshCw,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -13,7 +11,6 @@ import {
   useEnvironmentVersions,
   useProjectEnvironment,
   useRollbackEnvironment,
-  useSyncEnvironmentRepo,
   useUpdateProjectEnvironment,
   useCanChangeWorkspaceConfig,
   ADMIN_ONLY_HINT,
@@ -61,6 +58,7 @@ import {
   type TaskDraft,
 } from "./environment-model";
 import { projectNotice, projectNotices } from "./project-notices";
+import { SetupFileBanner } from "./setup-file-banner";
 
 const PROJECT_SIZE_DEFAULT = "__default__";
 
@@ -94,7 +92,6 @@ function EnvironmentEditor({
   env: Environment;
 }): React.JSX.Element {
   const update = useUpdateProjectEnvironment();
-  const sync = useSyncEnvironmentRepo();
   const configQuery = useCloudConfig();
 
   const saved = React.useMemo(() => specToDraft(env.spec), [env.spec]);
@@ -112,7 +109,7 @@ function EnvironmentEditor({
   // TON-126: env vars and setup scripts run in every member's machines; members read them only.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
   const repoOwned = env.source === "repo";
-  const readOnly = repoOwned || !isAdmin;
+  const readOnly = !isAdmin; // what a setup file owns is locked entry by entry
   const dirty = !readOnly && !draftsEqual(draft, saved);
   const validation = validateDraft(draft);
   const errors = showErrors ? validation.errors : {};
@@ -152,34 +149,7 @@ function EnvironmentEditor({
   return (
     <div className="flex flex-col gap-6">
       {!isAdmin && !repoOwned && <AdminOnlyNote className="-mb-3 px-0.5" />}
-      {repoOwned && (
-        <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card">
-          <FileCode2 className="size-4 shrink-0 text-muted-foreground-2" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-label font-medium text-foreground">
-              Synced from <code className="font-mono">.ton618/setup.json</code>
-            </span>
-            <span className="text-caption text-muted-foreground-2">
-              The repository's file owns this setup, so it is read-only here. Edit
-              the file on the default branch, then sync.
-              {!isAdmin && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
-            </span>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            hidden={!isAdmin}
-            disabled={!isAdmin || sync.isPending}
-            onClick={() => {
-              const notice = projectNotices();
-              sync.mutate(env.id, { onSuccess: (next) => notice.success(`Synced version ${next.currentVersion}`), onError: notice.failed });
-            }}
-          >
-            <RefreshCw className={cn("size-3.5", sync.isPending && "animate-spin")} />
-            <span>Sync from repo</span>
-          </Button>
-        </div>
-      )}
+      {repoOwned && <SetupFileBanner environmentId={env.id} isAdmin={isAdmin} />}
 
       <form onSubmit={handleSave} className="flex flex-col gap-6">
         <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
@@ -225,7 +195,7 @@ function EnvironmentEditor({
 
           <SettingsSection
             title="Repositories"
-            description="Cloned under /workspace. initialize runs once on a fresh clone; refresh runs when a restored checkout moves to a newer commit."
+            description="Cloned under /workspace. initialize runs on a fresh clone, refresh after a snapshot when the setup has changed."
             action={
               !readOnly && (
                 <Button
@@ -267,7 +237,7 @@ function EnvironmentEditor({
 
           <SettingsSection
             title="Startup tasks"
-            description="Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0."
+            description="Started in order, in the background, when a sandbox starts or wakes without its programs. The agent doesn't wait for them."
             action={
               !readOnly && (
                 <Button
@@ -376,7 +346,7 @@ function EnvironmentEditor({
         </fieldset>
 
         {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
-            rebuild, everyone reads logs) even when the setup comes from the repository file. */}
+            rebuild, everyone reads logs). */}
           <SettingsSection
             title="Cloud snapshots"
             description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
@@ -431,7 +401,7 @@ function EnvironmentEditor({
         )}
       </form>
 
-      <VersionHistory env={env} readOnly={readOnly} repoOwned={repoOwned} />
+      <VersionHistory env={env} readOnly={readOnly || repoOwned} repoOwned={repoOwned} />
     </div>
   );
 }
@@ -526,6 +496,7 @@ function RepoEditor({
               <Input
                 id={id("url")}
                 value={repo.url}
+                disabled={!!repo.fromFile}
                 onChange={(e) => onChange({ url: e.target.value })}
                 placeholder="https://github.com/acme/app.git"
                 aria-invalid={Boolean(err("url"))}
@@ -552,15 +523,15 @@ function RepoEditor({
             </Field>
           </div>
           <div className="pt-5">
-            <RemoveButton label="Remove repository" onClick={onRemove} hidden={readOnly} />
+            <RemoveButton label="Remove repository" onClick={onRemove} hidden={readOnly || !!repo.fromFile} />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <fieldset disabled={!!repo.fromFile} className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
           <ScriptField
             id={id("initialize")}
             label="initialize"
-            hint="Once, on a fresh clone"
+            hint="On a fresh clone"
             value={repo.initialize}
             onChange={(initialize) => onChange({ initialize })}
             timeout={repo.initializeTimeout}
@@ -572,7 +543,7 @@ function RepoEditor({
           <ScriptField
             id={id("refresh")}
             label="refresh"
-            hint="When a restored checkout moves"
+            hint="From a snapshot, after a change"
             value={repo.refresh}
             onChange={(refresh) => onChange({ refresh })}
             timeout={repo.refreshTimeout}
@@ -581,7 +552,7 @@ function RepoEditor({
             timeoutError={err("refreshTimeout")}
             placeholder="pnpm install --frozen-lockfile"
           />
-        </div>
+        </fieldset>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-caption">
           <label className="inline-flex cursor-pointer items-center gap-2 text-muted-foreground-1">
@@ -684,7 +655,7 @@ function TaskRow({
   const id = (field: string) => `task-${index}-${field}`;
   const err = (field: string) => errors[`startup.${index}.${field}`];
   return (
-    <div className="flex items-start gap-2 px-4 py-3">
+    <fieldset disabled={!!task.fromFile} className="flex min-w-0 items-start gap-2 px-4 py-3">
       <span className="mt-6 w-4 shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums">
         {index + 1}
       </span>
@@ -732,9 +703,9 @@ function TaskRow({
         </Field>
       </div>
       <div className="pt-5">
-        <RemoveButton label="Remove task" onClick={onRemove} hidden={readOnly} />
+        <RemoveButton label="Remove task" onClick={onRemove} hidden={readOnly || !!task.fromFile} />
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -756,7 +727,7 @@ function CommandRow({
   const id = (field: string) => `command-${index}-${field}`;
   const err = (field: string) => errors[`commands.${index}.${field}`];
   return (
-    <div className="flex items-start gap-2 px-4 py-3">
+    <fieldset disabled={!!command.fromFile} className="flex min-w-0 items-start gap-2 px-4 py-3">
       <div className="grid min-w-0 flex-1 grid-cols-2 gap-2.5 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,2fr)_72px]">
         <Field label="Name" htmlFor={id("name")} error={err("name")}>
           <Input
@@ -790,9 +761,9 @@ function CommandRow({
         </Field>
       </div>
       <div className="pt-5">
-        <RemoveButton label="Remove command" onClick={onRemove} hidden={readOnly} />
+        <RemoveButton label="Remove command" onClick={onRemove} hidden={readOnly || !!command.fromFile} />
       </div>
-    </div>
+    </fieldset>
   );
 }
 

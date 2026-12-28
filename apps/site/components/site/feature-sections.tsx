@@ -60,8 +60,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "captains",
     page: "captains",
-    title: "A Captain runs the crew.",
-    body: "A Captain is a long-lived agent with its own soul, memory and crew rules. Give it a goal and it spawns crew threads on any agent or machine, steers them, keeps one issue per thread, and pings you only when a decision is yours.",
+    title: "A captain runs the crew.",
+    body: "A captain is a long-lived agent with its own instructions, memory and crew rules. Give it a goal and it starts crew threads, steers them, tracks the work as issues, and asks you when a decision is yours.",
     points: [
       {
         title: "A home folder",
@@ -69,11 +69,11 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Needs you, not noise",
-        body: "When it's blocked it sets the issue to needs_you and says exactly what it needs.",
+        body: "When it needs a decision, it asks a question on the issue and sets it to needs_you.",
       },
       {
-        title: "Crew on any machine",
-        body: "Crew inherit the Captain's machine, model and project unless you pin them.",
+        title: "Choose where crew run",
+        body: "The captain's settings hold the place, the agent and the model for new crew.",
       },
     ],
     docs: "agent/bots",
@@ -82,19 +82,19 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "fleet",
     title: "The whole fleet on one board.",
-    body: "Every thread in the workspace, grouped by what it needs: needs you, working, waiting and idle. Captains with their crew, background tasks, machines and cost sit on the same page.",
+    body: "Every thread in the workspace, grouped by state: working, waiting and idle. Captains with their crew and the active background tasks are on the same page.",
     points: [
       {
-        title: "Needs you first",
-        body: "Plans to approve and questions to answer rise to the top.",
+        title: "Working first",
+        body: "Running threads come first, then the ones that wait for an answer or an approval.",
       },
       {
         title: "Filters",
-        body: "Narrow the list to working, needs you, waiting or idle.",
+        body: "Narrow the list to working, waiting or idle.",
       },
       {
         title: "From the terminal",
-        body: "ton fleet --attention prints the same picture for scripts and agents.",
+        body: "ton fleet --attention lists the threads that wait for an answer or an approval.",
       },
     ],
     docs: "agent/fleet",
@@ -132,7 +132,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Stacked PRs",
-        body: "ton prs create --stack-on links the PR and moves its issue to in_review.",
+        body: "ton prs create --stack-on opens a PR on top of another one. A linked issue moves to in_review.",
       },
       {
         title: "One-command restack",
@@ -145,29 +145,29 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "machines",
     page: "machines",
-    title: "Run it on the right machine.",
-    body: "Your laptop, an SSH devbox, a paired workstation or a cloud machine: every thread works the same way on each. Cloud machines sleep when idle, wake on the next message and keep portable checkpoints.",
+    title: "Run it where you want.",
+    body: "Your own computer, an SSH host or a Cloud sandbox: you pick one per thread. A sandbox pauses when it is idle and wakes with the next message.",
     points: [
       {
-        title: "Cloud machines",
-        body: "Containers on Docker or Cloudflare, with project setup scripts and prebuilds.",
+        title: "Cloud sandboxes",
+        body: "A Linux sandbox per thread, set up from .ton618/setup.json. A self-hosted server can use its own provider.",
       },
       {
-        title: "SSH devboxes",
-        body: "Read from ~/.ssh/config, with a shared ControlMaster and Kerberos/GSSAPI.",
+        title: "SSH hosts",
+        body: "Add a host with its address and a key. The key is stored encrypted, and the host key is checked on every connection.",
       },
       {
         title: "Your devices",
-        body: "Pair any computer with ton618-daemon and an approval code.",
+        body: "Add a Mac or a Linux computer with the desktop app or one command. It stays connected in the background.",
       },
     ],
     docs: "workspace/machines",
-    useCases: ["Heavy builds", "Untrusted code", "Always-on agents"],
+    useCases: ["Heavy builds", "Parallel work", "Work away from your computer"],
   },
   {
     id: "browser",
     title: "Agents can use a browser, too.",
-    body: "The desktop app embeds Chromium, and any thread can drive it with ton browser, whether the thread runs locally, over SSH or on a cloud machine. Open a page, read the accessibility tree, click, fill, run JS and take screenshots.",
+    body: "The desktop app embeds Chromium, and agents can drive it with ton browser when the ton618 server runs on the same computer. They open a page, read the accessibility tree, click, fill, run JS and take screenshots.",
     points: [
       {
         title: "Accessibility snapshots",
@@ -188,19 +188,19 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "models",
     title: "Your agents. Your models.",
-    body: "TON 618 drives the real Claude Code, Codex and OpenCode CLIs, so their tools and skills keep working. Models come from the subscriptions on your machine, your own API keys, or a gateway.",
+    body: "TON 618 drives the real Claude Code, Codex and OpenCode CLIs, so their tools and skills keep working. Models come from the subscriptions on your computer, your own API keys, or our Official models.",
     points: [
       {
         title: "Subscriptions",
-        body: "Signed-in Claude Code and Codex plans, with 5h and 7d quota shown in the model picker.",
+        body: "The plans you are signed in to on your own computer, with 5h and 7d quota in the model picker. They are personal and do not run in Cloud.",
       },
       {
         title: "Your keys",
-        body: "Anthropic, OpenAI, OpenRouter or any OpenAI-compatible endpoint.",
+        body: "Anthropic, OpenAI, OpenRouter or any compatible endpoint, for you alone or for the workspace. The keys stay on the server.",
       },
       {
-        title: "Routes",
-        body: "Model calls from any machine route through the gateway, so keys never leave the control plane.",
+        title: "Official models",
+        body: "GPT, DeepSeek, GLM and MiniMax without a key of your own. The hosted service has a small free amount each month.",
       },
     ],
     docs: "get-started/models",
@@ -208,37 +208,37 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   },
   {
     id: "connectors",
-    title: "Work comes in from GitHub and Lark.",
-    body: "Connectors route outside conversations into a Captain's thread and send its replies back. Mention @ton618 on a GitHub issue or PR, or message the bot in Lark, and the Captain picks it up.",
+    title: "Work comes in from Lark and GitHub.",
+    body: "A connector brings outside conversations to an agent and sends its answers back. Add a Lark or Feishu bot under Captains → Connectors by scanning a QR code.",
     points: [
       {
         title: "GitHub",
-        body: "@ton618 mentions on issues and PRs, through a GitHub App with webhooks or your gh login.",
+        body: "On a server you run for yourself, @ton618 mentions on issues and PRs reach an agent, read through your gh login.",
       },
       {
         title: "Lark / Feishu",
-        body: "DMs, group mentions and thread replies over a persistent long connection.",
+        body: "Direct messages, group mentions and topics. It needs no public address. A workstream can connect one group.",
       },
       {
         title: "MCP",
         body: "Workspace MCP servers are handed to Claude Code and OpenCode on every turn.",
       },
     ],
-    docs: "integrations/github",
+    docs: "integrations/lark",
     useCases: ["Triage from chat", "Issue bots"],
   },
   {
     id: "cli",
-    title: "Everything in the app is in ton.",
-    body: "The ton CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
+    title: "The same work, from a terminal.",
+    body: "The ton CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can start, steer and check on each other, and you can script the rest. A few decisions, such as approving a budget, stay in the app.",
     points: [
       {
         title: "Built for agents",
         body: "--ai prints plain text, --json prints structured output.",
       },
       {
-        title: "The whole surface",
-        body: "Threads, Captains, issues, PRs, worktrees, machines, browser, models and billing.",
+        title: "What it covers",
+        body: "Threads, captains, issues, PRs, worktrees, devices, Cloud sandboxes, browser, models and billing.",
       },
       {
         title: "Self-describing",
@@ -251,11 +251,11 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "apps",
     title: "On your desktop and your phone.",
-    body: "The same app ships as an Electron desktop app for macOS, Linux and Windows, and as a web app served by the server. The layout fits a phone, so you can check the fleet and approve a plan on the go.",
+    body: "The same app ships as a desktop app for macOS and Linux, and as a web app. On Windows, use the web app. The layout fits a phone, so you can check the fleet and approve a plan on the go.",
     points: [
       {
         title: "Desktop",
-        body: "Multi-tab windows, the embedded browser and auto-update.",
+        body: "Tabs, an embedded browser, and a background service that keeps your computer connected.",
       },
       {
         title: "Web",

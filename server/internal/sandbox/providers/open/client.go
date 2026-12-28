@@ -20,6 +20,10 @@ const (
 	maxAnswer  = 16 << 20
 	pollFirst  = 250 * time.Millisecond
 	pollLonger = 3 * time.Second
+
+	// A provider that takes a request and never answers must not hold up whoever asks, also when they set no time of their own.
+	readTime = 30 * time.Second
+	workTime = 16 * time.Minute
 )
 
 // call is one request. The key travels only in a header: never in a URL, an error or a log line.
@@ -41,6 +45,8 @@ type wireError struct {
 
 // do makes one request. When the provider answers 202 with an operation, it waits until that is over.
 func (d *Driver) do(ctx context.Context, meta sandbox.CallMeta, c call) (sandbox.CallResult, error) {
+	ctx, cancel := d.limited(ctx)
+	defer cancel()
 	res, status, raw, err := d.once(ctx, meta, c)
 	if err != nil {
 		return res, err
@@ -60,6 +66,14 @@ func (d *Driver) do(ctx context.Context, meta sandbox.CallMeta, c call) (sandbox
 	return res, nil
 }
 
+// limited gives work an end when whoever asks has set none. A command may run longer than workTime when it was given the time.
+func (d *Driver) limited(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, set := ctx.Deadline(); set {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d.workTime)
+}
+
 func (d *Driver) once(ctx context.Context, meta sandbox.CallMeta, c call) (sandbox.CallResult, int, []byte, error) {
 	u := d.base + c.path
 	if len(c.query) > 0 {
@@ -74,6 +88,11 @@ func (d *Driver) once(ctx context.Context, meta sandbox.CallMeta, c call) (sandb
 		rd = bytes.NewReader(b)
 	} else if c.raw != nil {
 		rd = bytes.NewReader(c.raw)
+	}
+	if c.method == http.MethodGet {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.readTime)
+		defer cancel()
 	}
 	req, err := http.NewRequestWithContext(ctx, c.method, u, rd)
 	if err != nil {
@@ -132,6 +151,8 @@ func refused(op string, status int, code, message, reason, reqID string) error {
 		pe.Kind = sandbox.ErrNotFound
 	case code == "no_room":
 		pe.Kind, pe.Reason = sandbox.ErrNoRoom, reason
+	case code == "image":
+		pe.Kind = sandbox.ErrImage
 	case code == "conflict" || status == http.StatusConflict:
 		pe.Kind = sandbox.ErrConflict
 	case code == "unsupported" || status == http.StatusNotImplemented || status == http.StatusMethodNotAllowed:

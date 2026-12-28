@@ -5,11 +5,11 @@ import { Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Section, SectionHeader } from "@/components/site/primitives"
 import { useWebHref } from "@/components/site/session-cta"
-import { GITHUB_URL, docs } from "@/lib/site"
+import { REPO_URL, docs } from "@/lib/site"
 
 /**
  * Two ways to run it, with no invented prices: the MIT server on your own
- * hardware, or the hosted control plane on this domain with your own devices.
+ * hardware, or the hosted server on this domain with Cloud sandboxes and your own devices.
  */
 export function Plans() {
   const webHref = useWebHref()
@@ -19,15 +19,15 @@ export function Plans() {
       price: "Free",
       unit: "MIT licensed",
       lede: "The whole stack on your hardware.",
-      cta: { label: "Install guide", href: docs("get-started/install"), primary: false },
+      cta: { label: "Self-hosting guide", href: docs("get-started/self-host"), primary: false },
       groups: [
         {
           label: "Included",
           items: [
             "Go server, daemon, desktop and web apps, CLI",
             "Your PostgreSQL, your credentials",
-            "Docker and Cloudflare cloud machines",
-            "Local mode with no sign-in, or team auth",
+            "Cloud sandboxes on a provider you choose",
+            "One owner with no sign-in, or accounts for a team",
           ],
         },
       ],
@@ -36,16 +36,16 @@ export function Plans() {
       name: "Hosted",
       price: "Free",
       unit: "Free plan, in the browser",
-      lede: "Our control plane, your computers.",
+      lede: "Our server, with Cloud sandboxes or your computers.",
       cta: { label: "Continue in web", href: webHref, primary: true },
       groups: [
         {
           label: "Included",
           items: [
-            "Threads, Captains, issues and PRs in any browser",
-            "Pair your own computers and SSH devboxes",
-            "Your Claude Code and Codex subscriptions or keys",
-            "Lark and GitHub connectors",
+            "Threads, captains, issues and PRs in any browser",
+            "Cloud sandboxes, your own computers and SSH hosts",
+            "Your subscriptions and API keys, and some Official models free each month",
+            "Lark and Feishu connectors",
           ],
         },
       ],
@@ -111,7 +111,7 @@ export function Plans() {
       </div>
       <p className="mt-4 text-[13px] text-faint">
         Source on{" "}
-        <a href={GITHUB_URL} className="underline underline-offset-4 hover:text-foreground">
+        <a href={REPO_URL} className="underline underline-offset-4 hover:text-foreground">
           GitHub
         </a>
         .

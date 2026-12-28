@@ -1,22 +1,30 @@
 ---
 title: Billing
-description: Plans, included machine minutes and model credits, the balance, usage reports and the ledger.
+description: Plans, included Cloud minutes and model credits, the balance, usage reports and the ledger.
 icon: CreditCard
 ---
 
-Billing covers two things ton618 provides itself: **cloud machine time** and **platform model credits** (the [official gateway](/docs/get-started/models#official-gateway)). Your own subscriptions and API keys are billed by their providers and cost nothing on ton618.
+Billing covers two things ton618 provides itself: time in **Cloud** and **Official models** (the [Official gateway](/docs/get-started/models#official-gateway)). Your own devices are free, and your own subscriptions and API keys are billed by their providers.
+
+On a server that you run yourself, credits usually stop nothing: usage is recorded, and `TON618_BILLING` [decides](/docs/get-started/self-host#billing) whether they do.
 
 ## Plans
 
-| Plan | Price / month | Machine minutes | Model credits | Largest machine |
-| --- | --- | --- | --- | --- |
-| Free | $0 | 0 | $0 | none |
-| Lite | $20 | 30,000 | $20 | `large` |
-| Pro | $100 | 150,000 | $100 | `ultra` |
-| Max | $200 | 300,000 | $200 | `hyper` |
-| Enterprise | custom | custom | custom | `bigguy` |
+| Plan | Price / month | Machine minutes | Model credits |
+| --- | --- | --- | --- |
+| Free | $0 | 0 | $0 |
+| Lite | $20 | 30,000 | $20 |
+| Pro | $100 | 150,000 | $100 |
+| Max | $200 | 300,000 | $200 |
+| Enterprise | custom | custom | custom |
 
-Machine minutes are used at the size's rate per wall-clock minute awake (`small` 1, `medium` 2, `large` 4 … see [sizes](/docs/workspace/machines#choose-a-size)). Past the included minutes, machines cost $0.10 per 60 machine minutes from the balance. Model credits are drawn per token at the model's price, then from the balance.
+One machine minute is a minute of a sandbox with 1 vCPU and up to 4 GB of memory. A bigger one uses more: the number of its vCPUs, or its memory divided by 4 GB, whichever is higher. A sandbox with 4 vCPUs and 8 GB uses 4 machine minutes a minute. Only running time counts. A paused sandbox costs nothing.
+
+When the included minutes are used up, Cloud costs what the provider charges, first from the model credits and then from the balance. A server can also give each person free Cloud time every month. **Settings → Usage & Quotas → Sandboxes** shows what is left.
+
+Official models use model credits per token at the model's price, then the balance.
+
+The [retired cloud machines](/docs/workspace/machines#cloud-machines) have rates of their own.
 
 Workspaces on a local-mode server start on Lite.
 
@@ -24,11 +32,11 @@ On hosted ton618 each person also has a small [free allowance](/docs/get-started
 
 ## Balance and out of credits
 
-The **balance** is prepaid credit in dollars. When included allowances and the balance run out, the **out-of-credits policy** decides: `block` stops new machine time and official-gateway calls (errors with `out_of_credits`, HTTP 402), `allow_overdraft` lets the balance go negative.
+The **balance** is prepaid credit in dollars. When included allowances and the balance run out, the **out-of-credits policy** decides: **Block** stops new Cloud runs and Official calls (errors with `out_of_credits`, HTTP 402), **Allow overdraft** lets the balance go negative. Admins change the policy in the app, under **Settings → Billing**. An API key or the CLI can't.
 
 ## Where to look
 
-**Settings → Billing**: plan and allowances, credits and top-up, the out-of-credits policy, and the ledger. **Settings → Usage & Quotas** breaks spend down by day, model, machine and turn.
+**Settings → Billing**: plan and allowances, credits and top-up, the out-of-credits policy, and the ledger. **Settings → Usage & Quotas** has two tabs: **Models** with spend, tokens and turns, and **Sandboxes** with Cloud time.
 
 ```bash
 ton billing                                # plan, period, minutes and credits used, balance

@@ -19,6 +19,16 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 Captains can default their crew to draft PRs (*Open PRs as draft* in the captain's [setup](/docs/agent/bots#environment)).
 
+## News about a pull request
+
+ton618 watches the open pull requests of a thread on GitHub and tells that thread what happened. The agent doesn't have to wait or check by itself.
+
+- **It wakes the thread** when a check fails, when the pull request conflicts with its base branch, and when a person with a role in the repository reviews or comments.
+- **It only leaves a note** for the next turn when the pull request was merged or closed, and when somebody without a role in the repository writes. Their text isn't passed on.
+- **A draft is left alone.** Failed checks and conflicts wait until the thread works anyway. A person's review or comment still wakes it.
+
+Only the thread that the pull request belongs to hears of it, not its captain. ton618 reads GitHub with the access of the person the thread works for. On your own server, `TON618_PR_UPDATES=off` turns this off.
+
 ## Stacked diffs
 
 A stacked layer is a branch built on another branch instead of on trunk. Stacking is a capability, not a rule: the captain decides when it helps. Typical reasons:

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -88,6 +90,64 @@ func TestIdleThreadsGoAndTheOthersStay(t *testing.T) {
 	keep["automation"] = add("automation", 40)
 	exec(`INSERT INTO automations (id, workspace_id, name, standing_thread_id) VALUES ('idle-auto', $1, 'a', $2)`, db.DefaultWorkspaceID, keep["automation"])
 	t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM automations WHERE id = 'idle-auto'`) })
+	mark := func(thread string, unread bool) {
+		t.Helper()
+		exec(`INSERT INTO thread_reads (user_id, thread_id, marked_unread) VALUES ('idle-user', $1, $2)`, thread, unread)
+	}
+	keep["marked unread"] = add("marked unread", 40)
+	mark(keep["marked unread"], true)
+	goes["read again"] = add("read again", 40)
+	mark(goes["read again"], false)
+	issue := func(thread, status string) {
+		t.Helper()
+		exec(`INSERT INTO issues (id, workspace_id, code, number, title, status, assigned_thread_id) VALUES ('idle-' || $1, $2, 'IDLE-' || $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM issues), 'i', $3, $1)`,
+			thread, db.DefaultWorkspaceID, status)
+		t.Cleanup(func() {
+			_, _ = d.Pool().Exec(context.Background(), `DELETE FROM issues WHERE id = 'idle-' || $1`, thread)
+		})
+	}
+	keep["open issue"] = add("open issue", 40)
+	issue(keep["open issue"], "in_review")
+	goes["closed issue"] = add("closed issue", 40)
+	issue(goes["closed issue"], "done")
+	keep["private with a closed issue"] = add("private with a closed issue", 40)
+	exec(`UPDATE threads SET visibility = 'private' WHERE id = $1`, keep["private with a closed issue"])
+	issue(keep["private with a closed issue"], "done")
+	keep["step of a flow"] = add("step of a flow", 40)
+	exec(`INSERT INTO flows (id, workspace_id, captain_id, code, number, title) VALUES ('idle-flow', $1, $2, 'IDLE-F', 61199, 'f')`, db.DefaultWorkspaceID, captain)
+	exec(`INSERT INTO flow_steps (id, flow_id, key, title, position, thread_id) VALUES ('idle-step', 'idle-flow', 'k', 's', 1, $1)`, keep["step of a flow"])
+	// It was a captain before. $1 is the thread, $2 the workspace.
+	for name, q := range map[string]string{
+		"a file":            `INSERT INTO drive_entries (id, workspace_id, captain_id, path, name) VALUES ('idle-' || $1, $2, $1, 'draft.txt', 'draft.txt')`,
+		"a memory":          `INSERT INTO captain_memories (id, workspace_id, captain_id, text) VALUES ('idle-' || $1, $2, $1, 'keep it')`,
+		"a plan":            `INSERT INTO flows (id, workspace_id, captain_id, code, number, title) VALUES ('idle-' || $1, $2, $1, 'IDLE-P', 61198, 'p')`,
+		"a goal":            `INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric) VALUES ('idle-' || $1, $2, $1, 'IDLE-O', 61198, 'o', 'ms')`,
+		"an automation":     `INSERT INTO automations (id, workspace_id, captain_id, name, enabled) VALUES ('idle-' || $1, $2, $1, 'a', FALSE)`,
+		"a closed issue":    `INSERT INTO issues (id, workspace_id, captain_id, code, number, title, status) VALUES ('idle-' || $1, $2, $1, 'IDLE-C', 61198, 'i', 'done')`,
+		"a bot":             `INSERT INTO connectors (id, workspace_id, kind, name, bot_id) VALUES ('idle-' || $1, $2, 'lark', 'b', $1)`,
+		"an old chat":       `INSERT INTO external_conversations (id, external_key, archived_bot_id) SELECT 'idle-' || $1, $1 || $2, $1`,
+		"a chat's thread":   `UPDATE threads SET integration_bot_id = $1 WHERE workspace_id = $2 AND title = 'thread of a chat'`,
+		"a home":            `UPDATE threads SET bot_home = '/home/x' WHERE id = $1 AND workspace_id = $2`,
+		"a home from Cloud": `UPDATE threads SET bot_home_snapshot = '{"soul":"s"}' WHERE id = $1 AND workspace_id = $2`,
+	} {
+		name = "former captain with " + name
+		if name == "former captain with a chat's thread" {
+			add("thread of a chat", 40)
+		}
+		keep[name] = add(name, 40)
+		exec(q, keep[name], db.DefaultWorkspaceID)
+	}
+	t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM issues WHERE code = 'IDLE-C'`) })
+	page := func(thread, kind string, revoked *time.Time) {
+		t.Helper()
+		exec(`INSERT INTO sandbox_previews (id, workspace_id, thread_id, kind, revoked_at) VALUES ('idle-' || $1, $2, $1, $3, $4)`, thread, db.DefaultWorkspaceID, kind, revoked)
+	}
+	keep["published page"] = add("published page", 40)
+	page(keep["published page"], "html", nil)
+	goes["page taken back"] = add("page taken back", 40)
+	page(goes["page taken back"], "html", &now)
+	goes["port of a sandbox that is gone"] = add("port of a sandbox that is gone", 40)
+	page(goes["port of a sandbox that is gone"], "port", nil)
 	keep["sandbox"] = add("sandbox", 40)
 	exec(`INSERT INTO cloud_sandboxes (id, request_id, workspace_id, thread_id, kind, state, service_id, provider_ref) VALUES ('sbx_idle', 'r', $1, $2, 'thread', 'paused', 'a', 'p-idle')`,
 		db.DefaultWorkspaceID, keep["sandbox"])
@@ -133,5 +193,50 @@ func TestIdleThreadsGoAndTheOthersStay(t *testing.T) {
 	}
 	if _, err := d.GetThread(ctx, idle); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("it is still there: %v", err)
+	}
+}
+
+// Every table that points to a thread is in one of these lists. "stays": a thread with such a row is never deleted by itself, or
+// not while the row still matters. The rest is what a deletion takes along or unlinks, with the reason why that is no loss. A new
+// table fails here until somebody has decided about it: twice, one that held somebody's only copy was forgotten (TON-611).
+func TestWhatADeletedThreadTakesAlong(t *testing.T) {
+	d := openTestDB(t)
+	const stays = ""
+	decided := map[string]string{
+		"threads.integration_bot_id": stays, "threads.parent_thread_id": "side threads are looked at themselves", "threads.origin_thread_id": "only a link",
+		"drive_entries.captain_id": stays, "drive_entry_versions.captain_id": "versions of drive_entries", "captain_memories.captain_id": stays,
+		"captain_memory_import_state.captain_id": "only a mark that something was read", "flows.captain_id": stays, "flows.request_thread_id": "only a link",
+		"flow_steps.thread_id": stays, "outcomes.captain_id": stays, "outcome_links.thread_id": "only a link, what it cost is kept",
+		"outcome_requests.thread_id": "only a link", "automations.captain_id": stays, "automations.standing_thread_id": stays,
+		"automations.created_by_thread_id": "only a link", "automation_runs.thread_id": "only a link", "issues.captain_id": stays, "issues.workstream_id": stays,
+		"issues.assigned_thread_id": stays, "issue_links.thread_id": "only a link", "connectors.bot_id": stays, "external_conversations.archived_bot_id": stays,
+		"external_conversations.thread_id": stays, "external_conversations.legacy_thread_id": "only a link", "chat_bindings.thread_id": stays,
+		"thread_queued_messages.thread_id": stays, "thread_notes.thread_id": stays, "thread_wakeups.thread_id": stays,
+		"thread_wakeups.created_by_thread_id": "only a link", "thread_reads.thread_id": stays, "turns_to_continue.thread_id": stays,
+		"sandbox_previews.thread_id": stays, "cloud_save_threads.thread_id": stays, "cloud_thread_sync.thread_id": stays,
+		"cloud_sync_uploads.thread_id": "parts of an upload, cloud_thread_sync names the finished one", "cloud_folder_copies.thread_id": "only a link",
+		"pull_requests.thread_id": "only a link", "pull_request_facts.thread_id": "read from the Git host again", "turn_usage.thread_id": "kept_turns has a copy",
+		"turns.thread_id": "the conversation", "thread_blocks.thread_id": "the conversation", "thread_events.thread_id": "the conversation",
+		"thread_btw.thread_id": "the conversation", "turn_reactions.thread_id": "the conversation", "turn_reactions.bot_id": "the conversation",
+		"thread_context_summaries.thread_id": "made from the conversation", "thread_session_origins.thread_id": "of the agent's session",
+		"harness_usage_baselines.thread_id": "of the agent's session",
+	}
+	rows, err := d.Pool().Query(context.Background(), `SELECT c.conrelid::regclass::text || '.' || a.attname FROM pg_constraint c
+		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) WHERE c.contype = 'f' AND c.confrelid = 'threads'::regclass`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(found) == 0 {
+		t.Fatalf("%d keys, %v", len(found), err)
+	}
+	for _, key := range found {
+		if _, ok := decided[key]; !ok {
+			t.Errorf("%s: may a thread with such a row be deleted after 30 days? Add it to quietThread, or here with the reason why not", key)
+		}
+		delete(decided, key)
+	}
+	for key := range decided {
+		t.Errorf("%s points to no thread any more", key)
 	}
 }

@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     template: "%s · TON 618",
   },
   description:
-    "Run Claude Code, Codex and OpenCode on cloud machines, SSH devboxes or your laptop. Captains coordinate the crew, track issues and stacked PRs, and only bring you what needs you.",
+    "Run Claude Code, Codex and OpenCode in Cloud sandboxes, on SSH hosts or on your own computer. Captains coordinate the crew, track issues and stacked PRs, and only bring you what needs you.",
 }
 
 export const viewport: Viewport = {

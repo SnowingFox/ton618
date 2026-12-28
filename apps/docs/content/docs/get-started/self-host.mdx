@@ -14,7 +14,7 @@ icon: ServerCog
 | Go | 1.25 (`server/go.mod`) | Building `ton618-server` and `ton618-daemon` |
 | PostgreSQL | 17 | All durable state. `make db-up` starts `postgres:17-alpine` on `127.0.0.1:5438` with Docker Compose, which matches the `DATABASE_URL` that `make server` uses. |
 | An agent CLI | `claude`, `codex` or `opencode` | Running agents. Install and sign in to at least one on every computer where agents run; see [Agent CLIs](/docs/get-started/install#agent-clis). |
-| Docker | With Docker Compose | `make db-up` and `docker compose up`. Agents never run in Docker on the server: cloud work runs in [Cloud sandboxes](/docs/cli/cloud) on an E2B-compatible endpoint. |
+| Docker | With Docker Compose | `make db-up` and `docker compose up`. Agents never run in Docker on the server: cloud work runs in [Cloud sandboxes](/docs/cli/cloud) at a provider that you choose. |
 | Node.js | 20.19 or later | Running the built `ton` CLI |
 | `git` | | Worktrees and clones. The Docker image includes it. [SSH hosts](/docs/workspace/devices#ssh-hosts) use the server's built-in SSH client. |
 
@@ -57,7 +57,7 @@ A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` bind
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_LOCAL_TRUST` | `secret` while machines are enabled, otherwise `loopback` | `local` mode only: who counts as the owner without a token. `secret`: only callers that present the local secret. `loopback`: any caller on this computer too. Unknown values mean `secret`. See [Local owner and the local secret](/docs/account/security#local-owner-and-the-local-secret). |
+| `TON618_LOCAL_TRUST` | `secret` | `local` mode only: who counts as the owner without a token. `secret`: only callers that present the local secret. `loopback`: any caller on this computer too. Unknown values mean `secret`. See [Local owner and the local secret](/docs/account/security#local-owner-and-the-local-secret). |
 | `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | The local owner secret, created on first start (mode `0600`). The `ton` CLI, the desktop app and the Vite dev proxy on this computer read it. |
 | `TON618_LOGIN_BASE_URL` | `TON618_PUBLIC_URL`, otherwise the listen address | Base URL of the local-owner login link in the startup log, e.g. the host port when the server runs in Docker. |
 | `TON618_AUTH_TRUSTED_NETWORKS` | None | Comma-separated CIDRs whose callers count as the local owner without a token in `local` mode. Never add a Docker bridge: every container on it would become the owner. |
@@ -67,6 +67,7 @@ A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` bind
 | `TON618_GITHUB_SIGNIN` | `auto` | GitHub sign-in: `on`, `off` or `auto`. `auto` offers it whenever a GitHub App or OAuth app is configured. `off` removes **Continue with GitHub** and refuses GitHub sign-in and sign-up, but keeps the GitHub App for repositories, pull requests and connecting your account in Settings → Integrations, for example on a server where everyone signs in with SSO. |
 | `TON618_GOOGLE_CLIENT_ID`, `TON618_GOOGLE_CLIENT_SECRET` | None | Google sign-in (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
 | `TON618_SSO_CLIENT_ID`, `TON618_SSO_CLIENT_SECRET`, `TON618_SSO_ISSUER` (or `TON618_SSO_AUTH_URL`, `TON618_SSO_TOKEN_URL`, `TON618_SSO_USERINFO_URL`) | None | Generic OIDC / OAuth2 SSO sign-in (redirect URI `https://<host>/api/auth/sso/callback`, e.g. `TON618_SSO_ISSUER=https://sso.example.com`). Optional: `TON618_SSO_NAME` (default `SSO`), `TON618_SSO_JWKS_URL`, `TON618_SSO_SCOPES` (`openid email profile`), `TON618_SSO_PKCE` (`true`), `TON618_SSO_TRUST_EMAIL` (`false`), `TON618_SSO_ALLOWLIST` (e.g. `alice@example.com,@example.com`), `TON618_SSO_ALLOW_PRIVATE_NETWORK` (`false`), `TON618_SSO_ALLOWED_ORIGINS`, and claim overrides (`TON618_SSO_SUB_CLAIM`, `TON618_SSO_EMAIL_CLAIM`, `TON618_SSO_NAME_CLAIM`, `TON618_SSO_AVATAR_CLAIM`). |
+| `TON618_DESKTOP_PROTOCOL` | `ton618` | The link with which the browser brings people back to the desktop app after sign-in, `ton618://` by default. Change it only for a [desktop build of your own](/docs/get-started/install#a-desktop-build-for-your-own-server), to the `protocol` of its profile. The server doesn't start with a name that isn't allowed, such as `https`. |
 | `TON618_EMAIL_SIGNIN` | `auto` | Email-code sign-in: `on`, `off` or `auto`. `auto` turns it on with a real mail provider, and with the `dev_log` fallback only on a `local` mode server nobody else can reach. See [Sign-in methods](/docs/account/teams#sign-in-methods). |
 
 ### Generic SSO
@@ -100,9 +101,13 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_DEFAULT_HARNESS` | `claude-code` | Harness for threads that don't choose one: `claude-code`, `codex` or `opencode`. Other values mean `claude-code`. |
 | `TON618_WORKTREE_ROOT` | `~/.ton618/worktrees` | Where thread worktrees are created on the embedded node. |
 | `TON618_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `TON618_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
-| `TON618_PR_UPDATES` | On | The server reads the open pull requests of its threads on GitHub, with the access of the person each thread works for, and tells the thread about failed checks, conflicts, reviews and comments. `off` turns it off. |
+| `TON618_PR_UPDATES` | On | The server reads the open pull requests of its threads on GitHub, with the access of the person each thread works for, and tells the thread about failed checks, conflicts, reviews and comments. `off` turns it off. Only with GitHub as the code provider. |
 | `TON618_EVENT_LOG_DAYS` | Off | A number of days. While an answer streams, the server stores every small piece of it. That many days after a turn ended, it removes the pieces whose text is stored as a whole too. Chats and tool results stay as they are. Unset or `off` keeps every piece. |
-| `TON618_CLOUD_PROVIDER` | Off | `e2b` turns on [Cloud sandboxes](/docs/cli/cloud): threads that run in a disposable sandbox on an E2B-compatible endpoint. Set the endpoint with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); setting `E2B_API_KEY` alone also turns it on. |
+| `TON618_CLOUD_PROVIDER` | Off | Turns on [Cloud sandboxes](/docs/cli/cloud). `e2b`: an E2B-compatible endpoint, set with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); `E2B_API_KEY` alone also turns it on. `agent37`: [Agent37](https://www.agent37.com/docs/agents-api/), with `TON618_AGENT37_API_KEY` and `TON618_CLOUD_ONLY_USERS`. `off`: no Cloud, whatever else is set. You can also add providers under **Admin → Cloud providers**, among them [your own](/docs/workspace/machines#custom-providers). |
+| `TON618_CLOUD_ONLY_USERS` | Everybody | Who may use Cloud: user ids separated by commas, `*` for everybody or `none` for nobody. `agent37` needs it. |
+| `TON618_CLOUD_MAX_RUNNING` | `5` | How many sandboxes of one workspace run at once. No limit with `agent37`, where `TON618_CLOUD_MAX_RUNNING_PERSON` (`16`) counts per person. |
+| `TON618_CLOUD_IDLE_AFTER` | `5m` | How long a sandbox without work stays awake. A Go duration. The other limits and times are in the [Cloud contract](https://github.com/universeio/ton618/blob/main/docs/cloud/CONTRACT.md#configuration-env). |
+| `TON618_CLOUD_SHARE_CREW` | `off` | `on` lets the crew of a captain share one sandbox. |
 | `TON618_CLOUD_PRIVATE_PROVIDERS` | `false` | [Custom sandbox providers](/docs/workspace/machines#custom-providers) must have a public `https` address. `true` also allows `http` and addresses in the server's own network. |
 | `TON618_IDLE_THREAD_DAYS` | `30` | Threads without activity for this many days are [deleted](/docs/agent/threads#threads-nobody-uses). `off` keeps them all. |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
@@ -113,7 +118,7 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_MACHINE_ADDR` | `TON618_ADDR`'s host on a random port, remembered across restarts | The listener cloud machines connect to; `off` disables it. See [The machine listener](/docs/account/security#the-machine-listener). |
 | `TON618_BROWSER_HOST_ALLOW_REMOTE` | Off | Accept the desktop app's [browser](/docs/workspace/browser) from another computer (`1` or `true`). |
 
-The sleep, hibernate and reclaim timings and the local CPU and memory caps are on [Machines](/docs/workspace/machines#sleep-wake-and-keep-awake). The Official gateway's upstreams are on [Models & routes](/docs/get-started/models#configure-the-gateway-self-hosting).
+The sleep, hibernate and reclaim timings and the local CPU and memory caps are on [Machines](/docs/workspace/machines#sleep-wake-and-keep-awake). The Official gateway's upstreams are on [Models & routes](/docs/get-started/models#configure-the-gateway-self-hosting). `TON618_OFFICIAL_ROUTES=off` takes Official models off a server that doesn't offer them.
 
 ### Billing
 
@@ -134,7 +139,7 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 | --- | --- | --- |
 | `TON618_CAPTAIN_MERGE_WINDOW` | `90s` | How long routine crew updates and messages to an idle captain wait for each other, so one turn takes them all. `0` turns it off, `10m` is the most. A Go duration. |
 | `TON618_DRAIN_TIMEOUT` | `30m` | During a hot reload (`make reload`) or a zero-downtime deploy, how long the old server keeps running its turns. Turns still running then end and can be resumed. A Go duration. |
-| `TON618_CONTINUE_AFTER_RESTART` | `on` | When the server stops as planned and an agent has ended for sure, its thread goes on by itself after the restart: in the same session, as the same person, two threads every 5 seconds, at most 3 times in a row, and only within 3 hours. **Stop** also stops this. After a crash, and in every case of doubt, the thread waits for a person. Not for answers to a chat (Lark or GitHub), cloud sandboxes, SSH hosts and Docker targets. `off` leaves every such thread to a person, also after it is on again. |
+| `TON618_CONTINUE_AFTER_RESTART` | `on` | When the server stops as planned and an agent has ended for sure, its thread goes on by itself after the restart: in the same session, as the same person, two threads every 5 seconds, at most 3 times in a row, and only within 3 hours. **Stop** also stops this. The same goes for a restart of the server's computer. After a crash of the server alone, and in every case of doubt, the thread waits for a person. Not for answers to a chat (Lark or GitHub), cloud sandboxes, SSH hosts and Docker targets. `off` leaves every such thread to a person, also after it is on again. |
 | `TON618_HOTRELOAD_DIR` | A directory under the system temp directory, one per address and database | Sockets for handing turns to the next server. Use an absolute path (`~` isn't expanded). Set a stable path so a server started after a hard restart still finds the turns an older one is draining. |
 | `TON618_REDIS_URL` | None | Redis for rate limits and turn tokens. When empty or unreachable, the server keeps them in memory. |
 | `TON618_BLOB_DIR` | `~/.ton618/blobs` | Machine checkpoints and uploaded attachments. |
@@ -148,9 +153,9 @@ Attachments, checkpoints and [Captain Drive](/docs/workspace/drive) use the same
 
 ## Production
 
-`ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. The README section [One domain for the site, the app and the API](https://github.com/SnowingFox/ton618#one-domain-for-the-site-the-app-and-the-api) and [`apps/site/ROUTING.md`](https://github.com/SnowingFox/ton618/blob/main/apps/site/ROUTING.md) have the route table and a `cloudflared` example.
+`ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. [`apps/site/ROUTING.md`](https://github.com/universeio/ton618/blob/main/apps/site/ROUTING.md) has the route table and a `cloudflared` example.
 
-To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or **Admin → Updates**. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
+To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or **Admin → Updates**. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. On a server with Cloud, always do it this way and restart the server: a hot reload would run two servers side by side, and both could start an agent in the same sandbox. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
 
 <Screenshot src="admin-updates.webp" alt="Admin, Updates: new turns are held until a set time, with the turns that still run and the messages that wait" />
 

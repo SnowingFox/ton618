@@ -185,6 +185,7 @@ describe("Canonical thread/captain/workstream route helpers (TON-319)", () => {
     expect(captainsNav.match("/captains/outcomes")).toBe(true);
     expect(captainsNav.match("/captains/outcomes/OUT-1")).toBe(true);
     expect(captainsNav.match("/captains/automations")).toBe(true);
+    expect(captainsNav.match("/captains/connectors")).toBe(true);
     expect(captainsNav.match("/captains/cap-1")).toBe(false);
 
     expect(workstreamsNav.match("/workstreams")).toBe(true);

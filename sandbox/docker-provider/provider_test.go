@@ -22,6 +22,10 @@ case "$*" in
   "container inspect ton618-sbx-bbbbbbbbbbbbbbbbbbbbbbbb") echo '[{"Config":{"Labels":{}},"State":{"Running":true}}]' ;;
   "container inspect"*) if [ -e "$0.made" ]; then echo '[{"Config":{"Labels":{"ton618.provider":"1"}},"State":{"Running":true}}]'; else echo "Error: No such container: x" >&2; exit 1; fi ;;
   "image inspect"*) if grep -q "^commit .* $3\$" "$0.calls"; then echo '[{"Created":"2026-12-28T00:00:00Z","Size":7}]'; else echo "Error: No such image: $3" >&2; exit 1; fi ;;
+  pull*missing/*) echo "Error response from daemon: manifest for missing/base:1 not found: manifest unknown: manifest unknown" >&2; exit 1 ;;
+  pull*typo.invalid/*) echo 'Error response from daemon: Get "https://typo.invalid/v2/": dial tcp: lookup typo.invalid: no such host' >&2; exit 1 ;;
+  pull*full/*) echo "failed to register layer: write /x: no space left on device" >&2; exit 1 ;;
+  run*bare/*) echo 'docker: Error response from daemon: exec: "sleep": executable file not found in $PATH' >&2; exit 127 ;;
   run*) touch "$0.made" ;;
   exec*) cat <&3 > "$0.env"; echo out; exit 3 ;;
 esac
@@ -179,5 +183,52 @@ func TestTheSameKeyGivesTheSameSnapshot(t *testing.T) {
 	}
 	if status, _ := save("k3", gone); status != http.StatusNotFound {
 		t.Errorf("a sandbox that is gone: %d", status)
+	}
+}
+
+// ton618 hears which error is the image's, so a project's mistake doesn't make the whole provider look broken. The messages are
+// those of a real Docker.
+func TestAnImageThatDockerCantStart(t *testing.T) {
+	call, bin := start(t, config{images: []string{"*"}, diskLimit: true, dataRoot: t.TempDir()})
+	create := func(image string) (int, string) {
+		t.Helper()
+		return call(http.MethodPost, "/v1/sandboxes", `{"vcpu":1,"memoryMb":512,"diskMb":2048,"image":"`+image+`"}`)
+	}
+	for _, image := range []string{"missing/base:1", "typo.invalid/base:1", "bare/base:1", "--privileged"} {
+		if status, out := create(image); status != 422 || !strings.Contains(out, `"code":"image"`) || strings.Contains(out, "daemon") {
+			t.Errorf("%s: %d %s", image, status, out)
+		}
+	}
+	if status, out := create("full/base:1"); status != 500 || !strings.Contains(out, `"code":"retry"`) {
+		t.Errorf("the provider's own disk is full: %d %s", status, out)
+	}
+	if calls := read1(t, bin+".calls"); strings.Contains(calls, "missing/base:1 infinity") {
+		t.Errorf("it started an image that it doesn't have: %s", calls)
+	}
+	if status, out := create("team/base:1"); status != http.StatusCreated {
+		t.Errorf("a good image: %d %s", status, out)
+	}
+	if calls := read1(t, bin+".calls"); !strings.Contains(calls, "pull --quiet team/base:1") || !strings.Contains(calls, "--storage-opt size=2048m") {
+		t.Errorf("the pull and the size of the disk: %s", calls)
+	}
+}
+
+func TestCapabilities(t *testing.T) {
+	caps := func(cfg config) (out struct {
+		Images bool
+		Free   *float64 `json:"diskFreePercent"`
+	}) {
+		call, _ := start(t, cfg)
+		_, body := call(http.MethodGet, "/v1/capabilities", "")
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if c := caps(config{images: []string{"team/"}, dataRoot: t.TempDir()}); !c.Images || c.Free == nil || *c.Free <= 0 || *c.Free > 100 {
+		t.Errorf("%+v", c)
+	}
+	if c := caps(config{dataRoot: "/does/not/exist"}); c.Images || c.Free != nil {
+		t.Errorf("only its own image, and a disk that it can't read: %+v", c)
 	}
 }

@@ -1,17 +1,19 @@
 ---
 title: GitHub
-description: Connect your own GitHub account so agents clone, push and open pull requests as you, and let captains answer @ton618 mentions.
+description: Connect your own GitHub account so agents clone, push and open pull requests as you, and let an agent answer @ton618 mentions.
 icon: Github
 ---
 
-GitHub shows up in three places in ton618:
+GitHub is the Git host of a ton618 server, unless its operator [chose another setting](/docs/get-started/self-host#core). It has four parts:
 
 | Piece | What it does | Set up in |
 | --- | --- | --- |
-| **Your GitHub account** | The repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, as you | **Settings → Account → Integrations → GitHub** |
+| **Your GitHub account** | The repository list in **New project**, clone, push, pull requests (list, open, merge, retarget) and issue import, as you | **Settings → Account → Integrations → GitHub** |
 | **The GitHub App** | What you authorize and install, and sign-in. One per ton618 server | `ton github-app` (self-hosting) |
 | **`gh` on your own computer** (optional) | Used for you there while no account is connected | Your `gh auth login` |
-| **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a captain | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
+| **Issue & PR triggers** | Bring `@ton618` mentions on issues and PRs to an agent, on single-user servers | [Issue and PR mentions](#issue-and-pr-mentions) |
+
+A server works with one Git host. A repository on another host, such as GitLab, can be a [folder on your own computer](/docs/workspace/projects#folder-on-a-machine), where git uses its own login. ton618 has no GitLab connection and stores no Git tokens for other hosts.
 
 ## The GitHub App
 
@@ -27,7 +29,7 @@ A hosted ton618 ships with its own app. When you self-host, register one through
 ton github-app create                 # or: --org acme
 ```
 
-The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. You can do the same from **Settings → Account → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
+The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. Owners and admins can do the same in **Settings → Account → Integrations → GitHub**: open **Advanced (self-hosting)** and select **Create GitHub App**. The private key and client secret stay on the server, encrypted, and are never printed.
 
 Default permissions: contents, pull requests, issues, statuses and workflows (write); metadata, actions, checks, members and email addresses (read). Locally there is no public webhook URL, so installations are re-listed on demand.
 
@@ -61,6 +63,10 @@ ton618 is cloud-first: nobody needs the GitHub CLI.
 - **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) act on the server with your account. An agent can only open PRs for its own thread's repository.
 - **`gh`**: while you haven't connected an account, `ton prs create` and the lists use `gh` on your own computer. It never answers for anybody else, also when you share that computer.
 
+### News about a pull request
+
+The server reads the open pull requests of its threads by itself, with the access of the person each thread works for. The thread hears of failed checks, conflicts, reviews and comments without a trigger. See [Pull requests](/docs/agent/pull-requests). An operator can turn this off with `TON618_PR_UPDATES=off`.
+
 ### Whose access is used
 
 | Work | Uses the account of |
@@ -86,26 +92,30 @@ Official model routes never use your GitHub credentials.
 
 ## Issue and PR mentions
 
-A **GitHub trigger** polls repositories through the `gh` login of the computer the server runs on (single-user servers; servers with sign-in don't poll yet) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+A **GitHub trigger** polls repositories through the `gh` login of the computer the server runs on (single-user servers; servers with sign-in don't poll yet) and brings issues, pull requests and comments that contain the trigger word (default `@ton618`) to an agent. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+
+The agent has to be one from **Captains → Connectors**: a captain in the sidebar can't answer a trigger. If you have none yet, [add a connector](/docs/integrations/lark#connect-a-bot) first.
+
+Open **Settings → Integrations → Lark / Feishu**. Under **GitHub issue & PR triggers**, select **Add trigger** and choose the agent and the repositories. You can test a trigger there, turn it off or remove it.
 
 | Setting | Meaning |
 | --- | --- |
 | Repositories | `owner/name` list to watch |
 | Trigger word | Default `@ton618` |
-| Allowed logins | Optional. Only these GitHub users can trigger it (empty: members who may message the captain) |
+| Allowed logins | Optional. Only these GitHub users can trigger it (empty: members who may message the agent) |
 | Poll interval | Default 45 seconds, minimum 15, backing off to 10 minutes on errors |
-| Bot that answers | The captain that answers |
+| Agent that answers | An agent from **Captains → Connectors** |
 
-A mention counts only from an active member of the workspace who connected the GitHub account that wrote it, and it acts as that member. On a pull request it goes to the thread that works on its branch, when they may message that thread; otherwise to the captain. The connection says which mention it ignored last, and why.
+A mention counts only from an active member of the workspace who connected the GitHub account that wrote it, and it acts as that member. On a pull request it goes to the thread that works on its branch, when they may message that thread; otherwise to the agent. The connection says which mention it ignored last, and why.
 
-The captain sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
+The agent sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
 
 ```bash
 ton connectors reply 3f2a… "Fixed in #43, deploying now."
 ton connectors reply 3f2a… --file /tmp/answer.md
 ```
 
-Replies carry a hidden marker so a captain never answers itself.
+Replies carry a hidden marker so an agent never answers itself.
 
 ## Credentials for git on machines
 

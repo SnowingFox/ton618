@@ -4,7 +4,7 @@ const OUTCOMES_NOTE =
   "An outcome is one measurable goal a captain owns: a metric with a baseline and a target, readings the captain records on its own cadence, a USD budget (the estimated cost of turns in the threads working for it) and a task plan (a flow). It is one-time (reach the target, then complete it: at the target a completion card waits for the captain's report) or ongoing (reach the target, then hold it: checks continue and the captain acts when it drifts). A captain or workstream can run multiple open outcomes at once, each with its own budget and plan. The captain researches first, fixes one measuring method, and proposes goal, 3 budget tiers, machine, models and proof in one call; the owner approves on one card in chat. Nothing is spent before that click.";
 
 const OUTCOMES_WORKFLOW =
-  "Workflow: the owner states a measurable goal -> the captain researches it, fixes the measuring method (window, sample, same/comparable method) and measures the baseline -> `ton outcomes propose --metric ... --baseline N --target N --kind one-time|ongoing --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:medium|local --proof '...'` (one Approve goal card) -> owner approves -> `ton outcomes set-tasks` + crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -> `ton outcomes measure` on every check -> `ton outcomes complete --report ...` (the owner confirms).";
+  "Workflow: the owner states a measurable goal -> the captain researches it, fixes the measuring method (window, sample, same/comparable method) and measures the baseline -> `ton outcomes propose --metric ... --baseline N --target N --kind one-time|ongoing --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:large|local --proof '...'` (one Approve goal card) -> owner approves -> `ton outcomes set-tasks` + crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -> `ton outcomes measure` on every check -> `ton outcomes complete --report ...` (the owner confirms).";
 
 export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   name: 'outcomes',
@@ -13,7 +13,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['outcomes list [--captain <id|me>] [--status <s>] [--mine|--others]', 'Outcomes with value, weekly change, status and budget left'],
     ['outcomes show <OC-n> [--range 7d|30d|90d|all]', 'Metric history (sparkline), budget, machines, proof, plan, work and activity'],
-    ["outcomes propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N [--kind one-time|ongoing] [--cadence daily] --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:medium|local [--models '...'] --proof '<method, window, sample>'", 'Captain: one Approve goal / Dismiss card (nothing is spent until the owner approves)'],
+    ["outcomes propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N [--kind one-time|ongoing] [--cadence daily] --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:large|local [--models '...'] --proof '<method, window, sample>'", 'Captain: one Approve goal / Dismiss card (nothing is spent until the owner approves)'],
     ["outcomes approve <OC-n> [--amount N | --tier 1|2|3] [--machine <spec>] [--note '...']", 'Approve goal + budget. Only a person can, on the card in the web or the desktop app'],
     ["outcomes measure <OC-n> <value> [--note '...'] [--at <time>]", 'Record a reading using the fixed measuring method'],
     ['outcomes set-goal <OC-n> --target N', 'Set or move the target'],
@@ -59,7 +59,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Research, fix method, propose in one call',
       examples: [
-        ["ton outcomes propose --title 'Keep required CI under 5 minutes' --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --summary 'Cache dependencies and drop redundant checks across 2 parallel crew threads.' --budget-tiers '20:Pilot cache,60:Full CI pass:suggested,150:Full + e2e sharding' --machine cloud:medium --models 'Opus 5.5, Sonnet 5.5' --proof 'p90 of required MR CI push->green over last 14 days (n>=30)'", 'One Approve goal card with 3 budget tiers + Custom, machine, models and proof.'],
+        ["ton outcomes propose --title 'Keep required CI under 5 minutes' --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --summary 'Cache dependencies and drop redundant checks across 2 parallel crew threads.' --budget-tiers '20:Pilot cache,60:Full CI pass:suggested,150:Full + e2e sharding' --machine cloud:large --models 'Opus 5.5, Sonnet 5.5' --proof 'p90 of required MR CI push->green over last 14 days (n>=30)'", 'One Approve goal card with 3 budget tiers + Custom, machine, models and proof.'],
         ["ton outcomes set-tasks OC-1 --task 'cache-deps:Cache dependencies:-1.5 min:30' --task 'drop-checks:Drop redundant required checks:-0.8 min:20'", 'The plan (a flow).'],
       ],
     },

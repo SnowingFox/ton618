@@ -12,11 +12,11 @@ ton618 has one server and several clients. They all talk to the same API, so you
 | Web app | The workspace in a browser | Any browser |
 | Desktop app | The same workspace in Electron, plus the embedded browser and auto-update | macOS, Linux |
 | `ton` | The CLI for humans and agents | Your terminal and every agent thread |
-| `ton618-daemon` | The edge node that connects another computer or cloud machine to the server | Paired devices, pool hosts, cloud machines |
+| `ton618-daemon` | The edge node that connects another computer or a Cloud sandbox to the server | Paired devices, Cloud sandboxes |
 
 ## Desktop app
 
-Download it from the server you use: **Devices → Add a device → Desktop app** offers the build for your computer, from that server's own download source. For the hosted ton618 that is [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
+Download it from the server you use: **Devices → Add a device → Desktop app** offers the build for your computer, from that server's own download source. For the hosted ton618 that is [GitHub Releases](https://github.com/universeio/ton618/releases/latest):
 
 | Platform | Artifacts |
 | --- | --- |
@@ -24,7 +24,7 @@ Download it from the server you use: **Devices → Add a device → Desktop app*
 | Linux (x64 and arm64) | `.AppImage`, `.deb` |
 | Windows | Not published yet; run the web app |
 
-**macOS builds are not notarized yet.** The first time, right-click **TON 618** in Applications and choose **Open**, or run:
+**macOS builds are not notarized yet.** The first time, open **TON 618** once, then choose **Open Anyway** in **System Settings → Privacy & Security**, or run:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/TON 618.app"
@@ -53,11 +53,13 @@ cd apps/desktop
 bun scripts/package.ts --profile /path/to/profile.json --version 0.2.2 -- --mac --arm64 --x64 --publish never
 ```
 
-The packages land in `dist/<profile id>/`; copy them (with `latest-mac.yml`) to `TON618_DOWNLOADS_DIR/desktop/` on that server. A profile with `"updates": { "provider": "server" }` checks that folder for new versions. With `"protocol": null` the build registers no URL scheme and signs in inside the app (password or email code).
+The packages land in `dist/<profile id>/`; copy them (with `latest-mac.yml`) to `TON618_DOWNLOADS_DIR/desktop/` on that server. A profile with `"updates": { "provider": "server" }` checks that folder for new versions.
 
-Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, the `ton618://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
+`protocol` is the link with which the browser brings people back to the app after they sign in with GitHub, Google or SSO. The public app uses `ton618`. Give your build its own name in lowercase letters, for example `"protocol": "acme-ton618"`, and set the same one on your server with `TON618_DESKTOP_PROTOCOL=acme-ton618`. The two must match. With `"protocol": null` the build registers no link and signs in inside the app only (password or email code).
 
-**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background (on macOS, once builds are signed; see above). Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
+Desktop-only features: the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, sign-in through the browser, and the personal [Magpie relay](/docs/get-started/models#magpie).
+
+**Auto-update** is on by default: the app checks for a new version after it starts and every hour, downloads it in the background and installs it at the next restart (on macOS, once builds are signed; see above). The public app checks GitHub Releases. Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
 
 ## Web app
 
@@ -69,7 +71,13 @@ The layout adapts down to phone width: the Fleet board, threads and gates all wo
 
 ## The ton CLI
 
-`ton` is a Node 20+ / Bun program in `apps/cli`. From a checkout:
+`ton` needs Node.js 20.19 or later:
+
+```bash
+npm install -g @ton618io/cli
+```
+
+Or build it from a checkout:
 
 ```bash
 make link-cli      # builds apps/cli/dist/cli.js and links ~/.local/bin/ton
@@ -108,11 +116,26 @@ Codex on your own computers also gets what the files of your login shell export,
 curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 ```
 
-Then copy the connect command from **Devices → Add a device**. Read [Devices & pairing](/docs/workspace/devices) for setup keys, approval codes, hosting cloud machines and personal vs shared devices.
+Then copy the connect command from **Devices → Add a device**. Read [Devices & pairing](/docs/workspace/devices) for setup keys, approval codes and personal vs shared devices.
+
+### Several servers on one computer
+
+One computer can be connected to several servers at the same time. Run `pair` once for each:
+
+```bash
+ton618-daemon pair --server https://ton618.example.com
+ton618-daemon pair --server https://ton618.example.org
+```
+
+Each server gets a background service of its own. All of them start by themselves after a restart of the computer and connect again after it slept.
+
+- `status`, `start`, `stop` and `restart` act on all of them. Add `--server <url>` for one.
+- `logs` and `update` need `--server <url>` when there are several.
+- `uninstall` needs `--server <url>` for one, or `--all`.
 
 ### Updates
 
-A daemon kept running by its background service (`ton618-daemon pair`, or the install line with `--server`) updates itself. Soon after it starts and then every 6 hours it asks the server it is paired with for the latest version, which is the server's own build when it hosts one (`TON618_DOWNLOADS_DIR/daemon`) or else the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), the same source install.sh uses. When there is a newer one, the daemon:
+A daemon kept running by its background service (`ton618-daemon pair`, or the install line with `--server`) updates itself. Soon after it starts and then every 6 hours it asks the server it is paired with for the latest version, which is the server's own build when it hosts one (`TON618_DOWNLOADS_DIR/daemon`) or else the latest [GitHub release](https://github.com/universeio/ton618/releases/latest), the same source install.sh uses. When there is a newer one, the daemon:
 
 1. downloads the build for its OS and CPU next to its binary;
 2. checks its sha256 against the release's `ton618-daemon-checksums.txt` (and GitHub's own digest of the file), then runs `version` on it;

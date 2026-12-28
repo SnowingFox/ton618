@@ -16,7 +16,7 @@ The CLI calls captains **bots**. Use `ton bots` (alias `ton captains`), `--capta
 
 ## Create a captain
 
-- **New Captain** (the **+** next to *Captains* in the sidebar), the **+** on the Captains page, or the command palette (⌘K) opens the captain dialog: name, avatar, description, project, runtime, harness and model.
+- **New Captain** (the **+** next to *Captains* in the sidebar), the **+** on the Captains page, or the command palette (⌘K) opens the captain dialog: name, avatar, description, project, runtime, harness and model. The runtime is one of your devices or SSH hosts. To run the captain in Cloud, open its chat afterwards and choose **Continue in cloud** below the message box.
 - **⋯ → Promote to Captain** turns an existing thread into a captain. It keeps its history.
 - From a terminal: `ton bots create --name "Ops" --description "Watches deploys and CI" --project my-app`.
 
@@ -28,23 +28,41 @@ Each captain gets its own planet, star or galaxy as a picture. **Shuffle** draws
 
 A captain's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
 
-- When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. Crew messages stay in the crew threads. You see what the captain writes to you, plus a line when a crew thread fails, asks something or sends a file.
+- When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. Routine updates wait for each other for up to 90 seconds, so one turn takes them all. Crew messages stay in the crew threads. You see what the captain writes to you, plus a line when a crew thread failed or asks something and the captain hasn't dealt with it.
 - It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each of these shows as a quiet row above the turn it started: **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
 - When it needs you, for a decision, an approval or access, it asks on the issue. The **Needs you** button above the message box counts the open questions of the captain and its crew and [opens them one after another](/docs/agent/issues#needs-you-asks). Outcome and automation decisions come as cards in its chat.
 - Click a crew thread, in the chat or in **Overview**, to read it [beside the chat](/docs/agent/threads#open-a-thread-beside-another).
-- Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
+- To reach an agent from Feishu or Lark, add a [connector](#connectors). It has an agent of its own, so your captain's chat stays yours.
 
 ## The Captains page
 
-**Captains** in the sidebar opens `/captains`, with three tabs:
+**Captains** in the sidebar opens `/captains`, with four tabs:
 
 | Tab | What it shows |
 | --- | --- |
-| **Captains** | One card per captain: its face, latest line, open outcome with current value and target, and up to five crew threads with Needs you, Working or when they last moved |
+| **Captains** | One row per captain: whether it works or needs you, where it runs, its model, its crew and its owner. **Your captains** stand apart from **Workspace captains**, and **All**, **Yours** and **Workspace** narrow the list |
+| **Connectors** | The [Feishu and Lark bots](#connectors) and the agents that answer in them |
 | **Outcomes** | The [outcomes](/docs/agent/outcomes) board: a card per outcome with its chart, budget and status, filtered by stage, by who started it and by date range |
 | **Automations** | Every [automation](/docs/agent/automations), with templates to start from |
 
-The **+** in the top bar creates a captain, an outcome or an automation, depending on the tab.
+The **+** in the top bar creates a captain, a connector, an outcome or an automation, depending on the tab. The **⋯** of a captain's row has **Open chat**, **Edit**, **Settings** and **Delete**.
+
+## Connectors
+
+<Screenshot src="captains-connectors.webp" alt="The Connectors tab on the Captains page: two connected Lark bots, each with its agent, its model and the computer it runs on" />
+
+A **connector** brings a Feishu or Lark bot to ton618. It doesn't belong to one of your captains. Each connector has a managed agent of its own that answers in the chat. The agent works like a captain, with its own memory and crew, but it stays out of the sidebar.
+
+1. Open **Captains → Connectors** and select **+**.
+2. Choose **Create new** and give the agent a name, a runtime (Cloud or one of your devices), a harness and a model. A project is optional. **Bind existing** takes an agent that is already there.
+3. Choose Feishu or Lark, select **Continue with QR** and scan the code with the app on your phone. With **Use an existing app** you enter the App ID and App Secret of an app you already have.
+4. Send the bot its first message.
+
+Select a connector to change its agent, runtime, project, harness and model, to pause it, to test the connection, and to choose who can use the bot. **Disconnect** stops new messages and keeps the threads of earlier conversations. The agent then stands under **Unbound agents**, where you can bind it again or delete it. Only workspace owners and admins, and the person who created the agent, can change a connector.
+
+Mentions of `@ton618` on [GitHub issues and pull requests](/docs/integrations/github#issue-and-pr-mentions) go to such an agent too.
+
+Captains can't be connected to Feishu, Lark or GitHub mentions themselves any more, and connections that a captain had before were removed. Add them again with an agent of their own. See [Lark / Feishu](/docs/integrations/lark) for accounts, access and groups. A [Workstream](/docs/agent/workstreams#connect-one-lark-group) binds a group in its own way.
 
 ## The captain panel
 
@@ -52,21 +70,27 @@ Opening a captain switches the workspace panel to captain mode:
 
 | Tab | What it holds |
 | --- | --- |
-| **Overview** | Its open outcome in one line, **Needs you**, **In progress**, the crew **Threads** with status, branch and last activity, **Pull requests**, and a **Stack** tree when crew branches are stacked |
+| **Overview** | Its open outcome in one line, **Flows**, **Needs you**, **In progress**, the crew **Threads** with their model, cost and pull requests, **Pull requests**, **Drive**, **Memory**, and a **Stack** tree when crew branches are stacked |
 | **Flows** | One run per request: the plan's steps, who is on each, and what needs you |
 | **Outcomes** | Its [outcome](/docs/agent/outcomes) as a card, with the full page one click away, and earlier outcomes below. With none yet: *No outcome yet* and **Track a goal** |
 | **Issues** | The captain's issues and sub-issues |
 | **Drive** | [Files](/docs/workspace/drive) you share with the captain and crew, including screenshots and reports |
 | **Memory** | [Decisions and preferences](/docs/cli/memory) that carry over between turns |
-| **Integrations** | Its Lark conversations and connections |
 
-Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and to bring back a tab you closed. Additional options depend on the thread and runtime, including Changes, Subagents, [Shell and Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Sandbox Preview](/docs/workspace/machines#sandbox-preview).
+**Overview** always stays. You can close every other tab. The agent of a [connector](#connectors) also has **Integrations**, with its conversations.
 
-<Screenshot src="panel-plus.webp" alt="The + menu of the captain panel: New side thread, the tabs that are open, Files, Pull requests, Automations, Setup and Shell" />
+**+** opens a **New tab** page. Type in its search field to find a thread, a pull request or a tab. Below it are:
+
+<Screenshot src="new-tab.webp" alt="A captain's chat with the New tab page beside it: a search field, Terminal, Files and Thread, the open outcome, and the list under More" />
+
+- **Browser**, **Terminal**, **Files** and **Thread**, which starts a [side thread](/docs/agent/threads#ask-on-the-side). Browser and Terminal show only where they work.
+- **Outcomes**, when the captain has an open one.
+- **More**, with Threads, Devices, Pull requests, Issues, Setup, Automations, Drive, Memory and Overview.
+- **Everything else** at the end of **More**, with every tab this captain can have, such as Flows, Changes, Subagents, [Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Preview](/docs/workspace/machines#sandbox-preview).
 
 ## Captain settings
 
-**⋯ → Captain settings** opens the settings for a captain. The header shows its face, name and who can see it (*Everyone at …* or *Only you*).
+**⋯ → Captain settings** opens the settings for a captain. The header shows its face, name and who can see it (*Everyone at …*, *Only you*, or how many people).
 
 <Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain's face and name, the Profile card with Name and Description, Pin and Save uploads to Drive" />
 
@@ -75,7 +99,6 @@ Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and
 | **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Drive**: save pasted images and files automatically. **Remove**: Turn back into a thread, Archive and Delete |
 | **Instructions** | `SOUL.md`, `CREW.md`, `NOTES.md` and `MEMORY.md`, editable in place |
 | **Sharing** | Who can see it and who can edit it: general access (Private, or the workspace can view) and editors |
-| **Integrations** | Its Lark bot: how people message it, and its conversations |
 | **Automations** | The automations that report to this captain, including its outcome checks |
 | **Environment** | Where it runs and its crew defaults (below) |
 
@@ -85,10 +108,10 @@ Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and
 
 | Setting | What it does |
 | --- | --- |
-| **Captain runtime** | Where the captain itself runs: a device, an SSH host, or a cloud machine |
-| **Crew placement** | Where crew threads run |
+| **Captain runtime** | The device or SSH host the captain itself runs on |
+| **Crew placement** | Where crew threads run: where the captain runs, also when that is Cloud, or on another device or SSH host |
 | **Crew harness**, **Crew model** | Defaults for new crew; the project's defaults apply when empty |
-| **Max concurrent crew** | 1–32, default 10. Running and waiting crew count; idle and finished ones don't |
+| **Max concurrent crew** | 1–32, default 10. Running and waiting crew count; idle and finished ones don't. Only a person can raise it |
 | **Branch prefix** | Prefix for crew branches |
 | **Open PRs as draft** | Crew open draft pull requests |
 | **Auto-wake on crew finish** | Wake the captain when a crew thread finishes (on by default) |
@@ -97,11 +120,13 @@ Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and
 
 The same settings are in the **Setup** tab of the panel.
 
+To move the captain into Cloud, or back to a device, use the line below its message box: **Continue in cloud** or **Continue on a device…**.
+
 ## The ⋯ menu
 
 The **⋯** at the top right of the captain's page and the one in its row of the sidebar open the same menu. In the sidebar the button shows when you point at the row, and a right click on the row opens the menu too.
 
-<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Share, Copy link, and Archive with the A shortcut" narrow />
+<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Share, Copy link, Archive with the A shortcut, and Delete captain" narrow />
 
 | Item | What it does |
 | --- | --- |
@@ -160,7 +185,7 @@ ton bots update <id> --archive
 
 | What | What happens |
 | --- | --- |
-| Its chat, memory, Drive files, flows, automations, outcomes and chat connections | Deleted |
+| Its chat, memory, Drive files, flows, automations and outcomes | Deleted |
 | Its crew threads | Archived. Turns that still run are stopped, with their background work |
 | Its issues | Stay in the workspace, without a captain. The issues of a **private** captain leave the workspace with it |
 | Its home folder on your computer | Stays |
@@ -171,7 +196,7 @@ Its owner and workspace admins can delete a captain, in the web or the desktop a
 ## Good to know
 
 - Use one captain per area or feature. A captain with a clear soul and crew rules needs far fewer questions answered.
-- A captain runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another.
+- A captain runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another. It puts small or related tasks into one crew thread instead of starting one for each.
 - A captain can run dependent pieces in parallel as [stacked layers](/docs/agent/pull-requests#stacked-diffs), shipped as separate stacked PRs or landed into one batch PR. It decides when stacking is worth it.
 - Captains don't merge pull requests unless you tell them to.
 - Approvals, plans and questions on crew threads always come to you, and so do outcome budgets and automation drafts; a captain cannot decide them.

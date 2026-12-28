@@ -230,9 +230,8 @@ func (d *DB) fillAdminUsageCounts(ctx context.Context, q AdminUsageQuery, totals
 	}
 	if err := d.pool.QueryRow(ctx, `
 		SELECT COUNT(DISTINCT ws)::int FROM (
-			SELECT th.workspace_id AS ws
-			FROM turns tr
-			JOIN threads th ON th.id = tr.thread_id
+			SELECT tr.workspace_id AS ws
+			FROM `+everyTurn+` tr
 			WHERE ($1::timestamptz IS NULL OR tr.created_at >= $1) AND tr.created_at < $2
 			UNION
 			SELECT l.workspace_id AS ws

@@ -21,7 +21,7 @@ You are reaching the server through Docker or another non-loopback path. Open th
 
 ### A harness is missing on a target
 
-The composer's harness menu shows **Install now** for a CLI the target lacks, and **Settings → Harnesses** lists every target. Installs run as background jobs (`ton jobs --running --logs`). After installing by hand, `ton targets probe <id>` re-checks. The CLI must also be signed in on that target.
+The composer's harness menu shows **Install now** for a CLI the target lacks, and **Settings → Harnesses** lists every device. Installs run as background jobs (`ton jobs --running --logs`). After installing by hand, `ton targets probe <id>` re-checks. A subscription also needs its CLI signed in there.
 
 ### A thread says running but nothing happens
 
@@ -43,8 +43,9 @@ The message in the thread says why:
 
 - `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up, or change the out-of-credits policy.
 - `limit_reached`: too much runs at once, or Cloud is full. A turn first pauses your own idle sandbox, or waits up to 30 minutes for a place. This error comes after that. Try again when one of your threads is done.
+- `kept_limit_reached`: you or the workspace keep too many sandboxes. End one under **Settings → Usage & Quotas → Sandboxes**.
 - `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.
-- `project_device_only`: the project is a [folder on one computer](/docs/workspace/projects#folders), so it can't run in Cloud. The line says why. Give the project a Git address on GitHub, or start a thread on that computer.
+- `project_device_only`: the project is a [folder on one computer](/docs/workspace/projects#folders), so it can't run in Cloud. The line says why. Give the project a [Git address](/docs/workspace/projects#git-address) on GitHub, or start a thread on that computer.
 
 `ton cloud show <thread>` lists every step of the sandbox with its request id. Quote that id when you ask for help.
 
@@ -62,6 +63,10 @@ GitHub also refuses pushes that change files in `.github/workflows`. Push those 
 
 On your own computer, git uses its own login.
 
+### `ton` says only a person can do this
+
+A few decisions work [only in the app](/docs/account/security#only-in-the-app), for example approving a budget or deleting a project. The message has the address of the page. Open it and decide there. Another key or role doesn't help.
+
 ### An SSH host shows Needs a key, Key not accepted or Host key changed
 
 SSH hosts connect only with the key stored for them. **Needs a key**: the host was added before keys were stored (from `~/.ssh/config`); **Add key** on its row, or `ton devices ssh-key <name> --key <file>`. **Key not accepted**: add the key's public half to `~/.ssh/authorized_keys` on the host, or **Replace key**. **Host key changed**: the host presents a different key than the one you trusted; check it on the host, then **Replace key** and trust the new fingerprint.
@@ -74,9 +79,10 @@ The embedded browser lives in the desktop app. Open the desktop app on the compu
 
 ### A Lark bot doesn't answer
 
+- The update of December 28, 2026 disconnected bots that answered as a captain in the sidebar. [Connect the bot again](/docs/integrations/lark#connect-a-bot).
 - In groups, the Lark bot must be @-mentioned; plain group messages are ignored.
 - A sender who hasn't linked their ton618 account gets a sign-in link first; their message is delivered once they confirm. People outside the workspace are refused.
-- If the bot's Messaging card stays on **Waiting for first message**, the app's event subscription is not on the long connection, or that version isn't published.
+- If the bot stays on **Waiting** under **Captains → Connectors**, the app's event subscription is not on the long connection, or that version isn't published.
 - `ton connectors list` shows the connector's status and last error. More in [Lark › Troubleshooting](/docs/integrations/lark#troubleshooting).
 
 ## Logs

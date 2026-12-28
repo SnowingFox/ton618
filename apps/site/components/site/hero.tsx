@@ -9,7 +9,7 @@ import { HeroApp } from "@/components/site/hero-app/hero-app"
 import { Container } from "@/components/site/primitives"
 import { HeroActions } from "@/components/site/session-cta"
 import { StarfieldBackdrop } from "@/components/site/starfield-backdrop"
-import { GITHUB_URL } from "@/lib/site"
+import { REPO_URL } from "@/lib/site"
 
 /**
  * A calm hero: a big two-line headline on the left, the supporting copy set
@@ -27,7 +27,7 @@ export function Hero() {
             TON 618
           </span>
           <a
-            href={GITHUB_URL}
+            href={REPO_URL}
             className="group ml-2 inline-flex items-center gap-1.5 border-l border-border-2 pl-4 text-muted-foreground transition-colors hover:text-foreground"
           >
             Open source, MIT, self-hostable

@@ -4,7 +4,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
   name: 'cloud',
   description:
     'Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended or paused when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project\'s snapshots',
-  usageText: 'ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot] [...args] [options]',
+  usageText: 'ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot|size] [...args] [options]',
   subcommands: [
     ['cloud', 'Availability: provider and service ("E2B · default"), running count and limit, sizes, idle and snapshot policy'],
     ['cloud list [--state running,paused,ended,failed] [--thread TH-n] [--project <p>] [--since 7d]', 'Sandboxes, newest first: state, thread, service, size, time ran, cost, request id'],
@@ -15,6 +15,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     ['cloud logs <sbx_id|req_id|TH-n> [-f] [--level warn]', 'The sandbox\'s logs; -f keeps printing until it ends'],
     ['cloud snapshot [<project>] [--branch <b>]', 'A project\'s snapshots per branch: status, commit, last used, expiry, build log tail'],
     ['cloud snapshot rebuild [<project>] [--branch <b>]', 'Rebuild a branch\'s snapshot (default: the default branch)'],
+    ['cloud size [--set <id>]', 'The sizes and the workspace\'s default; owners and admins can change it'],
   ],
   optionGroups: [
     {

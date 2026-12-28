@@ -88,7 +88,7 @@ describe('help for the machines round groups', () => {
       ['m', ['ton machines']],
       ['devices', ['ton devices', 'devices approve <code|pairingId>', 'devices wake <id> [--wait]', 'devices keep-awake <id> [--hours 1-4]', 'Alias: "device"']],
       ['device', ['ton devices']],
-      ['env', ['ton env', 'env edit --file <setup.json>', 'env prebuild-log <id>']],
+      ['env', ['ton env', 'env edit --file <file>', 'env prebuild-log <id>']],
       ['billing', ['ton billing', 'billing topup <usd>', 'billing usage']],
       ['keys', ['ton api-keys', 'api-keys create <name>']],
       ['whoami', ['ton whoami']],

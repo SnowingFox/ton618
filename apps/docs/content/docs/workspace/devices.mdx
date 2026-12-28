@@ -4,11 +4,13 @@ description: Add your own computer in one step or an SSH host with its key, choo
 icon: Laptop
 ---
 
-A **device** is your own computer connected to ton618, or an **SSH host** the server reaches with a key you give it. Threads on a computer use its folders, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Your devices** on the Devices page and in the new-thread machine picker.
+A **device** is your own computer connected to ton618, or an **SSH host** the server reaches with a key you give it. Threads on a computer use its folders, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up on the Devices page and in the machine menu of a new thread.
+
+The Devices page lists **Your devices**, **Workspace devices** and **Cloud**. A row shows whether the device is online, its system, its owner's picture and who can use it. Select it for its settings.
 
 ## Add a device
 
-Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker). It asks **How do you want to add a device?**, with one row per way (type to filter, ↵ to open, Esc to go back). **Personal** or **Shared** in the footer sets the scope for every way: Personal (only you can use it) or Shared (everyone in the workspace). Only admins can share. You can change it later on the device.
+Open **Devices** and select **+**. While you have no computer yet, the machine menu of a new thread offers **Add a device** too. It asks **How do you want to add a device?**, with one row per way (type to filter, ↵ to open, Esc to go back). **Personal** or **Workspace** in the footer sets who can use it, for every way: only you, or everyone in the workspace. With Workspace you can also pick [specific people](#personal-and-shared). Only admins can share. You can change it later on the device.
 
 1. **Desktop app.** On the web, the step offers the build for your computer (macOS Apple silicon or Intel, Linux AppImage or .deb) from this server's own download source. Open it, sign in, and choose **Add this Mac** when the app asks (it asks once; signing in alone never adds the computer). The app keeps it connected through a background service, so it stays online with the window closed and after a restart. **Inside the desktop app**, the step is **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
 2. **Command line.** One command to paste on the computer you're adding (macOS or Linux), with this server's address and a single-use pair code already in it:
@@ -18,7 +20,7 @@ Open **Devices → Add a device** (or **Add a device** in the new-thread machine
    ```
 
    It installs `ton618-daemon` from this server, pairs with the code (no approval step) and installs the background service. The code expires after 15 minutes; the dialog makes a new one.
-3. **SSH host.** A short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts). When you'd rather not give the server a key, **Run the pair command on the host instead** shows the same command wrapped in `ssh <user>@<host> '…'`: the host then connects by itself like any computer.
+3. **SSH host.** A short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts). When you'd rather not give the server a key, **No key to share? Run the pair command on the host instead** shows the same command wrapped in `ssh <user>@<host> '…'`: the host then connects by itself like any computer.
 
 The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on &lt;device&gt;**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
 
@@ -35,9 +37,20 @@ The `--key` is a single-use setup key (valid for 15 minutes) that carries your a
 
 `pair` installs a background service and returns as soon as the computer is connected: a LaunchAgent on macOS (`~/Library/LaunchAgents/ai.ton618.daemon.plist`, log in `~/Library/Logs/ton618/daemon.log`) or a systemd user unit on Linux (`ton618-daemon.service`, log in `~/.local/state/ton618/daemon.log`). It keeps running after you close the terminal, restarts if it crashes, and starts again after a reboot. On Linux it turns on lingering so the unit also runs while you're logged out; when that isn't allowed, `pair` prints the `sudo loginctl enable-linger` line an admin can run. Running `pair` again on a paired computer only makes sure the service is installed and running; `--force` pairs it again.
 
+### One computer, several servers
+
+A computer can be paired with several ton618 servers at once. Run `pair` once for each server. Each pairing has its own background service, so all of them start with the computer and stay connected side by side.
+
+`status`, `start`, `stop` and `restart` act on all of them. Add `--server <url>` to act on one. `logs` and `update` need `--server` when there are several, and `uninstall` needs `--server <url>` or `--all`.
+
+```bash
+ton618-daemon status
+ton618-daemon restart --server https://ton618.example.com
+```
+
 ### Pairing the same computer again
 
-A computer that pairs again with the same server keeps its device, with its projects, folders and threads. That covers `--force`, and switching to another server and back. It proves it is the same computer with the token of its earlier pairing, so it has to be the same account and the same workspace. The name of the computer is never enough.
+A computer that pairs again with the same server keeps its device, with its projects, folders and threads. That covers `--force`, and pairing with another server in between. It proves it is the same computer with the token of its earlier pairing, so it has to be the same account and the same workspace. The name of the computer is never enough.
 
 When you approve with the code, ton618 names the earlier device first and asks you to confirm it. If the host name is different now, it shows both. Don't confirm it for another computer: if someone copied the daemon's files there, the device would move to that computer and the earlier one would be disconnected. A setup key confirms by itself, because you ran its command on that computer.
 
@@ -54,10 +67,10 @@ It becomes a new device, and nothing moves, when you removed the device, when th
 
 The service keeps itself up to date: it checks for a new release every 6 hours and restarts on it once no agent is running on the computer (see [Updates](/docs/get-started/install#updates)). When install.sh or anything else puts a new `ton618-daemon` in place, it restarts on that the same way. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
 
-The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), or from the server itself when it hosts its own builds (`TON618_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
+The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/universeio/ton618/releases/latest), or from the server itself when it hosts its own builds (`TON618_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
 
 ```bash
-curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/universeio/ton618/releases/latest/download/install.sh | sh
 ```
 
 Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
@@ -72,14 +85,14 @@ ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519 [
 
 1. **Test connection.** The server connects once with that key and shows the host key fingerprint (`ED25519 SHA256:…`).
 2. **Trust it.** Check the fingerprint against the host (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it), then **Add**. The CLI asks too; `--yes` trusts it in scripts.
-3. The host is a row of **Your devices** (runs as **SSH**). Threads on it run over SSH from the server.
+3. The host is a row on the Devices page, marked **SSH**. Threads on it run over SSH from the server.
 
 What ton618 uses, and nothing else:
 
 - **Only the key you give it.** It never reads `~/.ssh/config`, never asks an `ssh-agent`, never uses key files of the computer it runs on. The CLI reads the one file you name with `--key` and sends it once.
 - **Stored encrypted, write-only.** The key is sealed with the server's secret key and never shown again, not even to you. **Replace key** swaps it. A key with a passphrase is unlocked once when you add it and stored without it.
 - **Pinned host key.** The host key you trusted is checked on every connection. If the host presents a different one, the row shows **Host key changed** and nothing runs until you replace the key and trust the new host key.
-- **Personal or Shared**, like any device. On a multi-tenant server the host must be a public address.
+- **Personal or for the workspace**, like any device. On a multi-tenant server the host must be a public address.
 
 Hosts added before this change (from `~/.ssh/config` or with an identity file on the server) are kept with their threads and projects, shared with the workspace as before, and show **Needs a key** until someone adds one: **Add key** on the row, or
 
@@ -101,7 +114,7 @@ The code is the proof that you're at that computer: whoever types it adds the co
 
 `pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--config` (default `~/.ton618/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
 
-An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
+An offline device shows when it was last seen. Select the **i** in its row, or open the device, to see how to bring it back: open the TON 618 app on that computer when the app added it, or run `ton618-daemon start` when it was paired from a terminal. Its service starts with the computer and connects again by itself.
 
 ### Keep a Mac awake
 
@@ -129,7 +142,7 @@ The computer running the server is already connected as the **embedded local nod
 
 ## Open a shell
 
-In the thread panel, choose **+ → Shell** for a terminal on the local computer or a paired device. You need edit access to the thread and an online node with PTY support. On a personal device, only its owner can open Shell. SSH and Docker targets do not offer this tab.
+In the thread panel, choose **+ → Terminal** for a terminal on the local computer or a paired device. You need edit access to the thread and an online node with PTY support. On a personal device, only its owner can open Shell. SSH and Docker targets do not offer this tab.
 
 Use [Sandbox Preview](/docs/workspace/machines#sandbox-preview) to share an HTML report from a device. Live port previews and the [Desktop tab](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) require Cloud.
 
@@ -140,6 +153,7 @@ ton618 keeps everything it creates on a device under `~/.ton618` (the device's o
 | Path | What |
 | --- | --- |
 | `~/.ton618/daemon.json` | The daemon's node token (mode `0600`) |
+| `~/.ton618/daemons/` | The same for each further server this computer is paired with |
 | `~/.ton618/daemon.previous.json` | Tokens of earlier pairings, each sent only to the server it came from (mode `0600`; removed by `uninstall`) |
 | `~/.ton618/workbench/<owner>/<repo>` | Repositories ton618 cloned for projects ([details](/docs/workspace/projects#where-repositories-are-cloned)) |
 | `~/.ton618/worktrees/` | One git worktree per thread branch |
@@ -148,8 +162,9 @@ Folders you chose for a project stay where they are, and a project already check
 
 ## Personal and shared
 
-- **Personal** devices are usable only by the person who added them: nobody else, admins included, sees them in the device list or the machine picker, starts threads on them, or can rename, share or revoke them. That includes threads already on the device: a teammate can read a workspace thread that runs on your personal device, but can't send it messages, steer it, answer its questions or look at its git state. They see "This thread runs on a teammate's personal device" and can pick their own device instead. Chat messages to a bot on your personal device run only when you sent them.
-- **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
+- **Personal** devices are usable only by the person who added them: nobody else, admins included, sees them in the device list or the machine menu, starts threads on them, or can rename, share or revoke them. That includes threads already on the device: a teammate can read a workspace thread that runs on your personal device, but can't send it messages, steer it, answer its questions or look at its git state. They see "This thread runs on a teammate's personal device" and can pick their own device instead. Chat messages to a bot on your personal device run only when you sent them.
+- **Shared** devices are usable by everyone in the workspace. Only admins can share a device, and only its owner can make it personal again.
+- **Specific people** narrows a shared device to those you pick. Workspace owners and admins can always use it. Change the list in the device's settings under **Access & visibility**.
 - Removing someone from the workspace revokes the devices they added there.
 
 On your own device, Git keeps using the device’s `git` and `gh` logins. On a device somebody shared, those logins never apply to your threads: Git uses [your own connected account](/docs/integrations/github#whose-access-is-used), for the project’s repository only. Device tokens expire after 30 days without a connection; pair again to reconnect.
@@ -164,7 +179,7 @@ A device has **one isolation boundary: the operating-system user that runs `ton6
 
 | | Personal device | Shared device |
 | --- | --- | --- |
-| Who can start threads, read project files, browse folders, run git | Only the person who added it | Every member of the workspace |
+| Who can start threads, read project files, browse folders, run git | Only the person who added it | Every member of the workspace, or the people it is shared with |
 | What a running turn can read | Everything the daemon's user can read | Everything the daemon's user can read, **including other members' threads** |
 | Other members' worktrees (`~/.ton618/worktrees`) and clones (`~/.ton618/workbench`) | Only yours exist | Readable and writable by every turn |
 | `~/.ton618/daemon.json` (node token) | Readable by your own turns | Readable by every member's turns |
@@ -183,11 +198,11 @@ That means a **Shared** device is a computer you hand to everyone in the workspa
 
 ### What ton618 does not isolate
 
-It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or a [cloud machine](/docs/workspace/machines) (one container per machine), or run a separate `ton618-daemon` under a separate OS user per person.
+It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or run their threads in [Cloud](/docs/workspace/machines#cloud-sandboxes), or run a separate `ton618-daemon` under a separate OS user per person.
 
 ## Revoke
 
-**Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect. **Remove** on an SSH host (or `ton devices rm <name> --yes`) deletes it and its stored key; its threads move to your default device.
+**Remove** in a device's settings (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect. **Remove** on an SSH host (or `ton devices rm <name> --yes`) deletes it and its stored key; its threads move to your default device.
 
 ```bash
 ton devices list        # cloud machines, devices and SSH hosts: Online, Offline, Needs a key

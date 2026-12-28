@@ -14,7 +14,6 @@ import {
   Unplug,
 } from "lucide-react";
 import {
-  useDeleteConnector,
   useTestConnector,
   useUpdateConnector,
   type CaptainCard,
@@ -47,6 +46,7 @@ import {
   type ConnectorWithAgentMeta,
   type ResolvedConnectorAgent,
 } from "./connectors-hub-model";
+import { DisconnectConnectorDialog } from "./disconnect-connector-dialog";
 
 export function RuntimeBadge({
   runOn,
@@ -84,7 +84,7 @@ export function ConnectorRow({
 }): React.JSX.Element {
   const nav = useNavigation();
   const update = useUpdateConnector();
-  const remove = useDeleteConnector();
+  const [askDisconnect, setAskDisconnect] = React.useState(false);
   const test = useTestConnector();
   const botName = c.lark?.botName || c.name || "Connector";
   const summary = connectorStatusSummary(c);
@@ -126,13 +126,8 @@ export function ConnectorRow({
       },
     );
 
-  const disconnect = () =>
-    remove.mutate(c.id, {
-      onSuccess: () => toast.success(`Disconnected ${botName}`),
-      onError: (err) => toast.error(err.message),
-    });
-
   return (
+    <>
     <ListLine
       slot="connector-row"
       icon={<LarkLogo size={16} />}
@@ -198,8 +193,7 @@ export function ConnectorRow({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
-                  disabled={remove.isPending}
-                  onClick={disconnect}
+                  onClick={() => setAskDisconnect(true)}
                 >
                   <Unplug strokeWidth={1.75} /> Disconnect
                 </DropdownMenuItem>
@@ -209,6 +203,8 @@ export function ConnectorRow({
         </DropdownMenu>
       }
     />
+    <DisconnectConnectorDialog connectorId={c.id} botName={botName} region={region} open={askDisconnect} onOpenChange={setAskDisconnect} />
+    </>
   );
 }
 

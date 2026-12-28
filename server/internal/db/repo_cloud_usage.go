@@ -163,10 +163,10 @@ func (d *DB) UsageSummaryCloudCredits(ctx context.Context, workspaceID string, f
 			l.model_key,
 			COALESCE(NULLIF(l.user_id, ''), NULLIF(th.created_by_user_id, ''), '') AS user_id,
 			COALESCE(MAX(NULLIF(us.name, '')), MAX(NULLIF(us.email, '')), '') AS user_name,
-			COALESCE(th.id IS NOT NULL AND `+privateWorkSQL+`, FALSE) AS private,
+			COALESCE(th.private, FALSE) AS private,
 			COALESCE(SUM(-l.amount_micros), 0)::bigint
 		FROM billing_ledger l
-		LEFT JOIN threads th ON th.id = NULLIF(l.thread_id, '')
+		LEFT JOIN `+everyThread+` th ON th.id = NULLIF(l.thread_id, '')
 		LEFT JOIN users us ON us.id = COALESCE(NULLIF(l.user_id, ''), th.created_by_user_id)
 		WHERE l.workspace_id = $1 AND l.created_at >= $2 AND l.created_at < $3
 			AND l.entry_type = 'sandbox_time'

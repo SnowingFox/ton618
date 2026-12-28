@@ -500,7 +500,7 @@ func (d *DB) GetWorkspaceUsageSummary(ctx context.Context, workspaceID string, s
 	var s UsageSummary
 	err := d.pool.QueryRow(ctx, `
 		SELECT
-			COUNT(u.id),
+			COUNT(*),
 			COALESCE(SUM(u.input_tokens), 0),
 			COALESCE(SUM(u.output_tokens), 0),
 			COALESCE(SUM(u.cache_read_tokens), 0),
@@ -508,9 +508,8 @@ func (d *DB) GetWorkspaceUsageSummary(ctx context.Context, workspaceID string, s
 			COALESCE(SUM(u.reasoning_tokens), 0),
 			COALESCE(SUM(u.total_tokens), 0),
 			COALESCE(SUM(u.cost_usd), 0)
-		FROM turn_usage u
-		INNER JOIN threads t ON t.id = u.thread_id
-		WHERE t.workspace_id = $1 AND ($2::timestamptz IS NULL OR u.created_at >= $2)
+		FROM `+everyUsage+` u
+		WHERE u.workspace_id = $1 AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 	`, workspaceID, since).Scan(
 		&s.TotalTurns,
 		&s.InputTokens,
@@ -590,14 +589,12 @@ func (d *DB) QueryUsageAnalyticsForUser(
 			COALESCE(SUM(u.cost_usd), 0),
 			COUNT(DISTINCT u.turn_id),
 			COUNT(DISTINCT u.thread_id)
-		FROM turn_usage u
-		INNER JOIN turns tr ON tr.id = u.turn_id
-		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
+		FROM `+everyUsage+` u
+		WHERE u.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($4 = '' OR u.harness = $4)
 	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID).Scan(
 		&res.Totals.TotalTokens,
 		&res.Totals.InputTokens,
@@ -615,7 +612,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	// 2. Breakdown by harness
 	hRows, err := d.pool.Query(ctx, `
 		SELECT
-			COALESCE(NULLIF(tr.harness, ''), 'unknown') AS harness_key,
+			COALESCE(NULLIF(u.harness, ''), 'unknown') AS harness_key,
 			COALESCE(SUM(u.total_tokens), 0) AS tokens,
 			COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
 			COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
@@ -623,14 +620,12 @@ func (d *DB) QueryUsageAnalyticsForUser(
 			COUNT(DISTINCT u.turn_id) AS turns,
 			COUNT(DISTINCT u.thread_id) AS sessions,
 			COALESCE(SUM(u.cost_usd), 0) AS cost_usd
-		FROM turn_usage u
-		INNER JOIN turns tr ON tr.id = u.turn_id
-		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
+		FROM `+everyUsage+` u
+		WHERE u.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($4 = '' OR u.harness = $4)
 		GROUP BY harness_key
 		ORDER BY tokens DESC, cost_usd DESC, harness_key ASC
 	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
@@ -658,7 +653,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 	// 3. Breakdown by model
 	mRows, err := d.pool.Query(ctx, `
 		SELECT
-			COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), 'unknown') AS resolved_model_key,
+			COALESCE(NULLIF(u.model_key, ''), 'unknown') AS resolved_model_key,
 			COALESCE(SUM(u.total_tokens), 0) AS tokens,
 			COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
 			COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
@@ -666,14 +661,12 @@ func (d *DB) QueryUsageAnalyticsForUser(
 			COUNT(DISTINCT u.turn_id) AS turns,
 			COUNT(DISTINCT u.thread_id) AS sessions,
 			COALESCE(SUM(u.cost_usd), 0) AS cost_usd
-		FROM turn_usage u
-		INNER JOIN turns tr ON tr.id = u.turn_id
-		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
+		FROM `+everyUsage+` u
+		WHERE u.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($4 = '' OR u.harness = $4)
 		GROUP BY resolved_model_key
 		ORDER BY tokens DESC, cost_usd DESC, resolved_model_key ASC
 	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
@@ -703,14 +696,14 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		return protocol.UsageAnalyticsResponse{}, err
 	}
 
-	// 5. Recent per-turn rows
+	// 5. Recent per-turn rows. Each leads to its thread, so those of deleted threads are not in it.
 	tRows, err := d.pool.Query(ctx, `
 		SELECT
 			u.turn_id,
 			u.thread_id,
 			th.title,
-			COALESCE(NULLIF(tr.harness, ''), 'unknown'),
-			COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), ''),
+			COALESCE(NULLIF(u.harness, ''), 'unknown'),
+			u.model_key,
 			u.input_tokens,
 			u.output_tokens,
 			u.cache_read_tokens,
@@ -720,14 +713,14 @@ func (d *DB) QueryUsageAnalyticsForUser(
 			u.cost_usd,
 			tr.duration_ms,
 			u.created_at
-		FROM turn_usage u
+		FROM `+everyUsage+` u
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
+		WHERE u.workspace_id = $1
 			AND `+visibleUsageSQL("$6")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($4 = '' OR u.harness = $4)
 		ORDER BY u.created_at DESC
 		LIMIT $5
 	`, workspaceID, fromTime, toTime, harnessFilter, limit, viewerUserID)

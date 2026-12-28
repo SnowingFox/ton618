@@ -38,8 +38,8 @@ export const CONNECTORS_GROUP_COMMAND: HelpCommand = {
     'Inbound messages reach a bot as `[via lark|github · conversation <conversationId> · from <sender> · <where>]` followed by the text; answer with `ton connectors reply <conversationId> "..."`.',
     'Lark replies go to the source message (markdown is sent as a card, with attached images inside it); GitHub replies are issue/PR comments.',
     'Lark messages also carry a `[lark ids: chat_id=… message_id=… sender_open_id=…]` line; in groups, recent messages come first as read-only context.',
-    'Connectors are configured on a bot (Setup → Messaging) or in Settings → Integrations. Only captains (bots) can be connected; inbound messages always reach the bound captain, never its crew.',
-    'Crew can still answer: the captain passes the conversation id in the crew task, and `ton connectors reply <conversationId> "..."` works from any thread of the same workspace (the reply goes out through the captain\'s connector and conversation).',
+    'Connectors are added in the app under Captains → Connectors. Each has an agent of its own, a connector agent; captains in the sidebar can\'t be connected. Inbound messages always reach that agent, never its crew.',
+    'Crew can still answer: the agent passes the conversation id in the crew task, and `ton connectors reply <conversationId> "..."` works from any thread of the same workspace (the reply goes out through the agent\'s connector and conversation).',
   ],
 };
 

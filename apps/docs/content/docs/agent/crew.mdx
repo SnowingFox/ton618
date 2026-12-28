@@ -33,7 +33,7 @@ Each crew turn gets:
 
 ### Share a Cloud sandbox
 
-In Cloud, each crew thread gets a sandbox of its own. For reading, reviews and small edits, the captain can let a new crew work in the sandbox of another one:
+In Cloud, each crew thread gets a sandbox of its own. For reading, reviews and small edits, the captain can let a new crew work in the sandbox of another one, when the server's operator has switched sharing on:
 
 ```bash
 ton threads create --crew --sandbox share --message "Review the diff of TH-12"   # any of its crew's
@@ -45,7 +45,7 @@ ton threads create --crew --sandbox TH-12 --message "Fix the typo in the README"
 - When sharing isn't possible, the crew gets its own sandbox and the captain hears why, for example because the other one already uses more than 60% of its memory.
 - Owners and admins set how many crew may share one in **Settings > Usage > Sandboxes**: 1 means never, up to 5. Until somebody sets it, the limit is 3.
 - The size is the one you chose as default. Subagents always work in the sandbox of their crew.
-- An operator can limit how many of your sandboxes run at once, over all workspaces. A shared one counts once, a paused one not at all. At the limit an idle one is paused to make room. When all of them work, the new crew waits and starts by itself, and the captain hears how many run.
+- An operator can limit how many of your sandboxes run at once, over all workspaces. A shared one counts once, a paused one not at all. At the limit an idle one is paused to make room. When all of them work, the new crew [waits for a place](/docs/workspace/machines#when-every-place-is-taken) and starts by itself, and the captain hears how many run.
 
 ### Hand over the original
 
@@ -60,13 +60,25 @@ ton threads tell TH-12 "Match this" --quote <ref> --drive briefs/plan.md --attac
 
 ## Limits
 
-A captain can have at most **Max concurrent crew** (default 10, maximum 32) running or waiting at once. Captains are guided to batch small or related tasks into one crew thread rather than spawning a separate crew for every small change. Past the limit, `ton threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited.
+A captain can have at most **Max concurrent crew** (default 10, maximum 32) running or waiting at once. Captains are guided to batch small or related tasks into one crew thread rather than spawning a separate crew for every small change. Past the limit, `ton threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited, and only a person can raise the limit.
 
 ## Waking the captain
 
-When a crew thread finishes, errors or needs input, the captain is woken (debounced by 2 seconds, at most 10 automatic wakes in a row) so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
+When a crew thread finishes, errors or needs input, the captain is woken so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
 
-The captain works on its owner's account, so only the owner's own work wakes it. When somebody else writes to a crew thread, what follows from that (also through other crew) starts no turn: it waits, and the captain reads it with its next turn for the owner. In a workstream each member's work runs on their own account.
+- A failure, a question, an approval or a finished job reaches the captain within seconds.
+- Routine updates and messages to a captain that isn't working wait for each other for up to 90 seconds. One turn then takes them all.
+- After 10 automatic wakes in a row, the captain waits until a person writes to it.
+
+Threads choose how a message arrives:
+
+```bash
+ton threads tell TH-74 "TON-57 is ready for review"      # routine: up to 90 seconds later, with what else comes in
+ton threads tell TH-74 "PR #42 is merged" --no-reply     # wakes nobody; read with the next turn
+ton threads tell TH-74 "Hold the release" --now          # at once
+```
+
+The captain works on its owner's account, so only the owner's own work wakes it. When somebody else writes to a crew thread, what follows from that (also through other crew) starts no turn: it waits, and the captain reads it with its next turn for the owner. The chat says so, for example **1 update waiting**. Where the line has **Read now**, the owner can have it read at once. In a workstream each member's work runs on their own account.
 
 To read along, click a crew thread in the chat or in the captain's **Overview**: it opens beside the chat, like [any other thread](/docs/agent/threads#open-a-thread-beside-another). Cmd-click or Ctrl-click opens it in a browser tab.
 
@@ -87,7 +99,7 @@ ton issues ask TON-12 \
 
 This sets the issue to `needs_you`. You find the question under the **Needs you** button in the captain's chat, in its **Overview** and on the issue. See [Needs-you asks](/docs/agent/issues#needs-you-asks).
 
-Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/agent/fleet) board and on the captain's card. When you answer, the issue moves back to `in_progress` (or `todo` if unassigned) and the thread that asked wakes.
+Gates (approvals, questions, plans) on crew threads can only be decided by a human. The [Fleet](/docs/agent/fleet) board lists these threads under **Waiting**, and the captain shows **Needs you** in the sidebar and on the Captains page. When you answer a question on an issue, the issue moves back to `in_progress` (or `todo` if unassigned) and the thread that asked wakes.
 
 ## Managing crew
 

@@ -104,7 +104,7 @@ describe("larkConnectionPhase", () => {
   });
 });
 
-import { captainLarkSummary, larkQrPhase, larkReachCopy, larkScanStatus } from "./lark-integration-model";
+import { larkQrPhase, larkReachCopy, larkScanStatus } from "./lark-integration-model";
 
 describe("larkQrPhase (TON-72)", () => {
   const pending = { status: "pending" as const, expiresAt: "2026-12-14T12:00:00Z" };
@@ -139,15 +139,6 @@ describe("larkQrPhase (TON-72)", () => {
     expect(larkScanStatus({ status: "pending" })).toBe("waiting");
     expect(larkScanStatus({ status: "pending", appId: "cli_x" })).toBe("authorizing");
     expect(larkScanStatus({ status: "success", appId: "cli_x" })).toBe("waiting");
-  });
-  test("captain picker summary", () => {
-    const c = (id: string, botId: string, extra: Partial<Connector> = {}) =>
-      ({ id, kind: "lark", botId, name: id, enabled: true, status: "running", firstMessageAt: "x", createdAt: "", updatedAt: "",
-        lark: { appId: "cli", domain: "feishu", allowedUsers: [], botName: `bot-${id}` }, ...extra }) as Connector;
-    expect(captainLarkSummary([], "b1")).toBe("Not connected");
-    expect(captainLarkSummary([c("a", "b1")], "b1")).toBe("Connected · bot-a");
-    expect(captainLarkSummary([c("a", "b1", { enabled: false })], "b1")).toBe("Disabled · bot-a");
-    expect(captainLarkSummary([c("a", "b1"), c("b", "b1")], "b1")).toBe("2 bots connected");
   });
 });
 

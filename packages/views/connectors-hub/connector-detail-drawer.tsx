@@ -3,7 +3,6 @@ import { MessageCircle, Settings2, Unplug, X } from "lucide-react";
 import {
   projectPlaceProblem,
   useCloudConfig,
-  useDeleteConnector,
   useProjects,
   useTargets,
   useTestConnector,
@@ -14,12 +13,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DotGridLoader,
   HarnessLogo,
   LarkLogo,
@@ -57,6 +50,7 @@ import {
   isConnectorRuntimeReady,
 } from "./connector-agent-patch";
 import { ConnectorConnectionSection, DrawerPropertyRow } from "./connector-connection-section";
+import { DisconnectConnectorDialog } from "./disconnect-connector-dialog";
 import {
   connectorStatusSummary,
   type ConnectorWithAgentMeta,
@@ -94,7 +88,6 @@ export function ConnectorDetailDrawer({
   const updateConnector = useUpdateConnector();
   const updateAgent = useUpdateConnectorAgent();
   const testConnector = useTestConnector();
-  const deleteConnector = useDeleteConnector();
 
   const [editingCredentials, setEditingCredentials] = React.useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = React.useState(false);
@@ -226,16 +219,6 @@ export function ConnectorDetailDrawer({
         onError: (err) => toast.error(err.message),
       },
     );
-
-  const handleDisconnect = () =>
-    deleteConnector.mutate(c.id, {
-      onSuccess: () => {
-        toast.success(`Disconnected ${botName}`);
-        setConfirmDisconnect(false);
-        onClose();
-      },
-      onError: (err) => toast.error(err.message),
-    });
 
   const chatsLabel =
     typeof c.conversationCount === "number" && c.conversationCount > 0
@@ -531,27 +514,14 @@ export function ConnectorDetailDrawer({
         />
       )}
 
-      <Dialog open={confirmDisconnect} onOpenChange={setConfirmDisconnect}>
-        <DialogContent className="sm:max-w-[400px] flat-overlay">
-          <DialogHeader>
-            <DialogTitle>Disconnect {botName}?</DialogTitle>
-            <DialogDescription>
-              Messages sent to {botName} in {cloudRegion} will stop reaching your managed agent. Historical conversations are kept.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={deleteConnector.isPending}
-              onClick={handleDisconnect}
-            >
-              {deleteConnector.isPending ? "Disconnecting…" : "Disconnect"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DisconnectConnectorDialog
+        connectorId={c.id}
+        botName={botName}
+        region={cloudRegion}
+        open={confirmDisconnect}
+        onOpenChange={setConfirmDisconnect}
+        onDisconnected={onClose}
+      />
 
       <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
     </>

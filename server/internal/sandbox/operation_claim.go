@@ -31,7 +31,7 @@ func underway(r db.CloudSandboxRow) bool {
 func unclear(err error) bool {
 	var pe *ProviderError
 	if errors.As(err, &pe) {
-		return pe.Status == 0 && errors.Is(pe.Kind, ErrRetryable) || pe.Status >= 500 && !errors.Is(pe.Kind, ErrUnsupported) && !errors.Is(pe.Kind, ErrNoRoom)
+		return pe.Status == 0 && errors.Is(pe.Kind, ErrRetryable) || pe.Status >= 500 && !errors.Is(pe.Kind, ErrUnsupported) && !errors.Is(pe.Kind, ErrNoRoom) && !errors.Is(pe.Kind, ErrImage)
 	}
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }

@@ -128,7 +128,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                   : officialConfigured
                     ? (status?.officialReason ??
                       "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
-                    : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
+                    : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then a turn with an Official model fails."}
             </span>
           </div>
           <ConnectionStatusPill

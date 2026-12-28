@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronRight, Github, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import {
-  useCaptains,
+  useConnectorAgents,
   useConnectors,
   useDeleteConnector,
   useHasGitHub,
@@ -30,11 +30,11 @@ import {
 import { CaptainAvatar } from "../../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
+import { AddConnectorDialog } from "../../connectors-hub/add-connector-dialog";
 import { useNavigation } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
 import { connectorStatusView, connectorSummary } from "./connector-form";
-import { LarkConnectDialog } from "./lark-connect-dialog";
 import {
   larkConnectionPhase,
   larkConnectionView,
@@ -58,10 +58,10 @@ export function LarkIntegrationPage(): React.JSX.Element {
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [dialog, setDialog] = React.useState<ConnectorDialogState>(null);
   const status = larkIntegrationStatus(all);
-  const captainsQuery = useCaptains();
-  const captainById = React.useMemo(
-    () => new Map((captainsQuery.data ?? []).map((c) => [c.id, c] as const)),
-    [captainsQuery.data],
+  const agentsQuery = useConnectorAgents();
+  const agentById = React.useMemo(
+    () => new Map((agentsQuery.data ?? []).map((c) => [c.id, c] as const)),
+    [agentsQuery.data],
   );
 
   return (
@@ -77,7 +77,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
               <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">Lark / Feishu</h2>
               {loading ? <Skeleton className="h-5 w-24 rounded-full" /> : <StatusPill tone={status.tone} label={status.label} />}
             </div>
-            <p className="text-caption text-muted-foreground-2">Chat with your captains from Feishu or Lark.</p>
+            <p className="text-caption text-muted-foreground-2">Chat with an agent from Feishu or Lark.</p>
           </div>
         </div>
         <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)}>
@@ -95,12 +95,12 @@ export function LarkIntegrationPage(): React.JSX.Element {
               size="sm"
               illustration="chat"
               title="No bots yet"
-              description="Connect one and message a captain from Feishu."
+              description="Connect one and message its agent from Feishu."
               className="py-8"
             />
           ) : (
             larkConnectors.map((c) => (
-              <LarkBotRow key={c.id} connector={c} captain={captainById.get(c.botId)} captainLoading={captainsQuery.isLoading} />
+              <LarkBotRow key={c.id} connector={c} captain={agentById.get(c.botId)} captainLoading={agentsQuery.isLoading} />
             ))
           )}
         </SettingsCard>
@@ -111,7 +111,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
       {hasGitHub && (
         <SettingsSection
           title="GitHub issue & PR triggers"
-          description="Issues, PRs and comments with the trigger word reach a captain."
+          description="Issues, PRs and comments with the trigger word reach the agent of a connector."
           action={
             <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
               <Github className="size-3.5" />
@@ -133,7 +133,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
         </SettingsSection>
       )}
 
-      {connectOpen && <LarkConnectDialog onClose={() => setConnectOpen(false)} />}
+      <AddConnectorDialog open={connectOpen} onOpenChange={setConnectOpen} />
       {dialog && (
         <ConnectorDialog
           key={dialog.mode === "edit" ? dialog.connector.id : `new-${dialog.kind}`}

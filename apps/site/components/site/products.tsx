@@ -43,7 +43,7 @@ export function Products() {
         <ProductCard
           href="/features/captains"
           title="Captains & crew"
-          tag="BOTS"
+          tag="CREW"
           body="A lead agent splits a goal into crew threads, reads what they hand back and asks only when it's yours."
         >
           <div className="absolute inset-x-0 top-0">
@@ -52,7 +52,7 @@ export function Products() {
               className="-mt-2 ml-6"
               rows={[
                 { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12", state: "done", harness: "claude" },
-                { title: "Backfill billing events", meta: "GPT-5.4 · TON-13", state: "working", harness: "codex" },
+                { title: "Backfill billing events", meta: "GPT-6.2 Sol · TON-13", state: "working", harness: "codex" },
                 { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14", state: "working", harness: "claude" },
               ]}
             />
@@ -61,17 +61,17 @@ export function Products() {
 
         <ProductCard
           href="/features/machines"
-          title="Machines"
+          title="Devices & Cloud"
           tag="RUNTIME"
-          body="Your laptop, SSH devboxes or cloud machines that sleep when idle. Every thread works the same on each."
+          body="Your own computers, SSH hosts, or Cloud sandboxes that pause when idle. Pick one per thread."
           className="sm:col-span-2 lg:col-span-1"
         >
           <div className="absolute inset-x-0 top-0">
             <MiniMachines
               rows={[
-                { name: "MacBook Pro", kind: "local", detail: "This device · 3 repos", state: "busy" },
-                { name: "devbox-cn-2", kind: "ssh", detail: "SSH · Kerberos", state: "online" },
-                { name: "cloud-large-7f2", kind: "cloud", detail: "Docker · checkpoint 4m ago", state: "sleeping" },
+                { name: "MacBook Pro", kind: "local", detail: "This computer", state: "busy" },
+                { name: "build-box", kind: "ssh", detail: "SSH · dev@build.example.com", state: "online" },
+                { name: "Cloud sandbox", kind: "cloud", detail: "Large · TH-12", state: "sleeping" },
               ]}
             />
             <div className="mt-3 flex items-center justify-end gap-2 pr-1 font-mono text-[11px] text-faint">

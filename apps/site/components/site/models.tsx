@@ -36,15 +36,15 @@ const PROVIDERS = [
 const SOURCES = [
   {
     title: "Subscriptions",
-    body: "Signed-in Claude Code and Codex plans, with 5h and 7d quota in the picker.",
+    body: "The Claude Code and Codex plans you are signed in to on your own computer, with 5h and 7d quota in the picker.",
   },
   {
     title: "Your keys",
-    body: "Anthropic, OpenAI, OpenRouter or any OpenAI-compatible endpoint.",
+    body: "Anthropic, OpenAI, OpenRouter or any compatible endpoint, for you alone or for the workspace.",
   },
   {
-    title: "Official gateway",
-    body: "More makers billed to workspace credits, with keys kept on the control plane.",
+    title: "Official models",
+    body: "GPT, DeepSeek, GLM and MiniMax without a key of your own. The hosted service has a small free amount each month, then credits pay.",
   },
 ] as const
 

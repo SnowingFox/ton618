@@ -452,7 +452,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 				detail += " · " + sz.Label
 			}
 			if st.ImageLeftOut {
-				detail += " · default image: no free service can start the project's own"
+				detail += " · default image: " + firstNonEmptyStr(st.ImageError, "no free service can start the project's own")
 			}
 			// From a snapshot, the snapshot step right after names it; this row says where it runs.
 			rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")

@@ -4,21 +4,49 @@ description: Run agents on devices or in Cloud sandboxes and inspect their work 
 icon: Server
 ---
 
-Every thread runs on an **execution target**. Choose a [device](/docs/workspace/devices) or **Cloud** when you start a thread. Both support streaming, steering, Git worktrees, the Changes tab and the `ton` CLI.
+Every thread runs somewhere: on a [device](/docs/workspace/devices) or in **Cloud**. Choose the place when you start the thread. Both support streaming, steering, Git worktrees, the Changes tab and the `ton` CLI.
 
 <Callout title="Cloud sandboxes are the default">
-Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
+Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a sandbox of its own, set up from your repository, and its work is pushed to the thread's branch. See [Cloud sandboxes](#cloud-sandboxes) and [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
 </Callout>
 
 <Screenshot src="machines.webp" alt="The Devices page with this computer, a shared SSH host and the Cloud row" />
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
-| **Cloud sandboxes** | An own environment per Cloud thread | Paused when idle, woken by the next message, deleted some days after its last use. The thread shows the date. Push your work, and keep deliverables in [Drive](/docs/workspace/drive). |
+| **Cloud sandboxes** | An own environment per Cloud thread | Paused when idle, woken by the next message, deleted some days after its last use. The line below the message box shows the date. Push your work, and keep deliverables in [Drive](/docs/workspace/drive). |
 | **Cloud machines** (retired, operator-only) | Managed Linux containers on Cloudflare Containers | Sleep, wake, checkpoint, billed by the minute |
 | **Your devices** | This computer (the embedded node), any paired laptop, workstation or Docker host, and SSH hosts added with their key | Always on |
 
-Choose the runtime for a project or an individual thread.
+A project from a repository isn't tied to one place: each of its threads can run in Cloud or on one of your computers. A [folder project](/docs/workspace/projects#folders) runs only on its own computer.
+
+## Cloud sandboxes
+
+The line below the message box shows where a thread runs. For a Cloud thread, open it to see the size, the branch, how long the sandbox is kept, and its CPU, memory and disk where the provider measures them. Its **⋯** has **Wake**, **Keep awake for 1 hour**, **Pause now**, **End sandbox** and, for changes made to a copied folder, **Download changes**. All your sandboxes are in **Settings → Usage → Sandboxes**.
+
+### What happens to your work
+
+- After each turn, the thread's branch is pushed.
+- About 5 minutes after the last turn, the sandbox saves its work and goes to sleep. Changes that aren't committed go to the thread's own branch as a commit that starts with `WIP`. The next message wakes the sandbox with its files. With some providers, opening the thread does too.
+- A sandbox is kept at least until the date that its line shows, usually 7 days after its last use. A message moves the date.
+- Files that look like secrets, such as `.env`, are never saved, and a branch whose new commits contain one isn't pushed. The popover says when work is only in the sandbox, and why.
+- When nobody can tell whether everything is saved, the sandbox isn't deleted by itself. You end it.
+
+The operator of a server can change these times.
+
+### Bring local work
+
+A new Cloud thread starts from the latest state of its branch. To take along what is only on your computer, open the machine menu and choose **With local changes**. Point at it to see what comes along and what stays: unpushed commits and changed files come, ignored files and secret files stay. Nothing is pushed to your repository for it. The choice shows only when there is something to bring and your computer is online.
+
+For a thread that already runs on a computer, open the line below the message box and choose **Continue in cloud**. Its unpushed commits and changed files come along. You can do this while no turn runs.
+
+**Continue on a device…** goes the other way. ton618 saves the work first. If the thread brought work from that computer, the work goes back into the folder it left, when nothing changed there, no other thread uses it and everything was saved. Otherwise it goes into a new worktree, your folder stays as it is, and the thread says why. If the work can't be saved, it stays in the sandbox.
+
+### When every place is taken
+
+A server can limit how many sandboxes one person, one workspace or the whole service runs at once. Where the operator uses Agent37, the limit is 16 for each person unless they change it. At the limit, ton618 puts your longest idle sandbox to sleep. When all of them work, the thread shows **Waits for a free sandbox** and starts by itself, in the order of arrival. **Stop** ends the wait, and after 30 minutes the turn gives up and offers **Retry**.
+
+You may also keep only so many sandboxes, sleeping ones included. When a thread says that you keep too many, end one in **Settings → Usage → Sandboxes**.
 
 ## Ubuntu cloud template and tabs
 
@@ -26,11 +54,13 @@ The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with 
 
 | Capability | What it provides | How it starts |
 | --- | --- | --- |
-| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Shell** in the thread panel. A sleeping sandbox wakes first. |
-| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Desktop**. The tab shows **Connecting** and then **Live**. |
+| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Terminal** in the thread panel. A sleeping sandbox wakes first. |
+| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Everything else → Desktop**. The tab shows **Connecting** and then **Live**. |
 | **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
 
-The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action.
+The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action. Only people who can write in the thread can open or watch them.
+
+An open terminal or desktop that nobody uses doesn't keep the sandbox awake for good. It lets go after 30 minutes without a key, any output or a running program. While a program still runs or prints, it lets go 4 hours after your last key. Two minutes before that, the tab counts down, and a key usually keeps it awake. The files stay when the sandbox sleeps, but on some providers the shell and its programs end. The tab says which. A key or a click wakes the sandbox again.
 
 On a local or paired device, [Shell](/docs/workspace/devices#open-a-shell) is available when the device is online, supports a terminal and you can edit the thread. **Desktop** is Cloud-only.
 
@@ -47,7 +77,7 @@ The sandbox checks out a [Cloud project](/docs/workspace/projects#adding-a-proje
 
 ## Sandbox Preview
 
-Ask an agent to expose a running app or an HTML report. Only an agent in an active turn can create a preview. Open the resulting card in chat or use the thread panel’s **+** menu.
+Ask an agent to expose a running app or an HTML report. Only an agent in an active turn can create a preview. Open the resulting card in chat, or **+ → Everything else** in the thread panel.
 
 ```bash
 # Live HTTP service running inside a Cloud sandbox
@@ -79,7 +109,7 @@ ton devices create --name api --project my-app --size medium
 ton devices list --machines
 ```
 
-New machines use the project's [environment](/docs/workspace/environments): its repositories, setup scripts, startup tasks and size, and boot from a prebuilt snapshot when one exists. To run a thread there, pick the machine as the thread's target, or `ton threads create --machine api …`. Bots can place all their crew on one with *Crew placement*.
+New machines use the project's [environment](/docs/workspace/environments): its repositories, setup scripts, startup tasks and size. To run a thread there, pick the machine as the thread's target, or `ton threads create --machine api …`. Bots can place all their crew on one with *Crew placement*.
 
 ### Providers
 
@@ -184,10 +214,12 @@ Full references: [`ton devices`](/docs/cli/devices) (`ton machines` is an alias)
 
 ## Custom providers
 
-On a self-hosted server, the operator can run Cloud sandboxes on any infrastructure that answers ton618's [provider protocol](https://github.com/SnowingFox/ton618/blob/main/docs/cloud/PROVIDER-PROTOCOL.md) over HTTPS: create, pause, resume, delete and run a command. The repository has a [reference provider for Docker](https://github.com/SnowingFox/ton618/tree/main/sandbox/docker-provider).
+On a self-hosted server, the operator can run Cloud sandboxes on any infrastructure that answers ton618's [provider protocol](https://github.com/universeio/ton618/blob/main/docs/cloud/PROVIDER-PROTOCOL.md) over HTTPS: create, pause, resume, delete and run a command. The repository has a [reference provider for Docker](https://github.com/universeio/ton618/tree/main/sandbox/docker-provider).
 
 1. Run the provider at a public `https` address, or set `TON618_CLOUD_PRIVATE_PROVIDERS=true` for one in the server's network.
 2. Open **Admin → Cloud providers → Add service**, choose **Custom provider**, and enter its address and API key.
 3. Press **Test connection**.
 
-If the provider can start other images, each project can set its own **Base image** in its [environment](/docs/workspace/environments).
+<Screenshot src="cloud-providers.webp" alt="Admin, Cloud providers: a custom provider with its health, address and base image, and the sizes of sandboxes below" />
+
+If the provider can start other images, each project can set its own **Base image** in its [environment](/docs/workspace/environments). The first start with a new image can take some minutes, because the provider has to download it.

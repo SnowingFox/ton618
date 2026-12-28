@@ -489,7 +489,8 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	if repoEnv == nil {
 		return skip("Run setup", "no setup script")
 	}
-	script, label := strings.TrimSpace(repoEnv.Scripts.Initialize), "Run setup"
+	script, timeout := setupScript(repoEnv, snap != nil)
+	label := "Run setup"
 	if snap != nil {
 		label = "Run refresh"
 		cur := ""
@@ -500,7 +501,6 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 		if cur != "" && cur == snap.InputsHash {
 			return skip("Refresh", "inputs unchanged")
 		}
-		script = firstNonEmptyStr(strings.TrimSpace(repoEnv.Scripts.Refresh), script)
 	}
 	if script == "" {
 		if snap != nil {
@@ -511,10 +511,6 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	// M10: never publish raw setup scripts or raw stdout/stderr into shared live/persisted status
 	// events — use fixed step labels and safe failure categories.
 	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", "", label)
-	timeout := phaseTimeout(repoEnv.Timeouts.Initialize, 15*time.Minute)
-	if snap != nil {
-		timeout = phaseTimeout(repoEnv.Timeouts.Refresh, 15*time.Minute)
-	}
 	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
 	switch {
 	case err != nil:
@@ -531,6 +527,16 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 }
 
 // phaseTimeout is what the environment says in seconds, else def.
+// setupScript is what sets a checkout up, and how long it may take. One from a snapshot runs refresh, or initialize when there is
+// none, with the time that initialize has.
+func setupScript(e *machines.EnvironmentRepo, fromSnapshot bool) (string, time.Duration) {
+	const most = 15 * time.Minute
+	if refresh := strings.TrimSpace(e.Scripts.Refresh); fromSnapshot && refresh != "" {
+		return refresh, phaseTimeout(e.Timeouts.Refresh, most)
+	}
+	return strings.TrimSpace(e.Scripts.Initialize), phaseTimeout(e.Timeouts.Initialize, most)
+}
+
 func phaseTimeout(seconds int, def time.Duration) time.Duration {
 	if seconds > 0 {
 		return time.Duration(seconds) * time.Second

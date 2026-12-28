@@ -57,6 +57,7 @@ type Started struct {
 	// could use it, so the sandbox has the default one.
 	Image        string
 	ImageLeftOut bool
+	ImageError   string // why its service refused the image ("" = it wasn't asked)
 	// RestartedAgent: the daemon had to be started again. That alone says nothing about the other programs: after a pause with
 	// memory they still run, and only the agent didn't come back in time.
 	RestartedAgent bool

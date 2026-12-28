@@ -87,7 +87,7 @@ describe("Feishu / Lark manual connect dialog scroll layout (TON-247)", () => {
   test("LarkConnectDialog manual step uses the same pinned-header, inner-body scroll, and zero-bleed footer layout", () => {
     let captured: React.ReactElement | null = null;
     function Probe(): React.JSX.Element {
-      captured = LarkConnectDialog({ onClose: () => {}, startManual: true });
+      captured = LarkConnectDialog({ botId: "agent-1", onClose: () => {}, startManual: true });
       return <div />;
     }
     renderToStaticMarkup(

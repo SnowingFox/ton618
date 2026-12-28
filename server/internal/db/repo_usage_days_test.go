@@ -37,7 +37,13 @@ func TestUsageCountsTheDaysOfAZone(t *testing.T) {
 			map[string]int64{"2011-12-29": 1, "2011-12-30": 0, "2011-12-31": 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			u, err := store.CreateUser(ctx, protocol.User{WorkspaceID: "default", Name: "zone", Email: "zone-" + uuid.NewString()[:8] + "@t.test", Role: "member"})
+			ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "zone", Slug: "zone-" + uuid.NewString()[:8]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// What a deleted thread used stays, so the whole workspace has to go.
+			t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID) })
+			u, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Name: "zone", Email: "zone-" + uuid.NewString()[:8] + "@t.test", Role: "member"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,13 +58,13 @@ func TestUsageCountsTheDaysOfAZone(t *testing.T) {
 			for _, s := range tc.turns {
 				turns = append(turns, moment(s))
 			}
-			usageAt(t, store, u.ID, turns...)
+			usageAt(t, store, ws.ID, u.ID, turns...)
 			loc, err := time.LoadLocation(tc.zone)
 			if err != nil {
 				t.Fatal(err)
 			}
 			from, to := moment(tc.from), moment(tc.to).Add(-time.Millisecond) // as the page asks for a day: the end counts
-			got, err := store.QueryUsageAnalyticsForUser(ctx, "default", u.ID, &from, &to, "", 10, loc)
+			got, err := store.QueryUsageAnalyticsForUser(ctx, ws.ID, u.ID, &from, &to, "", 10, loc)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,15 +91,14 @@ func TestUsageCountsTheDaysOfAZone(t *testing.T) {
 }
 
 // usageAt makes a turn of its own thread for the person at each of these moments.
-func usageAt(t *testing.T, store *db.DB, userID string, moments ...time.Time) {
+func usageAt(t *testing.T, store *db.DB, workspaceID, userID string, moments ...time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	for _, at := range moments {
-		th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: "default", TargetID: "local-target", Title: "t", Harness: protocol.HarnessCodex, CreatedByUserID: userID, Visibility: "workspace"})
+		th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: workspaceID, TargetID: "local-target", Title: "t", Harness: protocol.HarnessCodex, CreatedByUserID: userID, Visibility: "workspace"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
 		tr, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: userID, UserMessage: "x", Harness: protocol.HarnessCodex, Status: protocol.TurnStatusCompleted})
 		if err != nil {
 			t.Fatal(err)

@@ -12,7 +12,7 @@ No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their 
 
 ### Is it open source?
 
-Yes, MIT licensed. The repository is [SnowingFox/ton618](https://github.com/SnowingFox/ton618).
+Yes, MIT licensed. The repository is [universeio/ton618](https://github.com/universeio/ton618).
 
 ### Do I need Docker?
 
@@ -22,11 +22,15 @@ The [quickstart](/docs/get-started/quickstart) uses Docker Compose to run the se
 
 ### Can I use my Claude or ChatGPT subscription?
 
-Yes, on a device. A signed-in Claude Code or Codex CLI appears as a `subscription` route in the model picker, with its 5-hour and 7-day windows. ton618 never charges for those tokens. Cloud sandboxes do not support these subscription routes, even with web sign-in. See [Models & routes](/docs/get-started/models).
+Yes, on your own device. A signed-in Claude Code or Codex CLI appears in **Settings → Models & Connections** as **Found**. After you select **Connect**, its models are in the picker, with the 5-hour and 7-day windows. ton618 never charges for those tokens. Cloud sandboxes don't support subscriptions. SuperGrok and X Premium work too, through OpenCode. See [Models & routes](/docs/get-started/models).
+
+### Can I start without a subscription or a key?
+
+Yes, on hosted ton618. Everybody has a small [free allowance](/docs/get-started/models#free-allowance) of Official models each month.
 
 ### Can I use my own API keys?
 
-Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a device or in a Cloud sandbox.
+Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a device or in a Cloud sandbox. An admin can also add keys for the whole workspace.
 
 ## Threads and captains
 
@@ -48,7 +52,7 @@ Yes. Choose a [Workstream](/docs/agent/workstreams) when a feature or ongoing go
 
 ### Can agents approve their own plans?
 
-No. Approvals, plans and questions need a human; the server refuses those decisions from agent turn tokens.
+No. Approvals, plans and questions need a human; the server refuses those decisions from agent turn tokens. Budgets, deletions and a few other decisions work [only in the app](/docs/account/security#only-in-the-app).
 
 ### Can my agents use a browser?
 
@@ -56,14 +60,18 @@ Yes, through the [embedded browser](/docs/workspace/browser) in the desktop app.
 
 ### Are ton618 issues GitHub Issues?
 
-No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub issues into it, and captains can answer mentions on GitHub issues through the [GitHub trigger](/docs/integrations/github#issue-and-pr-mentions).
+No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub issues into it, and an agent can answer mentions on GitHub issues through the [GitHub trigger](/docs/integrations/github#issue-and-pr-mentions).
+
+### Does ton618 work with GitLab?
+
+Not as a Git host. A server works with one Git host, GitHub by default. A repository from another host can be a [folder on your own computer](/docs/workspace/projects#folder-on-a-machine), where git uses its own login. It can't run in Cloud.
 
 ## Machines and billing
 
 ### Where does my code run?
 
-Choose a local repository, a paired device, an SSH host or a Cloud sandbox for the thread. The server needs a checkout only when it also runs the thread.
+On a paired device, on an SSH host, on the computer that runs the server, or in a Cloud sandbox. You choose for each thread. The server needs a checkout only when it also runs the thread.
 
 ### Does an idle Cloud sandbox cost money?
 
-Only for a short time. A sandbox counts while it runs. By default it ends five minutes after its last turn, and an ended or paused sandbox costs nothing. An open terminal or desktop keeps it awake while you use it, and for 30 minutes after the last input or output. A program that runs on in the terminal keeps it for up to four hours after your last key. Your next message starts a new one, or wakes the paused one. Before an idle sandbox ends, ton618 pushes your work to the thread's branch. `ton cloud list` shows how long each one ran and what it cost. See [`ton cloud`](/docs/cli/cloud).
+Only for a short time. A sandbox counts while it runs. By default it is paused five minutes after its last turn, and a paused sandbox costs nothing. An open terminal or desktop keeps it awake while you use it, and for 30 minutes after the last input or output. A program that runs on in the terminal keeps it for up to four hours after your last key. Your next message wakes it. Before the pause, ton618 pushes your work to the thread's branch. `ton cloud list` shows how long each one ran and what it cost. See [`ton cloud`](/docs/cli/cloud).

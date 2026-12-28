@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  useCaptains,
+  useConnectorAgents,
   useCreateConnector,
   useUpdateConnector,
   type Connector,
@@ -50,10 +50,10 @@ export function ConnectorDialog({
   onClose: () => void;
 }): React.JSX.Element {
   const editing = state.mode === "edit";
-  const captainsQuery = useCaptains();
+  const agentsQuery = useConnectorAgents(); // the server takes no captain of the sidebar
   const create = useCreateConnector();
   const update = useUpdateConnector();
-  const bots = (captainsQuery.data ?? []).filter((b) => !b.archived);
+  const bots = (agentsQuery.data ?? []).filter((b) => !b.archived);
 
   const [draft, setDraft] = React.useState<ConnectorDraft>(() =>
     state.mode === "edit" ? draftFromConnector(state.connector) : emptyDraft(state.kind),
@@ -122,13 +122,13 @@ export function ConnectorDialog({
                 <Input id="conn-name" value={draft.name} onChange={(e) => set("name", e.target.value)} placeholder={kindLabel} />
               </Field>
               {!isWorkstreamsScope && (
-                <Field label="Bot that answers" htmlFor="conn-bot">
-                  {captainsQuery.isLoading ? (
+                <Field label="Agent that answers" htmlFor="conn-bot">
+                  {agentsQuery.isLoading ? (
                     <Skeleton className="h-[var(--button-height-default)] w-full" />
                   ) : (
                     <Select value={draft.botId || null} onValueChange={(v) => v && set("botId", String(v))}>
                       <SelectTrigger id="conn-bot" className="w-full">
-                        <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No bots yet" : "Pick a bot")}</SelectValue>
+                        <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No agents yet" : "Pick an agent")}</SelectValue>
                       </SelectTrigger>
                       <SelectContent className="flat-overlay">
                         {bots.map((b) => (

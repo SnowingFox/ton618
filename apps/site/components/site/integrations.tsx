@@ -10,7 +10,7 @@ export function Integrations() {
         eyebrow="Steer from anywhere"
         title="Work arrives where your team already talks."
         muted="Replies go back the same way."
-        link={{ href: docs("integrations/github"), label: "Integrations" }}
+        link={{ href: docs("integrations/lark"), label: "Integrations" }}
       />
       <SteerGrid className="mt-10" />
     </Section>

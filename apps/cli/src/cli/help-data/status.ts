@@ -29,7 +29,7 @@ export const FLEET_HELP_COMMAND: HelpCommand = {
   description: 'Show live fleet status across threads, bots, and active tasks',
   usageText: 'ton fleet [options]',
   options: [
-    ['--attention', 'Show only threads needing attention (approvals, questions, plans, errors)'],
+    ['--attention', 'Show only threads needing attention (approvals, questions, plans)'],
     ['--working', 'Show only running or waiting threads'],
     ['--stale', 'Show only threads marked running without a live active turn'],
     ['--captain <id>', 'Filter threads belonging to a bot (or "me" for $TON618_BOT_ID / $TON618_CAPTAIN_ID)'],

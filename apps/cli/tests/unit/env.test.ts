@@ -175,7 +175,7 @@ describe('ton env', () => {
 
     output.stderr = '';
     expect(await runCli(ton('env', 'edit', '--file', invalid), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('is not a valid setup.json:');
+    expect(output.stderr).toContain('is not a valid environment file:');
     expect(output.stderr).toContain('- format_version must be 1 (got 2)');
     expect(output.stderr).toContain('- repositories[0].url is required');
     expect(output.stderr).toContain('- startup[0].command is required');
@@ -187,7 +187,7 @@ describe('ton env', () => {
 
     output.stderr = '';
     expect(await runCli(ton('env', 'edit'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton env edit --file <setup.json>');
+    expect(output.stderr).toContain('Usage: ton env edit --file <file>');
     expect(requests).toHaveLength(0);
   });
 

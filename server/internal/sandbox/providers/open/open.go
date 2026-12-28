@@ -30,6 +30,8 @@ type Config struct {
 	UserAgent string
 	Transport http.RoundTripper // netguard's, where the address may only be public
 	Poll      time.Duration     // tests
+	ReadTime  time.Duration     // tests
+	WorkTime  time.Duration     // tests
 }
 
 // Driver talks to one provider.
@@ -38,6 +40,8 @@ type Driver struct {
 	base   string
 	client *http.Client
 	poll   time.Duration
+	// readTime is how long one question may take, workTime how long any call may, when whoever asks has set no end.
+	readTime, workTime time.Duration
 
 	mu    sync.Mutex
 	caps  wireCaps
@@ -52,6 +56,9 @@ const (
 	askTime  = 5 * time.Second
 	askAgain = 30 * time.Second
 )
+
+// Learned implements sandbox.CapabilityLearner.
+func (d *Driver) Learned() bool { return d.known() }
 
 func (d *Driver) known() bool {
 	d.mu.Lock()
@@ -111,9 +118,15 @@ func New(cfg Config) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Driver{cfg: cfg, base: base, poll: cfg.Poll}
+	d := &Driver{cfg: cfg, base: base, poll: cfg.Poll, readTime: cfg.ReadTime, workTime: cfg.WorkTime}
 	if d.poll <= 0 {
 		d.poll = pollFirst
+	}
+	if d.readTime <= 0 {
+		d.readTime = readTime
+	}
+	if d.workTime <= 0 {
+		d.workTime = workTime
 	}
 	rt := cfg.Transport
 	if rt == nil {
@@ -181,8 +194,11 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 		_, _, err := d.page(ctx, meta, "ton618-check", "")
 		return err
 	})
-	caps := d.Capabilities()
-	res.LatencyMS, res.Caps = time.Since(t0).Milliseconds(), &caps
+	res.LatencyMS = time.Since(t0).Milliseconds()
+	if d.known() { // else what the last check stored stays
+		caps := d.Capabilities()
+		res.Caps = &caps
+	}
 	return res
 }
 
@@ -199,4 +215,6 @@ var (
 	_ sandbox.Driver      = (*Driver)(nil)
 	_ sandbox.Snapshotter = (*Driver)(nil)
 	_ sandbox.FileWriter  = (*Driver)(nil)
+
+	_ sandbox.CapabilityLearner = (*Driver)(nil)
 )

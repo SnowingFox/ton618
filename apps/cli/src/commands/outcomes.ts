@@ -549,7 +549,7 @@ export const runOutcomesCommand = async (
     case 'track-metric':
     case 'create': {
       const metric = optString(options.metric) ?? (rest.join(' ').trim() || undefined);
-      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N --budget-tiers '...' --machine cloud:medium|local --proof '...'");
+      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N --budget-tiers '...' --machine cloud:large|local --proof '...'");
       const direction = optString(options.direction) ?? 'lower';
       if (!['lower', 'higher', 'down', 'up'].includes(direction)) throw new SilentError('--direction is lower or higher');
       const budget = parseBudget(optString(options.budget));

@@ -104,7 +104,7 @@ func (s *Service) serviceAdmission(e *svcEntry) db.CloudServiceAdmission {
 func (s *Service) sizeAt(e *svcEntry, id string) Size {
 	size, ok := s.sizeFor(e, id)
 	if !ok {
-		size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
+		size, _ = s.sizeFor(e, s.cfg.DefaultSize)
 	}
 	return size
 }

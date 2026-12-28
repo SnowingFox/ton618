@@ -39,6 +39,27 @@ describe("environment draft", () => {
     expect(draftToSpec(specToDraft(SPEC), SPEC)).toEqual(SPEC);
   });
 
+  test("what a setup file owns goes back as it came, and the rest can change", () => {
+    const task = { name: "api", command: "make run ", cwd: "/workspace/app", port: 8080, repo: "https://github.com/acme/app.git" };
+    const command = { name: "check", command: "make check", repo: "https://github.com/acme/app.git" };
+    const scripts = { initialize: "make all\n" };
+    const spec: EnvironmentSpec = {
+      ...SPEC,
+      repositories: [{ url: "https://github.com/acme/app.git", scripts, timeouts: { initialize: 900 }, prebuild: true, source: "repo", sourceRef: "a1" }],
+      startup: [task, ...SPEC.startup!],
+      commands: [command],
+    };
+    const draft = specToDraft(spec);
+    draft.size = "small";
+    draft.image = "team/base:2";
+    const out = draftToSpec(draft, spec);
+    expect(out.repositories[0]).toEqual({ url: "https://github.com/acme/app.git", scripts, timeouts: { initialize: 900 }, prebuild: true });
+    expect(out.startup).toEqual([task, ...SPEC.startup!]);
+    expect(out.commands).toEqual([command]);
+    expect([out.size, out.image]).toEqual(["small", "team/base:2"]);
+    expect(draftsEqual(draft, specToDraft(spec))).toBe(false);
+  });
+
   test("blank optional fields are left out of the spec", () => {
     const draft = specToDraft({ format_version: 1, repositories: [], prebuild: { enabled: false } });
     draft.repositories.push({ ...emptyRepoDraft(), url: " https://github.com/acme/x.git " });

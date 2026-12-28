@@ -1,20 +1,21 @@
 ---
 title: Fleet
-description: One board for every thread, captain and background task, grouped by what needs you.
+description: One board for every thread, captain and background task, with what works, waits and rests.
 icon: LayoutGrid
 ---
 
 The **Fleet** page (`/fleet`) is the control tower: every thread in the workspace, grouped by state, with the captains that coordinate them and the background tasks they run.
 
-<Screenshot src="fleet.webp" alt="The Fleet board: Working, Needs you, Waiting and Idle tiles, the captains with their crew counts, background tasks and the thread list" />
+<Screenshot src="fleet.webp" alt="The Fleet board: Working, Waiting and Idle tiles, the captains with their crew counts, background tasks and the thread list" />
 
 ## What's on it
 
-- **Tiles**: counts for *Working*, *Needs you*, *Waiting* and *Idle*.
-- **Needs you**: threads stopped on a gate or an error. This is the list to empty.
-- **Captains**: each captain with its crew, and a needs-you flag when any crew is blocked.
+- **Tiles**: counts for *Working*, *Waiting* and *Idle*. Click one to filter the thread list, and again to show all.
+- **Captains**: each captain with how many crew it has and how many are active.
 - **Active background tasks**: subagents, shells and monitors running anywhere.
-- **Threads**: everything else, filterable with the *All / Working / Needs you / Waiting / Idle* pills.
+- **Threads**: every thread, working ones first, then waiting ones. Filter it with *All / Working / Waiting / Idle*.
+
+**Waiting** is the list to empty: these threads go on once you decide. Questions on issues are in [Issues](/docs/agent/issues#needs-you-asks) and under **Needs you** in a captain's chat.
 
 ## States
 
@@ -22,8 +23,9 @@ The **Fleet** page (`/fleet`) is the control tower: every thread in the workspac
 | --- | --- |
 | Working | `running` |
 | Waiting | `awaiting_approval`, `awaiting_question`, `awaiting_plan` |
-| Needs you | the waiting statuses plus `error` |
-| Idle | `idle`, `archived` |
+| Idle | `idle` |
+
+A thread whose last turn failed (`error`) is in none of these groups. It stays in the list under *All* and doesn't count as waiting for you.
 
 ## From the CLI
 

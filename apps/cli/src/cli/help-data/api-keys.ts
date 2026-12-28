@@ -20,7 +20,7 @@ export const API_KEYS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Keys for scripts',
       examples: [
-        ['ton api-keys create ci --scope gateway,threads --expires-days 30', 'A 30-day key for CI.'],
+        ['ton api-keys create ci --scope gateway,threads,read --expires-days 30', 'A 30-day key for CI.'],
         ['ton api-keys create ci --json | jq -r .secret', 'Capture only the secret.'],
         ['TON618_TOKEN=ton_sk_… ton whoami', 'Check what a key can do.'],
       ],
