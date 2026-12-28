@@ -180,6 +180,7 @@ export const queryKeys = {
   },
   captains: {
     all: ["captains"] as const,
+    connectors: ["captains", "connectors"] as const,
     crew: (captainId: string) => ["captains", captainId, "crew"] as const,
     crewUsage: (captainId: string) =>
       ["captains", captainId, "crew", "usage"] as const,

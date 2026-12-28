@@ -67,6 +67,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 
 	// TON-228: a workstream stays a workstream, and its people change through
 	// PUT /api/workstreams/{id}/members (which also hands over crew and drops queued messages).
+	if protocol.IsConnectorAgent(existing) {
+		if (in.IsCaptain != nil && !*in.IsCaptain) || (in.CaptainID != nil && strings.TrimSpace(*in.CaptainID) != "") {
+			writeError(w, http.StatusBadRequest, "validation_error", "a managed connector agent is always a captain; delete or archive it instead")
+			return
+		}
+	}
 	if protocol.IsWorkstream(existing) {
 		if (in.IsCaptain != nil && !*in.IsCaptain) || (in.CaptainID != nil && strings.TrimSpace(*in.CaptainID) != "") {
 			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a team captain; archive it instead")

@@ -110,7 +110,7 @@ func TestLarkRegistrationEndpointsCreateConnector(t *testing.T) {
 
 	bot, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Atlas",
-		Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindConnector,
 	})
 	if err != nil {
 		t.Fatalf("create bot: %v", err)

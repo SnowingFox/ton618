@@ -124,7 +124,7 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 
 	bot, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Conn Bot",
-		Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindConnector,
 	})
 	if err != nil {
 		t.Fatalf("create bot: %v", err)
@@ -291,8 +291,9 @@ func TestConnectorsAreCaptainOnly(t *testing.T) {
 		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), out.ID) })
 		return out
 	}
-	captain := mk(protocol.Thread{Title: "Captain", IsCaptain: true})
-	crew := mk(protocol.Thread{Title: "Crew", CaptainID: captain.ID})
+	regularCaptain := mk(protocol.Thread{Title: "Regular Captain", IsCaptain: true})
+	connectorAgent := mk(protocol.Thread{Title: "Connector Agent", IsCaptain: true, CaptainKind: protocol.CaptainKindConnector})
+	crew := mk(protocol.Thread{Title: "Crew", CaptainID: regularCaptain.ID})
 	plain := mk(protocol.Thread{Title: "Plain"})
 
 	body := func(botID string) string {
@@ -309,28 +310,36 @@ func TestConnectorsAreCaptainOnly(t *testing.T) {
 		}
 	}
 
-	rec := do(http.MethodPost, "/api/connectors", body(captain.ID))
+	// TON-605: regular sidebar captains cannot bind connectors — only managed connector agents can.
+	if rec := do(http.MethodPost, "/api/connectors", body(regularCaptain.ID)); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not_a_connector_agent") {
+		t.Fatalf("regular captain create = %d %s, want 422 not_a_connector_agent", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodPost, "/api/connectors/lark/register", `{"botId":"`+regularCaptain.ID+`"}`); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not_a_connector_agent") {
+		t.Fatalf("regular captain QR register = %d %s, want 422 not_a_connector_agent", rec.Code, rec.Body.String())
+	}
+
+	rec := do(http.MethodPost, "/api/connectors", body(connectorAgent.ID))
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("captain create = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("connector agent create = %d %s", rec.Code, rec.Body.String())
 	}
 	var created protocol.Connector
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), created.ID) })
 
-	// Re-pointing the connector at a crew thread is refused too.
+	// Re-pointing the connector at a crew thread or regular captain is refused too.
 	if rec := do(http.MethodPatch, "/api/connectors/"+created.ID, `{"botId":"`+crew.ID+`"}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("PATCH to crew = %d %s, want 422", rec.Code, rec.Body.String())
 	}
-	if got, _ := store.GetConnector(ctx, created.ID); got.BotID != captain.ID {
+	if rec := do(http.MethodPatch, "/api/connectors/"+created.ID, `{"botId":"`+regularCaptain.ID+`"}`); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not_a_connector_agent") {
+		t.Fatalf("PATCH to regular captain = %d %s, want 422 not_a_connector_agent", rec.Code, rec.Body.String())
+	}
+	if got, _ := store.GetConnector(ctx, created.ID); got.BotID != connectorAgent.ID {
 		t.Fatalf("connector moved to %s", got.BotID)
 	}
 
-	// Demoting the captain pauses its connectors.
-	if rec := do(http.MethodPatch, "/api/threads/"+captain.ID, `{"isCaptain":false}`); rec.Code != http.StatusOK {
-		t.Fatalf("demote = %d %s", rec.Code, rec.Body.String())
-	}
-	if got, _ := store.GetConnector(ctx, created.ID); got.Enabled {
-		t.Fatal("a demoted captain's connector should be paused")
+	// Managed connector agents cannot be demoted to plain threads.
+	if rec := do(http.MethodPatch, "/api/threads/"+connectorAgent.ID, `{"isCaptain":false}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("demote connector agent = %d %s, want 400", rec.Code, rec.Body.String())
 	}
 }
 
@@ -369,7 +378,7 @@ func TestConnectorBoundGroupValidationAndListGroups(t *testing.T) {
 
 	bot, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
-		Title: "Payments", Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		Title: "Payments", Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindConnector,
 	})
 	if err != nil {
 		t.Fatalf("create captain: %v", err)

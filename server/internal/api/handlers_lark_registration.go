@@ -110,6 +110,10 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", errWorkstreamUsesWorkspaceLarkBot.Error())
 			return
 		}
+		if !protocol.IsConnectorAgent(bot) {
+			writeBotValidationError(w, errNotConnectorAgent{threadID: botID})
+			return
+		}
 		namePreset = connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title))
 	}
 
@@ -209,7 +213,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		if !s.userCanManageBot(ctx, workspaceID, userID, botID) {
 			return "", errors.New("you don't have permission to manage connectors for this captain")
 		}
-		if err := s.checkBotConnectorNotWorkstreamLark(ctx, botID); err != nil {
+		if err := s.validateConnectorAgent(ctx, workspaceID, botID); err != nil {
 			return "", err
 		}
 	}
