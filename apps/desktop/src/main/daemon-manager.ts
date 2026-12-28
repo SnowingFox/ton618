@@ -402,9 +402,11 @@ export class DaemonManager {
    */
   async stopService(serverUrl?: string): Promise<void> {
     const target = this.serviceTargetUrl(serverUrl);
-    if (!this.serviceMode) {
+    if (!this.serviceMode || target) {
       const report = await this.service.status(target);
-      if (!(report?.paired && report.managedBy === "desktop" && report.serviceStatus.installed)) return;
+      if (!report?.paired || !report.serviceStatus.installed) return;
+      if (target && !sameServerUrl(report.server, target)) return;
+      if (!this.serviceMode && report.managedBy !== "desktop") return;
     }
     this.stopServicePoll();
     await this.service.stop(target);
@@ -418,7 +420,11 @@ export class DaemonManager {
     this.stopServicePoll();
     const target = this.serviceTargetUrl(serverUrl);
     const report = await this.service.status(target);
-    if (report?.paired && report.managedBy === "desktop") {
+    if (
+      report?.paired &&
+      report.managedBy === "desktop" &&
+      (!target || sameServerUrl(report.server, target))
+    ) {
       await this.service.uninstall(target);
     }
     this.serviceMode = false;

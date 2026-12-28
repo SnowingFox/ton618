@@ -76,34 +76,48 @@ func (s *daemonSession) watchLiveness(quiet, probeWait time.Duration) {
 	}
 }
 
-// answers asks the server for a sign of life. Only the answer to this very question counts: a message from before the sleep
-// may still wait to be read.
+// answers asks the server for a sign of life. Each caller registers its own waiter keyed by the
+// unique ping payload, so concurrent probes (sleep + liveness) never steal or discard each other's pongs.
 func (s *daemonSession) answers(within time.Duration) bool {
 	question := uuid.NewString()
+	ch := make(chan struct{})
+	s.pongMu.Lock()
+	if s.pongWaiters == nil {
+		s.pongWaiters = make(map[string]chan struct{})
+	}
+	s.pongWaiters[question] = ch
+	s.pongMu.Unlock()
+	defer func() {
+		s.pongMu.Lock()
+		delete(s.pongWaiters, question)
+		s.pongMu.Unlock()
+	}()
+
 	timeout := time.NewTimer(within)
 	defer timeout.Stop()
 	if s.conn.WriteControl(websocket.PingMessage, []byte(question), time.Now().Add(within)) != nil {
 		return false
 	}
-	for {
-		select {
-		case answer := <-s.pongs:
-			if answer == question {
-				return true
-			}
-		case <-timeout.C:
-			return false
-		case <-s.ctx.Done():
-			return false
-		}
+	select {
+	case <-ch:
+		return true
+	case <-timeout.C:
+		return false
+	case <-s.ctx.Done():
+		return false
 	}
 }
 
 // heardPong runs in the session's read loop and never waits.
 func (s *daemonSession) heardPong(answer string) error {
-	select {
-	case s.pongs <- answer:
-	default:
+	s.pongMu.Lock()
+	ch, ok := s.pongWaiters[answer]
+	if ok {
+		delete(s.pongWaiters, answer)
+	}
+	s.pongMu.Unlock()
+	if ok {
+		close(ch)
 	}
 	return nil
 }

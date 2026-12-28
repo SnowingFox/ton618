@@ -277,6 +277,9 @@ func runStop(args []string) int {
 func stopTarget(t daemonTarget) (bool, int) {
 	stopped := false
 	if mgr, err := openServiceManager(t.Label); err == nil {
+		if err := verifyServiceOwnership(mgr, t); err != nil {
+			return false, fatalf("stop: %v", err)
+		}
 		switch err := mgr.Stop(); {
 		case err == nil:
 			fmt.Printf("Stopped %s. It stays off, also after a restart, until `ton618-daemon start`.\n", mgr.Describe())
@@ -340,6 +343,12 @@ func runUninstall(args []string) int {
 	if code, ok := f.parse(args); !ok {
 		return code
 	}
+	releaseLock, lockErr := acquireRegistryLock(context.Background())
+	if lockErr != nil {
+		return fatalf("uninstall: %v", lockErr)
+	}
+	defer releaseLock()
+
 	targets, matched, err := resolveServiceTargets(f.fs, *f.configPath, *f.label, *f.server)
 	if err != nil {
 		return fatalf("uninstall: %v", err)
@@ -366,6 +375,9 @@ func runUninstall(args []string) int {
 
 func uninstallTarget(t daemonTarget, keepPairing bool) int {
 	if mgr, err := openServiceManager(t.Label); err == nil {
+		if err := verifyServiceOwnership(mgr, t); err != nil {
+			return fatalf("uninstall: %v", err)
+		}
 		st, _ := mgr.Status()
 		if err := mgr.Uninstall(); err != nil {
 			return fatalf("uninstall: %v", err)
@@ -523,6 +535,19 @@ func runInstall(args []string) int {
 		return code
 	}
 	token := strings.TrimSpace(os.Getenv("TON618_NODE_TOKEN"))
+	releaseLock, lockErr := acquireRegistryLock(context.Background())
+	if lockErr != nil {
+		return fatalf("install: %v", lockErr)
+	}
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			releaseLock()
+		}
+	}
+	defer unlock()
+
 	var target daemonTarget
 	if token != "" {
 		srv := strings.TrimRight(strings.TrimSpace(*f.server), "/")
@@ -584,6 +609,7 @@ func runInstall(args []string) int {
 			}
 		}
 	}
+	unlock()
 	if *wait > 0 {
 		ctx, stop := signalContext()
 		_ = waitConnected(ctx, mgr, statePathFor(cfgPath), "", *wait, io.Discard)

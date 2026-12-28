@@ -597,8 +597,10 @@ type daemonSession struct {
 	drainCh   chan struct{} // closed on node.drain
 	drainOnce sync.Once
 
-	pongs    chan string  // the newest answer to a question of answers
-	lastRead atomic.Int64 // unix nano of last frame read from server
+	pongs       chan string                // kept for struct-literal compatibility in tests
+	pongMu      sync.Mutex                 // guards pongWaiters
+	pongWaiters map[string]chan struct{}   // per-probe pong waiters keyed by ping payload
+	lastRead    atomic.Int64               // unix nano of last frame read from server
 }
 
 func (s *daemonSession) writeFrame(f Frame) error {

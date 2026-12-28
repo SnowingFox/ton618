@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeMgr struct {
@@ -336,5 +339,160 @@ func TestMultiServerIsolationAndLifecycle(t *testing.T) {
 	}
 	if m := managers["ai.ton618.daemon.custom"]; m == nil || !m.installed || m.spec.ConfigPath != customCfg {
 		t.Fatalf("expected custom service label to stay pinned to %s", customCfg)
+	}
+}
+
+func TestMultiServerOverridesNeverSplitAcrossServers(t *testing.T) {
+	for _, mode := range []string{"server_and_label", "server_and_config", "inherited_other_config"} {
+		t.Run(mode, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("TON618_DAEMON_CONFIG", "")
+			t.Setenv("TON618_SERVICE_LABEL", "")
+
+			managers := map[string]*fakeMgr{}
+			oldOpen, oldBin := openServiceManager, resolveDaemonBinary
+			openServiceManager = func(label string) (serviceManager, error) {
+				if managers[label] == nil {
+					managers[label] = &fakeMgr{label: label}
+				}
+				return managers[label], nil
+			}
+			resolveDaemonBinary = func() (string, error) { return "/fake/ton618-daemon", nil }
+			t.Cleanup(func() { openServiceManager, resolveDaemonBinary = oldOpen, oldBin })
+
+			t.Setenv("TON618_NODE_TOKEN", "tok-alpha")
+			if rc, _ := captureStdout(t, func() int {
+				return runInstall([]string{"--server", "https://alpha.example", "--node-id", "alpha", "--managed-by", "desktop", "--wait", "0"})
+			}); rc != 0 {
+				t.Fatalf("install alpha: %d", rc)
+			}
+			t.Setenv("TON618_NODE_TOKEN", "tok-beta")
+			if rc, _ := captureStdout(t, func() int {
+				return runInstall([]string{"--server", "https://beta.example", "--node-id", "beta", "--managed-by", "desktop", "--wait", "0"})
+			}); rc != 0 {
+				t.Fatalf("install beta: %d", rc)
+			}
+			t.Setenv("TON618_NODE_TOKEN", "")
+
+			alphaCfg := legacyDefaultConfigPath()
+			betaCfg := perServerConfigPath("beta.example")
+			betaLabel := perServerLabel(defaultServiceLabel, "beta.example")
+			args := []string{"--server", "https://beta.example"}
+			wantExit := 0
+			switch mode {
+			case "server_and_label":
+				args = append(args, "--label", betaLabel)
+			case "server_and_config":
+				args = append(args, "--config", betaCfg)
+			case "inherited_other_config":
+				t.Setenv("TON618_DAEMON_CONFIG", alphaCfg)
+				wantExit = 1
+			}
+			rc := runUninstall(args)
+			if rc != wantExit {
+				t.Fatalf("mode %s: exit=%d, want %d", mode, rc, wantExit)
+			}
+			// Alpha must NEVER be touched in any mode.
+			if _, err := os.Stat(alphaCfg); err != nil || !managers[defaultServiceLabel].running {
+				t.Fatalf("mode %s touched alpha: cfgErr=%v running=%v", mode, err, managers[defaultServiceLabel].running)
+			}
+			if wantExit == 0 {
+				if _, err := os.Stat(betaCfg); !os.IsNotExist(err) || managers[betaLabel].running {
+					t.Fatalf("mode %s left beta behind: cfgErr=%v running=%v", mode, err, managers[betaLabel].running)
+				}
+			}
+		})
+	}
+}
+
+func TestDefaultPortCanonicalizationMatchesExistingPairing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TON618_DAEMON_CONFIG", "")
+	t.Setenv("TON618_SERVICE_LABEL", "")
+	oldOpen, oldBin := openServiceManager, resolveDaemonBinary
+	openServiceManager = func(label string) (serviceManager, error) { return &fakeMgr{label: label}, nil }
+	resolveDaemonBinary = func() (string, error) { return "/fake/ton618-daemon", nil }
+	t.Cleanup(func() { openServiceManager, resolveDaemonBinary = oldOpen, oldBin })
+
+	if err := writeSavedConfig(legacyDefaultConfigPath(), savedConfig{
+		Server: "https://one.example:443", NodeID: "cli-one", Token: "tok-cli", Kind: "device",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TON618_NODE_TOKEN", "tok-desk")
+	if rc, _ := captureStdout(t, func() int {
+		return runInstall([]string{"--server", "https://one.example", "--node-id", "desk-one", "--managed-by", "desktop", "--wait", "0"})
+	}); rc != 4 {
+		t.Fatalf("expected exit 4 when saved CLI pairing uses explicit :443, got %d", rc)
+	}
+}
+
+func TestPairReResolvesAfterApprovalUnderRegistryLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TON618_DAEMON_CONFIG", "")
+	t.Setenv("TON618_SERVICE_LABEL", "")
+	t.Setenv("TON618_NODE_TOKEN", "")
+
+	managers := map[string]*fakeMgr{}
+	oldOpen, oldBin := openServiceManager, resolveDaemonBinary
+	openServiceManager = func(label string) (serviceManager, error) {
+		if managers[label] == nil {
+			managers[label] = &fakeMgr{label: label}
+		}
+		return managers[label], nil
+	}
+	resolveDaemonBinary = func() (string, error) { return "/fake/ton618-daemon", nil }
+	t.Cleanup(func() { openServiceManager, resolveDaemonBinary = oldOpen, oldBin })
+
+	pollStarted := make(chan struct{})
+	releasePoll := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/devices/pair/start":
+			_ = json.NewEncoder(w).Encode(pairStartResponse{PairingID: "p1", Approved: true})
+		case "/api/devices/pair/poll":
+			close(pollStarted)
+			<-releasePoll
+			_ = json.NewEncoder(w).Encode(pairPollResponse{Status: "approved", NodeID: "cli-node", Token: "tok-cli"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pairDone := make(chan int, 1)
+	go func() {
+		pairDone <- runPairTo([]string{"--server", srv.URL, "--no-run"}, io.Discard)
+	}()
+
+	select {
+	case <-pollStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pair never reached poll")
+	}
+
+	// While CLI pair waits for approval, Desktop claims the legacy slot for another server.
+	t.Setenv("TON618_NODE_TOKEN", "tok-desktop")
+	if rc, _ := captureStdout(t, func() int {
+		return runInstall([]string{"--server", "https://desktop.example", "--node-id", "desktop-node", "--managed-by", "desktop", "--wait", "0"})
+	}); rc != 0 {
+		t.Fatalf("desktop install exited %d", rc)
+	}
+
+	close(releasePoll)
+	if rc := <-pairDone; rc != 0 {
+		t.Fatalf("cli pair exited %d", rc)
+	}
+
+	all := discoverDaemonTargets(defaultServiceLabel)
+	if len(all) != 2 {
+		t.Fatalf("expected 2 distinct pairings after concurrent pair/install, got %d", len(all))
+	}
+	deskCfg, err := loadSavedConfig(managers[defaultServiceLabel].spec.ConfigPath)
+	if err != nil || deskCfg.NodeID != "desktop-node" || deskCfg.Server != "https://desktop.example" {
+		t.Fatalf("desktop pairing was overwritten: %+v, err=%v", deskCfg, err)
 	}
 }

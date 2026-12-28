@@ -128,3 +128,59 @@ func TestDaemonLivenessProbeKeepsHealthyServerAlive(t *testing.T) {
 		t.Fatalf("expected healthy server to stay on 1 connection across probes, got %d", got)
 	}
 }
+
+func TestDaemonConcurrentOutOfOrderPongsBothSucceed(t *testing.T) {
+	wsUpgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	pings := make(chan string, 2)
+	serverConn := make(chan *websocket.Conn, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := wsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.SetPingHandler(func(payload string) error { pings <- payload; return nil })
+		serverConn <- c
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	c, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	peer := <-serverConn
+
+	sess := &daemonSession{ctx: t.Context(), conn: c}
+	c.SetPongHandler(sess.heardPong)
+	go func() {
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	results := make(chan bool, 2)
+	go func() { results <- sess.answers(time.Second) }()
+	first := <-pings
+	go func() { results <- sess.answers(time.Second) }()
+	second := <-pings
+
+	// Reply in reverse order (second before first).
+	if err := peer.WriteControl(websocket.PongMessage, []byte(second), time.Now().Add(250*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.WriteControl(websocket.PongMessage, []byte(first), time.Now().Add(250*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if r1, r2 := <-results, <-results; !r1 || !r2 {
+		t.Fatalf("expected both concurrent probes to succeed with reversed pongs, got %v, %v", r1, r2)
+	}
+}
