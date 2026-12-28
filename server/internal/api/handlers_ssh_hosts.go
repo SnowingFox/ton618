@@ -207,7 +207,7 @@ func (s *Server) handleCreateSSHHost(w http.ResponseWriter, r *http.Request) {
 	})
 	s.broadcastSSHHost(tgt, dev)
 	go s.probeSSHHostAsync(tgt.ID)
-	writeJSON(w, http.StatusCreated, map[string]any{"device": s.pairedDeviceJSON(dev), "target": tgt})
+	writeJSON(w, http.StatusCreated, map[string]any{"device": s.pairedDeviceWithOwner(r.Context(), dev), "target": tgt})
 }
 
 // PUT /api/devices/{nodeId}/ssh-key {privateKey, passphrase?, hostKey}
@@ -300,7 +300,7 @@ func (s *Server) handleSetSSHHostKey(w http.ResponseWriter, r *http.Request) {
 	fresh, _ := s.db.GetSSHHostDevice(r.Context(), dev.NodeID)
 	s.broadcastSSHHost(updated, fresh)
 	go s.probeSSHHostAsync(tgt.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"device": s.pairedDeviceJSON(fresh), "target": updated})
+	writeJSON(w, http.StatusOK, map[string]any{"device": s.pairedDeviceWithOwner(r.Context(), fresh), "target": updated})
 }
 
 // deleteSSHHost removes an SSH host for DELETE /api/devices/{nodeId}: unlike a computer, an SSH
@@ -344,7 +344,7 @@ func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request, caller au
 	revoked := dev
 	now := time.Now().UTC()
 	revoked.RevokedAt = &now
-	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(revoked))
+	writeJSON(w, http.StatusOK, s.pairedDeviceWithOwner(r.Context(), revoked))
 }
 
 func (s *Server) broadcastSSHHost(tgt protocol.ExecutionTarget, dev db.PairedDeviceRow) {

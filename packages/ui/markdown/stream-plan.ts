@@ -1,5 +1,5 @@
 import { MOTION_TEXT_MS } from "../lib/motion"
-import { laidEnd, pieceEnd, wholeEnd } from "./stream-cut"
+import { laidEnd, pieceEnd, visualWidth, wholeEnd } from "./stream-cut"
 import { StreamBlocks, type StreamPart } from "./stream-parts"
 
 /** A piece of streamed text that fades in as one (TON-389). */
@@ -15,11 +15,11 @@ export interface StreamPiece {
 /** A word or link that is not finished waits this long for its end, from when its first character came. */
 export const HOLD_MS = 250
 /** A burst comes out over about this many frames, each with a piece of its own. */
-const MAX_PIECES = 6
+const MAX_PIECES = 8
 const FRAME_MS = 16
 const SMALLEST_PIECE = 3
 /** Text that comes in at once goes on screen line by line at least. */
-const LARGEST_PIECE = 60
+const LARGEST_PIECE = 56
 /** However much comes in at once. */
 const MOST_AT_ONCE = 200
 
@@ -103,8 +103,10 @@ export class StreamPlan {
     const length = streaming ? Math.max(this.length, laidEnd(content, tail, late)) : content.length
     const ready = !streaming || late ? length : Math.max(this.ready, Math.min(length, wholeEnd(content, length, this.ready, tail)))
     if (ready <= this.ready && length <= this.length) return
-    const frames = Math.min(MAX_PIECES, Math.max(2, Math.round((now - this.grewAt) / FRAME_MS)))
-    const waiting = ready - this.ready
+    const frames = this.grewAt
+      ? Math.min(MAX_PIECES, Math.max(2, Math.round((now - this.grewAt) / FRAME_MS)))
+      : MAX_PIECES
+    const waiting = visualWidth(content.slice(this.ready, ready))
     const size = Math.max(Math.min(LARGEST_PIECE, Math.max(SMALLEST_PIECE, waiting / frames)), waiting / MOST_AT_ONCE)
     const starts: number[] = []
     for (let at = this.ready; at < ready; at = pieceEnd(content, at, size, ready)) starts.push(at)

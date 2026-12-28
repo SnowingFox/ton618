@@ -9,6 +9,7 @@ import { useShellStore } from "../stores/shell-store";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { resetCloudManualSleepState } from "./cloud-manual-sleep";
+import { syncActiveWorkspaceRoleToAdminState } from "./admin-access";
 import { queryKeys } from "./keys";
 import { dropThreadRefreshes } from "./thread-refresh";
 import { clearThreadSnapshots } from "./thread-snapshots";
@@ -324,5 +325,7 @@ export function syncAuthIdentityToClientState(
         store.setActiveWorkspaceId(nextWorkspaceId);
       }
     }
+  } else {
+    syncActiveWorkspaceRoleToAdminState(me, queryClient);
   }
 }

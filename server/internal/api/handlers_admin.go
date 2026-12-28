@@ -21,6 +21,7 @@ func (s *Server) mountAdminRoutes(api chi.Router) {
 	api.Route("/admin", func(r chi.Router) {
 		r.Use(s.requireAdmin)
 		r.Get("/overview", s.handleAdminOverview)
+		r.Get("/usage-overview", s.handleAdminUsageOverview)
 		r.Get("/machines", s.handleAdminMachines)
 		r.Get("/machines/{id}/metrics", s.handleAdminMachineMetrics)
 		r.Get("/events", s.handleAdminEvents)

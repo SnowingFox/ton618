@@ -57,6 +57,10 @@ describe("decision primary (TON-181)", () => {
       "projects/project-access-row.tsx",
       // A project's drawer: "Open project" is its one next step (TON-408).
       "projects/project-drawer.tsx",
+      // Feishu/Lark connected dialog & inline success card: one clear next-step CTA ("Open chat in Feishu" or "Done", TON-602).
+      "settings/connectors/lark-connected-moment.tsx",
+      "settings/connectors/lark-connect-dialog.tsx",
+      "settings/connectors/captain-lark-pane.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

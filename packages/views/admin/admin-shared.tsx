@@ -66,6 +66,8 @@ export interface KpiTileSpec {
   format: (value: number) => string;
   /** Second line (`p95 4.8s · 120 samples`). */
   detail?: React.ReactNode;
+  /** Optional secondary detail line so narrow viewports never clip metered totals. */
+  detail2?: React.ReactNode;
   /** Optional 0..1 meter under the value (memory vs cap). */
   meter?: number | null;
   tone?: "default" | "danger";
@@ -117,10 +119,23 @@ export function KpiGrid({
             ) : (
               <>
                 {tile.meter !== undefined && tile.meter !== null && <Meter share={tile.meter} className="w-12 shrink-0" />}
-                <span className="min-w-0 truncate">{tile.detail}</span>
+                <span
+                  className="min-w-0 truncate"
+                  title={typeof tile.detail === "string" ? tile.detail : undefined}
+                >
+                  {tile.detail}
+                </span>
               </>
             )}
           </span>
+          {!loading && tile.detail2 && (
+            <span
+              className="block h-4 min-w-0 truncate text-micro text-muted-foreground-3 tabular-nums"
+              title={typeof tile.detail2 === "string" ? tile.detail2 : undefined}
+            >
+              {tile.detail2}
+            </span>
+          )}
         </div>
       ))}
     </div>
@@ -529,15 +544,18 @@ export function IdText({ id, className }: { id?: string | null; className?: stri
 export function AdminNotice({
   title,
   children,
+  action,
 }: {
   title: string;
   children?: React.ReactNode;
+  action?: React.ReactNode;
 }): React.JSX.Element {
   return (
     <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-12 text-center shadow-card">
       <Link2 className="size-4 text-muted-foreground-3" />
       <span className="text-label font-medium text-foreground">{title}</span>
       {children && <span className="max-w-md text-caption text-muted-foreground-2">{children}</span>}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }

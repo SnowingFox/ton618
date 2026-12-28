@@ -37,6 +37,9 @@ import type {
   AdminRun,
   AdminStability,
   AdminTrace,
+  AdminUsageOverview,
+  AdminUsageRange,
+  AdminUsageScope,
   AuditLogEntry,
   GatewayRequestLog,
   MachineMetricsSeries,
@@ -119,6 +122,13 @@ export interface GrantCheckResult {
 }
 
 export type AdminRange = "24h" | "7d" | "30d";
+
+/** GET /api/admin/usage-overview */
+export interface AdminUsageOverviewQuery {
+  range?: AdminUsageRange;
+  scope?: AdminUsageScope;
+  tz?: string;
+}
 
 /** GET /api/admin/events */
 export interface ListAdminEventsParams {
@@ -473,6 +483,21 @@ export const billingAdminClientMethods = {
   ): Promise<AdminOverview> {
     return this.request<AdminOverview>("/api/admin/overview", {
       query: { range },
+      signal,
+    });
+  },
+
+  getAdminUsageOverview(
+    this: Ton618ApiTransport,
+    query: AdminUsageOverviewQuery = {},
+    signal?: AbortSignal,
+  ): Promise<AdminUsageOverview> {
+    return this.request<AdminUsageOverview>("/api/admin/usage-overview", {
+      query: {
+        range: query.range ?? "30d",
+        scope: query.scope ?? "workspace",
+        tz: query.tz,
+      },
       signal,
     });
   },

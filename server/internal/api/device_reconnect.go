@@ -152,7 +152,7 @@ func (s *Server) approveReconnect(ctx context.Context, caller auth.Principal, p 
 		})
 	}
 	s.broadcastPairing(decided)
-	return approvedPairing{Pairing: decided, Device: s.pairedDeviceJSON(device)}, nil
+	return approvedPairing{Pairing: decided, Device: s.pairedDeviceWithOwner(ctx, device)}, nil
 }
 
 // Why a computer that was here before got a new device id.
@@ -212,6 +212,7 @@ func (s *Server) addedAgain(caller auth.Principal, n db.PairedDeviceRow, rows []
 // deviceWithHistory is deviceForCaller plus the addedAgain hint, for one device.
 func (s *Server) deviceWithHistory(ctx context.Context, caller auth.Principal, n db.PairedDeviceRow) pairedDevice {
 	out := s.deviceForCaller(caller, n)
+	s.attachDeviceOwner(ctx, n.WorkspaceID, &out)
 	if n.PairedWithProof != nil {
 		if rows, err := s.db.ListPairedDevices(ctx, n.WorkspaceID, false); err == nil {
 			out.AddedAgain = s.addedAgain(caller, n, rows)

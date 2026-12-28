@@ -184,30 +184,22 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
   }, async ({ page, tabs, pane }) => {
     const home = page.locator('[data-slot="panel-home"]');
     const search = home.getByRole("combobox");
-    const goal = home.getByRole("button", { name: /Faster checkout/ });
     await openHome(page);
-    await goal.waitFor();
-    expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
+    await home.locator('[data-page="files"]').waitFor();
     expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "new"]);
-    expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "More"]);
-    expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
-    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
-    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([28, 14]);
-    expect(await home.locator('[data-page="threads"] svg').evaluate((el) => el.clientWidth)).toBe(16);
-    const trend = home.locator('[data-slot="outcome-trend"]');
-    expect(await trend.evaluate((svg) => [svg.clientWidth, svg.clientHeight, svg.querySelector("polyline").points.length])).toEqual([64, 20, 3]);
-    await home.getByRole("button", { name: "More" }).click();
+    // Capy 0.13.1 unified vertical list: no stacked Outcomes/More grey bars (TON-607).
+    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(0);
+    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([34, 15]);
+    expect(await home.locator('[data-page="threads"] svg').evaluate((el) => el.clientWidth)).toBe(15);
     await page.keyboard.press("/");
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
     await search.fill("#42");
     await search.press("Enter");
     expect(await page.evaluate(() => window.externalUrl)).toBe("https://example.org/pull/42");
-    expect(await home.getByRole("button", { name: "More" }).getAttribute("aria-expanded")).toBe("false");
     await page.locator('[data-slot="workspace-panel-add"]').click();
     await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
-    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
-    await goal.click();
+    await home.locator('[data-page="outcomes"]').click();
     await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
     await page.locator('[data-tab="new"] [role=tab]').click();
     await search.fill("files");
@@ -222,39 +214,22 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     expect(await tabs()).toContain("side:th-b");
   }), TIMEOUT);
 
-  test("Outcomes title, count and arrow leave the previously viewed goal and open the list", () => run({
+  test("Outcomes entry in + New tab opens the Outcomes list", () => run({
     path: "/captains/cap", goals: [outcome.outcome],
   }, async ({ page }) => {
     const home = page.locator('[data-slot="panel-home"]');
-    const header = home.getByRole("button", { name: "Outcomes 1", exact: true });
-    const goal = home.getByRole("button", { name: /Faster checkout/ });
-    const detail = page.locator('[data-slot="outcome-detail"][data-outcome="OUT-1"]');
     const list = page.locator('[data-slot="outcomes-tab"] [data-slot="outcome-card"]');
     await openHome(page);
-    expect(await header.getAttribute("aria-expanded")).toBeNull();
-    expect(await header.locator("svg").count()).toBe(1);
-    for (const part of ["title", "count", "arrow"]) {
-      await goal.press("Enter");
-      await detail.waitFor();
-      expect(await detail.getByRole("heading", { name: "Budget", exact: true }).isVisible()).toBe(true);
-      await page.locator('[data-tab="new"] [role="tab"]').click();
-      if (part === "arrow") await header.locator("svg").click();
-      else await header.getByText(part === "title" ? "Outcomes" : "1", { exact: true }).click();
-      await list.waitFor();
-      expect(await detail.count()).toBe(0);
-      await page.locator('[data-tab="new"] [role="tab"]').click();
-    }
-    await goal.click();
-    await detail.waitFor();
-    await page.locator('[data-slot="workspace-panel-add"]').click();
-    await header.press("Space");
+    const outcomesRow = home.locator('[data-page="outcomes"]');
+    await outcomesRow.waitFor();
+    await outcomesRow.click();
     await list.waitFor();
   }), TIMEOUT);
 
-  test("an empty Outcomes heading opens the empty list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
+  test("an empty Outcomes row in + New tab opens the empty Outcomes list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
     await openHome(page);
-    const header = page.locator('[data-slot="panel-home"]').getByRole("button", { name: "Outcomes 0", exact: true });
-    await header.press("Enter");
+    const row = page.locator('[data-slot="panel-home"] [data-page="outcomes"]');
+    await row.press("Enter");
     await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
   }), TIMEOUT);
 

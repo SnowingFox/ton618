@@ -359,6 +359,16 @@ describe("flat inline entity triggers", () => {
     }
   });
 
+  test("running inline ThreadEntityChip pins DotGridLoader to 8px inline style so chat chip SVG rules cannot enlarge it (TON-607)", () => {
+    const html = renderWithCore(
+      <ThreadEntityChip thread={makeThread({ code: "TH-2833", status: "running" })} />,
+    );
+    expect(html).toContain('data-slot="dot-grid-loader"');
+    expect(html).toContain('width="8"');
+    expect(html).toContain('height="8"');
+    expect(html).toContain("width:8px;height:8px");
+  });
+
   test("IssueEntityChip renders flat link style and lifts needsYou status", () => {
     const html = renderWithCore(
       React.createElement(IssueEntityChip, {

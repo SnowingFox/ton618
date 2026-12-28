@@ -14,6 +14,7 @@ import {
   WorkspaceWSClient,
   type WSConnectionStatus,
 } from "../api/ws-client";
+import { dropRefusedAdmin } from "../queries/admin-access";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
 import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
 import { dropRefusedSandbox } from "../queries/sandbox-access-loss";
@@ -67,6 +68,7 @@ export function createDefaultQueryClient(): QueryClient {
         dropRefusedThread(client, error, query);
         dropRefusedSandbox(client, error, query);
         dropRefusedCaptainStore(client, error, query.queryKey);
+        dropRefusedAdmin(client, error, query);
       },
     }),
     defaultOptions: {

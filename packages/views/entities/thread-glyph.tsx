@@ -68,9 +68,9 @@ export function ThreadGlyph({
   const live = useThreadLiveStatus(threadId, status as ThreadStatus | undefined);
   const state = threadGlyphState(live, waiting, showFailed);
   const working = state === "working";
-  // The dot grid draws edge to edge; at the icon's box size it reads larger than the
-  // outlined square, so it sits a touch smaller inside the same box.
-  const loaderSize = Math.max(8, Math.round(size * 0.78));
+  // The dot grid draws edge to edge; at the icon's box size it reads heavier than an
+  // outlined icon, so keep it proportional (8px on 12px inline chips, 10px on 14px rows).
+  const loaderSize = Math.max(8, Math.round(size * 0.7));
   return (
     <span
       aria-hidden={state === "rest" ? true : undefined}

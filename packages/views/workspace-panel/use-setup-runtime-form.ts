@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  DEFAULT_MAX_CONCURRENT_CREW,
   MAX_CONCURRENT_CREW,
   useMachines,
   useModels,
@@ -94,7 +95,7 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
     (bot?.botConfig?.crewEffort as EffortLevel | undefined) ?? bot?.effort ?? "high",
   );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
-    bot?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
+    bot?.botConfig?.maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
     bot?.botConfig?.branchPrefix ?? "ton618",
@@ -130,7 +131,7 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
     setCrewEffort(
       (bot.botConfig?.crewEffort as EffortLevel | undefined) ?? bot.effort ?? "high",
     );
-    setMaxConcurrentCrew(bot.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW);
+    setMaxConcurrentCrew(bot.botConfig?.maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW);
     setBranchPrefix(bot.botConfig?.branchPrefix ?? "ton618");
     setPrDefaultDraft(Boolean(bot.botConfig?.prDefaultDraft));
     setAutoWakeOnCrewDone(bot.botConfig?.autoWakeOnCrewDone ?? true);
@@ -182,7 +183,7 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
     if (!canSave) return;
     const clampedMax = Math.min(
       MAX_CONCURRENT_CREW,
-      Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)),
+      Math.max(1, Math.round(maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW)),
     );
     const botTargetId = botRuntime.startsWith(TARGET_PREFIX)
       ? botRuntime.slice(TARGET_PREFIX.length)

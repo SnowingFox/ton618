@@ -147,7 +147,7 @@ export function WorkspacePanelTabBar({
   return (
     <div
       data-slot="workspace-panel-tabbar"
-      className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
+      className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2.5"
     >
       {isFullscreen && (
         <Button
@@ -158,7 +158,7 @@ export function WorkspacePanelTabBar({
           aria-label="Back to thread"
           className="size-7 rounded-md text-muted-foreground-1 hover:text-foreground"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft className="size-4" strokeWidth={1.6} />
         </Button>
       )}
 
@@ -170,10 +170,10 @@ export function WorkspacePanelTabBar({
           data-slot="workspace-panel-strip"
           className="no-scrollbar scroll-fade-x relative flex min-w-0 items-center gap-1 overflow-x-auto [--scroll-fade-ramp:24px] @max-[440px]/wtabs:gap-0.5"
         >
-          {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
+          {/* Borderless soft-grey active pill matching Capy 0.13.1 (TON-607). */}
           <SlideIndicator
             activeKey={activeTab}
-            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+            className="inset-y-0 my-auto h-7 rounded-[7px] bg-secondary"
           />
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
@@ -202,7 +202,7 @@ export function WorkspacePanelTabBar({
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
             const iconClass = cn(
-              "size-3 shrink-0 transition-colors",
+              "size-3.5 shrink-0 stroke-[1.6] transition-colors",
               selected ? "text-foreground/80" : "text-muted-foreground-2",
             );
 
@@ -213,14 +213,14 @@ export function WorkspacePanelTabBar({
                 data-tab={tab}
                 data-indicator-key={tab}
                 className={cn(
-                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors duration-fast ease-out-quint",
+                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-[7px] text-[12.5px] transition-colors duration-fast ease-out-quint",
                   closeable
-                    ? "pl-2 pr-1 @max-[440px]/wtabs:pl-1.5"
-                    : "px-2 @max-[440px]/wtabs:px-1.5",
+                    ? "pl-2.5 pr-1.5 @max-[440px]/wtabs:pl-1.5"
+                    : "px-2.5 @max-[440px]/wtabs:px-1.5",
                   tab === "new" && "italic",
                   selected
-                    ? "text-foreground"
-                    : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
+                    ? "font-medium text-foreground"
+                    : "font-normal text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
                 <Button
@@ -232,7 +232,7 @@ export function WorkspacePanelTabBar({
                   tabIndex={tab === rovingTab ? 0 : -1}
                   onClick={() => onSelectTab(tab)}
                   onKeyDown={handleTabArrowKey}
-                  className="h-full gap-1.5 rounded-none border-0 bg-transparent px-0 text-[12px] font-medium text-inherit hover:bg-transparent hover:text-inherit active:brightness-100 [&_svg:not([class*='size-'])]:size-3"
+                  className="h-full gap-1.5 rounded-none border-0 bg-transparent px-0 text-[12.5px] font-inherit text-inherit hover:bg-transparent hover:text-inherit active:brightness-100 [&_svg:not([data-slot=dot-grid-loader])]:stroke-[1.6] [&_svg:not([data-slot=dot-grid-loader]):not([class*='size-'])]:size-3.5"
                 >
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={onIssueTabResolved} />
@@ -324,7 +324,7 @@ export function WorkspacePanelTabBar({
           className="size-7 shrink-0 rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
           onClick={onNewTab}
         >
-          <Plus className="size-3.5" />
+          <Plus className="size-3.5" strokeWidth={1.6} />
         </Button>
       </div>
 
@@ -344,9 +344,9 @@ export function WorkspacePanelTabBar({
             }
           >
             {desktopExpanded ? (
-              <Minimize2 className="size-3.5" />
+              <Minimize2 className="size-3.5" strokeWidth={1.6} />
             ) : (
-              <Maximize2 className="size-3.5" />
+              <Maximize2 className="size-3.5" strokeWidth={1.6} />
             )}
           </TooltipTrigger>
           <TooltipContent side="bottom">
@@ -370,7 +370,7 @@ export function WorkspacePanelTabBar({
             />
           }
         >
-          <PanelRightClose className="size-4" />
+          <PanelRightClose className="size-[15px]" strokeWidth={1.6} />
         </TooltipTrigger>
         <TooltipContent side="bottom">Hide panel</TooltipContent>
       </Tooltip>

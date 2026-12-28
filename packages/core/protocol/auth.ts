@@ -43,6 +43,12 @@ export interface WhoAmI {
   workspaceId: string;
   userId?: string;
   role?: "owner" | "admin" | "member";
+  /** True for the server operator (or local owner in local mode). */
+  operator?: boolean;
+  /** Active workspace kind: "personal" | "team". */
+  workspaceKind?: "personal" | "team" | (string & {});
+  /** Member count in the active workspace. */
+  workspaceMemberCount?: number;
   apiKeyId?: string;
   scopes?: ApiKeyScope[];
   nodeId?: string;

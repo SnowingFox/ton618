@@ -219,7 +219,7 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     const t = await open(["device_offline", "demo-mac went offline before the agent started. Send again once it's back online."], { width: 390, touch: true });
     expect(await t.line.innerText()).toMatch(/^demo-mac went offline\s+Retry$/);
     const more = t.page.getByText("The agent had not started. Try again once it's back online.");
-    expect([await more.count(), await t.line.locator("svg").isVisible()]).toEqual([0, true]);
+    expect([await more.count(), await t.line.locator('[data-slot="hint"] svg').isVisible()]).toEqual([0, true]);
     await t.line.locator('[data-slot="hint"]').tap();
     await more.waitFor();
     await t.shot("computer-offline");

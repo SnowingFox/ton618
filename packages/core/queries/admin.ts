@@ -17,6 +17,7 @@ import type {
   AdminRange,
   AdminRunsQuery,
   AdminStorageStatus,
+  AdminUsageOverviewQuery,
   AuditLogQuery,
   BillingUsageQuery,
   CheckGrantInput,
@@ -34,6 +35,7 @@ import type {
   AdminRun,
   AdminStability,
   AdminTrace,
+  AdminUsageOverview,
   AuditLogEntry,
   GatewayRequestLog,
   MachineMetricsSeries,
@@ -44,7 +46,6 @@ import type {
   ConnectorInfo,
   CreateGrantInput,
   PermissionGrant,
-  WhoAmI,
 } from "../protocol/auth";
 import type {
   BillingAccount,
@@ -122,12 +123,16 @@ function useCursorList<T>(
 
 // ==================== Auth ====================
 
-/** True for the local owner (loopback) and for owner/admin roles. */
-export function isAdminPrincipal(who: WhoAmI | undefined | null): boolean {
-  if (!who) return false;
-  if (who.kind === "local_owner") return true;
-  return who.role === "owner" || who.role === "admin";
-}
+export {
+  canOpenAdmin,
+  clearAdminQueries,
+  dropRefusedAdmin,
+  handleAdminAccessRefusal,
+  isAdminPrincipal,
+  isOperatorPrincipal,
+  syncActiveWorkspaceRoleToAdminState,
+  type AdminRefusalEffect,
+} from "./admin-access";
 
 // ==================== Billing ====================
 
@@ -359,6 +364,22 @@ export function useAdminOverview(
     ...options,
     queryKey: queryKeys.admin.overview(range),
     queryFn: ({ signal }) => api.getAdminOverview(range, signal),
+  });
+}
+
+export function useAdminUsageOverview(
+  query: AdminUsageOverviewQuery,
+  options?: QueryOptionOverrides<
+    AdminUsageOverview,
+    ReturnType<typeof queryKeys.admin.usageOverview>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: queryKeys.admin.usageOverview(query),
+    queryFn: ({ signal }) => api.getAdminUsageOverview(query, signal),
   });
 }
 

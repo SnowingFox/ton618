@@ -56,7 +56,10 @@ func (s *Server) requireBillingOperator(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) isBillingOperator(r *http.Request) bool {
-	p := auth.FromContext(r.Context())
+	return s.isBillingOperatorPrincipal(auth.FromContext(r.Context()))
+}
+
+func (s *Server) isBillingOperatorPrincipal(p auth.Principal) bool {
 	if op := s.cfg.BillingOperatorUserID(); op != "" && p.Kind == auth.PrincipalUser && p.UserID == op && p.IsAdmin() {
 		return true
 	}

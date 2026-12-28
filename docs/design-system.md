@@ -137,14 +137,14 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
 
 Two looks, by what the error is about (owner, 2026-12-23 and 2026-12-27):
 
-- **What stopped a thread: the quiet line**, `Notice` from `@ton618/ui`. Cloud and sandboxes (couldn't
+- **What stopped a thread: the quiet notice strip**, `Notice` from `@ton618/ui`. Cloud and sandboxes (couldn't
   start, a limit, waiting, ended, not saved), a model or a sign-in that can't run
   (`route-error-notice.tsx`), a computer that went offline and blocked permissions; in the transcript,
-  the panel and the sandbox details. One short sentence, a 6px dot and at most one action. What asks
+  the panel and the sandbox details. A flat `bg-section` well (`rounded-[var(--radius-card)]`, no shadow or loud border),
+  a subtle 14px status icon, one short sentence and at most one compact `outline size="xs"` `NoticeAction` button. What asks
   for nothing goes into `hint`, a tooltip on the sentence with an "i" on a touch screen. What somebody
   can lose stays in the sentence. `form="block"` stands in for a panel that couldn't
-  load. No card, border, tint or red text. `tone="error"` only when something broke; limits,
-  waiting and paused are `neutral`.
+  load. `tone="error"` only when something broke; limits, waiting and paused are `neutral`.
 - **Failed model calls and gateways: the error card** (`llm-error-notice.tsx`), with the provider's
   own words in it and Retry below. Fields and pages in Settings keep their own errors. A provider that only asks to
   wait a minute or longer is no error: the turn goes on by itself, so it is the quiet line with the
@@ -172,6 +172,25 @@ the left, M thin segments (`h-1 rounded-full`, done `bg-foreground/45`, current
 Bare routes (sign-in, onboarding, invitations, CLI auth) sit on `bg-bg` with
 `BayerDitherCanvas` at `text-foreground/[0.045]` and a radial mask that keeps the
 centre clear, so content leads.
+
+## Right pane, trees & motion
+
+- **Tab strip:** borderless soft-grey active pill (`bg-secondary`, no outer border), `12.5px`
+  labels, `14px` muted outline icons at `strokeWidth={1.6}`, and one `0.5px` bottom hairline.
+  Show the full name in a clean floating tooltip when a file or dynamic tab truncates.
+- **Unified lists & file trees (Drive, Files, `+ New tab`):** borderless flat rows
+  (`h-[34px]` for top-level entries, `h-7` for nested tree rows) with quiet hover wash
+  (`hover:bg-row-hover`) — never wrap every folder or action row in a boxed rounded card.
+  Use `13px` normal-weight text, `14–15px` `1.5–1.6px`-stroke muted icons, right-aligned
+  tabular counts (omitting zero counts), and a subtle `1px` vertical guide line (`border-border-1`)
+  for nested children and empty/loading states.
+- **Inline search & status pills:** keep search rows borderless (`Search files` + quiet `⌘P`
+  or `/` keycap) with no focus ring or shadow; show runtime context in a quiet hairline pill
+  (`border-[0.5px] border-border-2 bg-card` with a crisp `6px` status dot).
+- **Calm motion & tree skeletons:** hover, popover, and disclosure transitions stay short and
+  quiet (`120–180ms` ease-out, none under reduced motion). Async trees load with indented
+  vertical-guide shimmer skeletons (small rounded icon dot + pill bar) matching the final rows.
+  Always keep TON 618's theme tokens and established screens intact.
 
 ## Dark mode
 
