@@ -233,6 +233,7 @@ function NewMachineForm({
                 value={projectId}
                 noneValue={NO_PROJECT}
                 selectedProject={selectedProject}
+                requireCloudMachine
                 variant="field"
                 align="start"
                 triggerRef={projectTriggerRef}

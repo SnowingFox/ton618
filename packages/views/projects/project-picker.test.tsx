@@ -95,14 +95,21 @@ describe("project picker model & Capy row (TON-594)", () => {
       onlyUserId: "u-1",
       localFolder: true,
     });
+    // Legacy shared local folder (migration 131): localFolder=true without onlyUserId is Workspace!
+    const sharedFolder = makeProject("p4", "team-notes", {
+      localFolder: true,
+      runsOn: { anyDevice: false, devices: ["mac"], cloud: false, machines: false },
+    });
 
     expect(projectScope(wsRepo)).toBe("workspace");
     expect(projectScope(personalRepo)).toBe("personal");
     expect(projectScope(localFolder)).toBe("personal");
+    expect(projectScope(sharedFolder)).toBe("workspace");
 
     expect(isRepoProject(wsRepo)).toBe(true);
     expect(isRepoProject(personalRepo)).toBe(true);
     expect(isRepoProject(localFolder)).toBe(false);
+    expect(isRepoProject(sharedFolder)).toBe(false);
 
     expect(parseRepoSlug(wsRepo.repoUrl)).toBe("acme/story");
     expect(parseRepoSlug(personalRepo.repoUrl)).toBe("lee/story");
@@ -111,6 +118,12 @@ describe("project picker model & Capy row (TON-594)", () => {
     expect(projectSecondaryContext(wsRepo, targetsById)).toBe("acme/story");
     expect(projectSecondaryContext(personalRepo, targetsById)).toBe("lee/story");
     expect(projectSecondaryContext(localFolder, targetsById)).toBe("MacBook Pro");
+    expect(projectSecondaryContext(sharedFolder, targetsById)).toBe("MacBook Pro");
+
+    // Cloud machine eligibility: personal repos and non-machine folders are unavailable.
+    expect(projectUnavailableReason(personalRepo, { requireCloudMachine: true })).toBeTruthy();
+    expect(projectUnavailableReason(sharedFolder, { requireCloudMachine: true })).toBeTruthy();
+    expect(projectUnavailableReason({ ...wsRepo, runsOn: { anyDevice: true, cloud: true, machines: true } }, { requireCloudMachine: true })).toBeUndefined();
   });
 
   test("marks orphan or non-matching local folder projects unavailable with their exact reason", () => {

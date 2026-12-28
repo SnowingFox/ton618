@@ -118,6 +118,8 @@ export interface ProjectPickerProps {
   cloudEnabled?: boolean;
   /** Available cloud machines in this context. */
   machines?: readonly { id: string }[];
+  /** True when the picker chooses a project for a new shared cloud machine. */
+  requireCloudMachine?: boolean;
   onSelect: (projectId: string, project?: Project) => void;
   onAddProject?: () => void;
   triggerRef?: React.Ref<HTMLButtonElement>;
@@ -141,6 +143,7 @@ export function ProjectPicker({
   targets,
   cloudEnabled = false,
   machines,
+  requireCloudMachine = false,
   onSelect,
   onAddProject,
   triggerRef,
@@ -167,6 +170,11 @@ export function ProjectPicker({
     return map;
   }, [targets]);
 
+  const availability = React.useMemo(
+    () => ({ targets, cloudEnabled, machines, requireCloudMachine }),
+    [targets, cloudEnabled, machines, requireCloudMachine],
+  );
+
   const showSearch = searchable ?? projects.length >= 6;
   const matches = React.useMemo(
     () => (query.trim() ? filterProjects(projects, query) : projects),
@@ -179,11 +187,7 @@ export function ProjectPicker({
       out.push({ kind: "none", disabled: false });
     }
     for (const project of matches) {
-      const unavailableReason = projectUnavailableReason(project, {
-        targets,
-        cloudEnabled,
-        machines,
-      });
+      const unavailableReason = projectUnavailableReason(project, availability);
       out.push({
         kind: "project",
         project,
@@ -193,7 +197,7 @@ export function ProjectPicker({
       });
     }
     return out;
-  }, [allowNone, query, matches, targets, cloudEnabled, machines, targetsById]);
+  }, [allowNone, query, matches, availability, targetsById]);
 
   const firstEnabledIndex = React.useMemo(
     () => rows.findIndex((r) => !r.disabled),
@@ -206,18 +210,36 @@ export function ProjectPicker({
     setActive(firstEnabledIndex >= 0 ? firstEnabledIndex : 0);
   }
 
-  React.useEffect(() => {
-    if (!open) return;
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
     setQuery("");
     setShownQuery("");
+    if (!nextOpen) return;
+    // Compute initial highlight against the unfiltered list so reopening after search lands on the selected item.
+    const offset = allowNone ? 1 : 0;
     const selectedIdx = selected
-      ? rows.findIndex((r) => r.kind === "project" && r.project.id === selected.id && !r.disabled)
-      : allowNone
-        ? 0
-        : firstEnabledIndex;
-    setActive(selectedIdx >= 0 ? selectedIdx : Math.max(0, firstEnabledIndex));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when opening
-  }, [open]);
+      ? projects.findIndex(
+          (p) => p.id === selected.id && !projectUnavailableReason(p, availability),
+        )
+      : -1;
+    if (selectedIdx >= 0) {
+      setActive(offset + selectedIdx);
+    } else if (allowNone) {
+      setActive(0);
+    } else {
+      const first = projects.findIndex((p) => !projectUnavailableReason(p, availability));
+      setActive(first >= 0 ? first : 0);
+    }
+  };
+
+  const setListNode = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      const mounted = !listRef.current && Boolean(node);
+      listRef.current = node;
+      if (mounted && node && !showSearch) node.focus();
+    },
+    [showSearch],
+  );
 
   React.useEffect(() => {
     listRef.current
@@ -239,12 +261,14 @@ export function ProjectPicker({
 
   const pickRow = (row: PickerRow | undefined) => {
     if (!row || row.disabled) return;
-    setOpen(false);
+    handleOpenChange(false);
     if (row.kind === "none") onSelect(noneValue, undefined);
     else onSelect(row.project.id, row.project);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Let focused interactive buttons (e.g. Info tooltip button, Add project) handle Enter/Space natively.
+    if (e.target instanceof HTMLElement && e.target.closest("button")) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       move(1);
@@ -274,7 +298,7 @@ export function ProjectPicker({
           side="top"
         />
       )}
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           render={
             <Pressable
@@ -303,12 +327,7 @@ export function ProjectPicker({
             >
               {selected ? selected.name : noneLabel}
             </span>
-            {selected && (
-              <ProjectScopeBadge
-                scope={projectScope(selected)}
-                className="max-sm:hidden"
-              />
-            )}
+            {selected && <ProjectScopeBadge scope={projectScope(selected)} />}
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -321,8 +340,7 @@ export function ProjectPicker({
           align={align}
           sideOffset={6}
           className="w-[304px] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden p-0 flat-overlay"
-          initialFocus={false}
-          onKeyDown={showSearch ? undefined : handleKeyDown}
+          initialFocus={showSearch ? false : listRef}
         >
           {showSearch && (
             <div className="flex h-9 items-center gap-2 border-b-[0.5px] border-border-1 px-3">
@@ -346,10 +364,12 @@ export function ProjectPicker({
 
           <AutoHeight>
             <div
-              ref={listRef}
+              ref={setListNode}
               role="listbox"
               aria-label="Projects"
-              className="no-scrollbar flex max-h-[min(320px,50dvh)] flex-col overflow-y-auto p-1.5"
+              tabIndex={showSearch ? undefined : -1}
+              onKeyDown={showSearch ? undefined : handleKeyDown}
+              className="no-scrollbar flex max-h-[min(320px,50dvh)] flex-col overflow-y-auto p-1.5 outline-none"
             >
               {rows.map((row, i) => {
                 if (row.kind === "none") {
@@ -424,7 +444,7 @@ export function ProjectPicker({
                 type="button"
                 data-action="add-project"
                 onClick={() => {
-                  setOpen(false);
+                  handleOpenChange(false);
                   onAddProject();
                 }}
                 className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-popover-hover hover:text-foreground focus-visible:bg-popover-hover max-sm:min-h-10"

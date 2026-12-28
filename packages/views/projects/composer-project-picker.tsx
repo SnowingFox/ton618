@@ -116,16 +116,21 @@ export function ComposerProjectPicker({
     setActive(firstEnabledIndex >= 0 ? firstEnabledIndex : 0);
   }
 
-  React.useEffect(() => {
-    if (!open) return;
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
     setQuery("");
     setShownQuery("");
+    if (!nextOpen) return;
+    // Compute highlight against the unfiltered list so reopening after search lands on the selected project.
     const idx = selected
-      ? rows.findIndex((r) => r.kind === "project" && r.project.id === selected.id && !r.disabled)
-      : rows.findIndex((r) => r.kind === "none");
-    setActive(idx >= 0 ? idx : Math.max(0, firstEnabledIndex));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when opening
-  }, [open]);
+      ? projects.findIndex(
+          (p) =>
+            p.id === selected.id &&
+            !projectUnavailableReason(p, { targets, cloudEnabled }),
+        )
+      : -1;
+    setActive(idx >= 0 ? idx : projects.length);
+  };
 
   React.useEffect(() => {
     listRef.current
@@ -147,7 +152,7 @@ export function ComposerProjectPicker({
 
   const run = (row: Row | undefined) => {
     if (!row || row.disabled) return;
-    setOpen(false);
+    handleOpenChange(false);
     if (row.kind === "project") onSelect(row.project);
     else if (row.kind === "none") onSelect(null);
     else if (row.kind === "new") onNew();
@@ -189,7 +194,7 @@ export function ComposerProjectPicker({
   const projectRows = rows.filter((r) => r.kind === "project").length;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
           <Pressable
@@ -200,7 +205,7 @@ export function ComposerProjectPicker({
             aria-haspopup="listbox"
             data-slot="project-select"
             className={cn(
-              "inline-flex h-7 max-w-[190px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary sm:max-w-[260px]",
+              "inline-flex h-7 max-w-[230px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary sm:max-w-[260px]",
               className,
             )}
           />
@@ -218,10 +223,7 @@ export function ComposerProjectPicker({
           </span>
         )}
         {selected && unknown !== "loading" && (
-          <ProjectScopeBadge
-            scope={projectScope(selected)}
-            className="max-sm:hidden"
-          />
+          <ProjectScopeBadge scope={projectScope(selected)} />
         )}
         <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
       </PopoverTrigger>

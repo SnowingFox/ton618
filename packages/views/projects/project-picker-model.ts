@@ -8,11 +8,15 @@ import { compactPath } from "../common/format";
 
 export type ProjectScope = "personal" | "workspace";
 
-/** Who can see and open this project: personal (only its creator) or workspace-wide. */
+/**
+ * Who can see and open this project: personal (only its creator, `onlyUserId` set) or
+ * workspace-wide. Legacy shared local folders (migration 131) have `localFolder: true`
+ * without `onlyUserId` and must still read as Workspace (TON-594).
+ */
 export function projectScope(
-  project: Pick<Project, "onlyUserId" | "runsOn" | "localFolder">,
+  project: Pick<Project, "onlyUserId">,
 ): ProjectScope {
-  return project.onlyUserId || isLocalFolder(project) ? "personal" : "workspace";
+  return project.onlyUserId ? "personal" : "workspace";
 }
 
 export function projectScopeLabel(scope: ProjectScope): string {
@@ -82,6 +86,8 @@ export interface ProjectAvailabilityContext {
   cloudEnabled?: boolean;
   /** Available legacy cloud machines in this picker's context. */
   machines?: readonly { id: string }[];
+  /** True when the picker chooses a project for a new shared cloud machine (must allow `runsOn.machines`). */
+  requireCloudMachine?: boolean;
 }
 
 /**
@@ -94,6 +100,10 @@ export function projectUnavailableReason(
 ): string | undefined {
   if (!project) return undefined;
   const fallback = "This project can't run on any available computer";
+  if (ctx.requireCloudMachine) {
+    const machineProblem = projectPlaceProblem(project, { machineId: "new" });
+    if (machineProblem) return machineProblem;
+  }
   const { runsOn } = project;
   if (!runsOn) {
     if (project.needsComputer) {

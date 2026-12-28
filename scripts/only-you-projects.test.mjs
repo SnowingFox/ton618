@@ -438,6 +438,48 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.close();
   }, 30_000);
 
+  test("ProjectPicker keeps Workspace scope for legacy shared folders, supports short-list keyboard pick, retains selection after search reopen, and shows scope on 390px (TON-594)", async () => {
+    const sharedFolder = { id: "shared", name: "SharedNotes", targetId: "mac", cwd: "/w/shared", localFolder: true, runsOn: { anyDevice: false, devices: ["mac"], cloud: false, machines: false } };
+    const extra = Array.from({ length: 6 }, (_, i) => ({ id: `p-${i}`, name: i === 5 ? "Foxtrot" : `Alpha-${i}`, targetId: "mac", cwd: `/w/a-${i}`, repoUrl: `https://github.com/acme/a-${i}.git`, runsOn: { anyDevice: true, cloud: true, machines: true } }));
+    const broken = { id: "lost", name: "Lost", targetId: "", cwd: "/w/lost", onlyUserId: "u", localFolder: true, runsOn: { anyDevice: false, cloud: false, machines: false, why: REMOVED } };
+
+    // 1. Legacy shared folder (localFolder without onlyUserId) reads Workspace on Home.
+    const h = await open("home", { projects: { list: [sharedFolder] } });
+    const hTrigger = h.page.locator('[data-slot="project-select"]');
+    await hTrigger.click();
+    const sRow = h.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "SharedNotes" });
+    await sRow.getByText("Workspace").waitFor();
+    expect(await sRow.innerText()).not.toContain("Personal");
+    await sRow.getByRole("option").click();
+    expect(await hTrigger.innerText()).toContain("Workspace");
+    await h.close();
+
+    // 2. Short-list keyboard nav skips disabled row and picks next enabled row on Captain; scope badge stays visible at 390px.
+    const c = await open("captain", { projects: { list: [broken, sharedFolder] } });
+    await c.page.setViewportSize({ width: 390, height: 844 });
+    const cTrigger = c.page.getByRole("combobox", { name: "Project" });
+    await cTrigger.click();
+    await c.page.locator('[data-slot="project-picker-row"]').first().waitFor();
+    await c.page.keyboard.press("ArrowDown");
+    await c.page.keyboard.press("Enter");
+    expect(await cTrigger.innerText()).toContain("SharedNotes");
+    expect(await cTrigger.locator('[data-slot="project-scope-badge"]').isVisible()).toBe(true);
+    await c.close();
+
+    // 3. Reopening after search keeps the selected project highlighted on Enter.
+    const s = await open("captain", { projects: { list: extra } });
+    const sTrigger = s.page.getByRole("combobox", { name: "Project" });
+    await sTrigger.click();
+    await s.page.getByRole("textbox", { name: "Search projects" }).fill("Fox");
+    await s.page.keyboard.press("Enter");
+    expect(await sTrigger.innerText()).toContain("Foxtrot");
+    await sTrigger.click();
+    await s.page.getByRole("textbox", { name: "Search projects" }).waitFor();
+    await s.page.keyboard.press("Enter");
+    expect(await sTrigger.innerText()).toContain("Foxtrot");
+    await s.close();
+  }, 45_000);
+
   test("the captain settings card marks a crew computer that doesn't fit, and saves the changed one", async () => {
     const t = await open("captain-card");
     await t.page.getByText(`${STAYS}.`).waitFor();
