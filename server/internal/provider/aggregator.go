@@ -200,6 +200,7 @@ func (a *Aggregator) DiscoverAllFiltered(ctx context.Context, rt node.NodeRuntim
 			if strings.HasPrefix(m.RouteID, "subscription:") && disabledSet[NormalizeProviderKey(m.RouteID)] {
 				continue
 			}
+			fillModelMaker(&m)
 			key := fmt.Sprintf("%s|%s|%s", m.RouteKind, m.RouteID, m.Key)
 			if existing, exists := modelMap[key]; exists {
 				modelMap[key] = mergeModelEntries(existing, m)
@@ -285,6 +286,9 @@ func mergeModelEntries(a, b protocol.ModelCatalogEntry) protocol.ModelCatalogEnt
 	}
 	if out.Pricing == nil && b.Pricing != nil {
 		out.Pricing = b.Pricing
+	}
+	if out.Maker == "" && b.Maker != "" {
+		out.Maker = b.Maker
 	}
 	if b.Featured {
 		out.Featured = true

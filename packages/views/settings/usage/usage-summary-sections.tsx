@@ -453,7 +453,7 @@ function SpendSection({
           s.key === "__other" ? undefined : s.key === MACHINES_SPLIT_KEY ? (
             <Cloud className="size-[11px] shrink-0" aria-hidden="true" />
           ) : (
-            <ModelLogo model={s.label} size={11} mono />
+            <ModelLogo model={`${s.key} ${s.label}`} size={11} mono />
           ),
       })),
     };

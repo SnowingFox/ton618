@@ -159,6 +159,7 @@ func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatal
 			e.Name = n
 		}
 	}
+	fillModelMaker(&e)
 	return e
 }
 
