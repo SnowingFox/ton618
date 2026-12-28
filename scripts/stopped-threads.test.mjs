@@ -264,11 +264,21 @@ describe.skipIf(!hasChromium())("a sandbox with a date", () => {
     await t.close();
   }, 20_000);
 
-  test("in the last three days the line is back", async () => {
-    const t = await open([], { cloud: true, sandbox: { ...DISK, keepUntil: inDays(2) } });
-    await t.chat.locator('[data-cloud-state="Idle"]').waitFor();
-    expect(await t.line.innerText()).toMatch(/^This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/);
-    await t.shot("sleeping-last-days");
-    await t.close();
-  }, 20_000);
+  test("no sandbox save, not-pushed, waits/Save-button, or ended notices appear in the chat transcript (TON-598)", async () => {
+    const cases = [
+      { ...DISK, keepUntil: inDays(2) },
+      { ...DISK, stateReason: "kept", error: "The sandbox's agent is not connected", keepUntil: inDays(6) },
+      { ...DISK, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push", keepUntil: inDays(6) },
+      { ...DISK, state: "killed", display: "ended", endReason: "retention", workLost: true },
+    ];
+    for (const sandbox of cases) {
+      const t = await open([], { cloud: true, sandbox });
+      await t.chat.locator('[data-slot="composer-target-footer"]').waitFor();
+      expect(await t.line.count()).toBe(0);
+      expect(await t.chat.locator('[data-slot="sandbox-idle-line"], [data-slot="sandbox-not-pushed"], [data-slot="sandbox-waits"], [data-slot="sandbox-work-lost"]').count()).toBe(0);
+      expect(await t.chat.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
+  }, 30_000);
 });

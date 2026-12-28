@@ -21,9 +21,7 @@ import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
 import { BrowserWorkspaceView } from "./browser-workspace";
 import { isCheckoutPreparing } from "./checkout-status-model";
-import { failedToStart } from "./setup-environment-model";
 import { ButtonSendContext, useButtonSend } from "./button-send";
-import { SandboxIdleLine } from "./cloud-transcript-lines";
 import {
   WorkspaceFileTabView,
   WorkspaceFilesBrowser,
@@ -131,7 +129,6 @@ function ThreadPageContent({
   const lastTurn = d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""];
   const lastError = lastTurn?.status === "failed" ? lastTurn : undefined;
   const waitsForOwner = detail?.waitsForOwner ?? [];
-  const showsSandboxLine = Boolean(lastTurn && (d.onCloud || d.idleSandbox));
   const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
@@ -373,20 +370,11 @@ function ThreadPageContent({
                           queue={d.queuedMessages}
                           canModerate={d.chatRoom?.canModerate}
                           afterLastTurn={
-                            showsSandboxLine || waitsForOwner.length > 0 ? (
-                              <>
-                                {showsSandboxLine && (
-                                  <SandboxIdleLine
-                                    sandbox={d.idleSandbox}
-                                    startFailed={failedToStart(lastTurn)}
-                                    retentionSeconds={d.cloudConfig?.limits.pausedRetentionSeconds}
-                                  />
-                                )}
-                                <WaitsForOwnerLine
-                                  items={waitsForOwner}
-                                  onRead={() => buttonSend(READ_WAITING_MESSAGE, { intent: "read_waiting" })}
-                                />
-                              </>
+                            waitsForOwner.length > 0 ? (
+                              <WaitsForOwnerLine
+                                items={waitsForOwner}
+                                onRead={() => buttonSend(READ_WAITING_MESSAGE, { intent: "read_waiting" })}
+                              />
                             ) : undefined
                           }
                         />
