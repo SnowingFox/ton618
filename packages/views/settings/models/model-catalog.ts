@@ -5,7 +5,7 @@ import type {
   QuotaStatus,
   QuotaWindow,
 } from "@ton618/core";
-import { resolveModelProviderLogo } from "../../common/format";
+import { inferModelMaker, normalizeModelMaker } from "@ton618/ui";
 
 // ---------------------------------------------------------------------------
 // Model catalog filtering / grouping
@@ -32,41 +32,23 @@ export function providerLabel(key: string): string {
   return PROVIDER_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-const KNOWN_PROVIDER_KEYS: readonly [string, string][] = [
-  ["anthropic", "anthropic"],
-  ["claude", "anthropic"],
-  ["openai", "openai"],
-  ["gpt", "openai"],
-  ["google", "google"],
-  ["gemini", "google"],
-  ["deepseek", "deepseek"],
-  ["cursor", "cursor"],
-  ["openrouter", "openrouter"],
-  ["zai", "zai"],
-  ["glm", "zai"],
-  ["xai", "xai"],
-  ["grok", "xai"],
-  ["qwen", "qwen"],
-  ["kimi", "kimi"],
-  ["moonshot", "kimi"],
-  ["mistral", "mistral"],
-  ["minimax", "minimax"],
-];
-
 /** The model's maker (not the route it is reached through). */
 export function modelProviderKey(model: ModelCatalogEntry): string {
-  const maker = model.maker?.trim().toLowerCase();
-  if (maker) {
-    for (const [needle, key] of KNOWN_PROVIDER_KEYS) {
-      if (maker.includes(needle)) return key;
-    }
-    return maker;
-  }
-  const p = model.provider.toLowerCase();
-  for (const [needle, key] of KNOWN_PROVIDER_KEYS) {
-    if (p.includes(needle)) return key;
-  }
-  return resolveModelProviderLogo(model);
+  const maker = normalizeModelMaker(model.maker);
+  if (maker) return maker;
+  const inferred =
+    inferModelMaker(model.providerModelId) ??
+    inferModelMaker(model.name) ??
+    inferModelMaker(model.id) ??
+    inferModelMaker(model.key);
+  if (inferred) return inferred;
+  const provider = normalizeModelMaker(model.provider);
+  if (provider) return provider;
+  return (
+    model.provider.trim().toLowerCase() ||
+    model.maker?.trim().toLowerCase() ||
+    "custom"
+  );
 }
 
 export interface ProviderCount {

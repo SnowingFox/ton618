@@ -4,7 +4,7 @@ import type {
   ModelCatalogEntry,
   ThreadStatus,
 } from "@ton618/core";
-import { formatDuration } from "@ton618/ui";
+import { formatDuration, inferModelMaker, normalizeModelMaker } from "@ton618/ui";
 
 export const HARNESS_META: Record<
   HarnessId,
@@ -162,18 +162,21 @@ export function formatRelativeTimeAgo(iso?: string): string {
 }
 
 export function resolveModelProviderLogo(
-  model: Pick<ModelCatalogEntry, "provider" | "routeId" | "routeKind" | "routeLabel">,
+  model: Pick<ModelCatalogEntry, "provider" | "routeId" | "routeKind" | "routeLabel"> &
+    Partial<Pick<ModelCatalogEntry, "maker" | "providerModelId" | "name" | "id" | "key">>,
 ): string {
-  const p = model.provider.toLowerCase();
-  if (p.includes("anthropic") || p.includes("claude")) return "anthropic";
-  if (p.includes("openai") || p.includes("gpt") || p.includes("codex")) return "openai";
-  if (p.includes("deepseek")) return "deepseek";
-  if (p.includes("google") || p.includes("gemini")) return "google";
-  if (p.includes("zai") || p.includes("z.ai") || p.includes("glm")) return "zai";
+  const maker =
+    normalizeModelMaker(model.maker) ??
+    inferModelMaker(model.providerModelId) ??
+    inferModelMaker(model.name) ??
+    inferModelMaker(model.id) ??
+    inferModelMaker(model.key) ??
+    normalizeModelMaker(model.provider);
+  if (maker) return maker;
+  const p = model.provider.trim().toLowerCase();
   if (p.includes("openrouter")) return "openrouter";
   if (p.includes("magpie") || model.routeKind === "magpie") return "magpie";
-  if (p.includes("cursor")) return "cursor";
-  return p || "custom";
+  return p || model.maker?.trim().toLowerCase() || "custom";
 }
 
 export function resolveRouteLogo(
@@ -266,57 +269,15 @@ export function compactPath(path?: string): string {
  * Brand logo for a model row: looks at the model name/key first (Grok, MiniMax,
  * Gemini served via Cursor/OpenRouter still get their own logo), then the provider.
  */
-/** Catalog `maker` ids (Official route, Capy-style `maker/model`) → logo / brand keys. */
-const MAKER_BRANDS: Record<string, string> = {
-  anthropic: "anthropic",
-  openai: "openai",
-  google: "google",
-  deepseek: "deepseek",
-  xai: "grok",
-  moonshotai: "kimi",
-  moonshot: "kimi",
-  zai: "zai",
-  qwen: "qwen",
-  minimax: "minimax",
-  mistral: "mistral",
-};
-
 export function resolveModelBrandLogo(
   model: Pick<
     ModelCatalogEntry,
     "key" | "name" | "provider" | "routeId" | "routeKind" | "routeLabel"
-  > & { maker?: string },
+  > &
+    Partial<Pick<ModelCatalogEntry, "maker" | "providerModelId" | "id">>,
 ): string {
-  const maker = model.maker?.trim().toLowerCase();
-  if (maker) return MAKER_BRANDS[maker] ?? maker;
-  const hay = `${model.name} ${model.key.split("/").pop() ?? ""}`.toLowerCase();
-  if (hay.includes("claude")) return "anthropic";
-  if (/\bgpt|\bo\d|codex/.test(hay)) return "openai";
-  if (hay.includes("gemini")) return "google";
-  if (hay.includes("deepseek")) return "deepseek";
-  if (hay.includes("grok")) return "grok";
-  if (hay.includes("minimax")) return "minimax";
-  if (hay.includes("qwen")) return "qwen";
-  if (hay.includes("kimi")) return "kimi";
-  if (hay.includes("glm")) return "zai";
-  if (hay.includes("mistral")) return "mistral";
-  if (hay.includes("composer") || hay.includes("muse")) return "cursor";
-  const provider = model.provider.toLowerCase();
-  const known = [
-    "anthropic",
-    "openai",
-    "google",
-    "deepseek",
-    "cursor",
-    "openrouter",
-    "qwen",
-    "kimi",
-    "mistral",
-    "minimax",
-    "zai",
-  ];
-  if (known.includes(provider)) return provider;
-  return resolveModelProviderLogo(model);
+  const logo = resolveModelProviderLogo(model);
+  return logo === "xai" ? "grok" : logo;
 }
 
 /** Compact context size ("1M", "272K"). */

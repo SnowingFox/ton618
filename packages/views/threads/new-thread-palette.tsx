@@ -329,7 +329,7 @@ function NewThreadPaletteBody({
         )}
         {project?.onlyUserId && <OnlyYouLock className="ml-auto px-1.5" />}
         <span className={cn("inline-flex h-7 min-w-0 items-center px-1.5", !project?.onlyUserId && "ml-auto")} data-slot="palette-model">
-          {model ? <ModelName name={model.name || model.key} size={11} /> : <span className="text-muted-foreground-3">No model</span>}
+          {model ? <ModelName name={model.name || model.key} model={model.providerModelId || model.key || model.name} maker={model.maker} size={11} /> : <span className="text-muted-foreground-3">No model</span>}
         </span>
       </div>
 

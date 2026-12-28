@@ -46,10 +46,29 @@ const MAKER_ALIASES: Record<string, ModelMaker> = {
   zhipu: "zai",
   zhipuai: "zai",
   glm: "zai",
+  chatglm: "zai",
+  bigmodel: "zai",
   minimax: "minimax",
   mistral: "mistral",
   mistralai: "mistral",
   cursor: "cursor",
+}
+
+function inferMakerFromSegment(segment: string): ModelMaker | undefined {
+  if (!segment) return undefined
+  const m = segment.replace(/openai[-_]compat(?:ible)?/g, "")
+  if (/claude|anthropic|\bopus\b|opus[-\s]?\d|sonnet|haiku|\bfable\b/.test(m)) return "anthropic"
+  if (/gpt|openai|codex|chatgpt|(?:^|[\s\-_/.@])o[1-9](?:$|[\s\-_/.@])/.test(m)) return "openai"
+  if (/gemini|gemma|google/.test(m)) return "google"
+  if (/deepseek/.test(m)) return "deepseek"
+  if (/grok|\bxai\b|x-ai|x\.ai/.test(m)) return "xai"
+  if (/qwen|qwq|tongyi|dashscope/.test(m)) return "qwen"
+  if (/kimi|moonshot/.test(m)) return "kimi"
+  if (/glm|\bzai\b|z-ai|z\.ai|zhipu/.test(m)) return "zai"
+  if (/minimax/.test(m)) return "minimax"
+  if (/mistral|codestral|devstral|magistral/.test(m)) return "mistral"
+  if (/\bcomposer\b|\bmuse\b|\bcursor\b/.test(m)) return "cursor"
+  return undefined
 }
 
 /**
@@ -60,17 +79,14 @@ const MAKER_ALIASES: Record<string, ModelMaker> = {
 export function inferModelMaker(model?: string | null): ModelMaker | undefined {
   const m = (model ?? "").trim().toLowerCase()
   if (!m) return undefined
-  if (/claude|anthropic|\bopus\b|opus[-\s]?\d|sonnet|haiku|\bfable\b/.test(m)) return "anthropic"
-  if (/gpt|openai|codex|chatgpt|(?:^|[\s\-_/.])o[1-9](?:$|[\s\-_/.])/.test(m)) return "openai"
-  if (/gemini|gemma|google/.test(m)) return "google"
-  if (/deepseek/.test(m)) return "deepseek"
-  if (/grok|\bxai\b|x-ai|x\.ai/.test(m)) return "xai"
-  if (/qwen|qwq|tongyi|dashscope/.test(m)) return "qwen"
-  if (/kimi|moonshot/.test(m)) return "kimi"
-  if (/glm|\bzai\b|z-ai|z\.ai|zhipu/.test(m)) return "zai"
-  if (/minimax/.test(m)) return "minimax"
-  if (/mistral|codestral|devstral|magistral/.test(m)) return "mistral"
-  if (m.startsWith("cursor/") || /\bcomposer\b|\bmuse\b/.test(m)) return "cursor"
+  const parts = m.split("/")
+  const tail = parts[parts.length - 1]?.trim() ?? ""
+  const fromTail = inferMakerFromSegment(tail)
+  if (fromTail) return fromTail
+  for (let i = parts.length - 2; i >= 0; i -= 1) {
+    const fromPrefix = normalizeModelMaker(parts[i])
+    if (fromPrefix) return fromPrefix
+  }
   return undefined
 }
 

@@ -212,7 +212,7 @@ func ParseMagpieModelsJSON(data []byte, baseURL string) ([]protocol.ModelCatalog
 		providerName := inferProviderFromMagpie(id, item.OwnedBy)
 		routeLabel := "Magpie"
 
-		out = append(out, protocol.ModelCatalogEntry{
+		entry := protocol.ModelCatalogEntry{
 			ID:              "magpie:" + id,
 			Key:             id,
 			Name:            displayName,
@@ -229,7 +229,12 @@ func ParseMagpieModelsJSON(data []byte, baseURL string) ([]protocol.ModelCatalog
 			Featured:        strings.HasPrefix(id, "auto/"),
 			Badge:           "Magpie",
 			ProviderModelID: id,
-		})
+		}
+		fillModelMaker(&entry)
+		if entry.Maker == "" {
+			entry.Maker = NormalizeModelMaker(item.OwnedBy)
+		}
+		out = append(out, entry)
 	}
 	return out, nil
 }
