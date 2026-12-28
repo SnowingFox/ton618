@@ -46,6 +46,7 @@ import {
   type ComposerSubmitAction,
   type ComposerSubmitMeta,
 } from "./composer-logic";
+import { useComposerPasteWiring } from "./composer-paste-wiring";
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
@@ -365,8 +366,18 @@ export function ComposerCard({
     else edit((d) => mapTyped(d, (text) => toDisplayText(text, attachments)));
   }, [value, attachments, menus.mentionTokens, onChangeProp, edit]);
 
+  const pasteWiring = useComposerPasteWiring({
+    textareaRef,
+    pasted,
+    focusAt: focusInputAt,
+    clearPending: clearPendingCaret,
+    dismiss: () => menus.setMenuDismissed(true),
+    onPasteExtra: intake.onPaste,
+  });
+
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     clearPendingCaret();
+    if (pasteWiring.handleChange(event)) return;
     const next = event.target.value;
     if (intake.isWaitingToSend) intake.cancelQueuedSend();
     if (menus.mentionTokens.size > 0) menus.pruneMentions(next);
@@ -376,18 +387,6 @@ export function ComposerCard({
     if (restored !== undefined) focusInputAt(restored);
     else setCaretPos(caret);
     menus.setMenuDismissed(false);
-  };
-
-  const showAsText = useStableCallback((id: string) => { menus.setMenuDismissed(true); focusInputAt(pasted.showAsText(id)); });
-  const removePaste = useStableCallback((id: string) => focusInputAt(pasted.removeCard(id)));
-  const handleCut = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const caretAfter = pasted.onCut(event);
-    if (caretAfter !== undefined) focusInputAt(caretAfter);
-  };
-  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const caretAfter = pasted.onPaste(event);
-    if (caretAfter !== undefined) { menus.setMenuDismissed(true); focusInputAt(caretAfter); }
-    intake.onPaste(event);
   };
 
   /** What is sent: every pasted text at its place, and `@captain:ton618` for its chip (TON-186). */
@@ -623,15 +622,15 @@ export function ComposerCard({
         autoFocus={autoFocus}
         attachments={attachments}
         pasteTokens={activePasteTokens}
-        onExpandPaste={showAsText}
-        onRemovePaste={removePaste}
+        onExpandPaste={pasteWiring.showAsText}
+        onRemovePaste={pasteWiring.removePaste}
         segments={menus.segments}
         hasHighlightedTokens={menus.hasHighlightedTokens}
         menusOpen={menus.mentionOpen || menus.slashOpen}
         onChange={handleInputChange}
         onCopy={pasted.onCopy}
-        onCut={handleCut}
-        onPaste={handlePaste}
+        onCut={pasteWiring.handleCut}
+        onPaste={pasteWiring.handlePaste}
         onSelect={(el) => setCaretPos(menus.snapCaretOutOfChip(el))}
         onKeyDown={handleKeyDown}
       />

@@ -160,6 +160,17 @@ function extractRangeSlice(
   return { typed, cards };
 }
 
+/** True when a non-empty selection expanded to whole tokens covers a missing (lost) paste. */
+export function selectionIncludesMissing(
+  tokens: readonly InlinePasteToken[],
+  selStart: number,
+  selEnd: number,
+): boolean {
+  if (selStart === selEnd || tokens.length === 0) return false;
+  const { start, end } = expandSelectionToTokens(tokens, selStart, selEnd);
+  return tokens.some((tok) => Boolean(tok.lost) && tok.start >= start && tok.end <= end);
+}
+
 /**
  * Serialize a display selection `[selStart, selEnd)` to real plain text for Copy/Cut.
  * Returns `null` when no inline paste token overlaps the selection (let native copy/cut run).

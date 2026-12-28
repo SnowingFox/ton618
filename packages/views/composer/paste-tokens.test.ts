@@ -10,6 +10,7 @@ import {
   pasteAtDisplayRange,
   reconcilePasteDisplayEdit,
   removeDisplayRange,
+  selectionIncludesMissing,
   serializeDisplaySelection,
   splitPasteSegments,
   typedToDisplayOffset,
@@ -240,5 +241,22 @@ describe("inline clipboard paste tokens (TON-609)", () => {
     const restored = pasteAtDisplayRange(lostDraft, b.display, b.tokens, b.display.length, b.display.length, LINE, nextId);
     expect(boxOf(restored.draft).cards[0]!.lost).toBeUndefined();
     expect(boxOf(restored.draft).cards[0]!.text).toBe(LINE);
+  });
+
+  test("selectionIncludesMissing detects cut/copy selections that cover a lost paste (M4)", () => {
+    const lostDraft: Draft = {
+      text: "before [not kept]",
+      pasted: [{ id: "lost-1", start: 7, length: 10, lost: "10:12345" }],
+    };
+    const b = buildPasteDisplay(
+      boxOf(lostDraft).typed,
+      boxOf(lostDraft).cards.map((c) => ({ ...c, lostOnReload: true })),
+    );
+    expect(selectionIncludesMissing(b.tokens, 0, b.display.length)).toBe(true);
+    expect(selectionIncludesMissing(b.tokens, 7, b.display.length)).toBe(true);
+    expect(selectionIncludesMissing(b.tokens, b.tokens[0]!.start, b.tokens[0]!.end - 1)).toBe(true);
+    // Collapsed caret or plain text selection beside the missing pill is not blocked.
+    expect(selectionIncludesMissing(b.tokens, 7, 7)).toBe(false);
+    expect(selectionIncludesMissing(b.tokens, 0, 6)).toBe(false);
   });
 });

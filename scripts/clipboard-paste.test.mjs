@@ -449,6 +449,58 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)
     expect(t.posts.turns[2].message).toBe(`a x\n\n${Q}\n\nb`);
   }), 25_000);
 
+  test("native historyUndo/Redo and account switches never leak labels or prior reader pastes (TON-609 H2/H4/M4)", onPage(async (t) => {
+    // H2: browser-native execCommand("undo") / redo after select-all replace or delete.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.type("X");
+    await t.box.evaluate(() => { document.execCommand("undo"); });
+    await until(async () => (await t.chips.count()) === 1);
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`Before\n\n${P}\n\nafter`);
+    expect(t.posts.turns[0].message).not.toContain("Clipboard");
+
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.box.evaluate(() => { document.execCommand("undo"); });
+    await until(async () => (await t.chips.count()) === 1);
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1].message).toBe(`Before\n\n${P}\n\nafter`);
+
+    // H4: removing the sole pill then switching account clears undo/redo history.
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.page.evaluate(() => window.pasteFixture.signIn("u-2"));
+    await t.page.waitForTimeout(100);
+    await t.box.focus();
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await t.page.waitForTimeout(100);
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, ""]);
+
+    // M4: missing (lost) paste survives Ctrl+A, Ctrl+X, Ctrl+V and still blocks Send.
+    const huge = "x".repeat(1_200_000);
+    await t.box.fill("before ");
+    await t.paste(t.box, huge);
+    await t.reload();
+    await t.chips.first().waitFor();
+    await t.box.focus();
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("ControlOrMeta+x");
+    await t.page.keyboard.press("ControlOrMeta+v");
+    await t.send();
+    await t.page.waitForTimeout(150);
+    expect(t.posts.turns).toHaveLength(2);
+  }), 25_000);
+
   test("390px: inline pill and preview stay on screen, as compact references", onPage(async (t) => {
     await t.paste(t.box, LINE);
     await t.paste(t.box, LOG);

@@ -300,6 +300,7 @@ export function InlinePasteTextarea({
   onKeyDown,
   onExpandPaste,
   onRemovePaste,
+  onNativeHistory,
 }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -317,6 +318,8 @@ export function InlinePasteTextarea({
   onKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement>;
   onExpandPaste: (id: string) => void;
   onRemovePaste: (id: string) => void;
+  /** Native Undo/Redo handler; returns true when handled by the token history stack. */
+  onNativeHistory?: (kind: "undo" | "redo", el: HTMLTextAreaElement) => boolean;
 }): React.JSX.Element {
   const backdropRef = React.useRef<HTMLDivElement>(null);
   const caretKeyRef = React.useRef<string | null>(null);
@@ -409,7 +412,15 @@ export function InlinePasteTextarea({
         ref={inputRef}
         autoFocus={autoFocus}
         value={value}
-        onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
+        onChange={(e) => {
+          const inputType = (e.nativeEvent as InputEvent | undefined)?.inputType;
+          if ((inputType === "historyUndo" || inputType === "historyRedo") && onNativeHistory) {
+            if (onNativeHistory(inputType === "historyUndo" ? "undo" : "redo", e.currentTarget)) {
+              return;
+            }
+          }
+          onChange(e.target.value, e.target.selectionStart);
+        }}
         onCopy={onCopy}
         onCut={onCut}
         onPaste={onPaste}

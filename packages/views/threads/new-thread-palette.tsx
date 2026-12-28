@@ -37,9 +37,9 @@ import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { resolveModelProviderLogo } from "../common/format";
 import { InlinePasteTextarea } from "../composer/inline-paste-chip";
+import { useComposerPasteWiring } from "../composer/composer-paste-wiring";
 import { UnsavedDraftNote } from "../composer/pasted-card";
 import { useInputCaret, usePastedDraft } from "../composer/use-pasted-draft";
-import { useStableCallback } from "../composer/use-stable-callback";
 import { deviceTargetId } from "../machines/device-pairing";
 import { AddDeviceDialog } from "../machines/devices-section";
 import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
@@ -128,13 +128,11 @@ function NewThreadPaletteBody({
   const { draft, display, pasteTokens, edit, setDisplay, ...pasted } = usePastedDraft(draftKey);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   const { focusAt, clearPending } = useInputCaret(inputRef, display);
-  const showAsText = useStableCallback((id: string) => {
-    const caretAfter = pasted.showAsText(id);
-    focusAt(caretAfter);
-  });
-  const removePaste = useStableCallback((id: string) => {
-    const caretAfter = pasted.removeCard(id);
-    focusAt(caretAfter);
+  const pasteWiring = useComposerPasteWiring({
+    textareaRef: inputRef,
+    pasted,
+    focusAt,
+    clearPending,
   });
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -295,14 +293,8 @@ function NewThreadPaletteBody({
           if (restored !== undefined) focusAt(restored);
         }}
         onCopy={pasted.onCopy}
-        onCut={(e) => {
-          const caretAfter = pasted.onCut(e);
-          if (caretAfter !== undefined) focusAt(caretAfter);
-        }}
-        onPaste={(e) => {
-          const caretAfter = pasted.onPaste(e);
-          if (caretAfter !== undefined) focusAt(caretAfter);
-        }}
+        onCut={pasteWiring.handleCut}
+        onPaste={pasteWiring.handlePaste}
         onKeyDown={(e) => {
           const undoCaret = pasted.onKeyDown(e);
           if (undoCaret !== undefined) focusAt(undoCaret);
@@ -312,8 +304,9 @@ function NewThreadPaletteBody({
             void start();
           }
         }}
-        onExpandPaste={showAsText}
-        onRemovePaste={removePaste}
+        onExpandPaste={pasteWiring.showAsText}
+        onRemovePaste={pasteWiring.removePaste}
+        onNativeHistory={pasteWiring.applyNativeHistory}
         placeholder="Ask anything"
         ariaLabel="Message"
         rows={4}

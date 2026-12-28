@@ -10,6 +10,7 @@ import {
   removePasted,
   useComposerStore,
   useDraftSaving,
+  useWorkspaceStore,
   type Draft,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
@@ -21,6 +22,7 @@ import {
   pasteAtDisplayRange,
   reconcilePasteDisplayEdit,
   removeDisplayRange,
+  selectionIncludesMissing,
   serializeDisplaySelection,
 } from "./paste-tokens";
 
@@ -39,6 +41,14 @@ interface DraftHistory {
   redo: HistoryEntry[];
   expectedText: string;
   expectedPasted: readonly Draft["pasted"][number][];
+}
+
+interface ScopedHistory {
+  /** Workspace/reader revision this stack belongs to (TON-609 H4). */
+  scope: number;
+  byDraft: Map<string, DraftHistory>;
+  /** True right after a scope change or external mutation until the new scope edits. */
+  invalidated: boolean;
 }
 
 const MAX_HISTORY = 50;
@@ -140,20 +150,39 @@ export function usePastedDraft(
   onEditRef.current = onEdit;
 
   // Per-draft undo/redo stack for every edit that involves inline paste tokens (H2).
-  // Isolated by draftKey and automatically cleared if external code mutates the draft.
-  const historyMapRef = React.useRef(new Map<string, DraftHistory>());
+  // Tied to scopeRevision (TON-609 H4) so switching accounts or workspaces always discards
+  // prior history synchronously, including when both old and new drafts are empty.
+  const scopeRevision = useWorkspaceStore((s) => s.scopeRevision);
+  const historyRef = React.useRef<ScopedHistory>({
+    scope: scopeRevision,
+    byDraft: new Map(),
+    invalidated: false,
+  });
+  const syncHistoryScope = React.useCallback((): ScopedHistory => {
+    const currentScope = useWorkspaceStore.getState().scopeRevision;
+    if (historyRef.current.scope !== currentScope) {
+      historyRef.current = { scope: currentScope, byDraft: new Map(), invalidated: true };
+    }
+    return historyRef.current;
+  }, []);
+  // Reset synchronously during render when the subscribed scope revision changes.
+  if (historyRef.current.scope !== scopeRevision) {
+    historyRef.current = { scope: scopeRevision, byDraft: new Map(), invalidated: true };
+  }
   React.useEffect(() => {
     if (!draftKey) return;
-    const h = historyMapRef.current.get(draftKey);
+    const h = historyRef.current.byDraft.get(draftKey);
     if (h && (h.expectedText !== text || !samePasted(h.expectedPasted, pasted))) {
-      historyMapRef.current.delete(draftKey);
+      historyRef.current.byDraft.delete(draftKey);
+      historyRef.current.invalidated = true;
     }
   }, [draftKey, text, pasted]);
 
   const recordStep = React.useCallback(
     (before: Draft, after: Draft, beforeCaret: number, afterCaret: number) => {
+      const scoped = syncHistoryScope();
       if (!draftKey) return;
-      const existing = historyMapRef.current.get(draftKey);
+      const existing = scoped.byDraft.get(draftKey);
       const involvesTokens =
         before.pasted.length > 0 ||
         after.pasted.length > 0 ||
@@ -172,14 +201,82 @@ export function usePastedDraft(
       stack.redo = [];
       stack.expectedText = cleanAfter.text;
       stack.expectedPasted = cleanAfter.pasted;
-      historyMapRef.current.set(draftKey, stack);
+      scoped.byDraft.set(draftKey, stack);
+      scoped.invalidated = false;
     },
-    [draftKey],
+    [draftKey, syncHistoryScope],
   );
 
   // Keep latest display/tokens in a ref so callbacks called from rapid events stay exact.
   const latestRef = React.useRef({ display, pasteTokens, text, pasted });
   latestRef.current = { display, pasteTokens, text, pasted };
+
+  type HistoryStepResult =
+    | { status: "applied"; caret: number }
+    | { status: "blocked" }
+    | { status: "passthrough" };
+
+  const applyHistoryStep = React.useCallback(
+    (kind: "undo" | "redo"): HistoryStepResult => {
+      const scoped = syncHistoryScope();
+      const current = latestRef.current;
+      const h = draftKey ? scoped.byDraft.get(draftKey) : undefined;
+      if (h && (h.expectedText !== current.text || !samePasted(h.expectedPasted, current.pasted))) {
+        scoped.byDraft.delete(draftKey!);
+        scoped.invalidated = true;
+      }
+      const usable = draftKey ? scoped.byDraft.get(draftKey) : undefined;
+      if (usable) {
+        if (kind === "undo" && usable.undo.length > 0) {
+          const step = usable.undo.pop()!;
+          usable.redo.push(step);
+          usable.expectedText = step.before.text;
+          usable.expectedPasted = step.before.pasted;
+          onEditRef.current?.();
+          edit(() => step.before);
+          return { status: "applied", caret: step.beforeCaret };
+        }
+        if (kind === "redo" && usable.redo.length > 0) {
+          const step = usable.redo.pop()!;
+          usable.undo.push(step);
+          usable.expectedText = step.after.text;
+          usable.expectedPasted = step.after.pasted;
+          onEditRef.current?.();
+          edit(() => step.after);
+          return { status: "applied", caret: step.afterCaret };
+        }
+        return { status: "blocked" };
+      }
+      if (current.pasteTokens.length > 0 || scoped.invalidated) {
+        return { status: "blocked" };
+      }
+      return { status: "passthrough" };
+    },
+    [draftKey, edit, syncHistoryScope],
+  );
+
+  /**
+   * Handles browser-native undo/redo (`historyUndo`/`historyRedo` input events or cancelable
+   * `beforeinput`). Routes through the same draft/selection stack; when no matching step exists,
+   * restores the textarea DOM to the current draft so stale native text never becomes draft text.
+   */
+  const handleNativeHistory = React.useCallback(
+    (kind: "undo" | "redo", el: HTMLTextAreaElement): { handled: boolean; caret?: number } => {
+      const result = applyHistoryStep(kind);
+      if (result.status === "applied") {
+        return { handled: true, caret: result.caret };
+      }
+      if (result.status === "blocked") {
+        const currentDisplay = latestRef.current.display;
+        if (el.value !== currentDisplay) el.value = currentDisplay;
+        const pos = Math.min(el.selectionStart ?? currentDisplay.length, currentDisplay.length);
+        el.setSelectionRange(pos, pos);
+        return { handled: true };
+      }
+      return { handled: false };
+    },
+    [applyHistoryStep],
+  );
 
   /** The last key pressed was "paste as plain text". Its paste event comes right after it. */
   const plainPasteRef = React.useRef(false);
@@ -195,6 +292,8 @@ export function usePastedDraft(
     /** The browser refused to save this draft. */
     unsaved,
     edit,
+    /** Native Undo/Redo handler for cancelable `beforeinput` and `input` events. */
+    handleNativeHistory,
     /**
      * Reconcile a textarea edit against the current inline paste tokens.
      * Returns the restored display caret offset when token normalization or renumbering rewrites
@@ -202,6 +301,8 @@ export function usePastedDraft(
      */
     setDisplay: React.useCallback(
       (nextDisplay: string, caret?: number): number | undefined => {
+        const scoped = syncHistoryScope();
+        scoped.invalidated = false;
         const { display: prevDisplay, pasteTokens: prevTokens } = latestRef.current;
         let restoredCaret: number | undefined;
         edit((before) => {
@@ -213,7 +314,7 @@ export function usePastedDraft(
         });
         return restoredCaret;
       },
-      [edit, recordStep],
+      [edit, recordStep, syncHistoryScope],
     ),
     /** Remove an inline paste token; returns the display caret position where the token sat. */
     removeCard: React.useCallback(
@@ -252,6 +353,11 @@ export function usePastedDraft(
     onCopy: React.useCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const { selectionStart, selectionEnd } = event.currentTarget;
       const { display: prevDisplay, pasteTokens: prevTokens } = latestRef.current;
+      if (selectionIncludesMissing(prevTokens, selectionStart, selectionEnd)) {
+        event.preventDefault();
+        toast.error("A pasted text was not kept. Paste it again to restore it, or remove its token.");
+        return;
+      }
       const serialized = serializeDisplaySelection(prevDisplay, prevTokens, selectionStart, selectionEnd);
       if (!serialized || !event.clipboardData) return;
       event.clipboardData.setData("text/plain", serialized.text);
@@ -265,6 +371,11 @@ export function usePastedDraft(
       (event: React.ClipboardEvent<HTMLTextAreaElement>): number | undefined => {
         const { selectionStart, selectionEnd } = event.currentTarget;
         const { display: prevDisplay, pasteTokens: prevTokens } = latestRef.current;
+        if (selectionIncludesMissing(prevTokens, selectionStart, selectionEnd)) {
+          event.preventDefault();
+          toast.error("A pasted text was not kept. Paste it again to restore it, or remove its token.");
+          return undefined;
+        }
         const serialized = serializeDisplaySelection(prevDisplay, prevTokens, selectionStart, selectionEnd);
         if (!serialized || !event.clipboardData) return undefined;
         event.clipboardData.setData("text/plain", serialized.text);
@@ -301,31 +412,13 @@ export function usePastedDraft(
       const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && event.ctrlKey);
       if (!isUndo && !isRedo) return undefined;
 
-      const h = historyMapRef.current.get(draftKey);
-      const { text: curText, pasted: curPasted } = latestRef.current;
-      if (!h || h.expectedText !== curText || !samePasted(h.expectedPasted, curPasted)) {
-        return undefined;
-      }
-
-      if (isUndo && h.undo.length > 0) {
+      const result = applyHistoryStep(isUndo ? "undo" : "redo");
+      if (result.status === "applied") {
         event.preventDefault();
-        const step = h.undo.pop()!;
-        h.redo.push(step);
-        h.expectedText = step.before.text;
-        h.expectedPasted = step.before.pasted;
-        onEditRef.current?.();
-        edit(() => step.before);
-        return step.beforeCaret;
+        return result.caret;
       }
-      if (isRedo && h.redo.length > 0) {
+      if (result.status === "blocked") {
         event.preventDefault();
-        const step = h.redo.pop()!;
-        h.undo.push(step);
-        h.expectedText = step.after.text;
-        h.expectedPasted = step.after.pasted;
-        onEditRef.current?.();
-        edit(() => step.after);
-        return step.afterCaret;
       }
       return undefined;
     },
@@ -340,8 +433,13 @@ export function usePastedDraft(
       if (plain || !draftKey) return undefined;
       const large = largePasteText(event.clipboardData);
       if (large === undefined) return undefined;
-      event.preventDefault();
       const { display: prevDisplay, pasteTokens: prevTokens } = latestRef.current;
+      if (selectionIncludesMissing(prevTokens, selectionStart, selectionEnd)) {
+        event.preventDefault();
+        toast.error("A pasted text was not kept. Paste it again to restore it, or remove its token.");
+        return undefined;
+      }
+      event.preventDefault();
       let caretAfter = selectionStart;
       onEditRef.current?.();
       edit((before) => {
@@ -361,6 +459,35 @@ export function usePastedDraft(
       return caretAfter;
     },
   };
+}
+
+/**
+ * Attaches a native `beforeinput` listener for cancelable `historyUndo`/`historyRedo` events so
+ * browsers that expose them through `beforeinput` never mutate the textarea before our stack runs.
+ */
+export function useHistoryInputGuard(
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+  handler: (kind: "undo" | "redo", el: HTMLTextAreaElement) => boolean,
+): void {
+  const handlerRef = React.useRef(handler);
+  handlerRef.current = handler;
+  React.useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const onBeforeInput = (event: Event) => {
+      const inputEvent = event as InputEvent;
+      const kind =
+        inputEvent.inputType === "historyUndo"
+          ? "undo"
+          : inputEvent.inputType === "historyRedo"
+            ? "redo"
+            : null;
+      if (!kind || !inputEvent.cancelable) return;
+      if (handlerRef.current(kind, el)) event.preventDefault();
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  }, [inputRef]);
 }
 
 /** Takes a leftover `/plan` out of a composer. The rest of its draft stays. */
