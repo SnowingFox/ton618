@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"regexp"
 	"slices"
@@ -322,6 +323,23 @@ func (p *provider) exec(ctx context.Context, id string, r execRequest) (execResu
 		return execResult{}, errPaused
 	}
 	return p.d.exec(ctx, namePrefix+id, r)
+}
+
+const maxFile = 256 << 20
+
+// writeFile puts a whole file in its place, or none.
+func (p *provider) writeFile(ctx context.Context, id, path, user string, body io.Reader) error {
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\n\r\x00") {
+		return invalid("path must be absolute")
+	}
+	c, err := p.find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !c.State.Running {
+		return errPaused
+	}
+	return p.d.write(ctx, namePrefix+id, path, user, body)
 }
 
 func (p *provider) list(ctx context.Context, scope string) ([]sandboxView, error) {

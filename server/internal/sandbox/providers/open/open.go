@@ -81,6 +81,7 @@ type wireCaps struct {
 	Snapshots     bool     `json:"snapshots"`
 	Images        bool     `json:"images"`
 	RootApart     bool     `json:"rootApart"`
+	Files         bool     `json:"files"`
 	Isolation     string   `json:"isolation"`
 	MaxRunSeconds int64    `json:"maxRunSeconds"`
 	DefaultImage  string   `json:"defaultImage"`
@@ -197,4 +198,5 @@ func firstNonEmpty(v ...string) string {
 var (
 	_ sandbox.Driver      = (*Driver)(nil)
 	_ sandbox.Snapshotter = (*Driver)(nil)
+	_ sandbox.FileWriter  = (*Driver)(nil)
 )

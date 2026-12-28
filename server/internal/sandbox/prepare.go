@@ -234,6 +234,9 @@ func (s *Service) uploadAgent(ctx context.Context, st *Started, e *svcEntry, met
 	if is[1] != fmt.Sprintf("%x", sha256.Sum256(bin)) {
 		if err := fw.WriteFile(ctx, meta, st.Conn, agentFile, bin, "root"); err != nil {
 			s.logSandbox(st.Row, "upload agent: %v (it runs the one that is there, or downloads it)", err)
+			if errors.Is(err, ErrUnsupported) {
+				st.agentFile = version // its service takes no files, so another start would change nothing
+			}
 			return
 		}
 	}

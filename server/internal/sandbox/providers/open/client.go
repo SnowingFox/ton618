@@ -27,6 +27,7 @@ type call struct {
 	op, method, path string
 	query            url.Values
 	body, out        any
+	raw              []byte // the body as it is, instead of body
 	idem             string
 }
 
@@ -71,6 +72,8 @@ func (d *Driver) once(ctx context.Context, meta sandbox.CallMeta, c call) (sandb
 			return sandbox.CallResult{}, 0, nil, err
 		}
 		rd = bytes.NewReader(b)
+	} else if c.raw != nil {
+		rd = bytes.NewReader(c.raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, c.method, u, rd)
 	if err != nil {
@@ -80,6 +83,8 @@ func (d *Driver) once(ctx context.Context, meta sandbox.CallMeta, c call) (sandb
 	req.Header.Set("Accept", "application/json")
 	if c.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	} else if c.raw != nil {
+		req.Header.Set("Content-Type", "application/octet-stream")
 	}
 	if c.idem != "" {
 		req.Header.Set("Idempotency-Key", c.idem)

@@ -36,7 +36,7 @@ func (p *provider) route(r *http.Request) (int, any, error) {
 	switch route := r.Method + " " + parts[1]; {
 	case route == "GET capabilities" && len(parts) == 2:
 		return http.StatusOK, map[string]any{"protocol": protocolVersion, "pause": true, "memoryPause": false, "keepsPaused": true, "snapshots": true,
-			"images": true, "rootApart": p.cfg.rootApart, "isolation": p.isolation(), "defaultImage": p.cfg.image}, nil
+			"images": true, "files": true, "rootApart": p.cfg.rootApart, "isolation": p.isolation(), "defaultImage": p.cfg.image}, nil
 	case parts[1] == "sandboxes":
 		return p.sandboxes(ctx, r, parts[2:])
 	case parts[1] == "snapshots":
@@ -59,6 +59,9 @@ func (p *provider) sandboxes(ctx context.Context, r *http.Request, rest []string
 		return http.StatusOK, map[string]any{"sandbox": v}, err
 	}
 	action := r.Method
+	if len(rest) == 2 && r.Method == http.MethodPut && rest[1] == "files" {
+		return http.StatusOK, map[string]any{}, p.writeFile(ctx, rest[0], r.URL.Query().Get("path"), r.URL.Query().Get("user"), http.MaxBytesReader(nil, r.Body, maxFile))
+	}
 	if len(rest) == 2 && r.Method == http.MethodPost {
 		action = rest[1]
 	} else if len(rest) > 1 {

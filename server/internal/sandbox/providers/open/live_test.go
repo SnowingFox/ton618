@@ -2,6 +2,7 @@ package open_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -54,6 +55,13 @@ func TestLiveProvider(t *testing.T) {
 	}
 	if out := run("", "id -u", nil); strings.TrimSpace(out.Stdout) != "1000" {
 		t.Fatalf("the sandbox user is not 1000: %+v", out)
+	}
+	if err := d.WriteFile(ctx, meta, conn, "/opt/ton618/bin/f", []byte("a\x00b"), "root"); err != nil && !errors.Is(err, sandbox.ErrUnsupported) {
+		t.Fatalf("write a file: %v", err)
+	} else if err == nil {
+		if out := run("root", "stat -c '%s %u' /opt/ton618/bin/f", nil); out.Stdout != "3 0\n" {
+			t.Fatalf("the file: %+v", out)
+		}
 	}
 	run("root", "mkdir -p /workspace && echo kept > /workspace/f && echo kept > /opt/f && sync", nil)
 	if _, err := d.Exec(ctx, meta, conn, sandbox.ExecSpec{Cmd: []string{"/bin/sleep", "300"}, Background: true, Cwd: "/"}); err != nil {

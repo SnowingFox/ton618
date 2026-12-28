@@ -144,3 +144,27 @@ func (d docker) exec(ctx context.Context, name string, r execRequest) (execResul
 	}
 	return execResult{0, out.String(), errOut.String()}, nil
 }
+
+// writeScript writes its input beside $1 and moves it there when all of it has come.
+const writeScript = `set -e
+mkdir -p "$(dirname "$1")"
+t=$(mktemp "$1.XXXXXX"); trap 'rm -f "$t"' EXIT
+cat > "$t"; chmod 0644 "$t"; mv -f "$t" "$1"`
+
+func (d docker) write(ctx context.Context, name, path, user string, body io.Reader) error {
+	as := "1000:1000"
+	if user == "root" {
+		as = "0:0"
+	}
+	data, err := io.ReadAll(body) // all of it first: a request that breaks off must not leave half a file
+	if err != nil {
+		return &refusal{400, "invalid", "the file is too large, or didn't arrive as a whole"}
+	}
+	var errOut capped
+	cmd := exec.CommandContext(ctx, d.bin, "exec", "-i", "-u", as, "-w", "/", name, "/bin/bash", "-c", writeScript, "write", path)
+	cmd.Stdin, cmd.Stderr = bytes.NewReader(data), &errOut
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("write a file: %s", firstOf(strings.TrimSpace(errOut.String()), err.Error()))
+	}
+	return nil
+}

@@ -25,6 +25,7 @@ Any service that answers these HTTP calls can run ton618's Cloud sandboxes (TON-
 | `POST /v1/sandboxes/{id}/resume` | `timeoutSeconds` | `{"sandbox": …}`. Running already is a success |
 | `POST /v1/sandboxes/{id}/renew` | `timeoutSeconds` from now | `{"sandbox": …}`. It never starts a paused one: 409 `conflict` |
 | `POST /v1/sandboxes/{id}/exec` | `command` (a list, no shell), `user` (`root` or `sandbox`), `userEnv`, `env`, `cwd`, `background`, `timeoutSeconds` | `{"exitCode": 0, "stdout": "", "stderr": "", "pid": 0}` |
+| `PUT /v1/sandboxes/{id}/files?path=&user=` | the file, as it is | 200 once the whole file is in its place. Folders are made. Only with the capability `files` |
 | `POST /v1/snapshots` | `sandboxId`, `name` | `{"snapshot": {"id", "sizeBytes", "createdAt"}}` |
 | `GET /v1/snapshots` | | `{"snapshots": [{"id"}]}`. For people; ton618 doesn't call it |
 | `DELETE /v1/snapshots/{id}` | | 200 |
@@ -44,6 +45,7 @@ A sandbox is `id`, `state` (`starting`, `running`, `pausing`, `paused`, `gone`),
   "memoryPause": false,
   "snapshots": true,
   "images": true,
+  "files": true,
   "rootApart": false,
   "isolation": "container",
   "maxRunSeconds": 0,
@@ -55,6 +57,7 @@ A sandbox is `id`, `state` (`starting`, `running`, `pausing`, `paused`, `gone`),
 - `pause` and `keepsPaused` are required. `keepsPaused` promises that no timer of yours ever deletes a paused sandbox. Without both, the service gets no sandbox.
 - `snapshots`: without it every sandbox sets its project up from the start.
 - `images`: `image` may be any image that you can start. A project's own base image goes only to such services.
+- `files`: ton618 uploads its agent, and a sandbox that wakes gets a newer one. Without it a new sandbox downloads the agent from ton618 and keeps that one.
 - `rootApart`: the user `sandbox` can't become root, also not with `sudo`. Then ton618 gives the sandbox a terminal, and the agent's key stays with root.
 - `isolation`: `microvm`, `gvisor` or `container`.
 

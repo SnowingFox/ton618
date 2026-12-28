@@ -66,6 +66,9 @@ func TestLifecycle(t *testing.T) {
 			if out, err := d.Exec(ctx, meta, conn, sandbox.ExecSpec{Cmd: []string{"true"}, User: "root"}); err != nil || out.Stdout != "ok\n" || out.PID != 7 {
 				t.Fatalf("exec: %+v, %v", out, err)
 			}
+			if err := d.WriteFile(ctx, meta, conn, "/f", []byte("x"), "root"); !errors.Is(err, sandbox.ErrUnsupported) || len(s.Calls(http.MethodPut, "")) != 0 {
+				t.Fatalf("a provider that takes no files got one: %v", err)
+			}
 			if p, _, err := d.Pause(ctx, meta, conn.Ref); err != nil || p.Mode != "filesystem" {
 				t.Fatalf("pause: %+v, %v", p, err)
 			}

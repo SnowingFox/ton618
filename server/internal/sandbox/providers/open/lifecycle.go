@@ -259,6 +259,22 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	return sandbox.ExecResult{ExitCode: *out.ExitCode, Stdout: out.Stdout, Stderr: out.Stderr, PID: out.PID}, nil
 }
 
+// WriteFile implements sandbox.FileWriter, for a provider that takes files.
+func (d *Driver) WriteFile(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, path string, data []byte, user string) error {
+	const op = "write file"
+	d.mu.Lock()
+	can := d.caps.Files
+	d.mu.Unlock()
+	if !can {
+		return &sandbox.ProviderError{Op: op, Message: "this provider takes no files", Kind: sandbox.ErrUnsupported}
+	}
+	if user != "root" {
+		user = "sandbox"
+	}
+	_, err := d.do(ctx, meta, call{op: op, method: http.MethodPut, path: sandboxPath(c.Ref, "files"), query: url.Values{"path": {path}, "user": {user}}, raw: data})
+	return err
+}
+
 // CreateSnapshot implements sandbox.Snapshotter.
 func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, spec sandbox.SnapshotSpec) (sandbox.SnapshotRef, sandbox.CallResult, error) {
 	var out struct {
