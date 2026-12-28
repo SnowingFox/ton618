@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, MessageSquare, Plus } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import {
   useCaptains,
   useConnectors,
@@ -10,7 +10,6 @@ import {
 } from "@ton618/core";
 import {
   Pressable, Button,
-  buttonVariants,
   cn,
   Dialog,
   DialogContent,
@@ -19,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  Kbd,
   Label,
   OptionCard,
   SegmentedControl,
@@ -41,15 +41,17 @@ import {
   validateDraft,
   type ConnectorDraft,
 } from "./connector-form";
+import { ChatLink, ConnectedMoment } from "./lark-connected-moment";
 import {
   LARK_MESSAGE_EVENT,
   LARK_REQUIRED_SCOPES,
   captainLarkSummary,
-  larkBotChatUrl,
   larkConsoleAppsUrl,
   larkRegionLabel,
 } from "./lark-integration-model";
-import { LarkQrScan, SuccessCheck, useLarkQrSetup } from "./lark-qr-setup";
+import { LarkQrScan, useLarkQrSetup } from "./lark-qr-setup";
+
+export { ChatLink, ConnectedMoment };
 
 type Step = "pick" | "scan" | "done" | "manual";
 
@@ -130,14 +132,32 @@ export function LarkConnectDialog({
     );
   }
 
+  const connectedRegion = session?.region ?? region;
+  const connectedAppId = session?.appId ?? session?.connector?.lark?.appId ?? "";
+  const connectedBotName =
+    session?.botName || session?.connector?.lark?.botName || session?.connector?.name || "Your bot";
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent forceBackdrop data-slot="lark-connect-dialog" data-step={step} className="gap-5 sm:max-w-[440px] flat-overlay">
+      <DialogContent
+        forceBackdrop
+        data-slot="lark-connect-dialog"
+        data-step={step}
+        className={cn(
+          "flat-overlay",
+          step === "done" ? "gap-0 p-0 sm:max-w-[420px]" : "gap-5 sm:max-w-[440px]",
+        )}
+      >
         {step === "done" ? (
-          <ConnectedMoment
-            botName={session?.botName || session?.connector?.lark?.botName || session?.connector?.name || "Your bot"}
-            captainName={captainName}
-          />
+          <div className="px-6 pt-8 pb-6">
+            <ConnectedMoment
+              botName={connectedBotName}
+              captainName={captainName}
+              captainId={selectedBot?.id ?? botId}
+              captainAvatar={selectedBot?.captainAvatar}
+              region={connectedRegion}
+            />
+          </div>
         ) : (
           <DialogHeader className="gap-2.5">
             <StepIndicator current={step === "pick" ? 1 : 2} total={2} />
@@ -176,15 +196,20 @@ export function LarkConnectDialog({
 
         {step === "scan" && <LarkQrScan region={region} setup={setup} onRetry={startScan} className="py-1" />}
 
-        <DialogFooter className="items-center sm:justify-between">
+        <DialogFooter
+          className={cn(
+            "items-center sm:justify-between",
+            step === "done" && "m-0 flex-row justify-between px-4 py-3",
+          )}
+        >
           {step === "pick" ? (
-            <button
+            <Pressable
               type="button"
-              className="-ml-1 rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
+              className="-ml-1 cursor-pointer rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
               onClick={() => setStep("manual")}
             >
               Use an existing app
-            </button>
+            </Pressable>
           ) : step === "scan" ? (
             <Button
               type="button"
@@ -200,9 +225,12 @@ export function LarkConnectDialog({
               Back
             </Button>
           ) : (
-            <span />
+            <span className="hidden items-center gap-1.5 text-micro text-muted-foreground-3 sm:inline-flex">
+              <Kbd>Esc</Kbd>
+              <span>Close</span>
+            </span>
           )}
-          <div className="flex items-center gap-2">
+          <div className={cn("flex items-center gap-2", step === "done" && "ml-auto")}>
             {step === "pick" && (
               <Button variant="outline" type="button" size="sm" onClick={startScan} disabled={!botId}>
                 Show QR code
@@ -213,18 +241,24 @@ export function LarkConnectDialog({
                 Cancel
               </Button>
             )}
-            {step === "done" && (
-              <>
-                <Button type="button" variant="ghost" size="sm" onClick={finish}>
+            {step === "done" &&
+              (connectedAppId ? (
+                <>
+                  <Button type="button" variant="outline" size="sm" onClick={finish}>
+                    Done
+                  </Button>
+                  <ChatLink
+                    region={connectedRegion}
+                    appId={connectedAppId}
+                    variant="primary"
+                    onOpen={finish}
+                  />
+                </>
+              ) : (
+                <Button type="button" variant="primary" size="sm" onClick={finish}>
                   Done
                 </Button>
-                <ChatLink
-                  region={session?.region ?? region}
-                  appId={session?.appId ?? session?.connector?.lark?.appId ?? ""}
-                  onOpen={finish}
-                />
-              </>
-            )}
+              ))}
           </div>
         </DialogFooter>
       </DialogContent>
@@ -250,48 +284,6 @@ export function StepIndicator({ current, total }: { current: number; total: numb
         />
       ))}
     </div>
-  );
-}
-
-/** Success: the check animates in, "<bot> is connected to <captain>". */
-export function ConnectedMoment({ botName, captainName }: { botName: string; captainName: string }): React.JSX.Element {
-  return (
-    <div data-slot="lark-connected" className="flex flex-col items-center gap-3 px-2 pt-4 pb-1 text-center">
-      <SuccessCheck size={52} />
-      <div className="flex flex-col gap-1">
-        <DialogTitle className="text-title-sm leading-snug">
-          {botName} is connected to {captainName}
-        </DialogTitle>
-        <DialogDescription className="text-caption text-muted-foreground-2">DM it, or @mention it in a group.</DialogDescription>
-      </div>
-    </div>
-  );
-}
-
-/** Primary "Open chat in Feishu" (an AppLink into the client). */
-export function ChatLink({
-  region,
-  appId,
-  onOpen,
-  size = "sm",
-}: {
-  region: LarkDomain;
-  appId: string;
-  onOpen?: () => void;
-  size?: "sm" | "xs";
-}): React.JSX.Element | null {
-  if (!appId) return null;
-  return (
-    <a
-      href={larkBotChatUrl(region, appId)}
-      target="_blank"
-      rel="noreferrer"
-      onClick={onOpen}
-      className={buttonVariants({ variant: "outline", size })}
-    >
-      <MessageSquare className="size-3.5" />
-      Open chat in {larkRegionLabel(region)}
-    </a>
   );
 }
 
