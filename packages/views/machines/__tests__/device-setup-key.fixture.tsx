@@ -53,12 +53,8 @@ function OnboardingWizardFixture() {
         included={false}
         billingLoading={false}
         submittingPlan={null}
-        desktopRequired={false}
-        totalSelectedImport={0}
-        importing={false}
         onBack={() => undefined}
         onNext={() => undefined}
-        onImportSelected={() => undefined}
         onFinishFree={() => undefined}
       />
     </div>

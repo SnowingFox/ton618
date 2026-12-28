@@ -17,19 +17,17 @@ export const ONBOARDING_STEPS = {
   profile: 2,
   device: 3,
   models: 4,
-  skills: 5,
-  github: 6,
-  plan: 7,
+  github: 5,
+  plan: 6,
 } as const;
 
-export const TOTAL_STEPS = 7;
+export const TOTAL_STEPS = 6;
 
 export const STEP_NAMES = [
   "Workspace",
   "Profile",
   "Device",
   "Models",
-  "Skills & MCP",
   "Essentials",
   "Plan",
 ] as const;
