@@ -188,7 +188,7 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     await openHome(page);
     await goal.waitFor();
     expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
-    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations", "new"]);
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "new"]);
     expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "More"]);
     expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
     expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
@@ -283,7 +283,7 @@ describe.skipIf(!hasChromium())("the Overview (TON-464)", () => {
   test("a captain's panel opens on it, with its tabs, the goals and what is empty", () => run({ path: "/captains/cap", goals: [outcome.outcome] }, async ({ page, tabs }) => {
     const overview = page.locator('[data-slot="bot-overview"]');
     await overview.getByText("No crew threads yet. Spawn one or recruit an existing thread.").waitFor();
-    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory"]);
     expect(await bars(overview)).toEqual([["In progress0", "true"], ["Threads0", "true"], ["Pull requests0", "true"]]);
     expect(await overview.locator('[data-slot="outcomes-overview"]').innerText()).toContain("Checkout time");
     for (const text of ["Nothing in progress.", "No recent pull requests", "No saved memories yet."]) expect(await overview.getByText(text).count()).toBe(1);
