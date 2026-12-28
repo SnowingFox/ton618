@@ -29,12 +29,12 @@ func TestRepoProjectWithoutRuntimeRunsInCloudAndOnLocalMachine(t *testing.T) {
 	for _, scope := range []string{"personal", "workspace"} {
 		t.Run(scope, func(t *testing.T) {
 			proj := f.read(f.as(f.ada, "POST", "/api/projects/scoped", map[string]any{
-				"name":    "web-" + scope,
-				"scope":   scope,
+				"name":     "web-" + scope,
+				"scope":    scope,
 				"targetId": "",
-				"cwd":     "",
-				"repoUrl": gitHubPrivate,
-				"clone":   true,
+				"cwd":      "",
+				"repoUrl":  gitHubPrivate,
+				"clone":    true,
 			}), http.StatusCreated)
 			if proj.TargetID != "" || proj.Cwd != "" || proj.RepoURL != gitHubPrivate || proj.LocalFolder {
 				t.Fatalf("created = %+v, want empty targetId/cwd and non-local repo project", proj)
