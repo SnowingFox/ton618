@@ -25,14 +25,32 @@ describe("the deadline of held text", () => {
     expect(code.shownAt("`bun")).toBeLessThanOrEqual(HOLD_MS + 80);
   });
 
-  test("a path, Thai and Chinese show with every delta", () => {
-    for (const deltas of [["packages/", "views/", "thread/", "fixtures/", "captain-", "requests"], ["ระบบ", "จะ", "บันทึก", "ข้อความ"], ["导入", "功能", "现在", "可以"]]) {
+  test("a path, Thai, Chinese, and Chinese with typographic punctuation show with every delta", () => {
+    for (const deltas of [
+      ["packages/", "views/", "thread/", "fixtures/", "captain-", "requests"],
+      ["ระบบ", "จะ", "บันทึก", "ข้อความ"],
+      ["导入", "功能", "现在", "可以"],
+      ["界面优化——", "去盒化……", "“扁平树”", "已完成。"],
+    ]) {
       const { seen } = stream(["Text: ", ...deltas], 100);
       let content = "Text: ";
       deltas.forEach((delta, i) => {
         content += delta;
         expect(seen.find((s) => s.at === (i + 1) * 100)!.ready).toBe(content);
       });
+    }
+  });
+
+  test("CJK bursts split into smooth fine pieces instead of jumping in large chunks (TON-607)", () => {
+    const plan = new StreamPlan("", true);
+    const burst = "文件树和右侧面板现在采用无边框扁平列表，文字与图标都更克制。";
+    plan.update(burst, LIVE, 0);
+    // Visual width is ~2x character count, so a 30-char Chinese burst spreads across multiple smooth pieces.
+    expect(plan.ready).toBe(burst.length);
+    expect(plan.pieces.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < plan.pieces.length; i += 1) {
+      const span = plan.pieces[i]!.start - plan.pieces[i - 1]!.start;
+      expect(span).toBeLessThanOrEqual(10);
     }
   });
 

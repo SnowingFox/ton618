@@ -254,16 +254,16 @@ function DeviceTargetFooter({
           <Pressable
             type="button"
             data-slot="composer-target-footer"
-            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground focus-visible:ring-0"
+            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[12.5px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground focus-visible:ring-0"
           />
         }
       >
         {legacyMachine ? (
-          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+          <Cloud strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-2" />
         ) : (
-          <TargetKindIcon kind={targetKind} className="size-3.5 shrink-0 text-muted-foreground-2" />
+          <TargetKindIcon kind={targetKind} className="size-3.5 shrink-0 stroke-[1.6] text-muted-foreground-2" />
         )}
-        <span className="max-w-[140px] truncate font-medium text-foreground/85">{targetName}</span>
+        <span className="max-w-[140px] truncate font-medium text-foreground/90">{targetName}</span>
         {isFolder && folderName && (
           <>
             <span className="text-muted-foreground-3" aria-hidden="true">
@@ -273,7 +273,7 @@ function DeviceTargetFooter({
               data-slot="footer-folder"
               className="inline-flex max-w-[160px] items-center gap-1 truncate text-muted-foreground-1"
             >
-              <Folder className="size-3 shrink-0 text-muted-foreground-3" />
+              <Folder strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
               <span className="truncate">Folder · {folderName}</span>
             </span>
           </>
@@ -286,7 +286,7 @@ function DeviceTargetFooter({
             {isWorktree && <span className="shrink-0 text-muted-foreground-1">Worktree</span>}
             {effectiveBranch && (
               <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-micro text-muted-foreground-1">
-                <GitBranch className="size-3 shrink-0 text-muted-foreground-3" />
+                <GitBranch strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
                 <span className="truncate">{effectiveBranch}</span>
               </span>
             )}
@@ -294,6 +294,7 @@ function DeviceTargetFooter({
         )}
         <span className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)} aria-label={statusLabel} />
         <ChevronUp
+          strokeWidth={1.6}
           className={cn(
             "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150 motion-reduce:transition-none",
             open && "rotate-180",
@@ -306,8 +307,8 @@ function DeviceTargetFooter({
         align="start"
         sideOffset={8}
         className={cn(
-          "gap-0 overflow-hidden p-0 transition-[width] duration-150 ease-out motion-reduce:transition-none",
-          view === "runtime" ? "w-80" : "w-72",
+          "gap-0 overflow-hidden p-0 flat-overlay transition-[width] duration-150 ease-out motion-reduce:transition-none",
+          view === "runtime" ? "w-80" : "w-[260px]",
         )}
       >
         {view === "runtime" ? (
@@ -346,32 +347,32 @@ function DeviceTargetFooter({
           </div>
         ) : (
           <>
-            <div className="flex flex-col gap-1 border-b border-border-1 px-3.5 py-3">
+            <div className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 px-3.5 py-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-label font-semibold text-foreground">{targetName}</span>
+                <span className="truncate text-[13px] leading-snug font-medium text-foreground">{targetName}</span>
                 <span className={cn("size-2 shrink-0 rounded-full", statusDotClass)} title={statusLabel} />
               </div>
               {legacyMachine ? (
-                <p data-slot="footer-legacy-machine" className="text-caption text-muted-foreground-2">
+                <p data-slot="footer-legacy-machine" className="text-[12px] leading-4 text-muted-foreground-2">
                   This thread ran on a cloud machine that's no longer available.
                 </p>
               ) : (
-                <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px] leading-4 text-muted-foreground-2">
                   <span>
-                    {isFolder ? "Folder (not a git repository)" : isWorktree ? "Worktree" : targetKindLabel(targetKind)}
+                    {isFolder ? "Folder" : isWorktree ? "Worktree" : targetKindLabel(targetKind)}
                   </span>
                   {effectiveBranch && (
                     <>
-                      <span aria-hidden="true">·</span>
+                      <span aria-hidden="true" className="text-muted-foreground-3">·</span>
                       <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-muted-foreground-1">
-                        <GitBranch className="size-3" />
+                        <GitBranch strokeWidth={1.6} className="size-3" />
                         <span>{effectiveBranch}</span>
                       </span>
                     </>
                   )}
                   {branchPr && (
                     <>
-                      <span aria-hidden="true">·</span>
+                      <span aria-hidden="true" className="text-muted-foreground-3">·</span>
                       <PullRequestBadge pr={branchPr} />
                     </>
                   )}
@@ -382,7 +383,7 @@ function DeviceTargetFooter({
                   type="button"
                   onClick={handleCopyPath}
                   title={`Copy ${effectiveCwd}`}
-                  className="mt-0.5 w-fit max-w-full cursor-pointer truncate text-left font-mono text-[11px] text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
+                  className="mt-1 w-fit max-w-full cursor-pointer truncate text-left font-mono text-[11px] text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
                 >
                   {compactPath(effectiveCwd)}
                 </Pressable>
@@ -417,16 +418,16 @@ function DeviceTargetFooter({
               </div>
             )}
             {!readOnly && mayMove && (
-              <div className="flex flex-col p-1.5">
+              <div className="flex flex-col gap-0.5 p-1.5">
                 <Pressable
                   type="button"
                   data-slot="footer-switch-runtime"
                   onClick={() => setView("runtime")}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+                  className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-foreground outline-none transition-colors duration-100 hover:bg-row-hover focus-visible:bg-row-hover"
                 >
-                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <Cloud strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
                   <span className="min-w-0 flex-1 truncate">Continue in cloud</span>
-                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+                  <ChevronRight strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-3" />
                 </Pressable>
               </div>
             )}

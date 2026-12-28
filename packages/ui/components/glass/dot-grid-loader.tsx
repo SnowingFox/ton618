@@ -139,6 +139,7 @@ export function DotGridLoader({
   intervalMs,
   label = "Loading",
   className,
+  style,
   ...props
 }: DotGridLoaderProps): React.JSX.Element {
   const spec = DOT_GRID_LOADER_SHAPES[shape]
@@ -184,6 +185,7 @@ export function DotGridLoader({
       height={size}
       viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
       fill="none"
+      style={{ width: size, height: size, ...style }}
       className={cn("inline-block shrink-0 text-current", className)}
       {...props}
     >

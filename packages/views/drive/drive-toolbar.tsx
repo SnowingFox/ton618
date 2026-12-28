@@ -63,7 +63,7 @@ export function DriveToolbar({
   return (
     <>
       {/* Top toolbar: breadcrumbs + controls (28px controls, hairline chrome) */}
-      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b-[0.5px] border-border-1 px-3">
         <nav
           aria-label="Drive path"
           data-slot="drive-breadcrumbs"
@@ -75,6 +75,7 @@ export function DriveToolbar({
               <React.Fragment key={crumb.path || "__root"}>
                 {idx > 0 && (
                   <ChevronRight
+                    strokeWidth={1.6}
                     className="size-3 shrink-0 text-muted-foreground-3"
                     aria-hidden="true"
                   />
@@ -85,7 +86,7 @@ export function DriveToolbar({
                   size="xs"
                   onClick={() => onNavigateDir(crumb.path)}
                   className={cn(
-                    "h-6 max-w-[140px] gap-1 px-1.5 text-caption [&_svg:not([class*='size-'])]:size-3",
+                    "h-6 max-w-[140px] gap-1.5 px-1.5 text-[12.5px] [&_svg]:stroke-[1.6] [&_svg:not([class*='size-'])]:size-3.5",
                     isLast
                       ? "font-medium text-foreground"
                       : "font-normal text-muted-foreground-2 hover:text-foreground",
@@ -93,6 +94,7 @@ export function DriveToolbar({
                 >
                   {idx === 0 && (
                     <HardDrive
+                      strokeWidth={1.6}
                       className="text-muted-foreground-2"
                       aria-hidden="true"
                     />
@@ -112,17 +114,17 @@ export function DriveToolbar({
             aria-label="Search Drive"
             title="Search Drive"
             onClick={onToggleSearch}
-            className="size-7"
+            className="size-7 text-muted-foreground-2 hover:text-foreground"
           >
-            <Search className="size-3.5" />
+            <Search strokeWidth={1.6} className="size-3.5" />
           </Button>
 
-          {/* Grid / List toggle */}
+          {/* Grid / List toggle: borderless soft-grey pill track matching Capy 0.13.1 */}
           <div
             role="group"
             aria-label="View layout"
             data-slot="drive-view-toggle"
-            className="inline-flex h-7 items-center rounded-[5px] border-[0.5px] border-border-1 bg-secondary/45 p-0.5"
+            className="inline-flex h-7 items-center rounded-md bg-secondary/60 p-0.5"
           >
             <Button
               type="button"
@@ -132,13 +134,13 @@ export function DriveToolbar({
               aria-pressed={viewMode === "grid"}
               onClick={() => onViewModeChange("grid")}
               className={cn(
-                "size-6 border-0",
+                "size-6 rounded-[4px] border-0",
                 viewMode === "grid"
-                  ? "bg-card text-foreground shadow-2xs hover:bg-card"
+                  ? "bg-card text-foreground hover:bg-card"
                   : "text-muted-foreground-2 hover:bg-transparent hover:text-foreground",
               )}
             >
-              <LayoutGrid className="size-3.5" />
+              <LayoutGrid strokeWidth={1.6} className="size-3.5" />
             </Button>
             <Button
               type="button"
@@ -148,13 +150,13 @@ export function DriveToolbar({
               aria-pressed={viewMode === "list"}
               onClick={() => onViewModeChange("list")}
               className={cn(
-                "size-6 border-0",
+                "size-6 rounded-[4px] border-0",
                 viewMode === "list"
-                  ? "bg-card text-foreground shadow-2xs hover:bg-card"
+                  ? "bg-card text-foreground hover:bg-card"
                   : "text-muted-foreground-2 hover:bg-transparent hover:text-foreground",
               )}
             >
-              <List className="size-3.5" />
+              <List strokeWidth={1.6} className="size-3.5" />
             </Button>
           </div>
 
@@ -172,13 +174,13 @@ export function DriveToolbar({
                       size="icon-sm"
                       aria-label="New folder"
                       title="New folder"
-                      className="size-7"
+                      className="size-7 text-muted-foreground-2 hover:text-foreground"
                     />
                   }
                 >
-                  <FolderPlus className="size-3.5" />
+                  <FolderPlus strokeWidth={1.6} className="size-3.5" />
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-64 p-2.5">
+                <PopoverContent align="end" className="w-64 p-2.5 flat-overlay">
                   <form onSubmit={onCreateFolder} className="flex flex-col gap-2">
                     <span className="text-caption font-medium text-foreground">
                       New folder
@@ -214,13 +216,13 @@ export function DriveToolbar({
 
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={onRequestUpload}
                 disabled={Boolean(uploadStatus)}
-                className="h-7 px-2 text-caption"
+                className="h-7 px-2 text-[12.5px] font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
               >
-                <Upload className="size-3.5" aria-hidden="true" />
+                <Upload strokeWidth={1.6} className="size-3.5" aria-hidden="true" />
                 <span>Upload</span>
               </Button>
             </>

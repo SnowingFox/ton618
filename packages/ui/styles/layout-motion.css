@@ -17,13 +17,13 @@
   /* Overlays leave faster than they arrive (TON-170). */
   --motion-exit: 120ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Streamed text (TON-389): slow at first and at the end, so overlapping fades form a soft edge. */
-  --motion-text: 340ms;
+  /* Streamed text (TON-389, TON-607): gentle start so the bubble contains new words, crisp ease-out settle. */
+  --motion-text: 300ms;
   --motion-enter: 220ms;
   /* A size that changes once (a panel opens, a label gets longer): slow start and end, like the spring. */
   --motion-size: 240ms;
   --motion-size-ease: cubic-bezier(0.4, 0, 0.2, 1);
-  --motion-text-ease: cubic-bezier(0.37, 0, 0.63, 1);
+  --motion-text-ease: cubic-bezier(0.37, 0, 0.25, 1);
 }
 
 /* Streamed text that is laid out but not its turn yet (stream-reveal). Nobody can select or hear it.

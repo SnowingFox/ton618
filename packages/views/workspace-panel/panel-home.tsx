@@ -4,15 +4,13 @@ import {
   useAutomations, useCaptainCrew, useCore, useIssues, useMachines, useWakeMachine,
   type PullRequestInfo, type Thread, type ThreadStreamState,
 } from "@ton618/core";
-import { Button, Pressable, cn, toast } from "@ton618/ui";
+import { Button, Pressable, toast } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { isMachineAsleep, machineStatusMeta, resolveDisplayStatus } from "../machines/machine-model";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { botOverviewSections, isThreadAwaitingOwner } from "./issue-model";
 import { useOutcomeDecisions } from "./outcomes-tab";
-import { PanelHomeOutcomes } from "./panel-home-outcomes";
-import { PanelHomeSection } from "./panel-home-section";
 import { panelAddMenuEntries, type PanelAddMenuInput, type PanelAddMenuPage } from "./panel-add-menu-model";
 import { PanelSearch } from "./panel-search";
 import { dynamicTabLabel, type PanelSearchItem, type SearchScope } from "./panel-search-model";
@@ -28,14 +26,30 @@ const META = {
   files: { label: "Files", Icon: Files },
   preview: { label: "Preview", Icon: Globe },
   desktop: { label: "Desktop", Icon: Monitor },
-  thread: { label: "Thread", Icon: Plus },
+  thread: { label: "New side thread", Icon: Plus },
   threads: { label: "Threads", Icon: MessagesSquare },
   devices: { label: "Devices", Icon: Server },
   views: { label: "Everything else", Icon: Search },
 };
 
-const SHORTCUTS = ["browser", "shell", "files", "thread"] as const;
-const LINKS = ["threads", "devices", "prs", "issues", "setup", "automations", "overview", "views"] as const;
+/** Unified Capy 0.13.1 vertical list order (TON-607); only items relevant to the thread/captain render. */
+const UNIFIED_ITEMS = [
+  "browser",
+  "shell",
+  "files",
+  "thread",
+  "threads",
+  "devices",
+  "prs",
+  "issues",
+  "setup",
+  "automations",
+  "drive",
+  "memory",
+  "overview",
+  "outcomes",
+  "views",
+] as const;
 
 interface PanelHomeProps extends Omit<PanelAddMenuInput, "visibleTabs" | "subagentCount" | "openPRCount"> {
   visibleTabs: readonly WorkspacePanelTabId[];
@@ -65,8 +79,11 @@ function Attention({ captainId, onOpen }: { captainId: string; onOpen: () => voi
 
 function Notice({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
-    <Pressable onClick={onOpen} className="flex h-8 items-center gap-2 rounded-md px-2 text-label font-medium hover:bg-secondary">
-      <AlertCircle className="size-4 shrink-0" aria-hidden />
+    <Pressable
+      onClick={onOpen}
+      className="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-row-hover"
+    >
+      <AlertCircle className="size-[15px] shrink-0 text-foreground/80" strokeWidth={1.6} aria-hidden />
       <span className="truncate">{label}</span>
     </Pressable>
   );
@@ -79,8 +96,8 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   if (!machine) return null;
   const status = resolveDisplayStatus(machine);
   return (
-    <div className="flex h-8 items-center gap-2 px-2 text-caption text-muted-foreground-2">
-      <Server aria-hidden className="size-4" />
+    <div className="flex h-[34px] items-center gap-2.5 px-2 text-caption text-muted-foreground-2">
+      <Server aria-hidden strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate">{machine.name}</span>
       {canEdit && (isMachineAsleep(status) || status === "error") ? (
         <Button variant="ghost" size="xs" disabled={wake.isPending} onClick={() => wake.mutate(machine.id, {
@@ -92,9 +109,9 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   );
 }
 
-/** The page behind "+": search, and everything this panel can open. */
+/** The page behind "+": search, and a clean unified vertical list of everything this panel can open (TON-607). */
 export function PanelHome(props: PanelHomeProps) {
-  const { threadId, thread, isBot, isWorkstream, stream, prs, onOpen, onNewThread, pending } = props;
+  const { threadId, thread, isBot, stream, prs, onOpen, onNewThread, pending } = props;
   const nav = useNavigation();
   const { queryClient } = useCore();
   const [scope, setScope] = React.useState<SearchScope>("all");
@@ -106,8 +123,12 @@ export function PanelHome(props: PanelHomeProps) {
     subagentCount,
     openPRCount: prs.filter((pr) => ["open", "draft"].includes(effectivePullRequestState(pr))).length,
   });
+  const counts = new Map<keyof typeof META, number>();
   const actions = new Map<keyof typeof META, () => void>();
-  for (const { id } of entries) actions.set(id, () => onOpen(id));
+  for (const { id, count } of entries) {
+    actions.set(id, () => onOpen(id));
+    if (count && count > 0) counts.set(id, count);
+  }
   if (actions.has("outcomes")) actions.set("outcomes", () => props.onOutcome());
   if (props.browserAvailable) actions.set("browser", () => onOpen("browser"));
   if (onNewThread) actions.set("thread", () => onNewThread());
@@ -121,50 +142,49 @@ export function PanelHome(props: PanelHomeProps) {
   }));
   for (const id of ["overview", "devices", "thread", "browser"] as const) {
     const open = actions.get(id);
-    if (open && !views.some((v) => v.key === id)) views.push({ key: id, label: id === "thread" ? "New side thread" : META[id].label, open });
+    if (open && !views.some((v) => v.key === id)) views.push({ key: id, label: META[id].label, open });
   }
   for (const tab of props.visibleTabs) {
     const label = dynamicTabLabel(tab, queryClient);
     if (label) views.push({ key: tab, label, detail: "Open", open: () => props.onSelect(tab) });
   }
 
-  function link(id: keyof typeof META, quick: boolean) {
-    const open = actions.get(id);
-    if (!open) return null;
-    const { Icon, label } = META[id];
-    return (
-      <Pressable
-        key={id}
-        data-page={id}
-        onClick={open}
-        className={cn("flex items-center rounded-md px-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground",
-          quick ? "h-7 gap-1 whitespace-nowrap text-caption font-medium text-muted-foreground-1" : "h-8 w-full gap-2 text-label text-foreground")}
-      >
-        {quick ? (
-          <span className="grid size-4 shrink-0 place-items-center"><Icon aria-hidden className="size-3.5" /></span>
-        ) : (
-          <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground-2" />
-        )}
-        {label}
-      </Pressable>
-    );
-  }
-
   return (
     <div data-slot="panel-home" className={PANEL_HOME_LAYOUT}>
       <PanelSearch threadId={threadId} autoFocus views={views} prs={prs} scope={scope} onScope={setScope}>
-        <div data-slot="panel-shortcuts" className="my-2 flex flex-wrap items-center gap-0.5">
-          {SHORTCUTS.map((id) => link(id, true))}
-        </div>
-        {isBot && !isWorkstream && <PanelHomeOutcomes captainId={threadId} onOpen={props.onOutcome} />}
-        {isBot ? <Attention captainId={threadId} onOpen={() => onOpen("overview")} /> :
-          (pending || (thread && isThreadAwaitingOwner(thread.status))) && (
-            <Notice label={pending?.label || "Needs you"} onOpen={pending?.onJump ?? (() => onOpen("overview"))} />
-          )}
-        <PanelHomeSection label="More" data-section="more">
-          {LINKS.map((id) => link(id, false))}
+        <nav
+          aria-label="Workspace actions"
+          data-slot="panel-home-list"
+          className="flex flex-col gap-0.5 pt-0.5"
+        >
+          {isBot ? <Attention captainId={threadId} onOpen={() => onOpen("overview")} /> :
+            (pending || (thread && isThreadAwaitingOwner(thread.status))) && (
+              <Notice label={pending?.label || "Needs you"} onOpen={pending?.onJump ?? (() => onOpen("overview"))} />
+            )}
+          {UNIFIED_ITEMS.map((id) => {
+            const open = actions.get(id);
+            if (!open) return null;
+            const { Icon, label } = META[id];
+            const count = counts.get(id);
+            return (
+              <Pressable
+                key={id}
+                data-page={id}
+                onClick={open}
+                className="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover"
+              >
+                <Icon aria-hidden className="size-[15px] shrink-0 stroke-[1.6] text-muted-foreground-2" />
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                {count !== undefined && count > 0 && (
+                  <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+                    {count}
+                  </span>
+                )}
+              </Pressable>
+            );
+          })}
           <BoundMachine machineId={props.machineId} targetId={thread?.targetId} canEdit={props.canEdit} />
-        </PanelHomeSection>
+        </nav>
       </PanelSearch>
     </div>
   );

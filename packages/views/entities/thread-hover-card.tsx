@@ -300,7 +300,7 @@ export function ThreadHoverCardBody({
                       {active ? (
                         <DotGridLoader
                           shape="sweep_3x3"
-                          size={10}
+                          size={9}
                           label="Running"
                           className="text-foreground/75"
                         />

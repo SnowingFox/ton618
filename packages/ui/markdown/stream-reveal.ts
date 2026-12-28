@@ -1,14 +1,15 @@
 import { followerOf, type ContentFollower } from "../lib/follow-content"
 import { MOTION_TEXT_EASE_CSS, MOTION_TEXT_MS } from "../lib/motion"
+import { visualWidth } from "./stream-cut"
 import type { StreamPiece } from "./stream-plan"
 
 /** How far the visible text stays behind the arriving one, so bursts come out as an even flow. */
-const CATCH_UP_MS = 65
+const CATCH_UP_MS = 72
 /** After the last delta everything that is left becomes visible within this long. */
-const FINISH_MS = 160
-/** Never slower than this (characters per ms). */
-const MIN_RATE = 0.06
-/** A long word may take this much from the ones after it (characters). */
+const FINISH_MS = 150
+/** Never slower than this (visual units per ms). */
+const MIN_RATE = 0.08
+/** A long word may take this much from the ones after it (visual units). */
 const MAX_DEBT = 4
 
 const FRAME_MS = 16
@@ -111,7 +112,7 @@ export class StreamReveal {
       if (el.classList.contains(WAITING) && !this.waiting.has(el)) this.waiting.set(el, now)
       const piece = pieceOf.get(el)
       if (piece) {
-        const chars = el.textContent!.length
+        const chars = visualWidth(el.textContent ?? "")
         const unit = unitOf.get(piece)
         if (!unit) {
           unitOf.set(piece, wait({ els: [el], chars, begin: (at) => this.beginPiece(piece, at) }))

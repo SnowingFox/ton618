@@ -21,10 +21,10 @@ export const MOTION_MS = {
 /** Same curve as `--motion-ease` in layout-motion.css. */
 export const MOTION_EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)"
 
-/** Streamed text fades in this long (`--motion-text`), slow at first, so its box has grown by then. */
-export const MOTION_TEXT_MS = 340
+/** Streamed text fades in this long (`--motion-text`), gentle at first so its box contains it, then smooth ease-out (TON-389, TON-607). */
+export const MOTION_TEXT_MS = 300
 /** Same curve as `--motion-text-ease` in layout-motion.css. */
-export const MOTION_TEXT_EASE_CSS = "cubic-bezier(0.37, 0, 0.63, 1)"
+export const MOTION_TEXT_EASE_CSS = "cubic-bezier(0.37, 0, 0.25, 1)"
 
 /** Something new in the chat fades in this long; what it replaces is gone after `MOTION_EXIT_MS`. */
 export const MOTION_ENTER_MS = 220
