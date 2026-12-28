@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  canOpenAdmin,
   isOperatorPrincipal,
   useAdminUsageOverview,
   useWhoAmI,
@@ -7,7 +8,7 @@ import {
   type AdminUsageRange,
   type AdminUsageScope,
 } from "@ton618/core";
-import { HarnessLogo, ModelLogo, Skeleton, cn } from "@ton618/ui";
+import { Button, HarnessLogo, ModelLogo, Skeleton } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import {
   fillDailySeries,
@@ -19,6 +20,7 @@ import { localTimeZone } from "../settings/usage/usage-summary-model";
 import { formatCount } from "./admin-format";
 import {
   AdminCard,
+  AdminNotice,
   AdminPageHeader,
   CellLink,
   KpiGrid,
@@ -39,18 +41,28 @@ export { eventMessage };
 
 export function AdminOverviewPage(): React.JSX.Element {
   const whoami = useWhoAmI().data;
+  const allowed = canOpenAdmin(whoami);
   const isOperator = isOperatorPrincipal(whoami);
   const [range, setRange] = React.useState<AdminUsageRange>("30d");
   const [operatorScope, setOperatorScope] = React.useState<AdminUsageScope>("all");
   const scope: AdminUsageScope = isOperator ? operatorScope : "workspace";
   const tz = React.useMemo(() => localTimeZone(), []);
 
-  const query = useAdminUsageOverview({ range, scope, tz });
-  const data = query.data;
-  const loading = query.isLoading;
-  const rangeLabel = describeAdminUsageRange(range);
+  const query = useAdminUsageOverview({ range, scope, tz }, { enabled: allowed });
+  const data = allowed ? query.data : undefined;
+  const loading = allowed && query.isPending;
+  const unavailable = allowed && query.isError && !data;
 
-  const kpis = React.useMemo(() => buildOverviewKpis(data, scope), [data, scope]);
+  // Bind every visible label and metric to the response's scope & range once loaded so switching
+  // tabs never displays stale numbers under a new scope or range heading.
+  const displayScope: AdminUsageScope = data?.scope ?? scope;
+  const displayRange: AdminUsageRange =
+    data?.range === "24h" || data?.range === "7d" || data?.range === "30d" || data?.range === "all"
+      ? data.range
+      : range;
+  const rangeLabel = describeAdminUsageRange(displayRange);
+
+  const kpis = React.useMemo(() => buildOverviewKpis(data, displayScope), [data, displayScope]);
 
   const dailyByDate = React.useMemo(() => {
     const map = new Map<string, NonNullable<typeof data>["daily"][number]>();
@@ -69,19 +81,27 @@ export function AdminOverviewPage(): React.JSX.Element {
       turns: pt.turns,
       intensity: pt.intensity,
     }));
-    return fillDailySeries(raw, usageRangeStateFor(range)).map((pt) => ({
+    return fillDailySeries(raw, usageRangeStateFor(displayRange)).map((pt) => ({
       day: pt.day,
       value: pt.totalTokens,
       intensity: pt.intensity,
     }));
-  }, [data?.daily, range]);
+  }, [data?.daily, displayRange]);
+
+  if (!allowed) {
+    return (
+      <AdminNotice title="Admin access required">
+        Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas.
+      </AdminNotice>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Overview"
         description={
-          scope === "all"
+          displayScope === "all"
             ? "Real usage across all workspaces: people, turns, tokens, spend and cloud sandboxes."
             : "Real usage across this workspace: people, turns, tokens, spend and cloud sandboxes."
         }
@@ -108,103 +128,111 @@ export function AdminOverviewPage(): React.JSX.Element {
       <div className="-mt-3 flex h-4 items-center gap-1.5 text-micro text-muted-foreground-2">
         <span>{rangeLabel}</span>
         {data?.timeZone && <span>· {data.timeZone}</span>}
-        {query.isError && <span className="text-destructive">· {query.error.message}</span>}
+        {query.isError && data && <span className="text-destructive">· {query.error.message}</span>}
       </div>
 
-      <div
-        className={cn(
-          "flex flex-col gap-4 transition-opacity duration-200",
-          query.isPlaceholderData && "opacity-70",
-        )}
-      >
-        <KpiGrid tiles={kpis} loading={loading} columns={4} />
-
-        {loading ? (
-          <AdminCard title="Daily activity">
-            <Skeleton className="h-[118px] w-full rounded-md" />
-          </AdminCard>
-        ) : (
-          <DailyCard
-            days={dailyDays}
-            heatLabel="Daily usage heatmap"
-            empty="No activity in this range."
-            rangeLabel={rangeLabel}
-            describe={(day) => {
-              const pt = dailyByDate.get(day);
-              return pt
-                ? describeAdminDay(pt)
-                : describeAdminDay({
-                    day,
-                    turns: 0,
-                    failedTurns: 0,
-                    tokens: 0,
-                    modelSpendUsd: 0,
-                    cloudMinutes: 0,
-                    intensity: 0,
-                  });
-            }}
-          />
-        )}
-
-        <OverviewPeopleCard
-          people={data?.people ?? []}
-          totalPeople={data?.totalPeople ?? 0}
-          showWorkspace={scope === "all"}
-          loading={loading}
-        />
-
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-          <UsageBreakdownCard title="By model" kind="model" rows={data?.byModel ?? []} loading={loading} />
-          <UsageBreakdownCard title="By harness" kind="harness" rows={data?.byHarness ?? []} loading={loading} />
-        </div>
-
-        <AdminCard
-          title="Health"
-          aside={
-            <div className="flex items-center gap-3 text-caption">
-              <CellLink to="/admin/runs?status=failed" className="text-muted-foreground-2 hover:text-foreground">
-                Executions
-              </CellLink>
-              <CellLink to="/admin/stability" className="text-muted-foreground-2 hover:text-foreground">
-                Stability
-              </CellLink>
-            </div>
+      {unavailable ? (
+        <AdminNotice
+          title="Usage overview unavailable"
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
           }
         >
+          {query.error.message}
+        </AdminNotice>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <KpiGrid tiles={kpis} loading={loading} columns={4} />
+
           {loading ? (
-            <div className="flex flex-col gap-2" aria-hidden="true">
-              <Skeleton className="h-4 w-56" />
-              <Skeleton className="h-4 w-44" />
-            </div>
-          ) : (data?.errors.length ?? 0) === 0 ? (
-            <div className="py-2 text-caption text-muted-foreground-2">
-              No failed turns in this range.
-            </div>
+            <AdminCard title="Daily activity">
+              <Skeleton className="h-[118px] w-full rounded-md" />
+            </AdminCard>
           ) : (
-            <div className="flex flex-col divide-y-[0.5px] divide-border-1">
-              {data!.errors.map((err) => (
-                <div
-                  key={err.code}
-                  data-slot="admin-error-row"
-                  className="flex items-center justify-between gap-3 py-2 text-caption"
-                >
-                  <span className="min-w-0 truncate font-mono text-[12px] text-foreground">
-                    {err.code}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-3 tabular-nums">
-                    <span className="font-medium text-foreground">
-                      {formatCount(err.count)} {err.count === 1 ? "failure" : "failures"}
-                    </span>
-                    <span className="text-micro text-muted-foreground-2">
-                      {formatRelativeTimeAgo(err.lastSeenAt)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <DailyCard
+              days={dailyDays}
+              heatLabel="Daily usage heatmap"
+              empty="No activity in this range."
+              rangeLabel={rangeLabel}
+              describe={(day) => {
+                const pt = dailyByDate.get(day);
+                return pt
+                  ? describeAdminDay(pt)
+                  : describeAdminDay({
+                      day,
+                      turns: 0,
+                      failedTurns: 0,
+                      tokens: 0,
+                      modelSpendUsd: 0,
+                      cloudMinutes: 0,
+                      intensity: 0,
+                    });
+              }}
+            />
           )}
-        </AdminCard>
-      </div>
+
+          <OverviewPeopleCard
+            people={data?.people ?? []}
+            totalPeople={data?.totalPeople ?? 0}
+            showWorkspace={displayScope === "all"}
+            loading={loading}
+          />
+
+          <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+            <UsageBreakdownCard title="By model" kind="model" rows={data?.byModel ?? []} loading={loading} />
+            <UsageBreakdownCard title="By harness" kind="harness" rows={data?.byHarness ?? []} loading={loading} />
+          </div>
+
+          <AdminCard
+            title="Health"
+            aside={
+              <div className="flex items-center gap-3 text-caption">
+                <CellLink to="/admin/runs?status=failed" className="text-muted-foreground-2 hover:text-foreground">
+                  Executions
+                </CellLink>
+                <CellLink to="/admin/stability" className="text-muted-foreground-2 hover:text-foreground">
+                  Stability
+                </CellLink>
+              </div>
+            }
+          >
+            {loading ? (
+              <div className="flex flex-col gap-2" aria-hidden="true">
+                <Skeleton className="h-4 w-56" />
+                <Skeleton className="h-4 w-44" />
+              </div>
+            ) : (data?.errors.length ?? 0) === 0 ? (
+              <div className="py-2 text-caption text-muted-foreground-2">
+                No failed turns in this range.
+              </div>
+            ) : (
+              <div className="flex flex-col divide-y-[0.5px] divide-border-1">
+                {data!.errors.map((err) => (
+                  <div
+                    key={err.code}
+                    data-slot="admin-error-row"
+                    className="flex items-center justify-between gap-3 py-2 text-caption"
+                  >
+                    <span className="min-w-0 truncate font-mono text-[12px] text-foreground">
+                      {err.code}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-3 tabular-nums">
+                      <span className="font-medium text-foreground">
+                        {formatCount(err.count)} {err.count === 1 ? "failure" : "failures"}
+                      </span>
+                      <span className="text-micro text-muted-foreground-2">
+                        {formatRelativeTimeAgo(err.lastSeenAt)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </AdminCard>
+        </div>
+      )}
     </div>
   );
 }

@@ -18,13 +18,14 @@ type AdminUsagePriceFunc func(modelKey string, input, output, cacheRead, cacheWr
 
 // AdminUsageQuery scopes GET /api/admin/usage-overview. Empty WorkspaceID means platform-wide ("all").
 type AdminUsageQuery struct {
-	WorkspaceID string
-	RangeLabel  string
-	From        *time.Time
-	To          time.Time
-	Location    *time.Location
-	Price       AdminUsagePriceFunc
-	ModelName   func(modelKey string) string
+	WorkspaceID  string
+	ViewerUserID string
+	RangeLabel   string
+	From         *time.Time
+	To           time.Time
+	Location     *time.Location
+	Price        AdminUsagePriceFunc
+	ModelName    func(modelKey string) string
 }
 
 type adminPersonAcc struct {

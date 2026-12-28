@@ -129,6 +129,11 @@ func (d *DB) fillAdminTurnsAndErrors(
 	return eRows.Err()
 }
 
+const (
+	hiddenPersonalModelKey   = "personal_model"
+	hiddenPersonalModelLabel = "Personal models"
+)
+
 func (d *DB) fillAdminTurnUsage(
 	ctx context.Context,
 	q AdminUsageQuery,
@@ -153,6 +158,12 @@ func (d *DB) fillAdminTurnUsage(
 			COALESCE(MAX(NULLIF(us.name, '')), '') AS uname,
 			COALESCE(MAX(NULLIF(us.avatar_url, '')), '') AS uavatar,
 			COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), '') AS model_key,
+			EXISTS (
+				SELECT 1 FROM model_route_owners pc
+				WHERE pc.id = COALESCE(NULLIF(tr.route_id, ''), th.route_id)
+					AND pc.scope = 'personal'
+					AND (pc.owner_user_id = '' OR pc.owner_user_id <> $5)
+			) AS hide_personal_model,
 			COALESCE(NULLIF(tr.harness, ''), 'unknown') AS harness_key,
 			COALESCE(SUM(u.input_tokens), 0)::bigint,
 			COALESCE(SUM(u.output_tokens), 0)::bigint,
@@ -173,8 +184,8 @@ func (d *DB) fillAdminTurnUsage(
 		WHERE ($1 = '' OR th.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND u.created_at < $3
-		GROUP BY 1, 2, 5, 6
-	`, q.WorkspaceID, q.From, q.To.UTC(), q.Location.String())
+		GROUP BY 1, 2, 5, 6, 7
+	`, q.WorkspaceID, q.From, q.To.UTC(), q.Location.String(), q.ViewerUserID)
 	if err != nil {
 		return fmt.Errorf("admin turn usage: %w", err)
 	}
@@ -184,11 +195,12 @@ func (d *DB) fillAdminTurnUsage(
 	harnesses := map[string]*protocol.AdminUsageBreakdown{}
 	for rows.Next() {
 		var day, uid, uname, uavatar, modelKey, harnessKey string
+		var hidePersonal bool
 		var inTok, outTok, crTok, cwTok, totTok, turns int64
 		var unpIn, unpOut, unpCR, unpCW int64
 		var recordedUSD float64
 		var lastAt time.Time
-		if err := rows.Scan(&day, &uid, &uname, &uavatar, &modelKey, &harnessKey,
+		if err := rows.Scan(&day, &uid, &uname, &uavatar, &modelKey, &hidePersonal, &harnessKey,
 			&inTok, &outTok, &crTok, &cwTok, &totTok,
 			&recordedUSD, &unpIn, &unpOut, &unpCR, &unpCW, &turns, &lastAt); err != nil {
 			return fmt.Errorf("scan admin turn usage: %w", err)
@@ -213,13 +225,17 @@ func (d *DB) fillAdminTurnUsage(
 		}
 
 		mKey := modelKey
-		if mKey == "" {
+		if hidePersonal {
+			mKey = hiddenPersonalModelKey
+		} else if mKey == "" {
 			mKey = "unknown"
 		}
 		mb := models[mKey]
 		if mb == nil {
 			label := mKey
-			if q.ModelName != nil && modelKey != "" {
+			if hidePersonal {
+				label = hiddenPersonalModelLabel
+			} else if q.ModelName != nil && modelKey != "" {
 				if pretty := q.ModelName(modelKey); pretty != "" {
 					label = pretty
 				}
@@ -262,7 +278,17 @@ func (d *DB) fillBreakdownSessions(
 		return nil
 	}
 	mRows, err := d.pool.Query(ctx, `
-		SELECT COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), 'unknown'), COUNT(DISTINCT u.thread_id)::bigint
+		SELECT
+			CASE
+				WHEN EXISTS (
+					SELECT 1 FROM model_route_owners pc
+					WHERE pc.id = COALESCE(NULLIF(tr.route_id, ''), th.route_id)
+						AND pc.scope = 'personal'
+						AND (pc.owner_user_id = '' OR pc.owner_user_id <> $4)
+				) THEN $5
+				ELSE COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), 'unknown')
+			END AS mkey,
+			COUNT(DISTINCT u.thread_id)::bigint
 		FROM turn_usage u
 		JOIN turns tr ON tr.id = u.turn_id
 		JOIN threads th ON th.id = u.thread_id
@@ -270,7 +296,7 @@ func (d *DB) fillBreakdownSessions(
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND u.created_at < $3
 		GROUP BY 1
-	`, q.WorkspaceID, q.From, q.To.UTC())
+	`, q.WorkspaceID, q.From, q.To.UTC(), q.ViewerUserID, hiddenPersonalModelKey)
 	if err != nil {
 		return fmt.Errorf("admin model sessions: %w", err)
 	}

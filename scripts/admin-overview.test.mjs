@@ -106,7 +106,7 @@ function makeUsageOverview(scope = "all", range = "30d") {
   };
 }
 
-async function openApp(urlPath, { whoami, width = 1440, dark = false } = {}) {
+async function openApp(urlPath, { whoami, respond, width = 1440, dark = false } = {}) {
   const context = await browser.newContext({
     serviceWorkers: "block",
     viewport: { width, height: 900 },
@@ -147,6 +147,10 @@ async function openApp(urlPath, { whoami, width = 1440, dark = false } = {}) {
       });
     }
     asked.push(url.pathname + url.search);
+    if (respond) {
+      const custom = await respond(url, data, req);
+      if (custom) return route.fulfill(custom);
+    }
     if (url.pathname === "/api/admin/usage-overview") {
       const scope = url.searchParams.get("scope") || "workspace";
       const range = url.searchParams.get("range") || "30d";
@@ -156,7 +160,7 @@ async function openApp(urlPath, { whoami, width = 1440, dark = false } = {}) {
     return route.fulfill({ json: [] });
   });
   await page.goto(`https://fixture.invalid${urlPath}`);
-  return { page, errors, asked, close: () => context.close() };
+  return { page, data, errors, asked, close: () => context.close() };
 }
 
 describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601)", () => {
@@ -248,4 +252,78 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
       }
     }, 30_000);
   }
+
+  test("demotion, 403 refusal, 503 unavailable state, and /admin index gate work cleanly", async () => {
+    const wsAdmin = { kind: "user", userId: "u-1", workspaceId: "ws-1", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 5 };
+    const wsMember = { ...wsAdmin, role: "member" };
+
+    // 1. Direct /admin visit by member shows no admin nav links on both 1440 and 390.
+    for (const width of [1440, 390]) {
+      const gated = await openApp("/admin", { whoami: wsMember, width });
+      try {
+        await gated.page.getByText("Admin access required").waitFor();
+        expect(await gated.page.locator('a[href*="/admin/"]').count()).toBe(0);
+        expect(gated.asked.filter((p) => p.startsWith("/api/admin/usage-overview"))).toEqual([]);
+      } finally {
+        await gated.close();
+      }
+    }
+
+    // 2. Role demotion via auth/me recheck clears cached & in-flight people immediately.
+    const wait7d = Promise.withResolvers();
+    let denied = false;
+    const t = await openApp("/admin/overview", {
+      whoami: wsAdmin,
+      respond: async (url) => {
+        if (url.pathname !== "/api/admin/usage-overview") return;
+        if (denied) return { status: 403, json: { code: "forbidden", message: "admin access required" } };
+        if (url.searchParams.get("range") === "7d") {
+          const j = makeUsageOverview("workspace", "7d");
+          j.people[1].name = "Delayed Name";
+          await wait7d.promise;
+          return { json: j };
+        }
+      },
+    });
+    try {
+      await t.page.getByText("Ben Rivera").waitFor();
+      await t.page.getByRole("tab", { name: "7d", exact: true }).click();
+      await t.page.waitForTimeout(100);
+      denied = true;
+      t.data["/api/auth/whoami"] = wsMember;
+      Object.assign(t.data["/api/auth/me"], {
+        role: "member",
+        workspaces: [{ id: "ws-1", name: "Core Engineering", role: "member", kind: "team" }],
+      });
+      const meReply = t.page.waitForResponse((r) => r.url().includes("/api/auth/me"));
+      await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+      await (await meReply).finished();
+      wait7d.resolve();
+      await t.page.getByText("Admin access required").waitFor();
+      const body = await t.page.locator("body").innerText();
+      expect(body).not.toContain("Ben Rivera");
+      expect(body).not.toContain("Delayed Name");
+    } finally {
+      wait7d.resolve();
+      await t.close();
+    }
+
+    // 3. 503 error shows distinct unavailable state with Try again (never "No failed turns").
+    const failed = await openApp("/admin/overview", {
+      whoami: wsAdmin,
+      respond: (url) =>
+        url.pathname === "/api/admin/usage-overview"
+          ? { status: 503, json: { code: "server_error", message: "report unavailable" } }
+          : undefined,
+    });
+    try {
+      await failed.page.getByText("Usage overview unavailable").waitFor();
+      const body = await failed.page.locator("body").innerText();
+      expect(body).toContain("report unavailable");
+      expect(body).not.toContain("No failed turns in this range.");
+      expect(await failed.page.getByRole("button", { name: "Try again" }).count()).toBe(1);
+    } finally {
+      await failed.close();
+    }
+  }, 30_000);
 });

@@ -126,7 +126,20 @@ export function AdminLayout(): React.JSX.Element {
   );
 
   // Phones and narrow windows: list → page push navigation, like Settings.
+  // Apply loading and eligibility gating before rendering any admin navigation.
   if (compact) {
+    if (whoami.isLoading || !allowed) {
+      return (
+        <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+          <PageTopBar className={COMPACT_BAR} leading={<CompactBack to="/new" label="Back to app" />} title="Admin" />
+          <div className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
+            <div className="mx-auto w-full max-w-6xl min-w-0">
+              {whoami.isLoading ? <AdminPageSkeleton /> : gate}
+            </div>
+          </div>
+        </div>
+      );
+    }
     if (atIndex) {
       return (
         <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -162,7 +175,17 @@ export function AdminLayout(): React.JSX.Element {
         <div className="flex h-8 items-center px-5 pb-3 text-label font-semibold tracking-[-0.01em] text-foreground">
           Admin
         </div>
-        <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">{navList}</div>
+        <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
+          {whoami.isLoading ? (
+            <div className="flex flex-col gap-2 px-2 py-1" aria-hidden="true">
+              <Skeleton className="h-5 w-28" />
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-5 w-20" />
+            </div>
+          ) : allowed ? (
+            navList
+          ) : null}
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

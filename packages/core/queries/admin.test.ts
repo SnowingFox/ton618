@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
+import { Ton618ApiError } from "../api/client-transport";
 import {
   canOpenAdmin,
+  handleAdminAccessRefusal,
   isAdminPrincipal,
   isOperatorPrincipal,
   ledgerCursor,
   nextPageCursor,
   runCursor,
+  syncActiveWorkspaceRoleToAdminState,
   timeCursor,
 } from "./admin";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
+import { useWorkspaceStore } from "../stores/workspace-store";
 
 describe("admin cursors", () => {
   it("next page cursor is the last row's cursor on a full page", () => {
@@ -128,5 +132,113 @@ describe("workspace config gating (TON-126)", () => {
     assert.equal(activeWorkspaceRole(me("member", "admin")), "admin");
     // Still loading: never enabled first and disabled later.
     assert.equal(canChangeWorkspaceConfig(undefined), false);
+  });
+});
+
+describe("admin permission revocation and cache clearing", () => {
+  it("demotion in the same workspace closes whoami and wipes all cached admin reports", () => {
+    const client = new QueryClient();
+    useWorkspaceStore.getState().setActiveWorkspaceId("ws-team");
+    client.setQueryData(queryKeys.auth.whoami(), {
+      kind: "user",
+      userId: "u-1",
+      workspaceId: "ws-team",
+      role: "admin",
+      operator: false,
+      workspaceKind: "team",
+      workspaceMemberCount: 5,
+    });
+    const key30 = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
+    const key7 = queryKeys.admin.usageOverview({ range: "7d", scope: "workspace", tz: "UTC" });
+    client.setQueryData(key30, { scope: "workspace", range: "30d", people: [{ name: "Ben" }] });
+    client.setQueryData(key7, { scope: "workspace", range: "7d", people: [{ name: "Ben" }] });
+
+    syncActiveWorkspaceRoleToAdminState(
+      {
+        kind: "user",
+        userId: "u-1",
+        workspaceId: "ws-team",
+        activeWorkspaceId: "ws-team",
+        role: "member",
+        signedIn: true,
+        workspaces: [{ id: "ws-team", name: "Team", slug: "team", kind: "team", role: "member", allowPrivateThreads: true, createdAt: "", updatedAt: "" }],
+      },
+      client,
+    );
+
+    const updatedWho = client.getQueryData<Parameters<typeof canOpenAdmin>[0]>(queryKeys.auth.whoami());
+    assert.equal(canOpenAdmin(updatedWho), false);
+    assert.equal(client.getQueryData(key30), undefined);
+    assert.equal(client.getQueryData(key7), undefined);
+    assert.equal(client.getQueryState(queryKeys.auth.whoami())?.isInvalidated, true);
+    client.clear();
+  });
+
+  it("unchanged admin role keeps cached admin reports intact", () => {
+    const client = new QueryClient();
+    useWorkspaceStore.getState().setActiveWorkspaceId("ws-team");
+    client.setQueryData(queryKeys.auth.whoami(), {
+      kind: "user",
+      userId: "u-1",
+      workspaceId: "ws-team",
+      role: "admin",
+      operator: false,
+      workspaceKind: "team",
+      workspaceMemberCount: 5,
+    });
+    const key30 = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
+    client.setQueryData(key30, { scope: "workspace", range: "30d", people: [{ name: "Ben" }] });
+
+    syncActiveWorkspaceRoleToAdminState(
+      {
+        kind: "user",
+        userId: "u-1",
+        workspaceId: "ws-team",
+        activeWorkspaceId: "ws-team",
+        role: "admin",
+        signedIn: true,
+        workspaces: [{ id: "ws-team", name: "Team", slug: "team", kind: "team", role: "admin", allowPrivateThreads: true, createdAt: "", updatedAt: "" }],
+      },
+      client,
+    );
+
+    assert.ok(client.getQueryData(key30));
+    assert.equal(client.getQueryState(queryKeys.auth.whoami())?.isInvalidated, false);
+    client.clear();
+  });
+
+  it("403 refusal clears all admin ranges and scopes, while 403 operator_only keeps workspace access and 503 changes nothing", () => {
+    const client = new QueryClient();
+    const keyAll = queryKeys.admin.usageOverview({ range: "30d", scope: "all", tz: "UTC" });
+    const keyWs = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
+    client.setQueryData(queryKeys.auth.whoami(), {
+      kind: "user",
+      userId: "u-1",
+      workspaceId: "ws-team",
+      role: "admin",
+      operator: true,
+      workspaceKind: "team",
+      workspaceMemberCount: 5,
+    });
+    client.setQueryData(keyAll, { scope: "all", people: [{ name: "Clara" }] });
+    client.setQueryData(keyWs, { scope: "workspace", people: [{ name: "Ben" }] });
+
+    // Transient 503 must not revoke permissions or clear cached data.
+    assert.equal(handleAdminAccessRefusal(client, new Ton618ApiError("unavailable", { status: 503, code: "server_error" })), "none");
+    assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.ok(client.getQueryData(keyAll));
+
+    // 403 operator_only clears scope=all but preserves workspace admin access and workspace report.
+    assert.equal(handleAdminAccessRefusal(client, new Ton618ApiError("operator only", { status: 403, code: "operator_only" })), "operator_revoked");
+    assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), false);
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.equal(client.getQueryData(keyAll), undefined);
+    assert.ok(client.getQueryData(keyWs));
+
+    // Generic 403 clears all admin reports and closes the gate.
+    assert.equal(handleAdminAccessRefusal(client, new Ton618ApiError("forbidden", { status: 403, code: "forbidden" })), "admin_revoked");
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), false);
+    assert.equal(client.getQueryData(keyWs), undefined);
+    client.clear();
   });
 });

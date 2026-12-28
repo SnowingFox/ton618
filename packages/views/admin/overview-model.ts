@@ -78,23 +78,24 @@ export function buildOverviewKpis(
     ? `${formatTokenCount(t.totalTokens)} tokens · ${cacheHitPercent(t)}% cached`
     : undefined;
 
-  const cloudParts: string[] = [];
+  const liveParts: string[] = [];
+  let meteredLine: string | undefined;
   if (t) {
-    if (t.pausedSandboxes > 0) cloudParts.push(`${formatCount(t.pausedSandboxes)} paused`);
-    if (t.liveMemoryMb > 0) cloudParts.push(`${gbText(t.liveMemoryMb)} GB RAM`);
+    if (t.pausedSandboxes > 0) liveParts.push(`${formatCount(t.pausedSandboxes)} paused`);
+    if (t.liveMemoryMb > 0) liveParts.push(`${gbText(t.liveMemoryMb)} GB RAM`);
     if (t.cloudMinutes > 0) {
-      cloudParts.push(
+      meteredLine =
         t.cloudCostUsd > 0
           ? `${formatCloudMinutes(t.cloudMinutes)} · ${formatUsd(t.cloudCostUsd)}`
-          : `${formatCloudMinutes(t.cloudMinutes)} in range`,
-      );
+          : `${formatCloudMinutes(t.cloudMinutes)} in range`;
     }
   }
   const cloudDetail = t
-    ? cloudParts.length > 0
-      ? cloudParts.join(" · ")
-      : "No active sandboxes"
+    ? liveParts.length > 0
+      ? liveParts.join(" · ")
+      : meteredLine ?? "No active sandboxes"
     : undefined;
+  const cloudDetail2 = t && liveParts.length > 0 ? meteredLine : undefined;
 
   return [
     {
@@ -125,6 +126,7 @@ export function buildOverviewKpis(
       value: t ? t.runningSandboxes : null,
       format: formatCount,
       detail: cloudDetail,
+      detail2: cloudDetail2,
     },
   ];
 }

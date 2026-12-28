@@ -84,6 +84,8 @@ describe("admin overview model and people card", () => {
     expect(kpis[3]?.format(kpis[3].value!)).toBe("3");
     expect(kpis[3]?.detail).toContain("2 paused");
     expect(kpis[3]?.detail).toContain("12 GB RAM");
+    expect(kpis[3]?.detail2).toContain("2h 25m");
+    expect(kpis[3]?.detail2).toContain("$3.60");
 
     const wsKpis = buildOverviewKpis(sampleOverview, "workspace");
     expect(wsKpis[0]?.detail).toBe("of 12 in workspace");

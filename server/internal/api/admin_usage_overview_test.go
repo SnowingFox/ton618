@@ -98,6 +98,16 @@ func TestAdminUsageOverviewAuthzAndAggregation(t *testing.T) {
 	now := time.Now().UTC()
 	recent := now.Add(-3 * time.Hour)
 
+	// Capture baseline platform-wide counts before seeding so shared-DB leftover rows from earlier tests never affect deltas.
+	baseRec := f.do(f.adminTok, f.teamWS.ID, http.MethodGet, "/api/admin/usage-overview?range=7d&scope=all", nil)
+	if baseRec.Code != http.StatusOK {
+		t.Fatalf("baseline scope=all: %d %s", baseRec.Code, baseRec.Body)
+	}
+	var baseAll protocol.AdminUsageOverview
+	if err := json.Unmarshal(baseRec.Body.Bytes(), &baseAll); err != nil {
+		t.Fatal(err)
+	}
+
 	// Workspace A (f.teamWS): Alice has 2 completed turns (1 with recorded cost, 1 failed); Bob has 1 completed turn.
 	thA := f.thread("workspace", false)
 	addTurn := func(threadID, userID string, harness protocol.HarnessID, model string, status protocol.TurnStatus, errCode string, inTok, outTok int64, costUSD float64, at time.Time) {
@@ -231,19 +241,170 @@ func TestAdminUsageOverviewAuthzAndAggregation(t *testing.T) {
 	if allOv.Scope != "all" || allOv.TimeZone != "UTC" {
 		t.Fatalf("all scope/tz: %+v", allOv)
 	}
-	if allOv.Totals.Turns != 4 || allOv.Totals.CompletedTurns != 3 || allOv.Totals.FailedTurns != 1 {
-		t.Fatalf("all turns: %+v", allOv.Totals)
+	if d := allOv.Totals.Turns - baseAll.Totals.Turns; d != 4 {
+		t.Fatalf("all turns delta=%d: %+v", d, allOv.Totals)
 	}
-	if allOv.Totals.TotalTokens != 9900 || math.Abs(allOv.Totals.ModelSpendUSD-2.5) > 1e-6 {
-		t.Fatalf("all tokens/spend: %+v", allOv.Totals)
+	if d := allOv.Totals.CompletedTurns - baseAll.Totals.CompletedTurns; d != 3 {
+		t.Fatalf("all completed delta=%d: %+v", d, allOv.Totals)
 	}
-	if allOv.Totals.RunningSandboxes != 2 || allOv.Totals.PausedSandboxes != 1 || allOv.Totals.LiveMemoryMB != 6144 {
-		t.Fatalf("all live sandboxes: %+v", allOv.Totals)
+	if d := allOv.Totals.FailedTurns - baseAll.Totals.FailedTurns; d != 1 {
+		t.Fatalf("all failed delta=%d: %+v", d, allOv.Totals)
 	}
-	if allOv.Totals.ActiveUsers != 3 || allOv.Totals.ActiveWorkspaces < 2 || len(allOv.People) != 3 {
+	if dTok := allOv.Totals.TotalTokens - baseAll.Totals.TotalTokens; dTok != 9900 {
+		t.Fatalf("all tokens delta=%d: %+v", dTok, allOv.Totals)
+	}
+	if dSpend := allOv.Totals.ModelSpendUSD - baseAll.Totals.ModelSpendUSD; math.Abs(dSpend-2.5) > 1e-4 {
+		t.Fatalf("all spend delta=%f: %+v", dSpend, allOv.Totals)
+	}
+	if dRun := allOv.Totals.RunningSandboxes - baseAll.Totals.RunningSandboxes; dRun != 2 {
+		t.Fatalf("all running sandboxes delta=%d: %+v", dRun, allOv.Totals)
+	}
+	if dPause := allOv.Totals.PausedSandboxes - baseAll.Totals.PausedSandboxes; dPause != 1 {
+		t.Fatalf("all paused sandboxes delta=%d: %+v", dPause, allOv.Totals)
+	}
+	if dMem := allOv.Totals.LiveMemoryMB - baseAll.Totals.LiveMemoryMB; dMem != 6144 {
+		t.Fatalf("all live memory delta=%d: %+v", dMem, allOv.Totals)
+	}
+	if allOv.Totals.ActiveUsers < 3 || allOv.Totals.ActiveWorkspaces < 2 || len(allOv.People) < 3 {
 		t.Fatalf("all users/workspaces: totals=%+v people=%+v", allOv.Totals, allOv.People)
 	}
-	if len(allOv.ByHarness) != 3 || len(allOv.ByModel) != 3 {
+	if len(allOv.ByHarness) < 3 || len(allOv.ByModel) < 3 {
 		t.Fatalf("all breakdowns: models=%+v harnesses=%+v", allOv.ByModel, allOv.ByHarness)
+	}
+}
+
+func TestAdminUsageOverviewHidesOthersPersonalModels(t *testing.T) {
+	f := newSharingFixture(t)
+	f.srv.cfg.OfficialGateway.OwnerUserID = f.admin.ID
+
+	const (
+		privateAlpha = "fixture-personal-alpha"
+		privateBeta  = "fixture-personal-beta"
+		sharedModel  = "fixture-team-shared"
+	)
+	routeAlpha, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID, Scope: "personal", OwnerUserID: f.editor.ID, Name: "Personal Alpha",
+		Kind: "custom", RouteKind: protocol.RouteKindBYOK, BaseURL: "https://example.invalid", Models: []string{privateAlpha}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeBeta, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID, Scope: "personal", OwnerUserID: f.editor.ID, Name: "Personal Beta",
+		Kind: "custom", RouteKind: protocol.RouteKindBYOK, BaseURL: "https://example.invalid", Models: []string{privateBeta}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Shared thread whose default route is routeBeta (tests fallback from empty turn.route_id to thread.route_id).
+	th := f.thread("workspace", false)
+	mustExecAPI(t, f.store, `UPDATE threads SET route_id = $2 WHERE id = $1`, th.ID, routeBeta.ID)
+
+	turns := []struct {
+		routeID, model string
+	}{
+		{routeAlpha.ID, privateAlpha}, // explicit personal turn route
+		{"", privateBeta},             // inherits personal thread route
+		{"workspace-route", sharedModel},
+	}
+	for i, item := range turns {
+		tr, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{
+			ThreadID: th.ID, TurnIndex: i + 1, UserID: f.editor.ID,
+			RouteID: item.routeID, ModelKey: item.model, Harness: protocol.HarnessCodex, Status: protocol.TurnStatusCompleted,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.InsertTurnUsage(f.ctx, protocol.TurnUsage{
+			TurnID: tr.ID, ThreadID: th.ID, ModelKey: item.model,
+			InputTokens: 100, TotalTokens: 100, CostUSD: 0.25,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Also create a personal route owned by the workspace owner to confirm viewers still see their own personal model.
+	const ownerPrivate = "fixture-owner-personal"
+	ownerRoute, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID, Scope: "personal", OwnerUserID: f.creator.ID, Name: "Owner Personal",
+		Kind: "custom", RouteKind: protocol.RouteKindBYOK, BaseURL: "https://example.invalid", Models: []string{ownerPrivate}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerTurn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{
+		ThreadID: th.ID, TurnIndex: 4, UserID: f.creator.ID,
+		RouteID: ownerRoute.ID, ModelKey: ownerPrivate, Harness: protocol.HarnessCodex, Status: protocol.TurnStatusCompleted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.InsertTurnUsage(f.ctx, protocol.TurnUsage{
+		TurnID: ownerTurn.ID, ThreadID: th.ID, ModelKey: ownerPrivate,
+		InputTokens: 100, TotalTokens: 100, CostUSD: 0.25,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, state := range []string{"active", "removed"} {
+		if state == "removed" {
+			if err := f.store.DeleteProviderConfig(f.ctx, routeAlpha.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.DeleteProviderConfig(f.ctx, routeBeta.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.DeleteProviderConfig(f.ctx, ownerRoute.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		for _, tc := range []struct {
+			name, tok, path  string
+			seeOwnerPersonal bool
+			checkTotals      bool
+		}{
+			{"team_owner", f.creatorTok, "/api/admin/usage-overview?range=all", true, true},
+			{"platform_operator", f.adminTok, "/api/admin/usage-overview?range=all&scope=all", false, false},
+		} {
+			t.Run(state+"/"+tc.name, func(t *testing.T) {
+				rec := f.do(tc.tok, f.teamWS.ID, http.MethodGet, tc.path, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status %d %s", rec.Code, rec.Body)
+				}
+				raw := rec.Body.String()
+				if strings.Contains(raw, privateAlpha) || strings.Contains(raw, privateBeta) {
+					t.Fatalf("leaked editor personal model name in %s: %s", tc.name, raw)
+				}
+				if strings.Contains(raw, ownerPrivate) != tc.seeOwnerPersonal {
+					t.Fatalf("owner personal model visibility in %s: got %t, want %t", tc.name, strings.Contains(raw, ownerPrivate), tc.seeOwnerPersonal)
+				}
+				if !strings.Contains(raw, sharedModel) {
+					t.Fatalf("missing shared model control in %s", tc.name)
+				}
+				var ov protocol.AdminUsageOverview
+				if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+					t.Fatal(err)
+				}
+				if tc.checkTotals {
+					if ov.Totals.TotalTokens != 400 || math.Abs(ov.Totals.ModelSpendUSD-1.0) > 1e-6 {
+						t.Fatalf("totals not preserved: %+v", ov.Totals)
+					}
+					var personalRow *protocol.AdminUsageBreakdown
+					for i := range ov.ByModel {
+						if ov.ByModel[i].Key == "personal_model" {
+							personalRow = &ov.ByModel[i]
+						}
+					}
+					if personalRow == nil {
+						t.Fatalf("expected neutral personal_model row in %+v", ov.ByModel)
+					}
+					if personalRow.Label != "Personal models" || personalRow.Turns != 2 || personalRow.Sessions != 1 || personalRow.Tokens != 200 || math.Abs(personalRow.SpendUSD-0.5) > 1e-6 {
+						t.Fatalf("unexpected personal_model row: %+v", *personalRow)
+					}
+				}
+			})
+		}
 	}
 }

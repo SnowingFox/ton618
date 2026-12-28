@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useSearchParams } from "react-router-dom";
 import type { AdminRun } from "@ton618/core";
 import { useAdminRuns } from "@ton618/core";
 import { HarnessLogo, ModelName } from "@ton618/ui";
@@ -26,6 +27,12 @@ const STATUS_FILTERS: readonly { id: RunFilter; label: string }[] = [
   { id: "failed", label: "Failed" },
   { id: "cancelled", label: "Cancelled" },
 ];
+
+const VALID_RUN_FILTERS = new Set<RunFilter>(STATUS_FILTERS.map((f) => f.id));
+
+function parseRunFilter(raw: string | null): RunFilter {
+  return raw && VALID_RUN_FILTERS.has(raw as RunFilter) ? (raw as RunFilter) : "";
+}
 
 const COLUMNS: AdminColumn<AdminRun>[] = [
   {
@@ -107,7 +114,25 @@ const COLUMNS: AdminColumn<AdminRun>[] = [
 
 export function AdminRunsPage(): React.JSX.Element {
   const nav = useNavigation();
-  const [status, setStatus] = React.useState<RunFilter>("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlStatus = parseRunFilter(searchParams.get("status"));
+  const [status, setStatus] = React.useState<RunFilter>(urlStatus);
+
+  React.useEffect(() => {
+    setStatus(urlStatus);
+  }, [urlStatus]);
+
+  const handleStatusChange = React.useCallback(
+    (next: RunFilter) => {
+      setStatus(next);
+      const updated = new URLSearchParams(searchParams);
+      if (next) updated.set("status", next);
+      else updated.delete("status");
+      setSearchParams(updated, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
   const query = useAdminRuns({ status: status || undefined });
   const { rows, footer } = useCursorRows(query);
 
@@ -116,7 +141,7 @@ export function AdminRunsPage(): React.JSX.Element {
       <AdminPageHeader
         title="Executions"
         description="Agent runs across every thread and machine. Open one for its trace."
-        actions={<Segmented label="Status" options={STATUS_FILTERS} value={status} onChange={setStatus} />}
+        actions={<Segmented label="Status" options={STATUS_FILTERS} value={status} onChange={handleStatusChange} />}
       />
       <AdminTable
         columns={COLUMNS}

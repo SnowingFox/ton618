@@ -28,7 +28,9 @@ import type {
   MachineMetricsRange,
   UsageSummaryQuery,
 } from "../api/client";
+import { Ton618ApiError } from "../api/client-transport";
 import { useApi } from "../platform/context";
+import { handleAdminAccessRefusal } from "./admin-access";
 import { useWorkspaceMutation } from "./workspace-mutation";
 import type {
   AdminOverview,
@@ -46,7 +48,6 @@ import type {
   ConnectorInfo,
   CreateGrantInput,
   PermissionGrant,
-  WhoAmI,
 } from "../protocol/auth";
 import type {
   BillingAccount,
@@ -124,32 +125,15 @@ function useCursorList<T>(
 
 // ==================== Auth ====================
 
-/** True for the local owner (loopback) and for owner/admin roles. */
-export function isAdminPrincipal(who: WhoAmI | undefined | null): boolean {
-  if (!who) return false;
-  if (who.kind === "local_owner") return true;
-  return who.role === "owner" || who.role === "admin";
-}
-
-/** True for the server operator (or local owner in local mode). */
-export function isOperatorPrincipal(who: WhoAmI | undefined | null): boolean {
-  if (!who) return false;
-  if (typeof who.operator === "boolean") return who.operator;
-  return who.kind === "local_owner";
-}
-
-/**
- * True when the caller may open the /admin area:
- * - server operators (including local owner in local mode)
- * - workspace owners/admins of a team workspace or any multi-member workspace
- * False for ordinary members and for non-operator users in a 1-person personal workspace.
- */
-export function canOpenAdmin(who: WhoAmI | undefined | null): boolean {
-  if (!who) return false;
-  if (isOperatorPrincipal(who)) return true;
-  if (who.role !== "owner" && who.role !== "admin") return false;
-  return who.workspaceKind === "team" || (who.workspaceMemberCount ?? 0) > 1;
-}
+export {
+  canOpenAdmin,
+  clearAdminQueries,
+  handleAdminAccessRefusal,
+  isAdminPrincipal,
+  isOperatorPrincipal,
+  syncActiveWorkspaceRoleToAdminState,
+  type AdminRefusalEffect,
+} from "./admin-access";
 
 // ==================== Billing ====================
 
@@ -392,12 +376,22 @@ export function useAdminUsageOverview(
   >,
 ) {
   const api = useApi();
+  const queryClient = useQueryClient();
   return useQuery({
     staleTime: 30_000,
-    placeholderData: (prev) => prev,
+    retry: (count, error) =>
+      !(error instanceof Ton618ApiError && (error.status === 401 || error.status === 403)) &&
+      count < 1,
     ...options,
     queryKey: queryKeys.admin.usageOverview(query),
-    queryFn: ({ signal }) => api.getAdminUsageOverview(query, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.getAdminUsageOverview(query, signal);
+      } catch (error) {
+        handleAdminAccessRefusal(queryClient, error);
+        throw error;
+      }
+    },
   });
 }
 

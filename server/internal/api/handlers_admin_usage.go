@@ -76,13 +76,14 @@ func (s *Server) handleAdminUsageOverview(w http.ResponseWriter, r *http.Request
 	}
 
 	overview, err := s.db.AdminUsageOverview(r.Context(), db.AdminUsageQuery{
-		WorkspaceID: wsID,
-		RangeLabel:  rangeParam,
-		From:        from,
-		To:          now,
-		Location:    loc,
-		Price:       priceFn,
-		ModelName:   prices.Name,
+		WorkspaceID:  wsID,
+		ViewerUserID: s.callerUserID(r),
+		RangeLabel:   rangeParam,
+		From:         from,
+		To:           now,
+		Location:     loc,
+		Price:        priceFn,
+		ModelName:    prices.Name,
 	})
 	if err != nil {
 		handleDBError(w, err, "query admin usage overview failed")
