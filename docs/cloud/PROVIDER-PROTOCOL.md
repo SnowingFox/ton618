@@ -77,7 +77,7 @@ A sandbox is `id`, `state` (`starting`, `running`, `pausing`, `paused`, `gone`),
 
 ## What a sandbox must be
 
-- Linux with `/bin/bash`, `git`, `curl` or `wget`, and coreutils. User id 1000 exists, with its home in `/home/user`. That is `sandbox` in `exec`.
+- Linux with `/bin/bash`, `git`, `curl` or `wget`, `python3` (the Drive folder of a captain needs it), and coreutils. The agent CLIs are in the image, or `npm` is, to install them. User id 1000 exists, with its home in `/home/user`. That is `sandbox` in `exec`.
 - Everything on the disk survives a pause, not only `/workspace`.
 - It can reach ton618 on port 443, and it can't reach other sandboxes or your own network.
 - **When `timeoutSeconds` is over, pause it. Never delete it.** That is the net for the time when ton618 is away, so no machine runs up a bill.
