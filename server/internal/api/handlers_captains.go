@@ -175,6 +175,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 	}
 
 	previews, _ := s.db.ListLatestThreadPreviews(ctx, workspaceID)
+	owners := s.workspaceOwnerProfiles(ctx, workspaceID)
 
 	// Aggregate crew telemetry per captainID.
 	type crewStats struct {
@@ -246,7 +247,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 			TotalCostUSD:     t.TotalCostUSD,
 		})
 
-		if t.IsCaptain {
+		if t.IsCaptain && !protocol.IsConnectorAgent(t) {
 			cs := crewByCaptain[t.ID]
 			cardPreview := preview
 			if cardPreview == "" {
@@ -269,6 +270,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 					card.NeedsYou = true
 				}
 			}
+			applyCaptainOwnerProfile(&card, owners)
 			summary.Captains = append(summary.Captains, card)
 		}
 	}
@@ -277,8 +279,15 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 }
 
 func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, viewerUserID string) protocol.CaptainCard {
-	summary, err := s.BuildFleetSummaryForViewer(ctx, captain.WorkspaceID, viewerUserID)
-	if err == nil && summary != nil {
+	if protocol.IsConnectorAgent(captain) {
+		if cards, err := s.listConnectorAgentCards(ctx, captain.WorkspaceID, viewerUserID); err == nil {
+			for _, c := range cards {
+				if c.ID == captain.ID {
+					return c
+				}
+			}
+		}
+	} else if summary, err := s.BuildFleetSummaryForViewer(ctx, captain.WorkspaceID, viewerUserID); err == nil && summary != nil {
 		for _, c := range summary.Captains {
 			if c.ID == captain.ID {
 				return c
@@ -293,12 +302,14 @@ func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, 
 			tName = strings.TrimSpace(tgt.Name)
 		}
 	}
-	return protocol.CaptainCard{
+	card := protocol.CaptainCard{
 		Thread:     s.db.PersonalRouteOwners(ctx, captain.AppendRouteIDs(nil)).ThreadFor(viewerUserID, captain),
 		TargetName: tName,
 		NeedsYou:   threadNeedsAttention(captain.Status),
 		Preview:    truncatePreview(captain.CaptainDescription, 140),
 	}
+	applyCaptainOwnerProfile(&card, s.workspaceOwnerProfiles(ctx, captain.WorkspaceID))
+	return card
 }
 
 func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +320,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		Description        string                    `json:"description"`
 		CaptainAvatar      *protocol.CaptainAvatar   `json:"captainAvatar"`
 		Avatar             *protocol.CaptainAvatar   `json:"avatar"`
+		CaptainKind        string                    `json:"captainKind"`
+		Visibility         string                    `json:"visibility"`
+		RunOn              string                    `json:"runOn"`
 		ProjectID          string                    `json:"projectId"`
 		TargetID           string                    `json:"targetId"`
 		MachineID          string                    `json:"machineId"`
@@ -350,30 +364,27 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		avatar = in.Avatar
 	}
 
-	targetID := strings.TrimSpace(in.TargetID)
-	machineID := strings.TrimSpace(in.MachineID)
-	if machineID != "" {
-		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
-		if !ok {
-			return
-		}
-		if targetID != "" && targetID != mt {
-			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
-			return
-		}
-		targetID = mt
-	}
-	// The bot runs on this target: never on another workspace's target or someone else's device.
-	// (An omitted target falls back to the built-in Local Machine below, as before.)
-	if targetID != "" && !s.callerMayAccessTarget(r, targetID) {
-		writeError(w, http.StatusNotFound, "not_found", "target not found")
+	captainKind, err := parseCreateCaptainKind(in.CaptainKind)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
+	wsID := s.callerWorkspaceID(r)
 	if !s.projectAccessibleBy(r, in.ProjectID) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
 	if !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+		return
+	}
+	visibility, ok := s.resolveCreateCaptainVisibility(ctx, w, r, wsID, in.Visibility, in.ProjectID)
+	if !ok {
+		return
+	}
+	targetID, machineID, resolvedRunOn, ok := s.resolveCreateCaptainRuntime(
+		ctx, w, r, wsID, captainKind, in.RunOn, in.TargetID, in.MachineID, in.ProjectID,
+	)
+	if !ok {
 		return
 	}
 	cwd := strings.TrimSpace(in.Cwd)
@@ -384,9 +395,6 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 
 	if strings.TrimSpace(in.ProjectID) != "" {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil {
-			if targetID == "" {
-				targetID = proj.TargetID
-			}
 			cwd = s.storedProjectFolder(ctx, protocol.Thread{ProjectID: proj.ID, TargetID: targetID, Cwd: cwd, IsCaptain: true})
 			if harnessID == "" {
 				harnessID = proj.DefaultHarness
@@ -398,15 +406,6 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 				routeID = proj.DefaultRouteID
 			}
 		}
-	}
-	if targetID == "" {
-		targetID = db.DefaultLocalTargetID
-	}
-	// TON-114: also the fallback (Local Machine) and the project's target: in jwt mode the
-	// built-in Local Machine belongs to the server's own workspace only.
-	if !s.callerMayAccessTarget(r, targetID) {
-		writeError(w, http.StatusNotFound, "not_found", "target not found")
-		return
 	}
 	if s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseCrewPlace(ctx, w, in.ProjectID, in.BotConfig) {
 		return
@@ -445,21 +444,30 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	// target; new bots run there unless a cwd was asked for. Best effort: when the target is
 	// unreachable the first turn creates it.
 	botID := uuid.NewString()
-	botHome, homeErr := s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, in.CrewRules, in.Notes, targetID)
-	if homeErr != nil {
-		log.Printf("bots: home for new bot %s not created yet (first turn retries): %s", botID, errkind.Of(homeErr))
-	} else if strings.TrimSpace(in.Cwd) == "" {
-		cwd = botHome
+	var botHome string
+	if isCloudTargetID(targetID) {
+		if branch == "" && strings.TrimSpace(in.ProjectID) != "" {
+			branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), "", title)
+		}
+	} else {
+		var homeErr error
+		botHome, homeErr = s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, in.CrewRules, in.Notes, targetID)
+		if homeErr != nil {
+			log.Printf("bots: home for new bot %s not created yet (first turn retries): %s", botID, errkind.Of(homeErr))
+		} else if strings.TrimSpace(in.Cwd) == "" {
+			cwd = botHome
+		}
 	}
 
-	wsID := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		ID:                 botID,
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
+		RunOn:              resolvedRunOn,
 		CreatedByUserID:    uid,
+		Visibility:         visibility,
 		Cwd:                cwd,
 		Branch:             branch,
 		Title:              title,
@@ -472,6 +480,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		Status:             protocol.ThreadStatusIdle,
 		Pinned:             in.Pinned,
 		IsCaptain:          true,
+		CaptainKind:        captainKind,
 		CaptainDescription: desc,
 		CaptainAvatar:      avatar,
 		BotHome:            botHome,
@@ -578,6 +587,10 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if protocol.IsConnectorAgent(existing) && in.IsCaptain != nil && !*in.IsCaptain {
+		writeError(w, http.StatusBadRequest, "validation_error", "a managed connector agent is always a captain; delete or archive it instead")
+		return
+	}
 	if protocol.IsWorkstream(existing) {
 		// Workstreams can run on Cloud or on a device (switchable like a captain, TON-242);
 		// they stay a captain (members are their people).

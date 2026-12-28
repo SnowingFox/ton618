@@ -40,6 +40,19 @@ export function useCaptains(
   });
 }
 
+/** Managed connector agents (`captainKind === "connector"`), decoupled from sidebar Captains (TON-605). */
+export function useConnectorAgents(
+  options?: QueryOptionOverrides<CaptainCard[], typeof queryKeys.captains.connectors>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 10_000,
+    ...options,
+    queryKey: queryKeys.captains.connectors,
+    queryFn: ({ signal }) => api.listConnectorAgents(signal),
+  });
+}
+
 export function useCaptainCrew(
   captainId: string | null | undefined,
   options?: QueryOptionOverrides<
@@ -95,6 +108,7 @@ function invalidateCaptainQueries(
   queryClient: ReturnType<typeof useQueryClient>,
 ) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
   void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
 }

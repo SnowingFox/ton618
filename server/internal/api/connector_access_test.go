@@ -57,7 +57,7 @@ func TestConnectorManagePermissionsAndAccessPolicy(t *testing.T) {
 	member := newUser("Max", "member")
 	bot, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Perm Bot " + suffix,
-		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CreatedByUserID: owner.ID,
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindConnector, CreatedByUserID: owner.ID,
 	})
 	if err != nil {
 		t.Fatalf("create bot: %v", err)

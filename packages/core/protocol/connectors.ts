@@ -1,5 +1,7 @@
 /** Connectors route external conversations (Lark chats, GitHub issues/PRs) into a bot thread. */
 
+import type { HarnessId } from "./blocks";
+import type { CaptainAvatar } from "./fleet";
 import type { Issue } from "./issues";
 import type { Thread, ThreadStatus } from "./targets";
 
@@ -96,6 +98,15 @@ export interface Connector {
   firstMessageAt?: string;
   /** Whether the caller may change, pause or disconnect it (workspace owners/admins, the captain's owner). */
   canManage?: boolean;
+  /** Bound managed connector agent summary metadata (enriched by GET/POST/PATCH /api/connectors). */
+  agentTitle?: string;
+  agentAvatar?: CaptainAvatar;
+  agentRunOn?: "cloud" | "target" | string;
+  agentTargetName?: string;
+  agentModelKey?: string;
+  agentHarness?: HarnessId;
+  agentStatus?: ThreadStatus;
+  conversationCount?: number;
   lark?: LarkConnectorConfig;
   github?: GitHubConnectorConfig;
   createdAt: string;

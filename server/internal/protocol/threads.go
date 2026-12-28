@@ -168,11 +168,13 @@ type Thread struct {
 // CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.
 type CaptainCard struct {
 	Thread
-	TargetName    string `json:"targetName,omitempty"`
-	CrewCount     int    `json:"crewCount"`
-	OpenCrewCount int    `json:"openCrewCount"`
-	NeedsYou      bool   `json:"needsYou"`
-	Preview       string `json:"preview,omitempty"`
+	TargetName     string `json:"targetName,omitempty"`
+	OwnerName      string `json:"ownerName,omitempty"`
+	OwnerAvatarURL string `json:"ownerAvatarUrl,omitempty"`
+	CrewCount      int    `json:"crewCount"`
+	OpenCrewCount  int    `json:"openCrewCount"`
+	NeedsYou       bool   `json:"needsYou"`
+	Preview        string `json:"preview,omitempty"`
 }
 
 // FleetThreadStatus summarizes a single thread's live operational state for cross-session supervision.
