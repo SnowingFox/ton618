@@ -1,5 +1,5 @@
 import * as React from "react";
-import { GitFork, MessagesSquare, X } from "lucide-react";
+import { GitFork, MessageCircle, X } from "lucide-react";
 import { useThread, useThreadLiveStatus, useThreads, type Thread, type ThreadStatus } from "@ton618/core";
 import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
@@ -42,13 +42,13 @@ export function ThreadTabLabel({ pageThreadId, threadId }: { pageThreadId: strin
     else if (thread && !closed) seenOpen.current = true;
   }, [closed, thread, pageThreadId, threadId]);
   const meta = status ? getThreadStatusMeta(status) : undefined;
-  const Icon = thread?.parentThreadId ? GitFork : MessagesSquare;
+  const Icon = thread?.parentThreadId ? GitFork : MessageCircle;
   return (
     <span className="flex max-w-[160px] items-center gap-1.5" title={title}>
       {loading ? (
-        <Skeleton className="size-3 shrink-0 rounded-sm" />
+        <Skeleton className="size-3.5 shrink-0 rounded-sm" />
       ) : (
-        <Icon className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+        <Icon strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
       )}
       {loading ? (
         <Skeleton className="h-3 w-20 rounded-sm" />

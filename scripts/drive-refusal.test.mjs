@@ -48,9 +48,8 @@ describe.skipIf(!hasChromium())("a captain's Drive that is no longer yours", () 
       await page.getByTitle("plan.md", { exact: true }).click();
       await page.getByText("The secret plan").waitFor();
       await page.getByRole("button", { name: "Back to Drive" }).click();
-      await page.getByRole("button", { name: "Search Drive" }).click();
       server.refused = true;
-      await page.getByRole("textbox").first().fill("offer");
+      await page.getByRole("textbox", { name: "Search drive" }).fill("offer");
       await page.getByText("captain not found").first().waitFor();
       await page.getByRole("button", { name: "Clear search" }).click();
       await page.waitForTimeout(250);

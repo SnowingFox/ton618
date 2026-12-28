@@ -58,7 +58,7 @@ export function ClipboardReference({
           />
         }
       >
-        <ClipboardList aria-hidden="true" strokeWidth={1.6} className="size-3.5 shrink-0" />
+        <ClipboardList aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
         <span className="truncate">{label}</span>
       </PopoverTrigger>
       <PopoverContent

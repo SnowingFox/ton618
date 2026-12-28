@@ -68,7 +68,7 @@ export function DriveToolbar({
         className="flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border-1 px-3"
       >
         <Search
-          strokeWidth={1.5}
+          strokeWidth={1.75}
           className="size-3.5 shrink-0 text-muted-foreground-2"
           aria-hidden="true"
         />
@@ -96,7 +96,7 @@ export function DriveToolbar({
             }}
             className="size-6 text-muted-foreground-2 hover:text-foreground"
           >
-            <X strokeWidth={1.5} className="size-3.5" />
+            <X strokeWidth={1.75} className="size-3.5" />
           </Button>
         )}
 
@@ -113,9 +113,9 @@ export function DriveToolbar({
             className="size-7 text-muted-foreground-2 hover:text-foreground"
           >
             {viewMode === "list" ? (
-              <LayoutGrid strokeWidth={1.5} className="size-[15px]" />
+              <LayoutGrid strokeWidth={1.75} className="size-[15px]" />
             ) : (
-              <List strokeWidth={1.5} className="size-[15px]" />
+              <List strokeWidth={1.75} className="size-[15px]" />
             )}
           </Button>
 
@@ -137,7 +137,7 @@ export function DriveToolbar({
                     />
                   }
                 >
-                  <FolderPlus strokeWidth={1.5} className="size-[15px]" />
+                  <FolderPlus strokeWidth={1.75} className="size-[15px]" />
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-60 p-2.5 flat-overlay">
                   <form onSubmit={onCreateFolder} className="flex flex-col gap-2">
@@ -175,7 +175,7 @@ export function DriveToolbar({
                 disabled={Boolean(uploadStatus)}
                 className="size-7 text-muted-foreground-2 hover:text-foreground"
               >
-                <Upload strokeWidth={1.5} className="size-[15px]" aria-hidden="true" />
+                <Upload strokeWidth={1.75} className="size-[15px]" aria-hidden="true" />
               </Button>
             </>
           )}
@@ -195,7 +195,7 @@ export function DriveToolbar({
               <React.Fragment key={crumb.path || "__root"}>
                 {idx > 0 && (
                   <ChevronRight
-                    strokeWidth={1.5}
+                    strokeWidth={1.75}
                     className="size-3 shrink-0 text-muted-foreground-3"
                     aria-hidden="true"
                   />

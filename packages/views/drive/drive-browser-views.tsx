@@ -54,16 +54,16 @@ export function DriveCategoryIcon({
   const cat = classifyDriveEntry(entry);
   switch (cat) {
     case "folder":
-      return <Folder strokeWidth={1.5} className={className} aria-hidden="true" />;
+      return <Folder strokeWidth={1.75} className={className} aria-hidden="true" />;
     case "image":
-      return <FileImage strokeWidth={1.5} className={className} aria-hidden="true" />;
+      return <FileImage strokeWidth={1.75} className={className} aria-hidden="true" />;
     case "markdown":
     case "pdf":
-      return <FileText strokeWidth={1.5} className={className} aria-hidden="true" />;
+      return <FileText strokeWidth={1.75} className={className} aria-hidden="true" />;
     case "text":
-      return <FileCode2 strokeWidth={1.5} className={className} aria-hidden="true" />;
+      return <FileCode2 strokeWidth={1.75} className={className} aria-hidden="true" />;
     default:
-      return <File strokeWidth={1.5} className={className} aria-hidden="true" />;
+      return <File strokeWidth={1.75} className={className} aria-hidden="true" />;
   }
 }
 
@@ -247,7 +247,7 @@ export function DriveBrowserBody({
                     title={isOwnerFolder ? `${displayName} (owner/)` : entry.path}
                     className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-foreground outline-none"
                   >
-                    <Folder strokeWidth={1.5} className="size-[15px] shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                    <Folder strokeWidth={1.75} className="size-[15px] shrink-0 text-muted-foreground-2" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">
                       {trimmedQuery ? entry.path : displayName}
                     </span>
@@ -452,7 +452,7 @@ export function DriveBrowserBody({
                     onClick={() => void onCopyLink(entry)}
                     className="size-6 text-muted-foreground-2 hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5"
                   >
-                    <Link2 strokeWidth={1.5} />
+                    <Link2 strokeWidth={1.75} />
                   </Button>
                 )}
                 <EntryActionMenu

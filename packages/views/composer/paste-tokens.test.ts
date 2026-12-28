@@ -9,6 +9,8 @@ import {
   expandPasteInDraft,
   pasteAtDisplayRange,
   reconcilePasteDisplayEdit,
+  removeDisplayRange,
+  serializeDisplaySelection,
   splitPasteSegments,
   typedToDisplayOffset,
 } from "./paste-tokens";
@@ -57,7 +59,7 @@ describe("inline clipboard paste tokens (TON-609)", () => {
       built1.tokens,
       nextDisplay,
       nextDisplay.length,
-    );
+    ).draft;
     expect(messageOf(afterType).text).toBe(`我们应该是\n\n${LINE}\n\n中的样式吧`);
 
     // User also types in front of the inline pill.
@@ -73,7 +75,7 @@ describe("inline clipboard paste tokens (TON-609)", () => {
       built2.tokens,
       prepended,
       3,
-    );
+    ).draft;
     expect(messageOf(afterPrepend).text).toBe(`请看：我们应该是\n\n${LINE}\n\n中的样式吧`);
   });
 
@@ -131,10 +133,62 @@ describe("inline clipboard paste tokens (TON-609)", () => {
     const cutStart = 1;
     const cutEnd = b2.tokens[0]!.end + 1;
     const nextDisplay = `${b2.display.slice(0, cutStart)}${b2.display.slice(cutEnd)}`;
-    const updated = reconcilePasteDisplayEdit(d2, b2.display, b2.tokens, nextDisplay, cutStart);
-    expect(boxOf(updated).cards).toHaveLength(1);
-    expect(boxOf(updated).cards[0]!.text).toBe(LOG);
-    expect(messageOf(updated).text).toBe(`AB\n\n${LOG}\n\nC`);
+    const res = reconcilePasteDisplayEdit(d2, b2.display, b2.tokens, nextDisplay, cutStart);
+    expect(res.displayChanged).toBe(true);
+    expect(res.caretAfter).toBe(1);
+    expect(boxOf(res.draft).cards).toHaveLength(1);
+    expect(boxOf(res.draft).cards[0]!.text).toBe(LOG);
+    expect(messageOf(res.draft).text).toBe(`AB\n\n${LOG}\n\nC`);
+  });
+
+  test("partial edits overlapping a token normalize to the whole token (no label fragments)", () => {
+    const d1 = pasteAtDisplayRange(plain("Before "), "Before ", [], 7, 7, LOG, nextId).draft;
+    const b1 = buildPasteDisplay(
+      boxOf(d1).typed,
+      boxOf(d1).cards.map((c) => ({ ...c, lostOnReload: false })),
+    );
+    const tok = b1.tokens[0]!;
+
+    // Shift+Left once immediately after pill, then type `!`: excises entire pill, zero label fragment.
+    const shiftReplace = `${b1.display.slice(0, tok.end - 1)}!`;
+    const r1 = reconcilePasteDisplayEdit(d1, b1.display, b1.tokens, shiftReplace, tok.end);
+    expect(r1.draft.text).toBe("Before !");
+    expect(r1.draft.pasted).toHaveLength(0);
+    expect(r1.caretAfter).toBe(8);
+    expect(r1.displayChanged).toBe(true);
+
+    // Alt+Backspace deleting trailing word of pill: excises entire pill cleanly.
+    const wordDelete = b1.display.slice(0, tok.end - 6);
+    const r2 = reconcilePasteDisplayEdit(d1, b1.display, b1.tokens, wordDelete, wordDelete.length);
+    expect(r2.draft.text).toBe("Before ");
+    expect(r2.draft.pasted).toHaveLength(0);
+    expect(r2.caretAfter).toBe(7);
+    expect(r2.displayChanged).toBe(true);
+  });
+
+  test("serializeDisplaySelection and removeDisplayRange copy/cut real payload and preserve literal labels", () => {
+    const d1 = pasteAtDisplayRange(plain("Before  after"), "Before  after", [], 7, 7, LOG, nextId).draft;
+    const b1 = buildPasteDisplay(
+      boxOf(d1).typed,
+      boxOf(d1).cards.map((c) => ({ ...c, lostOnReload: false })),
+    );
+    // Select all: expands pill to full payload, never the Clipboard label.
+    const all = serializeDisplaySelection(b1.display, b1.tokens, 0, b1.display.length);
+    expect(all?.text).toBe(`Before\n\n${LOG}\n\nafter`);
+
+    // Select only the pill: returns exact pasted payload.
+    const tok = b1.tokens[0]!;
+    const only = serializeDisplaySelection(b1.display, b1.tokens, tok.start, tok.end);
+    expect(only?.text).toBe(LOG);
+
+    // Plain-text-only selection returns null so native copy/cut handles literal text.
+    expect(serializeDisplaySelection(b1.display, b1.tokens, 0, 6)).toBeNull();
+
+    // Cutting the pill removes it and places caret at tok.start.
+    const cut = removeDisplayRange(d1, b1.display, b1.tokens, tok.start, tok.end);
+    expect(cut.draft.text).toBe("Before  after");
+    expect(cut.draft.pasted).toHaveLength(0);
+    expect(cut.caretAfter).toBe(7);
   });
 
   test("expandPasteInDraft expands token back into plain text at its exact place", () => {

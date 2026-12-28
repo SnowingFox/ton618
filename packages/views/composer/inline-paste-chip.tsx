@@ -69,10 +69,10 @@ export function ComposerPasteChip({
           )}
         >
           {lost ? (
-            <AlertCircle strokeWidth={1.6} className="size-[13px] shrink-0" />
+            <AlertCircle strokeWidth={1.75} className="size-[13px] shrink-0" />
           ) : (
             <span className="relative inline-flex items-center justify-center">
-              <ClipboardList strokeWidth={1.5} className="size-[13px] shrink-0" />
+              <ClipboardList strokeWidth={1.75} className="size-[13px] shrink-0" />
               {lostOnReload && (
                 <span
                   data-slot="paste-warning-dot"
@@ -294,6 +294,8 @@ export function InlinePasteTextarea({
   className,
   backdropClassName,
   onChange,
+  onCopy,
+  onCut,
   onPaste,
   onKeyDown,
   onExpandPaste,
@@ -309,6 +311,8 @@ export function InlinePasteTextarea({
   className?: string;
   backdropClassName?: string;
   onChange: (next: string, caret?: number) => void;
+  onCopy?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onCut?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement>;
   onExpandPaste: (id: string) => void;
@@ -319,6 +323,11 @@ export function InlinePasteTextarea({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [hoveredPasteId, setHoveredPasteId] = React.useState<string | null>(null);
   const hasTokens = pasteTokens.length > 0;
+
+  React.useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (el && el.scrollTop !== scrollTop) setScrollTop(el.scrollTop);
+  }, [value, inputRef, scrollTop]);
 
   const segments = React.useMemo(() => {
     if (!hasTokens) return [];
@@ -352,7 +361,7 @@ export function InlinePasteTextarea({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {hasTokens && (
         <div
           ref={backdropRef}
@@ -401,6 +410,8 @@ export function InlinePasteTextarea({
         autoFocus={autoFocus}
         value={value}
         onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
+        onCopy={onCopy}
+        onCut={onCut}
         onPaste={onPaste}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         onSelect={(e) => snapCaret(e.currentTarget)}

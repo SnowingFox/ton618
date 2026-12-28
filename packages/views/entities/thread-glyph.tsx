@@ -1,5 +1,5 @@
 import * as React from "react";
-import { MessageSquare } from "lucide-react";
+import { MessageCircle } from "lucide-react";
 import { isThreadStatusWorking, useThreadLiveStatus, type ThreadStatus } from "@ton618/core";
 import { DotGridLoader, cn } from "@ton618/ui";
 
@@ -93,7 +93,7 @@ export function ThreadGlyph({
         // A still, muted grid: the thread stopped on an error (no motion, no red fill).
         <DotGridLoader size={loaderSize} label="Failed" intervalMs={0} className="opacity-80" />
       ) : (
-        (restIcon ?? <MessageSquare strokeWidth={1.75} style={{ width: size, height: size }} />)
+        (restIcon ?? <MessageCircle strokeWidth={1.75} style={{ width: size, height: size }} />)
       )}
     </span>
   );

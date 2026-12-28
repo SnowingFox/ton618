@@ -127,7 +127,7 @@ function NewThreadPaletteBody({
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
   const { draft, display, pasteTokens, edit, setDisplay, ...pasted } = usePastedDraft(draftKey);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
-  const { focusAt, clearPending } = useInputCaret(inputRef, display, { scrollToBottom: true });
+  const { focusAt, clearPending } = useInputCaret(inputRef, display);
   const showAsText = useStableCallback((id: string) => {
     const caretAfter = pasted.showAsText(id);
     focusAt(caretAfter);
@@ -289,13 +289,23 @@ function NewThreadPaletteBody({
         autoFocus
         value={display}
         pasteTokens={pasteTokens}
-        onChange={(next, caret) => { clearPending(); setDisplay(next, caret); }}
+        onChange={(next, caret) => {
+          clearPending();
+          const restored = setDisplay(next, caret);
+          if (restored !== undefined) focusAt(restored);
+        }}
+        onCopy={pasted.onCopy}
+        onCut={(e) => {
+          const caretAfter = pasted.onCut(e);
+          if (caretAfter !== undefined) focusAt(caretAfter);
+        }}
         onPaste={(e) => {
           const caretAfter = pasted.onPaste(e);
           if (caretAfter !== undefined) focusAt(caretAfter);
         }}
         onKeyDown={(e) => {
-          pasted.onKeyDown(e);
+          const undoCaret = pasted.onKeyDown(e);
+          if (undoCaret !== undefined) focusAt(undoCaret);
           if (e.defaultPrevented) return;
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();

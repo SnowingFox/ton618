@@ -203,10 +203,10 @@ export function ComposerCard({
   /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
   const ownValueRef = React.useRef<string | undefined>(undefined);
   const onChange = React.useCallback(
-    (next: string, caret?: number) => {
+    (next: string, caret?: number): number | undefined => {
       ownValueRef.current = next;
-      if (onChangeProp) onChangeProp(next);
-      else setDisplay(next, caret);
+      if (onChangeProp) { onChangeProp(next); return undefined; }
+      return setDisplay(next, caret);
     },
     [onChangeProp, setDisplay],
   );
@@ -371,14 +371,19 @@ export function ComposerCard({
     if (intake.isWaitingToSend) intake.cancelQueuedSend();
     if (menus.mentionTokens.size > 0) menus.pruneMentions(next);
     const caret = event.target.selectionStart ?? next.length;
-    onChange(next, caret);
+    const restored = onChange(next, caret);
     menus.syncPlanModeFromText(next);
-    setCaretPos(caret);
+    if (restored !== undefined) focusInputAt(restored);
+    else setCaretPos(caret);
     menus.setMenuDismissed(false);
   };
 
   const showAsText = useStableCallback((id: string) => { menus.setMenuDismissed(true); focusInputAt(pasted.showAsText(id)); });
   const removePaste = useStableCallback((id: string) => focusInputAt(pasted.removeCard(id)));
+  const handleCut = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const caretAfter = pasted.onCut(event);
+    if (caretAfter !== undefined) focusInputAt(caretAfter);
+  };
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const caretAfter = pasted.onPaste(event);
     if (caretAfter !== undefined) { menus.setMenuDismissed(true); focusInputAt(caretAfter); }
@@ -479,7 +484,8 @@ export function ComposerCard({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    pasted.onKeyDown(event);
+    const undoCaret = pasted.onKeyDown(event);
+    if (undoCaret !== undefined) focusInputAt(undoCaret);
     if (event.defaultPrevented) return;
     // IME composition guard
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -623,6 +629,8 @@ export function ComposerCard({
         hasHighlightedTokens={menus.hasHighlightedTokens}
         menusOpen={menus.mentionOpen || menus.slashOpen}
         onChange={handleInputChange}
+        onCopy={pasted.onCopy}
+        onCut={handleCut}
         onPaste={handlePaste}
         onSelect={(el) => setCaretPos(menus.snapCaretOutOfChip(el))}
         onKeyDown={handleKeyDown}

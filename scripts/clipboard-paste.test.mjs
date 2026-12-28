@@ -397,6 +397,58 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)
     expect(t.posts.turns[0].message).toBe(`why\n\n${P}\n\nwhat is it`);
   }), 20_000);
 
+  test("copy/cut, select-all replace + undo, partial edits, and renumbering preserve full paste payloads (TON-609)", onPage(async (t) => {
+    // H1: select all, cut, paste, send carries the real 40-line payload (never the Clipboard label).
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("ControlOrMeta+x");
+    await t.page.keyboard.press("ControlOrMeta+v");
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toContain(P);
+    expect(t.posts.turns[0].message).toContain("Before");
+    expect(t.posts.turns[0].message).toContain("after");
+    expect(t.posts.turns[0].message).not.toContain("Clipboard");
+
+    // H2: select all, type X, Cmd/Ctrl+Z restores the working inline pill and full payload.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.type("X");
+    await t.page.keyboard.press("ControlOrMeta+z");
+    expect(await t.chips.count()).toBe(1);
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1].message).toBe(`Before\n\n${P}\n\nafter`);
+
+    // H3: Shift+Left once after a pill then typing `!`, or Alt+Backspace, never leaks label fragments.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Shift+ArrowLeft");
+    await t.page.keyboard.type("!");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, "Before !"]);
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Alt+Backspace");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, "Before "]);
+
+    // M1: deleting the first of two pills keeps the caret before the renumbered second pill.
+    await t.box.fill("a ");
+    await t.paste(t.box, P);
+    const firstEnd = (await t.box.inputValue()).length;
+    await t.paste(t.box, Q);
+    await t.page.keyboard.type(" b");
+    await t.box.evaluate((el, end) => el.setSelectionRange(2, end), firstEnd);
+    await t.page.keyboard.press("Backspace");
+    await t.page.keyboard.type("x");
+    await t.send();
+    await until(() => t.posts.turns.length === 3);
+    expect(t.posts.turns[2].message).toBe(`a x\n\n${Q}\n\nb`);
+  }), 25_000);
+
   test("390px: inline pill and preview stay on screen, as compact references", onPage(async (t) => {
     await t.paste(t.box, LINE);
     await t.paste(t.box, LOG);

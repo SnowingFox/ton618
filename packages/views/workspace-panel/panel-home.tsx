@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertCircle, Files, Globe, MessagesSquare, Monitor, Plus, Search, Server, SquareTerminal } from "lucide-react";
+import { AlertCircle, Files, Globe, MessageCircle, Monitor, Plus, Search, Server, SquareTerminal } from "lucide-react";
 import {
   useAutomations, useCaptainCrew, useCore, useIssues, useMachines, useWakeMachine,
   type PullRequestInfo, type Thread, type ThreadStreamState,
@@ -29,7 +29,7 @@ const META = {
   preview: { label: "Preview", ariaLabel: "Preview", Icon: Globe },
   desktop: { label: "Desktop", ariaLabel: "Desktop", Icon: Monitor },
   thread: { label: "Thread", ariaLabel: "New side thread", Icon: Plus },
-  threads: { label: "Threads", ariaLabel: "Threads", Icon: MessagesSquare },
+  threads: { label: "Threads", ariaLabel: "Threads", Icon: MessageCircle },
   devices: { label: "Devices", ariaLabel: "Devices", Icon: Server },
   views: { label: "Everything else", ariaLabel: "Everything else", Icon: Search },
 };
@@ -84,7 +84,7 @@ function Notice({ label, onOpen }: { label: string; onOpen: () => void }) {
       onClick={onOpen}
       className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-secondary"
     >
-      <AlertCircle className="size-4 shrink-0 text-foreground/80" strokeWidth={1.6} aria-hidden />
+      <AlertCircle className="size-4 shrink-0 text-foreground/80" strokeWidth={1.75} aria-hidden />
       <span className="truncate">{label}</span>
     </Pressable>
   );
@@ -98,7 +98,7 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   const status = resolveDisplayStatus(machine);
   return (
     <div className="flex h-8 items-center gap-2 px-2 text-caption text-muted-foreground-2">
-      <Server aria-hidden strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground-2" />
+      <Server aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate">{machine.name}</span>
       {canEdit && (isMachineAsleep(status) || status === "error") ? (
         <Button variant="ghost" size="xs" disabled={wake.isPending} onClick={() => wake.mutate(machine.id, {
@@ -198,7 +198,7 @@ export function PanelHome(props: PanelHomeProps) {
                     className="relative flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-normal whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset @max-[30rem]/newtab:px-1 @max-[30rem]/newtab:text-xs @max-[22rem]/newtab:w-8"
                   >
                     <span className="relative flex shrink-0 [&_svg]:size-4">
-                      <Icon aria-hidden strokeWidth={1.6} />
+                      <Icon aria-hidden strokeWidth={1.75} />
                     </span>
                     <span className="@max-[22rem]/newtab:hidden">{label}</span>
                   </Pressable>
@@ -231,7 +231,7 @@ export function PanelHome(props: PanelHomeProps) {
                       className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground-2">
-                        <Icon aria-hidden strokeWidth={1.6} className="size-4" />
+                        <Icon aria-hidden strokeWidth={1.75} className="size-4" />
                       </span>
                       <span className="min-w-0 flex-1 truncate">{label}</span>
                       {count !== undefined && count > 0 && (

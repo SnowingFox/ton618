@@ -1,6 +1,7 @@
 import {
   NO_PASTED,
   boxOf,
+  messageOf,
   pastedAsText,
   trimBlankLines,
   type Draft,
@@ -100,6 +101,24 @@ export function displayToTypedOffset(
   return Math.max(0, displayOffset - removed);
 }
 
+/** Expand a non-collapsed selection `[selStart, selEnd)` to whole inline paste token boundaries. */
+export function expandSelectionToTokens(
+  tokens: readonly InlinePasteToken[],
+  selStart: number,
+  selEnd: number,
+): { start: number; end: number } {
+  let start = Math.min(selStart, selEnd);
+  let end = Math.max(selStart, selEnd);
+  if (start === end || tokens.length === 0) return { start, end };
+  for (const tok of tokens) {
+    if (tok.start < end && tok.end > start) {
+      start = Math.min(start, tok.start);
+      end = Math.max(end, tok.end);
+    }
+  }
+  return { start, end };
+}
+
 function buildDraftFrom(typed: string, cards: readonly PastedCard[]): Draft {
   if (cards.length === 0) return { text: typed, pasted: NO_PASTED };
   let text = "";
@@ -113,6 +132,51 @@ function buildDraftFrom(typed: string, cards: readonly PastedCard[]): Draft {
     return { id, start, length: part.length, ...(lost && { lost }) };
   });
   return { text: text + typed.slice(end), pasted };
+}
+
+function extractRangeSlice(
+  display: string,
+  tokens: readonly InlinePasteToken[],
+  rangeStart: number,
+  rangeEnd: number,
+  baseTypedOffset = 0,
+): { typed: string; cards: PastedCard[] } {
+  let typed = "";
+  let cursor = rangeStart;
+  const cards: PastedCard[] = [];
+  for (const tok of tokens) {
+    if (tok.end <= rangeStart) continue;
+    if (tok.start >= rangeEnd) break;
+    typed += display.slice(cursor, tok.start);
+    cards.push({
+      id: tok.id,
+      at: baseTypedOffset + typed.length,
+      text: tok.text,
+      ...(tok.lost && { lost: tok.lost }),
+    });
+    cursor = tok.end;
+  }
+  typed += display.slice(cursor, rangeEnd);
+  return { typed, cards };
+}
+
+/**
+ * Serialize a display selection `[selStart, selEnd)` to real plain text for Copy/Cut.
+ * Returns `null` when no inline paste token overlaps the selection (let native copy/cut run).
+ */
+export function serializeDisplaySelection(
+  display: string,
+  tokens: readonly InlinePasteToken[],
+  selStart: number,
+  selEnd: number,
+): { text: string; start: number; end: number } | null {
+  if (selStart === selEnd || tokens.length === 0) return null;
+  const { start, end } = expandSelectionToTokens(tokens, selStart, selEnd);
+  const hit = tokens.filter((t) => t.start >= start && t.end <= end);
+  if (hit.length === 0) return null;
+  const slice = extractRangeSlice(display, hit, start, end, 0);
+  const sliceDraft = buildDraftFrom(slice.typed, slice.cards);
+  return { text: messageOf(sliceDraft).text, start, end };
 }
 
 function changeBetween(before: string, after: string, caret?: number) {
@@ -138,8 +202,9 @@ function changeBetween(before: string, after: string, caret?: number) {
 
 /**
  * Reconcile an edit made to the textarea's inline `display` string back into the underlying `Draft`.
- * Tokens completely outside the edited range survive at their new positions; any token overlapped
- * by a deletion or replacement is dropped cleanly.
+ * Partial edits overlapping any part of an inline paste token are normalized to whole token spans
+ * so presentation label fragments never leak into draft text, and `caretAfter` maps cleanly across
+ * token renumbering (TON-609).
  */
 export function reconcilePasteDisplayEdit(
   draft: Draft,
@@ -147,33 +212,81 @@ export function reconcilePasteDisplayEdit(
   prevTokens: readonly InlinePasteToken[],
   nextDisplay: string,
   nextCaret?: number,
-): Draft {
-  if (prevTokens.length === 0) return { text: nextDisplay, pasted: NO_PASTED };
+): { draft: Draft; caretAfter: number; displayChanged: boolean } {
+  if (prevTokens.length === 0) {
+    return {
+      draft: { text: nextDisplay, pasted: NO_PASTED },
+      caretAfter: nextCaret ?? nextDisplay.length,
+      displayChanged: false,
+    };
+  }
   const { from, to, end } = changeBetween(prevDisplay, nextDisplay, nextCaret);
-  const delta = end - to;
-  const surviving: Array<{ token: InlinePasteToken; start: number; end: number }> = [];
+  const inserted = nextDisplay.slice(from, end);
+
+  // Normalize [cutStart, cutEnd) to whole inline paste token boundaries.
+  let cutStart = from;
+  let cutEnd = to;
   for (const tok of prevTokens) {
-    if (tok.end <= from) {
-      surviving.push({ token: tok, start: tok.start, end: tok.end });
-    } else if (tok.start >= to) {
-      surviving.push({ token: tok, start: tok.start + delta, end: tok.end + delta });
+    const overlaps =
+      cutStart === cutEnd
+        ? tok.start < cutStart && tok.end > cutStart
+        : tok.start < cutEnd && tok.end > cutStart;
+    if (overlaps) {
+      cutStart = Math.min(cutStart, tok.start);
+      cutEnd = Math.max(cutEnd, tok.end);
     }
   }
-  let nextTyped = "";
-  let cursor = 0;
-  const nextCards: PastedCard[] = [];
-  for (const { token, start, end: spanEnd } of surviving) {
-    nextTyped += nextDisplay.slice(cursor, start);
-    nextCards.push({
-      id: token.id,
-      at: nextTyped.length,
-      text: token.text,
-      ...(token.lost && { lost: token.lost }),
-    });
-    cursor = spanEnd;
+
+  const beforeTokens = prevTokens.filter((t) => t.end <= cutStart);
+  const afterTokens = prevTokens.filter((t) => t.start >= cutEnd);
+
+  const beforeSlice = extractRangeSlice(prevDisplay, beforeTokens, 0, cutStart, 0);
+  const afterBase = beforeSlice.typed.length + inserted.length;
+  const afterSlice = extractRangeSlice(
+    prevDisplay,
+    afterTokens,
+    cutEnd,
+    prevDisplay.length,
+    afterBase,
+  );
+
+  const nextTyped = beforeSlice.typed + inserted + afterSlice.typed;
+  const nextCards = [...beforeSlice.cards, ...afterSlice.cards];
+  const nextDraft = buildDraftFrom(nextTyped, nextCards);
+
+  const rebuilt = buildPasteDisplay(
+    nextTyped,
+    nextCards.map((c) => ({ ...c, lostOnReload: false })),
+  );
+  let caretAfter = afterBase;
+  for (let i = 0; i < beforeSlice.cards.length; i += 1) {
+    caretAfter += rebuilt.tokens[i]!.display.length;
   }
-  nextTyped += nextDisplay.slice(cursor);
-  return buildDraftFrom(nextTyped, nextCards);
+
+  return {
+    draft: nextDraft,
+    caretAfter,
+    displayChanged: rebuilt.display !== nextDisplay,
+  };
+}
+
+/** Delete an arbitrary display range `[selStart, selEnd)`, expanding endpoints to whole tokens. */
+export function removeDisplayRange(
+  draft: Draft,
+  prevDisplay: string,
+  prevTokens: readonly InlinePasteToken[],
+  selStart: number,
+  selEnd: number,
+): { draft: Draft; caretAfter: number } {
+  const { start, end } = expandSelectionToTokens(prevTokens, selStart, selEnd);
+  const res = reconcilePasteDisplayEdit(
+    draft,
+    prevDisplay,
+    prevTokens,
+    `${prevDisplay.slice(0, start)}${prevDisplay.slice(end)}`,
+    start,
+  );
+  return { draft: res.draft, caretAfter: res.caretAfter };
 }
 
 function fingerprint(text: string): string {
@@ -187,8 +300,8 @@ function fingerprint(text: string): string {
 
 /**
  * Insert a large paste inline at `[selStart, selEnd)` in the display string.
- * Replaces any selected text/tokens cleanly, restores a matching lost paste in place, and returns
- * the updated `Draft` plus the display caret position immediately after the inserted pill.
+ * Normalizes any non-collapsed selection to whole tokens, restores a matching lost paste in place,
+ * and returns the updated `Draft` plus the display caret position right after the inserted pill.
  */
 export function pasteAtDisplayRange(
   draft: Draft,
@@ -199,8 +312,9 @@ export function pasteAtDisplayRange(
   pastedText: string,
   makeId: () => string,
 ): { draft: Draft; caretAfter: number } {
-  const start = Math.max(0, Math.min(selStart, prevDisplay.length));
-  const end = Math.max(start, Math.min(selEnd, prevDisplay.length));
+  const clampedStart = Math.max(0, Math.min(selStart, prevDisplay.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(selEnd, prevDisplay.length));
+  const { start, end } = expandSelectionToTokens(prevTokens, clampedStart, clampedEnd);
 
   // First check whether this exact text restores a lost paste (matching pasteInDraft semantics).
   const box = boxOf(draft);
@@ -220,17 +334,14 @@ export function pasteAtDisplayRange(
     }
   }
 
-  // Delete any selected range [start, end) first.
-  const baseDraft =
-    start !== end
-      ? reconcilePasteDisplayEdit(
-          draft,
-          prevDisplay,
-          prevTokens,
-          `${prevDisplay.slice(0, start)}${prevDisplay.slice(end)}`,
-          start,
-        )
-      : draft;
+  // Delete any selected range [start, end) first (already expanded to whole tokens).
+  let baseDraft = draft;
+  let insertDisplayPos = start;
+  if (start !== end) {
+    const removed = removeDisplayRange(draft, prevDisplay, prevTokens, start, end);
+    baseDraft = removed.draft;
+    insertDisplayPos = removed.caretAfter;
+  }
 
   const baseBox = boxOf(baseDraft);
   const baseTokens = buildPasteDisplay(
@@ -238,10 +349,8 @@ export function pasteAtDisplayRange(
     baseBox.cards.map((c) => ({ ...c, lostOnReload: false })),
   ).tokens;
 
-  const typedAt = displayToTypedOffset(baseTokens, start);
-  // Insert before the first token starting at or after `start`, preserving exact cursor order
-  // even when two paste tokens sit back-to-back with no typed characters between them.
-  const insertIdx = baseTokens.findIndex((t) => t.start >= start);
+  const typedAt = displayToTypedOffset(baseTokens, insertDisplayPos);
+  const insertIdx = baseTokens.findIndex((t) => t.start >= insertDisplayPos);
   const nextCards = [...baseBox.cards];
   const newCard: PastedCard = { id: makeId(), at: typedAt, text: pastedText };
   const targetIdx = insertIdx === -1 ? nextCards.length : insertIdx;

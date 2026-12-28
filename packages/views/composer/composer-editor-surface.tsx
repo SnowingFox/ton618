@@ -20,6 +20,8 @@ export interface ComposerEditorSurfaceProps {
   hasHighlightedTokens: boolean;
   menusOpen: boolean;
   onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  onCopy?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onCut?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onSelect: (el: HTMLTextAreaElement) => void;
   onKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement>;
@@ -38,6 +40,8 @@ export function ComposerEditorSurface({
   hasHighlightedTokens,
   menusOpen,
   onChange,
+  onCopy,
+  onCut,
   onPaste,
   onSelect,
   onKeyDown,
@@ -68,9 +72,12 @@ export function ComposerEditorSurface({
       setScrollbarGutter(0);
       return;
     }
+    const prevScroll = el.scrollTop;
     el.style.height = "auto";
     const maxPx = 240;
     el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+    el.scrollTop = prevScroll;
+    setScrollTop(el.scrollTop);
     const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
     setScrollbarGutter((prev) => (prev === gutter ? prev : gutter));
   }, [value, textareaRef]);
@@ -170,7 +177,7 @@ export function ComposerEditorSurface({
 
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight. The box
           eases to the textarea's new height as lines are added or cleared (TON-161). */}
-      <AutoHeight innerClassName="relative">
+      <AutoHeight innerClassName="relative overflow-hidden">
         {hasHighlightedTokens && (
           <div
             ref={backdropRef}
@@ -251,6 +258,8 @@ export function ComposerEditorSurface({
             setMentionHover(null);
             onChange(event);
           }}
+          onCopy={onCopy}
+          onCut={onCut}
           onPaste={onPaste}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onMouseMove={handleTextareaMouseMove}

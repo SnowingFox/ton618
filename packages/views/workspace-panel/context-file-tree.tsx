@@ -18,10 +18,10 @@ const CODE_FILE_TYPES = new Set([
 function TreeFileIcon({ name }: { name: string }) {
   const type = fileTypeForName(name);
   const cls = "size-3.5 shrink-0 text-muted-foreground-2";
-  if (IMAGE_FILE_TYPES.has(type)) return <FileImage strokeWidth={1.5} className={cls} aria-hidden="true" />;
-  if (TEXT_FILE_TYPES.has(type)) return <FileText strokeWidth={1.5} className={cls} aria-hidden="true" />;
-  if (CODE_FILE_TYPES.has(type)) return <FileCode2 strokeWidth={1.5} className={cls} aria-hidden="true" />;
-  return <File strokeWidth={1.5} className={cls} aria-hidden="true" />;
+  if (IMAGE_FILE_TYPES.has(type)) return <FileImage strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  if (TEXT_FILE_TYPES.has(type)) return <FileText strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  if (CODE_FILE_TYPES.has(type)) return <FileCode2 strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  return <File strokeWidth={1.75} className={cls} aria-hidden="true" />;
 }
 
 const TREE_SKELETON_ROWS = [
@@ -99,9 +99,9 @@ export function ContextFileTree({
           className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover focus-visible:ring-1 focus-visible:ring-ring"
         >
           {collapsed ? (
-            <ChevronRight strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
+            <ChevronRight strokeWidth={1.75} className="size-3 shrink-0 text-muted-foreground-3" />
           ) : (
-            <ChevronDown strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
+            <ChevronDown strokeWidth={1.75} className="size-3 shrink-0 text-muted-foreground-3" />
           )}
           {icon}
           <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -194,9 +194,9 @@ export function ContextFileTree({
                     />
                     {node.isDir ? (
                       isExpanded ? (
-                        <FolderOpen strokeWidth={1.5} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                        <FolderOpen strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
                       ) : (
-                        <Folder strokeWidth={1.5} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                        <Folder strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
                       )
                     ) : (
                       <TreeFileIcon name={node.name} />

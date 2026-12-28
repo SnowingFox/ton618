@@ -38,7 +38,7 @@ function GoalRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }) 
         <TooltipTrigger
           render={<Pressable type="button" data-outcome={outcome.code} onClick={onOpen} className={ROW} />}
         >
-          <Target aria-hidden strokeWidth={1.6} className={ICON} />
+          <Target aria-hidden strokeWidth={1.75} className={ICON} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-[13px] font-normal text-foreground">{title}</span>
             <span className={META}>
@@ -120,7 +120,7 @@ export function PanelHomeOutcomeList({ outcomes, isLoading = false, onOpen }: {
           onClick={() => onOpen()}
           className="size-6 text-muted-foreground-2 hover:text-foreground"
         >
-          <ArrowUpRight aria-hidden strokeWidth={1.6} className="size-3.5" />
+          <ArrowUpRight aria-hidden strokeWidth={1.75} className="size-3.5" />
         </Button>
       }
     >
