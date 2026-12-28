@@ -254,12 +254,15 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 	if info.DefaultBranch == "" {
 		info.DefaultBranch = "main"
 	}
-	envVersion, size := 0, ""
+	envVersion, size, image := 0, "", ""
 	if s.db != nil {
 		if env, err := s.db.GetEnvironmentByProject(ctx, proj.ID); err == nil {
 			envVersion, size = env.CurrentVersion, strings.TrimSpace(env.Spec.Size)
 			// "Use cloud snapshots" is the environment's prebuild toggle (on by default).
 			info.Enabled = env.Spec.Prebuild.Enabled
+			if s.cloud != nil { // a service that can start the image may come later, without a change of the environment
+				image = s.cloud.ImageHere(strings.TrimSpace(env.Spec.Image))
+			}
 		}
 	}
 	if ref, err := githost.ParseURL(proj.RepoURL); err == nil && !s.gitHostRegistry().Can(ref).Snapshots {
@@ -271,6 +274,9 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 		if size == "" {
 			size = firstNonEmptyString(s.cloud.WorkspaceDefaultSize(ctx, proj.WorkspaceID), s.cloud.Config().DefaultSize)
 		}
+	}
+	if image != "" {
+		template = image
 	}
 	wsID, repoURL := proj.WorkspaceID, proj.RepoURL
 	info.InputsHash = func(ctx context.Context, branch string) string {

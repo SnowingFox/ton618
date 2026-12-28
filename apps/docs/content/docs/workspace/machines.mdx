@@ -181,3 +181,13 @@ For legacy managed machines, the following rules apply.
 - `machine_asleep` (HTTP 409) means wake it first; `out_of_credits` (HTTP 402) means check `ton billing`.
 
 Full references: [`ton devices`](/docs/cli/devices) (`ton machines` is an alias), [`ton targets`](/docs/cli/targets).
+
+## Custom providers
+
+On a self-hosted server, the operator can run Cloud sandboxes on any infrastructure that answers ton618's [provider protocol](https://github.com/SnowingFox/ton618/blob/main/docs/cloud/PROVIDER-PROTOCOL.md) over HTTPS: create, pause, resume, delete and run a command. The repository has a [reference provider for Docker](https://github.com/SnowingFox/ton618/tree/main/sandbox/docker-provider).
+
+1. Run the provider at a public `https` address, or set `TON618_CLOUD_PRIVATE_PROVIDERS=true` for one in the server's network.
+2. Open **Admin → Cloud providers → Add service**, choose **Custom provider**, and enter its address and API key.
+3. Press **Test connection**.
+
+If the provider can start other images, each project can set its own **Base image** in its [environment](/docs/workspace/environments).

@@ -205,6 +205,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 	if out.Enabled {
 		out.Provider = s.PrimaryProviderInfo()
 		out.Services = s.ServiceSummaries()
+		out.Images = s.ImageHere("any") != ""
 		out.Running = s.Running(ctx, workspaceID)
 	}
 	out.Copies = s.KeepsCopies(ctx)
@@ -231,10 +232,10 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		services, _ := s.db.ListCloudServices(ctx)
 		row.Priority = len(services)
 	}
-	if row.Source == "env" && (in.E2B != nil || in.APIKey != "" || in.Name != nil) {
+	if row.Source == "env" && (in.E2B != nil || in.Open != nil || in.APIKey != "" || in.Name != nil) {
 		return protocol.CloudService{}, ErrServiceReadOnly
 	}
-	if row.Provider != string(ProviderE2B) {
+	if row.Provider != string(ProviderE2B) && row.Provider != string(ProviderOpen) {
 		return protocol.CloudService{}, fmt.Errorf("provider %q can't be configured here", row.Provider)
 	}
 	if in.Name != nil {
@@ -255,7 +256,16 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		}
 		row.MaxRunning = *in.MaxRunning
 	}
-	if in.E2B != nil {
+	if row.Provider == string(ProviderOpen) && in.Open != nil {
+		b, err := s.openConfig(*in.Open)
+		if err != nil {
+			return protocol.CloudService{}, err
+		}
+		row.Config = b
+	} else if row.Provider == string(ProviderOpen) && id == "" {
+		return protocol.CloudService{}, errors.New("the provider's address is required")
+	}
+	if in.E2B != nil && row.Provider == string(ProviderE2B) {
 		e2bCfg := *in.E2B
 		e2bCfg.APIURL = strings.TrimSpace(e2bCfg.APIURL)
 		e2bCfg.SandboxURL = strings.TrimSpace(e2bCfg.SandboxURL)

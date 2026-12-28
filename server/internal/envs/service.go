@@ -424,6 +424,20 @@ type RepoSyncResult struct {
 // branch when none is set) and saves a new version, attributed to repo@<sha>, when anything
 // changed. A repository whose file disappeared keeps the last values as an app entry.
 func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error) {
+	return s.syncRepo(ctx, envID, s.repos)
+}
+
+// SyncProject is SyncRepo for a project's environment, with repos to read the files. A project without an environment gets none
+// from it, only one with a setup file does.
+func (s *Service) SyncProject(ctx context.Context, projectID string, repos RepoInspector) (SyncResult, error) {
+	env, err := s.store.GetEnvironmentByProject(ctx, projectID)
+	if err != nil {
+		return SyncResult{}, mapStoreErr(err)
+	}
+	return s.syncRepo(ctx, env.ID, repos)
+}
+
+func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspector) (SyncResult, error) {
 	cur, err := s.store.GetEnvironment(ctx, envID)
 	if err != nil {
 		return SyncResult{}, mapStoreErr(err)
@@ -444,14 +458,14 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 			res.Repos = append(res.Repos, rr)
 			continue
 		}
-		branch, commit, err := s.repos.ResolveBranch(ctx, r.URL, r.Branch)
+		branch, commit, err := repos.ResolveBranch(ctx, r.URL, r.Branch)
 		if err != nil {
 			rr.Status, rr.Detail = "error", err.Error()
 			res.Repos = append(res.Repos, rr)
 			continue
 		}
 		rr.Branch, rr.Commit = branch, commit
-		data, found, err := s.repos.FetchSetupFile(ctx, r.URL, commit)
+		data, found, err := repos.FetchSetupFile(ctx, r.URL, commit)
 		switch {
 		case err != nil:
 			rr.Status, rr.Detail = "error", err.Error()
@@ -475,8 +489,9 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 				rr.Status, rr.Detail = "error", aerr.Error()
 				break
 			}
-			if jsonEqual(next, spec) {
-				rr.Status = "unchanged"
+			if sameButCommit(next, spec) {
+				rr.Status = "unchanged" // another commit with the same file is no new version: each one rebuilds the snapshot
+				next = spec
 			} else {
 				rr.Status = "applied"
 				shas = append(shas, short(commit))
@@ -506,6 +521,17 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 	res.Environment = s.withPrebuild(ctx, env)
 	res.Changed = true
 	return res, nil
+}
+
+// sameButCommit reports whether a and b differ at most in the commits that their setup files were read at.
+func sameButCommit(a, b machines.EnvironmentSpec) bool {
+	a, b = cloneSpec(a), cloneSpec(b)
+	for _, s := range []machines.EnvironmentSpec{a, b} {
+		for i := range s.Repositories {
+			s.Repositories[i].SourceRef = ""
+		}
+	}
+	return jsonEqual(a, b)
 }
 
 // ErrRepoUnreadable means no repository's setup file could be read (network, access).

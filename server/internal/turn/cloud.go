@@ -100,6 +100,22 @@ func (c *Coordinator) SetCloud(svc *sandbox.Service, repoInfo CloudRepoInfoFunc)
 	}
 }
 
+// SetSetupSync wires what brings a project's environment up to its .ton618/setup.json before a cloud turn reads it (TON-610).
+func (c *Coordinator) SetSetupSync(sync func(ctx context.Context, proj protocol.Project)) {
+	c.cfgMu.Lock()
+	c.setupSync = sync
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) syncSetup(ctx context.Context, proj protocol.Project) {
+	c.cfgMu.RLock()
+	sync := c.setupSync
+	c.cfgMu.RUnlock()
+	if sync != nil {
+		sync(ctx, proj)
+	}
+}
+
 func (c *Coordinator) cloudService() (*sandbox.Service, CloudRepoInfoFunc) {
 	c.cfgMu.RLock()
 	defer c.cfgMu.RUnlock()
@@ -253,6 +269,9 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			c.refusePlace(l, why)
 			return nil, false
 		}
+	}
+	if proj != nil {
+		c.syncSetup(ctx, *proj)
 	}
 	var repo sandbox.RepoInfo
 	if proj != nil && repoInfoFn != nil {
@@ -431,6 +450,9 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			}
 			if sz, ok := svc.Config().SizeByID(st.Row.Size); ok {
 				detail += " · " + sz.Label
+			}
+			if st.ImageLeftOut {
+				detail += " · default image: no free service can start the project's own"
 			}
 			// From a snapshot, the snapshot step right after names it; this row says where it runs.
 			rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")

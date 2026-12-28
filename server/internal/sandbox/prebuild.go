@@ -548,7 +548,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	steps.set(protocol.SnapshotStepSaved, "Saved", protocol.CheckoutStepCompleted, saved)
 	killBuild()
 	return finish(db.CloudSnapshotResult{OK: true, Provider: st.Row.Provider, ServiceID: st.Row.ServiceID, Size: st.Row.Size, SnapshotRef: ref.Ref,
-		SnapshotAt: s.now(), Bytes: ref.SizeBytes, SourceCommit: res.SourceCommit, OtherRepoCommits: res.OtherRepoCommits, InputsHash: res.InputsHash})
+		Image: st.Image, SnapshotAt: s.now(), Bytes: ref.SizeBytes, SourceCommit: res.SourceCommit, OtherRepoCommits: res.OtherRepoCommits, InputsHash: res.InputsHash})
 }
 
 // buildSize is the size a build runs at: the project's override, else the workspace default,

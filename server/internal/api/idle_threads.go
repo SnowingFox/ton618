@@ -46,7 +46,7 @@ func (s *Server) StartIdleThreadSweep(ctx context.Context) {
 	}
 	days, err := idleThreadDays(os.Getenv(idleThreadDaysEnv))
 	if err != nil {
-		log.Printf("idle threads: all are kept: %v", err)
+		log.Printf("idle threads: all are kept: %s has to be a number of days, or off", idleThreadDaysEnv)
 		return
 	}
 	if days == 0 {

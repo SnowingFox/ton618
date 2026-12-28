@@ -258,23 +258,13 @@ type CloudProviderInfo struct {
 	MemorySnapshot bool   `json:"memorySnapshot"`
 	Metrics        bool   `json:"metrics"`
 	Logs           bool   `json:"logs"`
+	Images         bool   `json:"images,omitempty"` // a project can bring its own base image
 	PTY            bool   `json:"pty"`
 	Desktop        bool   `json:"desktop"`
 	Ports          bool   `json:"ports"`
 	DesktopPort    int    `json:"desktopPort,omitempty"`
 	Template       string `json:"template,omitempty"`
 	OS             string `json:"os,omitempty"`
-}
-
-// CloudDesktopSession is POST /api/cloud/sandboxes/{id}/desktop/start (TON-225).
-type CloudDesktopSession struct {
-	Ready    bool   `json:"ready"`
-	Port     int    `json:"port"`
-	WSPath   string `json:"wsPath"`
-	Display  string `json:"display,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Height   int    `json:"height,omitempty"`
-	ViewOnly bool   `json:"viewOnly"`
 }
 
 // CloudServiceHealth is a service's last health check.
@@ -320,8 +310,9 @@ type CloudService struct {
 	// MaxRunning caps live sandboxes on this service across all workspaces (0 = no cap).
 	MaxRunning int `json:"maxRunning"`
 	// Source: "db" (added in admin) | "env" (seeded from E2B_* env; read-only endpoint + key).
-	Source string                 `json:"source"`
-	E2B    *CloudServiceE2BConfig `json:"e2b,omitempty"`
+	Source string                  `json:"source"`
+	E2B    *CloudServiceE2BConfig  `json:"e2b,omitempty"`
+	Open   *CloudServiceOpenConfig `json:"open,omitempty"`
 	// APIKeySet / APIKeyHint: the key is write-only and sealed; only "set" and a 4-char hint
 	// ("…3f9a") are ever returned.
 	APIKeySet  bool   `json:"apiKeySet"`
@@ -346,14 +337,15 @@ type CloudService struct {
 // CloudServiceInput creates or patches a service (POST/PATCH /api/admin/cloud/services).
 // APIKey is write-only: "" on PATCH keeps the stored key.
 type CloudServiceInput struct {
-	Name       *string                `json:"name,omitempty"`
-	Provider   string                 `json:"provider,omitempty"`
-	Enabled    *bool                  `json:"enabled,omitempty"`
-	Priority   *int                   `json:"priority,omitempty"`
-	MaxRunning *int                   `json:"maxRunning,omitempty"`
-	E2B        *CloudServiceE2BConfig `json:"e2b,omitempty"`
-	APIKey     string                 `json:"apiKey,omitempty"`
-	Sizes      *[]CloudSize           `json:"sizes,omitempty"`
+	Name       *string                 `json:"name,omitempty"`
+	Provider   string                  `json:"provider,omitempty"`
+	Enabled    *bool                   `json:"enabled,omitempty"`
+	Priority   *int                    `json:"priority,omitempty"`
+	MaxRunning *int                    `json:"maxRunning,omitempty"`
+	E2B        *CloudServiceE2BConfig  `json:"e2b,omitempty"`
+	Open       *CloudServiceOpenConfig `json:"open,omitempty"`
+	APIKey     string                  `json:"apiKey,omitempty"`
+	Sizes      *[]CloudSize            `json:"sizes,omitempty"`
 }
 
 // CloudServiceReorderInput is POST /api/admin/cloud/services/reorder: ids in the new priority
@@ -414,6 +406,8 @@ type CloudConfig struct {
 	// Services is the user-visible summary: provider label + service name + up/down, in
 	// priority order (no endpoints, keys or health detail; those are operator-only).
 	Services []CloudServiceSummary `json:"services,omitempty"`
+	// Images: a project can bring its own base image, because a service here can start one.
+	Images bool `json:"images,omitempty"`
 	// Copies: this server keeps copies of the files of sleeping sandboxes, so people have to read about it (TON-362).
 	Copies bool `json:"copies,omitempty"`
 }

@@ -39,6 +39,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
+import { BaseImageRow } from "./base-image-row";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
 import { formatCloudSizeSpec, formatRetention } from "../cloud/cloud-model";
@@ -218,6 +219,7 @@ function EnvironmentEditor({
                   </Select>
                 }
               />
+              <BaseImageRow shown={!!configQuery.data?.images} image={draft.image} readOnly={readOnly} onChange={(image) => patch({ image })} />
             </SettingsCard>
           </SettingsSection>
 

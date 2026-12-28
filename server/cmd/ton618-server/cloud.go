@@ -18,12 +18,14 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/netguard"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/agent37"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/open"
 	"github.com/SnowingFox/ton618/server/internal/savedwork"
 	"github.com/SnowingFox/ton618/server/internal/savestore"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
@@ -68,7 +70,7 @@ func (n cloudNodes) Drop(nodeID, reason string) {
 }
 
 // cloudDriverFactories builds drivers for service rows.
-func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbox.ProviderID]sandbox.DriverFactory {
+func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string, privateOK bool) map[sandbox.ProviderID]sandbox.DriverFactory {
 	return map[sandbox.ProviderID]sandbox.DriverFactory{
 		sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			var c protocol.CloudServiceE2BConfig
@@ -92,6 +94,21 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbo
 			}
 			return d, nil
 		},
+		sandbox.ProviderOpen: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			var c protocol.CloudServiceOpenConfig
+			if err := json.Unmarshal(row.Config, &c); err != nil {
+				return nil, fmt.Errorf("service config: %w", err)
+			}
+			address, err := checkProviderURL(c.URL, privateOK)
+			if err != nil {
+				return nil, err
+			}
+			oc := open.Config{URL: address, APIKey: row.APIKey, Image: c.Image, UserAgent: "ton618/" + api.ServerVersion}
+			if !privateOK {
+				oc.Transport = netguard.NewTransport()
+			}
+			return open.New(oc)
+		},
 		sandbox.ProviderAgent37: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			a := cfg.EnvAgent37
 			return agent37.New(agent37.Config{APIKey: a.APIKey, APIURL: a.APIURL, ExecURL: a.ExecURL, Template: a.Template,
@@ -108,6 +125,19 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbo
 		},
 	}
 }
+
+// checkProviderURL checks the address of a provider with the open protocol. The key and the agent's token go there, so it needs
+// https and a public address, unless this server may use its own network (netguard checks the address at every connection).
+func checkProviderURL(raw string, privateOK bool) (string, error) {
+	address, err := open.ParseURL(raw)
+	if err == nil && !privateOK && !strings.HasPrefix(address, "https://") {
+		err = fmt.Errorf("the provider's address must begin with https:// (%s=true allows http and private addresses)", privateProvidersEnv)
+	}
+	return address, err
+}
+
+// privateProvidersEnv lets providers with the open protocol be in the server's own network.
+const privateProvidersEnv = "TON618_CLOUD_PRIVATE_PROVIDERS"
 
 func firstNonEmptyStr(v ...string) string {
 	for _, s := range v {
@@ -158,14 +188,16 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	}
 	home, _ := os.UserHomeDir()
 	scope := "ton618-" + firstNonEmptyStr(os.Getenv("TON618_CLOUD_SCOPE"), config.DatabaseName(cfg.DatabaseURL))
+	privateOK := isEnvTruthy(os.Getenv(privateProvidersEnv))
 	svc := sandbox.New(sandbox.Options{
-		Store:     store,
-		Config:    sc,
-		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes"), scope),
-		Billing:   billing.NewCloudBilling(ledger),
-		Tokens:    authSvc,
-		Nodes:     cloudNodes{hub: hub},
-		Scope:     scope,
+		Store:            store,
+		Config:           sc,
+		Factories:        cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes"), scope, privateOK),
+		CheckProviderURL: func(raw string) (string, error) { return checkProviderURL(raw, privateOK) },
+		Billing:          billing.NewCloudBilling(ledger),
+		Tokens:           authSvc,
+		Nodes:            cloudNodes{hub: hub},
+		Scope:            scope,
 		// Sandboxes reach the server at TON618_CLOUD_SERVER_URL (default the public URL).
 		ServerWSURL:   config.WSURLFor(base),
 		ServerBaseURL: base,

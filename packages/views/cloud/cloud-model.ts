@@ -10,8 +10,9 @@ import { formatDuration } from "@ton618/ui";
 import { formatBytes } from "./byte-size";
 import { copyEventLine } from "./disk-copies-model";
 import { savedWorkLine } from "./saved-work-line";
+import { capitalize, providerLabel } from "./provider-label";
 
-export { formatBytes };
+export { formatBytes, providerLabel };
 
 /**
  * Pure view model for Cloud (TON-204): sandbox state chips, live run time, cost, the lifecycle
@@ -166,24 +167,6 @@ export function cloudServiceLabel(
 ): string {
   const provider = sandbox.providerLabel || providerLabel(sandbox.provider);
   return sandbox.serviceName ? `${provider} · ${sandbox.serviceName}` : provider;
-}
-
-export function providerLabel(id: string | undefined): string {
-  switch (id) {
-    case "e2b":
-      return "E2B";
-    case "fake":
-      return "Local test sandbox";
-    case "":
-    case undefined:
-      return "Cloud";
-    default:
-      return capitalize(id);
-  }
-}
-
-function capitalize(s: string): string {
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
 /** "14:02" today, "Yesterday 14:02", else "Dec 16, 14:02". */

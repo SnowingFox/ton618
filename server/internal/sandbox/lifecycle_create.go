@@ -32,7 +32,7 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.Clou
 			return nil
 		}
 		row, err := s.db.GetCloudSnapshotByKey(ctx, req.WorkspaceID, req.Repo, branch)
-		if err != nil || row.SnapshotRef == "" {
+		if err != nil || row.SnapshotRef == "" || row.Image != s.ImageHere(req.image) {
 			return nil
 		}
 		if e := s.entry(row.ServiceID); e == nil || e.driver == nil {
@@ -62,6 +62,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 	if sizeID == "" {
 		sizeID = s.cfg.DefaultSize
 	}
+	req.image = s.projectImage(ctx, req.ProjectID)
 	snap := s.lookupSnapshot(ctx, req)
 	startedFrom, snapRef, prefer := "template", "", ""
 	if snap != nil {
@@ -86,7 +87,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 	}
 	var usable []*svcEntry
 	var deletes, full bool
-	for _, e := range s.orderedHealthyServices(prefer, tried) {
+	for _, e := range s.withImages(req.image, s.orderedHealthyServices(prefer, tried)) {
 		switch {
 		case !s.keepsWork(ctx, e):
 			deletes = true
@@ -213,6 +214,9 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	if usedSnapshot {
 		spec.FromSnapshot = snap.SnapshotRef
 	}
+	if e.driver.Capabilities().Images {
+		spec.Image = req.image
+	}
 	bg := context.WithoutCancel(ctx)
 	call := func() (Conn, Info, CallResult, error) {
 		cctx, cancel := context.WithTimeout(bg, 3*time.Minute)
@@ -283,7 +287,7 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	if snapshotGone {
 		data["snapshot_unavailable"] = true
 	}
-	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone}
+	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone, Image: spec.Image, ImageLeftOut: req.image != spec.Image}
 	out, err := store(protocol.CloudSandboxRunning, db.CloudSandboxPatch{Provider: strp(e.row.Provider), ProviderRef: strp(conn.Ref),
 		ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
 		StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),

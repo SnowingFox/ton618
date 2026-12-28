@@ -305,6 +305,14 @@ func TestSyncRepoAppliesSetupFile(t *testing.T) {
 	if err != nil || res.Changed || res.Environment.CurrentVersion != 2 {
 		t.Fatalf("resync: %+v %v", res, err)
 	}
+	// Another commit with the same file is no new version either: each version rebuilds the snapshot (TON-610).
+	h.repos.heads["github.com/acme/api"] = "a2"
+	if res, err = h.svc.SyncProject(ctx, "p1", h.repos); err != nil || res.Changed || res.Environment.CurrentVersion != 2 {
+		t.Fatalf("the same file at another commit: %+v %v", res, err)
+	}
+	if _, err := h.svc.SyncProject(ctx, "p-without", h.repos); !errors.Is(err, envs.ErrNotFound) {
+		t.Fatalf("a project without an environment: %v", err)
+	}
 	// The app can't edit the file-owned repo.
 	spec := res.Environment.Spec
 	spec.Repositories[1].Scripts.Initialize = "rm -rf /"

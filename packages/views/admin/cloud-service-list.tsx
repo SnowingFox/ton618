@@ -128,16 +128,16 @@ function ServiceRow({
   const update = useUpdateCloudService();
   const del = useDeleteCloudService();
   const test = useTestCloudService();
-  const configKey = `${svc.updatedAt ?? ""}|${svc.e2b?.template ?? ""}|${svc.e2b?.desktop ?? ""}|${svc.e2b?.desktopPort ?? ""}`;
+  const configKey = `${svc.updatedAt ?? ""}|${svc.e2b?.template ?? ""}|${svc.e2b?.desktop ?? ""}|${svc.e2b?.desktopPort ?? ""}|${svc.open?.url ?? ""}|${svc.open?.image ?? ""}`;
   const [testState, setTestState] = React.useState<{
     result: CloudServiceTestResult;
     configKey: string;
   } | null>(null);
   const result = testState && testState.configKey === configKey ? testState.result : null;
   const health = HEALTH[svc.enabled ? svc.health : "disabled"] ?? HEALTH.unknown!;
-  const endpoint = svc.e2b?.apiUrl || (svc.e2b?.domain ? `api.${svc.e2b.domain}` : "");
+  const endpoint = svc.open?.url || svc.e2b?.apiUrl || (svc.e2b?.domain ? `api.${svc.e2b.domain}` : "");
   const envBacked = svc.source === "env";
-  const configurable = svc.provider === "e2b";
+  const configurable = svc.provider === "e2b" || svc.provider === "open";
   const effectiveCaps = svc.capabilities ?? result?.capabilities;
   const templateName =
     effectiveCaps?.template || svc.e2b?.template || (svc.provider === "e2b" ? defaultTemplate || "" : "");

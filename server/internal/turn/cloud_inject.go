@@ -511,7 +511,10 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	// M10: never publish raw setup scripts or raw stdout/stderr into shared live/persisted status
 	// events — use fixed step labels and safe failure categories.
 	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", "", label)
-	timeout := 15 * time.Minute
+	timeout := phaseTimeout(repoEnv.Timeouts.Initialize, 15*time.Minute)
+	if snap != nil {
+		timeout = phaseTimeout(repoEnv.Timeouts.Refresh, 15*time.Minute)
+	}
 	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
 	switch {
 	case err != nil:
@@ -525,6 +528,14 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	}
 	rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepCompleted, "", "", "")
 	return nil
+}
+
+// phaseTimeout is what the environment says in seconds, else def.
+func phaseTimeout(seconds int, def time.Duration) time.Duration {
+	if seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	return def
 }
 
 // cloudStartup launches the environment's startup entries in the background.

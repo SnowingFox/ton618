@@ -499,6 +499,7 @@ func main() {
 			apiServer.SetDiskCopies(diskCopies)
 		}
 		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
+		coordinator.SetSetupSync(apiServer.SyncSetupFile)
 		cloudSvc.RecoverBuilds(context.Background())
 		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry, event pruning
 	} else {
