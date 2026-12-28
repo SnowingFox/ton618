@@ -24,12 +24,11 @@ export type MachinePurpose =
   | "folder"
   /** Empty project: next is the Create sheet. */
   | "empty"
-  /** Change where a repository's project lives (Cloud or a machine), back to the Create sheet. */
-  | "location"
   /** Add one more machine to an existing project. */
   | "add-location";
 
 export type NewProjectStep =
+  | { kind: "scope" }
   | { kind: "source" }
   /** The own step of a source. */
   | { kind: "from"; source: NewProjectSource }

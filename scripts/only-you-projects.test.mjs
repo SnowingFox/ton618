@@ -90,18 +90,18 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
 }
 const settle = (page) => page.waitForTimeout(350);
 
-/** The dialog with these folders picked, on its last step; `start` is the scope clicked on the first. */
+/** The dialog with these folders picked, on its last step. */
 async function dialog(options, folders = ["story"]) {
   const t = await open("folder", options);
   const box = t.page.locator('[data-slot="new-project-dialog"]');
-  if (options.start) await box.getByRole("radio", { name: options.start }).click();
+  await box.getByRole("option", { name: /^Personal/ }).click();
   await box.getByRole("option", { name: /Folder on a machine/ }).click();
   await box.getByRole("option", { name: /Mac/ }).click();
   for (const name of folders) await box.getByRole("checkbox", { name: `Select ${name}` }).click();
   await box.getByRole("textbox").press("Meta+Enter");
   const rows = box.locator('[data-slot="new-project-access"]');
   await rows.waitFor();
-  return { ...t, box, rows, scope: (name) => box.getByRole("radio", { name }), create: box.getByRole("button", { name: /^Create/ }).last() };
+  return { ...t, box, rows, create: box.getByRole("button", { name: /^Create/ }).last() };
 }
 
 describe.skipIf(!hasChromium())("projects only you see", () => {
@@ -167,50 +167,43 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const t = await dialog({ check: [null] });
     await t.rows.getByText("couldn't be checked").waitFor();
     expect(await t.rows.innerText()).toContain("Only this device");
-    expect(await t.scope("Workspace").isDisabled()).toBe(true);
+    expect(await t.box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe("Personal");
     await t.create.click();
     await settle(t.page);
     expect(t.posted("/api/projects/scoped")).toMatchObject([{ scope: "personal", notChecked: true }]);
     await t.close();
   }, 30_000);
 
-  // A folder on a computer is its person's alone (TON-534). Whoever chose Workspace before that reads it.
-  test("Workspace chosen first: a folder is personal all the same, and the dialog says why", async () => {
-    const t = await dialog({ start: "Workspace", check: [DENIED, OPEN] });
-    const personal = async () => {
-      expect([await t.scope("Personal").getAttribute("aria-checked"), await t.scope("Workspace").isDisabled()]).toEqual(["true", true]);
-      await t.rows.getByText("A folder on your computer is only for you.").waitFor();
-    };
-    await t.rows.getByText("Only this device", { exact: true }).waitFor();
-    await personal();
-    await t.rows.getByRole("button", { name: "Check again" }).click();
-    await t.rows.getByText("Devices and the cloud").waitFor();
-    await personal();
-    await t.create.click();
+  // A folder on a computer is its person's alone (TON-534, TON-593): Workspace disables it in Step 2.
+  test("Workspace chosen first: Folder on a machine is disabled with an info tooltip", async () => {
+    const t = await open("folder", { check: [DENIED, OPEN] });
+    const box = t.page.locator('[data-slot="new-project-dialog"]');
+    await box.getByRole("option", { name: /^Workspace/ }).click();
+    const row = box.getByRole("option", { name: /Folder on a machine/ });
+    expect(await row.getAttribute("aria-disabled")).toBe("true");
+    await row.click({ force: true });
     await settle(t.page);
-    expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual(["personal"]);
+    expect(await box.getByText("Where does this project live?").count()).toBe(1);
+    await box.locator('[data-slot="source-disabled-info"]').first().hover();
+    await t.page.getByText("Personal only — folder projects run only on your own device").waitFor();
     expect(t.errors).toEqual([]);
     await t.close();
   }, 30_000);
 
   for (const scope of ["Personal", "Workspace"]) {
-    test(`the choice can't be changed while a ${scope} project is being created`, async () => {
-      const wait = gate(), other = scope === "Personal" ? "Workspace" : "Personal";
+    test(`the chosen ${scope} scope stays fixed while a project is being created`, async () => {
+      const wait = gate();
       const t = await open("folder", { repos: true, create: async () => (await wait.promise, { status: 502, json: { message: "Try again" } }) });
       const box = t.page.locator('[data-slot="new-project-dialog"]');
-      const choice = (name) => box.getByRole("radio", { name });
+      await box.getByRole("option", { name: new RegExp(`^${scope}`) }).click();
       await box.getByRole("option", { name: /GitHub repository/ }).click();
       await box.getByRole("option", { name: /acme\/story/ }).click();
-      if (scope === "Workspace") await choice("Workspace").click();
+      expect(await box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe(scope);
+      expect(await box.getByRole("radio").count()).toBe(0);
       await box.getByRole("button", { name: /^Create/ }).last().click();
-      await t.page.waitForFunction((name) => [...document.querySelectorAll('[role="radio"]')].some((r) => r.textContent === name && r.hasAttribute("disabled")), other);
-      await choice(other).click({ force: true });
-      await choice(scope).press("ArrowRight");
-      expect(await choice(scope).getAttribute("aria-checked")).toBe("true");
       wait.resolve();
       await box.getByText("Try again").waitFor();
-      expect(await choice(scope).getAttribute("aria-checked")).toBe("true");
-      expect(await choice(other).isEnabled()).toBe(true);
+      expect(await box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe(scope);
       expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual([scope.toLowerCase()]);
       await t.close();
     }, 30_000);

@@ -104,9 +104,10 @@ export function useScrollActive(
 
 export function PaletteInput({
   icon,
+  trailing,
   className,
   ...props
-}: React.ComponentProps<"input"> & { icon?: React.ReactNode }): React.JSX.Element {
+}: React.ComponentProps<"input"> & { icon?: React.ReactNode; trailing?: React.ReactNode }): React.JSX.Element {
   return (
     <div className="flex h-12 shrink-0 items-center gap-2.5 border-b-[0.5px] border-border-1 px-4 max-sm:pt-[env(safe-area-inset-top)]">
       {icon}
@@ -122,6 +123,7 @@ export function PaletteInput({
           className,
         )}
       />
+      {trailing}
     </div>
   );
 }

@@ -71,6 +71,7 @@ async function opened(known = true): Promise<{ flow: () => Flow; end: () => void
 
 async function created(...steps: ((f: Flow) => void)[]): Promise<Record<string, unknown>> {
   const { flow, end } = await opened();
+  flushSync(() => flow().pickScope("personal"));
   flushSync(() => flow().pickSource(projectSources.all()[0]!));
   for (const step of steps) flushSync(() => step(flow()));
   flushSync(() => flow().patch({ name: "Latest", nameTouched: true }));
@@ -90,6 +91,21 @@ const pickEmpty = (f: Flow) => f.pickMachine(mac, "empty");
 const folder = { name: "Latest", scope: "personal", cwd: "~/story", targetId: "mac" };
 const empty = { name: "Latest", scope: "personal", cwd: "~/.ton618/workbench/latest", targetId: "mac", empty: true };
 
+test("Step 1 chooses scope before sources, and Workspace blocks machine-only sources (TON-593)", async () => {
+  const { flow, end } = await opened();
+  expect(flow().step).toEqual({ kind: "scope" });
+  flushSync(() => flow().pickScope("workspace"));
+  expect([flow().step, flow().scope]).toEqual([{ kind: "source" }, "workspace"]);
+  const folderSrc = projectSources.find("folder")!;
+  const emptySrc = projectSources.find("empty")!;
+  flushSync(() => flow().pickSource(folderSrc));
+  flushSync(() => flow().pickSource(emptySrc));
+  expect(flow().step).toEqual({ kind: "source" });
+  flushSync(() => flow().back());
+  expect(flow().step).toEqual({ kind: "scope" });
+  end();
+});
+
 test("a folder after a repository", async () => {
   expect(await created(pickRepo, back, ...pickFolder)).toEqual(folder);
 });
@@ -99,40 +115,42 @@ test("an empty project after a repository", async () => {
 test("an empty project after a folder", async () => {
   expect(await created(...pickFolder, back, back, pickEmpty)).toEqual(empty);
 });
-test("a repository after a folder", async () => {
-  expect(await created(...pickFolder, back, back, pickRepo)).toMatchObject({ targetId: "cloud", cwd: "", repoUrl: repo.cloneUrl, clone: true, defaultBranch: "trunk" });
+test("a repository after a folder binds no target or runtime", async () => {
+  expect(await created(...pickFolder, back, back, pickRepo)).toMatchObject({ targetId: "", cwd: "", repoUrl: repo.cloneUrl, clone: true, defaultBranch: "trunk", scope: "personal" });
 });
-test("an empty project is personal, also for somebody who chose Workspace", async () => {
-  expect(await created((f) => f.setScope("workspace"), pickEmpty)).toEqual(empty);
-});
-test("without a cloud a repository goes to an own computer, and never by itself to somebody else's", async () => {
+test("a workspace repository project binds no target or runtime, even with cloud off or no own computer", async () => {
   cloudOn = false;
-  targets = [noas, mac];
-  expect(await created(pickRepo)).toMatchObject({ targetId: "mac", cwd: "~/.ton618/workbench/team/app", clone: true });
   targets = [noas];
   const { flow, end } = await opened();
+  flushSync(() => flow().pickScope("workspace"));
+  flushSync(() => flow().pickSource(projectSources.find("github")!));
   flushSync(() => pickRepo(flow()));
-  expect([flow().step, flow().draft.targetId]).toEqual([{ kind: "machine", purpose: "location" }, undefined]);
-  flushSync(() => flow().pickMachine(noas, "location"));
-  expect([flow().step.kind, flow().draft.targetId]).toEqual(["create", "noas"]);
+  expect([flow().step.kind, flow().draft.targetId]).toEqual(["create", undefined]);
+  flushSync(() => void flow().create());
+  for (let i = 0; i < 100 && sent.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(sent).toEqual([{ name: "app", scope: "workspace", cwd: "", targetId: "", repoUrl: repo.cloneUrl, clone: true, defaultBranch: "trunk" }]);
   end();
 });
-test("a repository picked before it is known where it can go waits for the answer, and never goes to a cloud that isn't there", async () => {
-  for (const [cloud, computers, step, target] of [[true, [mac], "create", "cloud"], [false, [mac], "create", "mac"], [false, [noas], "machine", undefined]] as const) {
-    const answer = Promise.withResolvers<void>();
-    [cloudOn, targets, slow, sent] = [cloud, [...computers], answer.promise, []];
-    const { flow, end } = await opened(false);
-    flushSync(() => pickRepo(flow()));
-    flushSync(() => void flow().create());
-    expect([flow().step.kind, flow().draft.targetId, sent.length]).toEqual(["create", undefined, 0]);
-    answer.resolve();
-    for (let i = 0; i < 100 && !flow().draft.targetId && flow().step.kind === "create"; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      flushSync(() => undefined);
-    }
-    expect([flow().step.kind, flow().draft.targetId, sent.length]).toEqual([step, target, 0]);
-    end();
+test("a repository picked before /api/cloud responds can still be created immediately without binding a target", async () => {
+  const answer = Promise.withResolvers<void>();
+  [cloudOn, targets, slow, sent] = [false, [noas], answer.promise, []];
+  const { flow, end } = await opened(false);
+  for (let i = 0; i < 100 && !flow().policyKnown; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    flushSync(() => undefined);
   }
+  flushSync(() => flow().pickScope("personal"));
+  flushSync(() => pickRepo(flow()));
+  expect([flow().step.kind, flow().draft.targetId]).toEqual(["create", undefined]);
+  flushSync(() => void flow().create());
+  for (let i = 0; i < 100 && sent.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(sent).toEqual([{ name: "app", scope: "personal", cwd: "", targetId: "", repoUrl: repo.cloneUrl, clone: true, defaultBranch: "trunk" }]);
+  answer.resolve();
+  end();
 });
 test("a name that was typed stays, one that came with a choice goes", async () => {
   let names: string[] = [];

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   projectPlaceProblem,
+  useCloudConfig,
   useProject,
   useProjectOverview,
   useTargets,
@@ -96,6 +97,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
   const projectQuery = useProject(projectId);
   const targetsQuery = useTargets();
+  const cloudEnabled = useCloudConfig().data?.enabled;
   const threadsQuery = useThreads(
     projectId ? { projectId, archived: false, limit: 100 } : undefined,
     { enabled: Boolean(projectId) },
@@ -271,7 +273,13 @@ export function ProjectDetailPage(): React.JSX.Element {
                 ) : !project.targetId ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Cloud className="size-3 text-muted-foreground-3" />
-                    <span>{projectPlaceProblem(project, "cloud") ? "Its device was removed" : "Cloud machines"}</span>
+                    <span>
+                      {projectPlaceProblem(project, "cloud")
+                        ? "Its device was removed"
+                        : cloudEnabled === true
+                          ? "Devices and the cloud"
+                          : "Devices"}
+                    </span>
                   </span>
                 ) : null}
                 <span className="inline-flex items-center font-mono text-muted-foreground-2">

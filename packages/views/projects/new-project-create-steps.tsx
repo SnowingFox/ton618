@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Cloud, Folder, GitBranch, Monitor, Plus } from "lucide-react";
+import { Folder, GitBranch, Monitor, Plus } from "lucide-react";
 import type { ExecutionTarget } from "@ton618/core";
 import { DotGridLoader, Kbd, Pressable, Skeleton, cn } from "@ton618/ui";
 import { compactPath } from "../common/format";
@@ -7,7 +7,6 @@ import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
 import { basenameOfPath, emptyProjectDir } from "./new-project-model";
 import {
-  CLOUD_PROJECT_TARGET,
   MobileBack,
   PaletteFooter,
   PaletteInput,
@@ -101,11 +100,13 @@ export function CloneToStep({
 export function BranchStep({
   draft,
   target,
+  scopeBadge,
   onPick,
   onBack,
 }: {
   draft: NewProjectDraft;
   target: ExecutionTarget | undefined;
+  scopeBadge?: React.ReactNode;
   onPick: (branch: string) => void;
   onBack: () => void;
 }): React.JSX.Element {
@@ -122,6 +123,7 @@ export function BranchStep({
     <>
       <PaletteInput
         icon={<GitBranch className="size-4 shrink-0 text-muted-foreground-2" />}
+        trailing={scopeBadge}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>
@@ -188,7 +190,7 @@ export function CreateStep({
   target,
   pending,
   access,
-  scope,
+  scopeBadge,
   canCreate = true,
   onNameChange,
   onChangeLocation,
@@ -201,8 +203,8 @@ export function CreateStep({
   pending: boolean;
   /** Who will see the project and where it runs (a folder on a machine). */
   access?: React.ReactNode;
-  /** Personal or Workspace. */
-  scope?: React.ReactNode;
+  /** Quiet breadcrumb pill showing the scope chosen in Step 1. */
+  scopeBadge?: React.ReactNode;
   /** False until `access` is known, or when the folder can't be added. */
   canCreate?: boolean;
   onNameChange: (name: string) => void;
@@ -216,9 +218,9 @@ export function CreateStep({
     branchesQuery.data?.current && branchesQuery.data.current !== "HEAD"
       ? branchesQuery.data.current
       : branchesQuery.data?.defaultBranch;
-  const hasBranches = Boolean(draft.repo) || (branchesQuery.data?.branches.length ?? 0) > 0;
+  const isRepo = draftKind(draft) === "repo";
+  const hasBranches = isRepo || (branchesQuery.data?.branches.length ?? 0) > 0;
   const branch = draft.branch || detected || "";
-  const onCloud = draft.targetId === CLOUD_PROJECT_TARGET;
   const path =
     draftKind(draft) === "empty"
       ? emptyProjectDir(draft.name || "project")
@@ -228,11 +230,9 @@ export function CreateStep({
     draftKind(draft) === "folder" && (draft.folders?.length ?? 0) > 1
       ? draft.folders!
       : null;
-  const where = onCloud
-    ? "Cloud"
-    : folders
-      ? `${target?.name ?? "Machine"} · ${folders.length} folders`
-      : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
+  const where = folders
+    ? `${target?.name ?? "Machine"} · ${folders.length} folders`
+    : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
 
   // What is being created was already sent: its settings can't be changed any more.
   const unlessPending = (run: () => void) => () => {
@@ -243,18 +243,21 @@ export function CreateStep({
   type Row = { id: "create" | "location" | "branch"; run: () => void };
   const rows: Row[] = [
     { id: "create", run: onSubmit },
-    { id: "location", run: changeLocation },
+    ...(!isRepo ? [{ id: "location" as const, run: changeLocation }] : []),
     ...(hasBranches
       ? [{ id: "branch" as const, run: changeBranch }]
       : []),
   ];
-  const cursor = useCursor(rows.length, "create");
+  const locationIndex = rows.findIndex((r) => r.id === "location");
+  const branchIndex = rows.findIndex((r) => r.id === "branch");
+  const cursor = useCursor(rows.length, `create:${isRepo}`);
 
   return (
     <>
       <PaletteInput
         value={draft.name}
         readOnly={pending}
+        trailing={scopeBadge}
         onChange={(e) => onNameChange(e.target.value)}
         onKeyDown={(e) =>
           listKeys(e, cursor, {
@@ -287,45 +290,47 @@ export function CreateStep({
           <span className="min-w-0 flex-1 truncate text-foreground">
             Create {name || "project"}
           </span>
-          {draft.targetId ? (
-            <span className="max-w-[50%] shrink-0 truncate text-caption text-muted-foreground-2">
-              {where}
-            </span>
-          ) : (
-            <Skeleton className="h-3 w-16" />
+          {!isRepo && (
+            draft.targetId ? (
+              <span className="max-w-[50%] shrink-0 truncate text-caption text-muted-foreground-2">
+                {where}
+              </span>
+            ) : (
+              <Skeleton className="h-3 w-16" />
+            )
           )}
           <Kbd>↵</Kbd>
         </div>
-        <SectionLabel>Settings</SectionLabel>
-        <div
-          role="button"
-          tabIndex={-1}
-          data-index={1}
-          onMouseMove={() => cursor.active !== 1 && cursor.setActive(1)}
-          onClick={changeLocation}
-          className={cn(ROW, cursor.active === 1 && "bg-popover-hover", pending && "opacity-60")}
-        >
-          {onCloud ? (
-            <Cloud className="size-4 shrink-0 text-muted-foreground-2" />
-          ) : target ? (
-            <DevboxKindIcon
-              kind={getDevboxKind(target)}
-              className="size-4 shrink-0 text-muted-foreground-2"
-            />
-          ) : (
-            <Monitor className="size-4 shrink-0 text-muted-foreground-2" />
-          )}
-          <span className="min-w-0 flex-1 truncate text-foreground">
-            {folders ? "Folders" : "Location"}
-          </span>
-          {draft.targetId ? (
-            <span className="max-w-[60%] shrink-0 truncate text-caption text-muted-foreground-2">
-              {onCloud ? "Cloud · checked out per thread" : where}
+        {(!isRepo || hasBranches || Boolean(access)) && <SectionLabel>Settings</SectionLabel>}
+        {!isRepo && locationIndex >= 0 && (
+          <div
+            role="button"
+            tabIndex={-1}
+            data-index={locationIndex}
+            onMouseMove={() => cursor.active !== locationIndex && cursor.setActive(locationIndex)}
+            onClick={changeLocation}
+            className={cn(ROW, cursor.active === locationIndex && "bg-popover-hover", pending && "opacity-60")}
+          >
+            {target ? (
+              <DevboxKindIcon
+                kind={getDevboxKind(target)}
+                className="size-4 shrink-0 text-muted-foreground-2"
+              />
+            ) : (
+              <Monitor className="size-4 shrink-0 text-muted-foreground-2" />
+            )}
+            <span className="min-w-0 flex-1 truncate text-foreground">
+              {folders ? "Folders" : "Location"}
             </span>
-          ) : (
-            <Skeleton className="h-3 w-24" />
-          )}
-        </div>
+            {draft.targetId ? (
+              <span className="max-w-[60%] shrink-0 truncate text-caption text-muted-foreground-2">
+                {where}
+              </span>
+            ) : (
+              <Skeleton className="h-3 w-24" />
+            )}
+          </div>
+        )}
         {folders && (
           <div
             data-slot="create-folders"
@@ -351,14 +356,14 @@ export function CreateStep({
             ))}
           </div>
         )}
-        {rows.some((r) => r.id === "branch") && (
+        {branchIndex >= 0 && (
           <div
             role="button"
             tabIndex={-1}
-            data-index={2}
-            onMouseMove={() => cursor.active !== 2 && cursor.setActive(2)}
+            data-index={branchIndex}
+            onMouseMove={() => cursor.active !== branchIndex && cursor.setActive(branchIndex)}
             onClick={changeBranch}
-            className={cn(ROW, cursor.active === 2 && "bg-popover-hover", pending && "opacity-60")}
+            className={cn(ROW, cursor.active === branchIndex && "bg-popover-hover", pending && "opacity-60")}
           >
             <GitBranch className="size-4 shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate text-foreground">
@@ -378,7 +383,6 @@ export function CreateStep({
         {access}
       </div>
       <PaletteFooter
-        start={scope}
         hints={[{ keys: "Esc", label: "Back" }]}
         action={
           <>
