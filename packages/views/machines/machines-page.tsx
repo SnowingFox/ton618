@@ -71,7 +71,7 @@ function DeviceList(): React.JSX.Element {
   const visible = paired.filter(
     (d) =>
       inScope(isPersonalDevice(d)) &&
-      matches(d.online, d.name, d.hostname, d.kind, osLabel(d.os), d.version, d.ssh?.host, d.ssh?.user),
+      matches(d.online, d.name, d.hostname, d.kind, d.ownerName, osLabel(d.os), d.version, d.ssh?.host, d.ssh?.user),
   );
   const localRows = locals.filter((t) => {
     const node = byNode.get(t.nodeId);
@@ -136,7 +136,7 @@ function DeviceList(): React.JSX.Element {
           <>
             <Skeleton className="h-9 w-full" />
             {[1, 2, 3].map((i) => (
-              <ListLineSkeleton key={i} />
+              <ListLineSkeleton key={i} owner />
             ))}
           </>
         ) : failed ? (

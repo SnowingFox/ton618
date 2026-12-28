@@ -419,5 +419,5 @@ func (s *Server) handleDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		row = n
 	}
-	writeJSON(w, http.StatusAccepted, s.pairedDeviceJSON(row))
+	writeJSON(w, http.StatusAccepted, s.pairedDeviceWithOwner(r.Context(), row))
 }

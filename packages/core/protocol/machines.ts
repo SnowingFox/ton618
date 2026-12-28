@@ -229,6 +229,8 @@ export interface PairedDevice {
   memberCount?: number;
   sharingVersion?: number;
   ownerUserId?: string;
+  ownerName?: string;
+  ownerAvatarUrl?: string;
   online: boolean;
   lastSeenAt?: string;
   createdAt: string;

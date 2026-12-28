@@ -3,8 +3,9 @@
  * (TON-331, Capy two-tier settings).
  */
 import * as React from "react";
-import { useUpdateDeviceDaemon, type PairedDevice } from "@ton618/core";
+import { useAuthMe, useUpdateDeviceDaemon, type PairedDevice } from "@ton618/core";
 import { Button, cn, toast } from "@ton618/ui";
+import { PersonAvatar } from "../automations/person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
 import { FactRow, SettingsDrawerHeader } from "../common/settings-drawer";
 import { DeviceAddedAgain } from "./device-added-again";
@@ -35,12 +36,16 @@ export function DeviceSheetHeader({
 
 /** Status, platform, daemon, hostname and update for the General card. */
 export function DeviceFacts({ device, editable }: { device: PairedDevice; editable: boolean }) {
+  const { data: me } = useAuthMe();
   const update = useUpdateDeviceDaemon();
   const version = deviceUpdateView(device);
   const ssh = device.kind === "ssh";
   const guidance = ssh ? null : deviceOfflineGuidance(device);
   const hint = ssh ? null : deviceOfflineHint(device);
   const status = deviceRowView(device, hint, guidance?.lastSeen);
+  const isMe = Boolean(device.ownerUserId && me?.userId && device.ownerUserId === me.userId);
+  const ownerName = device.ownerName?.trim() || (isMe ? me?.name?.trim() : "");
+  const ownerAvatarUrl = device.ownerAvatarUrl || (isMe ? me?.avatarUrl : undefined);
   return (
     <>
       <FactRow label="Status">
@@ -49,6 +54,12 @@ export function DeviceFacts({ device, editable }: { device: PairedDevice; editab
       </FactRow>
       {guidance && <DeviceOfflineDrawerGuidance device={device} />}
       <DeviceAddedAgain device={device} className="px-4 py-2.5" />
+      {device.ownerUserId && (
+        <FactRow label="Owner">
+          <PersonAvatar url={ownerAvatarUrl} seed={device.ownerUserId} size={18} />
+          <span className="truncate">{ownerName || (isMe ? "You" : "Workspace member")}</span>
+        </FactRow>
+      )}
       {ssh ? (
         <FactRow label="SSH host">
           <span className="truncate font-mono text-caption">{sshHostAddress(device.ssh) || device.hostname}</span>

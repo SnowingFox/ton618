@@ -67,6 +67,8 @@ type pairedDevice struct {
 	SharingVersion int64    `json:"sharingVersion"`
 	MemberCount    int      `json:"memberCount,omitempty"`
 	OwnerUserID    string   `json:"ownerUserId,omitempty"`
+	OwnerName      string   `json:"ownerName,omitempty"`
+	OwnerAvatarURL string   `json:"ownerAvatarUrl,omitempty"`
 	Online         bool     `json:"online"`
 	LastSeenAt     string   `json:"lastSeenAt,omitempty"`
 	CreatedAt      string   `json:"createdAt"`
@@ -151,6 +153,50 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	return out
 }
 
+// attachDeviceOwners batch-loads display names and avatar URLs for workspace members owning
+// devices in one query (no N+1, no email/PII, scoped strictly to workspaceID).
+func (s *Server) attachDeviceOwners(ctx context.Context, workspaceID string, devices []pairedDevice) {
+	if s.db == nil || workspaceID == "" || len(devices) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(devices))
+	seen := make(map[string]bool, len(devices))
+	for _, d := range devices {
+		if d.OwnerUserID != "" && !seen[d.OwnerUserID] {
+			seen[d.OwnerUserID] = true
+			ids = append(ids, d.OwnerUserID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	owners, err := s.db.LookupWorkspaceUserDisplays(ctx, workspaceID, ids)
+	if err != nil {
+		return
+	}
+	for i := range devices {
+		if u, ok := owners[devices[i].OwnerUserID]; ok {
+			devices[i].OwnerName = u.Name
+			devices[i].OwnerAvatarURL = u.AvatarURL
+		}
+	}
+}
+
+func (s *Server) attachDeviceOwner(ctx context.Context, workspaceID string, device *pairedDevice) {
+	if device == nil || device.OwnerUserID == "" {
+		return
+	}
+	batch := []pairedDevice{*device}
+	s.attachDeviceOwners(ctx, workspaceID, batch)
+	*device = batch[0]
+}
+
+func (s *Server) pairedDeviceWithOwner(ctx context.Context, n db.PairedDeviceRow) pairedDevice {
+	out := s.pairedDeviceJSON(n)
+	s.attachDeviceOwner(ctx, n.WorkspaceID, &out)
+	return out
+}
+
 // GET /api/devices[?includeRevoked=true]
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.requireUser(w, r)
@@ -172,6 +218,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 			out = append(out, d)
 		}
 	}
+	s.attachDeviceOwners(r.Context(), wsID, out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -253,7 +300,7 @@ func (s *Server) handleEnrollDesktopDevice(w http.ResponseWriter, r *http.Reques
 		"nodeToken":   token,
 		"wsUrl":       wsURL,
 		"workspaceId": dev.WorkspaceID,
-		"device":      s.pairedDeviceJSON(dev),
+		"device":      s.pairedDeviceWithOwner(ctx, dev),
 	})
 }
 
@@ -384,7 +431,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 			s.broadcastSSHHost(tgt, updated)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
+	writeJSON(w, http.StatusOK, s.pairedDeviceWithOwner(r.Context(), updated))
 }
 
 // DELETE /api/devices/{nodeId}: revoke its node tokens, mark it revoked and disconnect it.
@@ -422,7 +469,7 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		Action: "node.revoke", Resource: "node:" + n.NodeID, Outcome: "allowed",
 		Detail: map[string]any{"kind": n.Kind},
 	})
-	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(revoked))
+	writeJSON(w, http.StatusOK, s.pairedDeviceWithOwner(ctx, revoked))
 }
 
 // Recheck active shells and send one neutral devices.changed to everyone who

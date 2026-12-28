@@ -97,7 +97,7 @@ func (s *Server) approvePairingForNode(ctx context.Context, caller auth.Principa
 		Detail: map[string]any{"kind": decided.Kind, "access": access, "hostname": decided.Hostname, "pairingId": decided.ID},
 	})
 	s.broadcastPairing(decided)
-	return approvedPairing{Pairing: decided, Device: s.pairedDeviceJSON(device)}, nil
+	return approvedPairing{Pairing: decided, Device: s.pairedDeviceWithOwner(ctx, device)}, nil
 }
 
 // ensureDeviceTarget gives a device node its execution target (best effort: the device is
