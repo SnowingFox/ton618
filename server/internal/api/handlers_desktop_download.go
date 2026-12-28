@@ -37,7 +37,9 @@ type DesktopDownloadInfo struct {
 	Source  string `json:"source"`
 	Version string `json:"version,omitempty"`
 	// ProductName is the app's name ("TON 618"), from the feed when the server hosts it.
-	ProductName string                 `json:"productName,omitempty"`
+	ProductName string `json:"productName,omitempty"`
+	// Protocol is the custom URL scheme registered by this server's Desktop app (default "ton618").
+	Protocol    string                 `json:"protocol,omitempty"`
 	Assets      []DesktopDownloadAsset `json:"assets"`
 	// PageURL lists every package (release page, or this server's /downloads/desktop/).
 	PageURL string `json:"pageUrl"`
@@ -170,6 +172,7 @@ func (s *Server) desktopDownloadInfo(r *http.Request) DesktopDownloadInfo {
 	if !ok {
 		info = githubDesktopDownload(s.cfg)
 	}
+	info.Protocol = s.cfg.EffectiveDesktopProtocol()
 	info.ServerURL = base
 	info.InstallScriptURL = base + "/install.sh"
 	if info.Assets == nil {

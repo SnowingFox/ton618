@@ -7,6 +7,7 @@ import {
   isAppRendererUrl,
   isSameServer,
   isTrustedAppFrame,
+  parseInAppAuthCallback,
   parseTon618DeepLink,
   type IpcEventLike,
 } from "./security";
@@ -136,12 +137,49 @@ describe("parseTon618DeepLink", () => {
       assert.equal(parseTon618DeepLink(input), null, String(input).slice(0, 80));
     }
   });
+
+  it("matches a custom profile protocol and rejects mismatched or null protocols", () => {
+    const customUrl = `ton618-custom://auth/callback?code=${code}&nonce=${nonce}`;
+    const defaultUrl = `ton618://auth/callback?code=${code}&nonce=${nonce}`;
+    assert.deepEqual(parseTon618DeepLink(customUrl, "ton618-custom"), {
+      kind: "auth-callback",
+      code,
+      nonce,
+    });
+    assert.ok(parseTon618DeepLink(`TON618-CUSTOM://auth/callback?code=${code}&nonce=${nonce}`, "ton618-custom"));
+    assert.equal(parseTon618DeepLink(defaultUrl, "ton618-custom"), null);
+    assert.equal(parseTon618DeepLink(customUrl, "ton618"), null);
+    assert.equal(parseTon618DeepLink(defaultUrl, null), null);
+    assert.equal(parseTon618DeepLink(customUrl, null), null);
+    assert.equal(parseTon618DeepLink(defaultUrl, ""), null);
+    for (const unsafe of ["http", "https", "javascript", "file", "data"]) {
+      assert.equal(parseTon618DeepLink(`${unsafe}://auth/callback?code=${code}&nonce=${nonce}`, unsafe), null);
+    }
+  });
+
+  it("parseInAppAuthCallback enforces protocol when set and permits safe custom schemes when null", () => {
+    const customUrl = `ton618-custom://auth/callback?code=${code}&nonce=${nonce}`;
+    const defaultUrl = `ton618://auth/callback?code=${code}&nonce=${nonce}`;
+    assert.ok(parseInAppAuthCallback(customUrl, "ton618-custom"));
+    assert.equal(parseInAppAuthCallback(defaultUrl, "ton618-custom"), null);
+    assert.ok(parseInAppAuthCallback(defaultUrl, null));
+    assert.ok(parseInAppAuthCallback(customUrl, null));
+    assert.equal(parseInAppAuthCallback(`https://auth/callback?code=${code}&nonce=${nonce}`, null), null);
+    assert.equal(parseInAppAuthCallback(`javascript://auth/callback?code=${code}&nonce=${nonce}`, null), null);
+  });
 });
 
 describe("findDeepLinkArg", () => {
-  it("finds a ton618:// argument", () => {
+  it("finds a matching protocol argument and ignores others or null protocol", () => {
     assert.equal(findDeepLinkArg(["/usr/bin/app", "--flag", "ton618://auth/callback?x"]), "ton618://auth/callback?x");
     assert.equal(findDeepLinkArg(["/usr/bin/app", "https://x"]), null);
+    assert.equal(
+      findDeepLinkArg(["/usr/bin/app", "ton618://auth/callback?x", "ton618-custom://auth/callback?y"], "ton618-custom"),
+      "ton618-custom://auth/callback?y",
+    );
+    assert.equal(findDeepLinkArg(["/usr/bin/app", "ton618://auth/callback?x"], "ton618-custom"), null);
+    assert.equal(findDeepLinkArg(["/usr/bin/app", "ton618://auth/callback?x"], null), null);
+    assert.equal(findDeepLinkArg(["/usr/bin/app", "ton618://auth/callback?x"], ""), null);
   });
 });
 

@@ -439,6 +439,10 @@ type desktopAuthCodeRecord struct {
 }
 
 func (s *Server) mintDesktopAuthRedirect(ctx context.Context, provider, userID, workspaceID, nonce string) (string, error) {
+	scheme, err := config.ValidateDesktopProtocol(s.cfg.DesktopProtocol)
+	if err != nil {
+		return "", err
+	}
 	code, err := secureRandomHex(24)
 	if err != nil {
 		return "", err
@@ -447,7 +451,7 @@ func (s *Server) mintDesktopAuthRedirect(ctx context.Context, provider, userID, 
 	if err := s.kvValues().SetValue(ctx, kvDesktopCodePrefix+code, raw, desktopCodeTTL); err != nil {
 		return "", err
 	}
-	return "ton618://auth/callback?code=" + url.QueryEscape(code) + "&nonce=" + url.QueryEscape(nonce), nil
+	return scheme + "://auth/callback?code=" + url.QueryEscape(code) + "&nonce=" + url.QueryEscape(nonce), nil
 }
 
 // POST /api/auth/desktop/exchange { code, nonce } -> { sessionToken, expiresAt, user, workspaces, activeWorkspaceId }

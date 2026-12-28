@@ -29,7 +29,7 @@ import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
 import { isTrustedSender, registerAppWebContents, setAppRendererEntry } from "./ipc-guard";
 import { buildAppCsp, findDeepLinkArg, parseTon618DeepLink } from "./security";
-import { DESKTOP_PROFILE } from "../shared/profile";
+import { DESKTOP_PROFILE, normalizeDesktopProtocol } from "../shared/profile";
 import { SERVICE_LABEL_DEFAULT } from "./daemon-service";
 import { ServerManager } from "./server-manager";
 import { setupAutoUpdater, type AutoUpdaterHandle } from "./updater";
@@ -99,14 +99,14 @@ let authManager: AuthManager | null = null;
 let pendingDeepLinkUrl: string | null = null;
 
 function extractDeepLinkFromArgv(argv: readonly string[]): string | null {
-  return findDeepLinkArg(argv);
+  return findDeepLinkArg(argv, DESKTOP_PROFILE.protocol);
 }
 
 function handleIncomingDeepLink(rawUrl: string): void {
-  // Only `ton618://auth/callback?code=…&nonce=…` is accepted (see security.ts); anything else
-  // from the OS is dropped before it reaches the auth manager.
-  if (!parseTon618DeepLink(rawUrl)) {
-    console.warn("[ton618:security] ignored malformed ton618:// deep link");
+  // Only `<protocol>://auth/callback?code=…&nonce=…` matching DESKTOP_PROFILE.protocol is
+  // accepted (see security.ts); anything else from the OS is dropped before the auth manager.
+  if (!parseTon618DeepLink(rawUrl, DESKTOP_PROFILE.protocol)) {
+    console.warn("[ton618:security] ignored malformed desktop deep link");
     return;
   }
   if (!authManager) {
@@ -589,11 +589,10 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  // Register ton618:// protocol handler for browser-based desktop sign-in callbacks. A scratch
+  // Register `<protocol>://` handler for browser-based desktop sign-in callbacks. A scratch
   // profile (TON618_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
-  // installed app.
-  // A build whose profile has no scheme (TON-190) signs in inside the app only.
-  const scheme = DESKTOP_PROFILE.protocol;
+  // installed app. A build whose profile has no scheme (TON-190) signs in inside the app only.
+  const scheme = normalizeDesktopProtocol(DESKTOP_PROFILE.protocol);
   if (userDataOverride || !scheme) {
     // Leave the OS registration alone.
   } else if (process.defaultApp) {

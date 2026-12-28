@@ -76,6 +76,9 @@ func main() {
 	if err := prepareSSOAuth(cfg, logger); err != nil {
 		logger.Fatalf("%v", err)
 	}
+	if err := cfg.DesktopProtocolError(); err != nil {
+		logger.Fatalf("%v", err)
+	}
 	if err := githost.CheckProvider(cfg.CodeProvider(), gitHostIDs...); err != nil {
 		logger.Fatalf("%v", err)
 	}

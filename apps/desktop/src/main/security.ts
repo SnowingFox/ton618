@@ -9,6 +9,8 @@
  * - `parseTon618DeepLink`: strict parsing of `ton618://` URLs from the OS.
  */
 
+import { DESKTOP_PROFILE, normalizeDesktopProtocol } from "../shared/profile";
+
 /** The app renderer's entry, as main loads it (file:// in packaged builds, Vite in dev). */
 export interface AppRendererEntry {
   /** URL the main window loads: `file:///.../out/renderer/index.html` or `http://localhost:5179/`. */
@@ -171,25 +173,30 @@ const DEEP_LINK_MAX_LENGTH = 2048;
 const DEEP_LINK_TOKEN_RE = /^[A-Za-z0-9_-]{8,256}$/;
 
 /**
- * Strictly parse a `ton618://` URL handed over by the OS (open-url / argv). Only
- * `ton618://auth/callback?code=<token>&nonce=<token>` is accepted: no credentials, port,
- * fragment, extra path, extra or repeated query parameters, or odd characters. Anything else
- * returns null and is ignored.
+ * Strictly parse a `<protocol>://` URL handed over by the OS (open-url / argv). Only
+ * `<protocol>://auth/callback?code=<token>&nonce=<token>` matching the build profile's scheme is
+ * accepted: no credentials, port, fragment, extra path, extra or repeated query parameters, or odd
+ * characters. When `protocol` is null/empty/invalid, every URL is rejected.
  */
-export function parseTon618DeepLink(raw: unknown): Ton618DeepLink | null {
-  if (typeof raw !== "string") return null;
+export function parseTon618DeepLink(
+  raw: unknown,
+  protocol: string | null = DESKTOP_PROFILE.protocol,
+): Ton618DeepLink | null {
+  const scheme = normalizeDesktopProtocol(protocol);
+  if (!scheme || typeof raw !== "string") return null;
   const input = raw;
   if (!input || input.length > DEEP_LINK_MAX_LENGTH) return null;
   // Control characters and whitespace never appear in a real callback (checked before any trim).
   if (/[\u0000- \u007f]/.test(input)) return null;
-  if (!/^ton618:\/\//i.test(input)) return null;
+  const prefix = `${scheme}://`;
+  if (input.slice(0, prefix.length).toLowerCase() !== prefix) return null;
   let url: URL;
   try {
     url = new URL(input);
   } catch {
     return null;
   }
-  if (url.protocol !== "ton618:") return null;
+  if (url.protocol !== `${scheme}:`) return null;
   if (url.username || url.password || url.port || url.hash) return null;
   if (url.hostname.toLowerCase() !== "auth") return null;
   if (url.pathname !== "/callback" && url.pathname !== "/callback/") return null;
@@ -202,10 +209,35 @@ export function parseTon618DeepLink(raw: unknown): Ton618DeepLink | null {
   return { kind: "auth-callback", code, nonce };
 }
 
-/** First argv entry that is a `ton618://` URL (Windows/Linux pass deep links in argv). */
-export function findDeepLinkArg(argv: readonly unknown[]): string | null {
+/**
+ * Parse a callback URL returned directly to the app's own sign-in page (completeInAppSignIn).
+ * When the profile has a protocol, the URL must match it exactly. When the profile has no OS
+ * protocol (`null`, TON-190 in-app-only builds), any safe custom scheme with the exact
+ * `//auth/callback?code=...&nonce=...` shape is accepted.
+ */
+export function parseInAppAuthCallback(
+  raw: unknown,
+  protocol: string | null = DESKTOP_PROFILE.protocol,
+): Ton618DeepLink | null {
+  if (protocol !== null) return parseTon618DeepLink(raw, protocol);
+  if (typeof raw !== "string") return null;
+  const sep = raw.indexOf("://");
+  if (sep <= 0) return null;
+  const scheme = normalizeDesktopProtocol(raw.slice(0, sep));
+  if (!scheme) return null;
+  return parseTon618DeepLink(raw, scheme);
+}
+
+/** First argv entry that is a `<protocol>://` URL (Windows/Linux pass deep links in argv). */
+export function findDeepLinkArg(
+  argv: readonly unknown[],
+  protocol: string | null = DESKTOP_PROFILE.protocol,
+): string | null {
+  const scheme = normalizeDesktopProtocol(protocol);
+  if (!scheme) return null;
+  const prefix = `${scheme}://`;
   for (const arg of argv) {
-    if (typeof arg === "string" && /^ton618:\/\//i.test(arg)) {
+    if (typeof arg === "string" && arg.slice(0, prefix.length).toLowerCase() === prefix) {
       return arg;
     }
   }

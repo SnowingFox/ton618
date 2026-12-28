@@ -66,11 +66,23 @@ export function needsSetup(me: { signedIn?: boolean; onboardedAt?: string } | un
   return Boolean(me?.signedIn && !me.onboardedAt);
 }
 
+const SAFE_DESKTOP_SCHEME_RE = /^[a-z][a-z0-9+.-]{0,63}$/;
+const BLOCKED_DESKTOP_SCHEMES = new Set([
+  "about", "blob", "chrome", "chrome-extension", "data", "devtools", "file",
+  "ftp", "ftps", "http", "https", "javascript", "mailto", "tel", "vbscript",
+  "view-source", "ws", "wss",
+]);
+
+function safeDesktopScheme(raw?: string): string {
+  const s = (raw ?? "").trim().toLowerCase();
+  return SAFE_DESKTOP_SCHEME_RE.test(s) && !BLOCKED_DESKTOP_SCHEMES.has(s) ? s : "ton618";
+}
+
 /**
  * Try the desktop app through its URL scheme; when nothing handles it (no app installed), the
  * page stays visible, so after a short wait open the download page instead.
  */
-export function openDesktopApp(downloadPageUrl?: string): void {
+export function openDesktopApp(downloadPageUrl?: string, protocol?: string): void {
   if (typeof window === "undefined") return;
   let left = false;
   const onHide = () => {
@@ -78,7 +90,7 @@ export function openDesktopApp(downloadPageUrl?: string): void {
   };
   document.addEventListener("visibilitychange", onHide);
   window.addEventListener("blur", onHide);
-  window.location.href = "ton618://open";
+  window.location.href = `${safeDesktopScheme(protocol)}://open`;
   window.setTimeout(() => {
     document.removeEventListener("visibilitychange", onHide);
     window.removeEventListener("blur", onHide);
@@ -244,7 +256,7 @@ export function SidebarAccountMenu({
             <DropdownMenuItem
               onClick={() => {
                 onCloseMobile?.();
-                openDesktopApp(desktopDownload.data?.pageUrl);
+                openDesktopApp(desktopDownload.data?.pageUrl, desktopDownload.data?.protocol);
               }}
             >
               <AppWindow />

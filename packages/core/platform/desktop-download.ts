@@ -30,6 +30,8 @@ export interface DesktopDownloadInfo {
   version?: string;
   /** The app's name ("TON 618", or another build's), when the server knows it. */
   productName?: string;
+  /** Custom URL scheme registered by this server's Desktop app (default "ton618"). */
+  protocol?: string;
   assets: DesktopDownloadAsset[];
   /** Every package (release page or the server's /downloads/desktop/). */
   pageUrl: string;

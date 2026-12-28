@@ -131,6 +131,7 @@ type Config struct {
 	CloudAgentDir      string
 	DesktopRelease     string
 	DesktopReleaseRepo string
+	DesktopProtocol    string // TON618_DESKTOP_PROTOCOL: custom URL scheme for Desktop sign-in callbacks (default "ton618")
 	// PasswordSignIn (TON618_PASSWORD_SIGNIN=1, default off) turns on username + password
 	// sign-in (/api/auth/password/*). It is a testing convenience for self-hosted servers with
 	// no other sign-in method, not a production sign-in: accounts are created on the server host
@@ -550,6 +551,7 @@ func Load() Config {
 	}
 	cfg.DesktopRelease = strings.TrimPrefix(envOr("TON618_DESKTOP_RELEASE", DefaultDesktopRelease), "v")
 	cfg.DesktopReleaseRepo = envOr("TON618_DESKTOP_RELEASE_REPO", DefaultDesktopReleaseRepo)
+	cfg.DesktopProtocol = strings.TrimSpace(os.Getenv("TON618_DESKTOP_PROTOCOL"))
 	cfg.PasswordAllowlist = SplitList(os.Getenv("TON618_PASSWORD_ALLOWLIST"))
 	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("TON618_ENV")))
 
