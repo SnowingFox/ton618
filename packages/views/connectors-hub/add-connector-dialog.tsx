@@ -20,7 +20,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  Input,
   LarkLogo,
   cn,
   toast,
@@ -44,9 +43,11 @@ import { larkRegionLabel } from "../settings/connectors/lark-integration-model";
 import { LarkQrScan, useLarkQrSetup } from "../settings/connectors/lark-qr-setup";
 import { PHONE_SHEET } from "../settings/responsive";
 import { AddConnectorAgentFields, type ConnectorAgentMode } from "./add-connector-agent-fields";
+import { AddConnectorManualStep } from "./add-connector-manual-step";
 import {
   defaultConnectorRuntime,
   diffConnectorAgentPatch,
+  fullConnectorAgentPatch,
   isConnectorRuntimeReady,
 } from "./connector-agent-patch";
 import { RuntimeBadge } from "./connector-row";
@@ -124,7 +125,11 @@ function AddConnectorBody({
   );
   const [selectedAgentId, setSelectedAgentId] = React.useState<string>(initialAgentId ?? "");
   // Remember a newly created agent so Back -> Continue updates it in place instead of duplicating it.
+  // Keep a ref synced independently of abandoned attempts so completed saves are never forgotten (H2).
   const [createdAgent, setCreatedAgent] = React.useState<CaptainCard | null>(null);
+  const createdAgentRef = React.useRef<CaptainCard | null>(null);
+  const pendingSaveRef = React.useRef<Promise<unknown> | null>(null);
+  const saveUncertainRef = React.useRef(false);
   // Single confirmed agent for the active setup attempt (used by scan, Retry, ConnectedMoment, and Open agent).
   const [activeAgent, setActiveAgent] = React.useState<CaptainCard | null>(null);
 
@@ -144,16 +149,14 @@ function AddConnectorBody({
   const [manualDoneBotName, setManualDoneBotName] = React.useState("");
 
   // Guard late async continuations after Escape/dismissal, Back, or account/workspace switches (H3, M2).
+  // useLarkQrSetup owns unmount QR cancellation so Escape only cancels once (L2).
   const mountedRef = React.useRef(true);
   const attemptRef = React.useRef(0);
-  const stopSetupRef = React.useRef(setup.stop);
-  stopSetupRef.current = setup.stop;
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       attemptRef.current += 1;
-      stopSetupRef.current();
     };
   }, []);
 
@@ -215,10 +218,11 @@ function AddConnectorBody({
       ? Boolean(chosenExistingAgent) && !agentBusy
       : Boolean(agentName.trim() && !waiting && !placeProblem && runtimeReady && !agentBusy);
 
+  const isSameScope = (myScope: number): boolean =>
+    mountedRef.current && useWorkspaceStore.getState().scopeRevision === myScope;
+
   const isAttemptAlive = (myAttempt: number, myScope: number): boolean =>
-    mountedRef.current &&
-    attemptRef.current === myAttempt &&
-    useWorkspaceStore.getState().scopeRevision === myScope;
+    isSameScope(myScope) && attemptRef.current === myAttempt;
 
   const ensureAgent = async (myAttempt: number, myScope: number): Promise<CaptainCard | null> => {
     if (agentMode === "existing") {
@@ -227,8 +231,14 @@ function AddConnectorBody({
     if (!agentName.trim() || placeProblem || !runtimeReady) {
       return null;
     }
-    if (createdAgent) {
-      const patch = diffConnectorAgentPatch(createdAgent, {
+    // Wait for any earlier create/update request to settle so createdAgentRef reflects the real server state (H2).
+    if (pendingSaveRef.current) {
+      await pendingSaveRef.current.catch(() => undefined);
+      if (!isAttemptAlive(myAttempt, myScope)) return null;
+    }
+    const latestSaved = createdAgentRef.current ?? createdAgent;
+    if (latestSaved) {
+      const draft = {
         name: agentName.trim(),
         avatar: avatarDraft.avatar,
         runtime,
@@ -236,37 +246,54 @@ function AddConnectorBody({
         harness,
         modelKey,
         routeId,
-      });
-      if (!patch) return createdAgent;
+      };
+      const patch = saveUncertainRef.current
+        ? fullConnectorAgentPatch(draft)
+        : diffConnectorAgentPatch(latestSaved, draft);
+      if (!patch) return latestSaved;
+      const req = updateAgent.mutateAsync({ id: latestSaved.id, patch });
+      pendingSaveRef.current = req;
       try {
-        const updated = await updateAgent.mutateAsync({ id: createdAgent.id, patch });
+        const updated = await req;
         if (!updated?.id) {
           throw new Error("Could not update managed agent");
         }
-        if (isAttemptAlive(myAttempt, myScope)) {
+        // Always record the persisted server card for this reader/workspace even if the user hit Back mid-flight (H2).
+        if (isSameScope(myScope)) {
+          saveUncertainRef.current = false;
+          createdAgentRef.current = updated;
           setCreatedAgent(updated);
         }
         return updated;
       } catch (err) {
+        if (isSameScope(myScope)) {
+          saveUncertainRef.current = true;
+        }
         if (isAttemptAlive(myAttempt, myScope)) {
           toast.error(err instanceof Error ? err.message : "Could not update managed agent");
         }
         return null;
+      } finally {
+        if (pendingSaveRef.current === req) pendingSaveRef.current = null;
       }
     }
+    const req = createAgent.mutateAsync({
+      name: agentName.trim(),
+      avatar: avatarDraft.avatar,
+      captainKind: "connector",
+      runOn: runtime === IN_CLOUD ? "cloud" : "target",
+      targetId: runtime === IN_CLOUD ? undefined : selectedTarget?.id,
+      projectId: projectId === NO_PROJECT ? undefined : projectId,
+      harness,
+      modelKey: modelKey || undefined,
+      routeId: routeId || undefined,
+    });
+    pendingSaveRef.current = req;
     try {
-      const card = await createAgent.mutateAsync({
-        name: agentName.trim(),
-        avatar: avatarDraft.avatar,
-        captainKind: "connector",
-        runOn: runtime === IN_CLOUD ? "cloud" : "target",
-        targetId: runtime === IN_CLOUD ? undefined : selectedTarget?.id,
-        projectId: projectId === NO_PROJECT ? undefined : projectId,
-        harness,
-        modelKey: modelKey || undefined,
-        routeId: routeId || undefined,
-      });
-      if (isAttemptAlive(myAttempt, myScope)) {
+      const card = await req;
+      if (isSameScope(myScope)) {
+        saveUncertainRef.current = false;
+        createdAgentRef.current = card;
         setCreatedAgent(card);
       }
       return card;
@@ -275,6 +302,8 @@ function AddConnectorBody({
         toast.error(err instanceof Error ? err.message : "Could not create managed agent");
       }
       return null;
+    } finally {
+      if (pendingSaveRef.current === req) pendingSaveRef.current = null;
     }
   };
 
@@ -429,7 +458,11 @@ function AddConnectorBody({
                 size="sm"
                 className="-ml-2 text-muted-foreground-2 hover:text-foreground"
                 disabled={!canContinue}
-                onClick={() => setStep("manual")}
+                onClick={() => {
+                  // Pin the accepted runtime (including defaults) on leaving step 1 so a disconnect never switches computers (H4).
+                  if (agentMode === "create" && runtime) setPickedRuntime(runtime);
+                  setStep("manual");
+                }}
               >
                 Use an existing app
               </Button>
@@ -497,79 +530,29 @@ function AddConnectorBody({
         )}
 
         {step === "manual" && (
-          <form onSubmit={handleManualConnect} onKeyDown={submitOnModEnter} className="flex flex-col">
-            <div className="flex flex-col gap-3 px-5 pt-3 pb-4">
-              <p className="text-caption text-muted-foreground-2">
-                Connect an existing {larkRegionLabel(region)} custom app with Bot capability and long-connection event delivery.
-              </p>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="connector-manual-name" className="text-caption font-medium text-foreground">
-                  Bot name <span className="font-normal text-muted-foreground-3">(optional)</span>
-                </label>
-                <Input
-                  id="connector-manual-name"
-                  value={manualName}
-                  onChange={(e) => setManualName(e.target.value)}
-                  placeholder={`${larkRegionLabel(region)} Bot`}
-                  className="h-8 text-caption"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="connector-manual-appid" className="text-caption font-medium text-foreground">
-                  App ID
-                </label>
-                <Input
-                  id="connector-manual-appid"
-                  autoFocus
-                  value={manualAppId}
-                  onChange={(e) => setManualAppId(e.target.value)}
-                  placeholder="cli_a1b2c3d4e5f6"
-                  className="h-8 font-mono text-caption"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="connector-manual-secret" className="text-caption font-medium text-foreground">
-                  App Secret
-                </label>
-                <Input
-                  id="connector-manual-secret"
-                  type="password"
-                  value={manualAppSecret}
-                  onChange={(e) => setManualAppSecret(e.target.value)}
-                  placeholder="••••••••••••••••"
-                  className="h-8 font-mono text-caption"
-                />
-              </div>
-            </div>
-            <div className="flex items-center justify-between border-t-[0.5px] border-border-1 px-5 py-3">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 text-muted-foreground-1"
-                onClick={() => {
-                  attemptRef.current += 1;
-                  setStep("configure");
-                }}
-              >
-                <ArrowLeft className="size-3.5" strokeWidth={1.6} />
-                Back
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={
-                  !canContinue ||
-                  !manualAppId.trim() ||
-                  !manualAppSecret.trim() ||
-                  createConnector.isPending
-                }
-              >
-                {agentBusy || createConnector.isPending ? "Connecting…" : "Connect"}
-              </Button>
-            </div>
-          </form>
+          <AddConnectorManualStep
+            region={region}
+            runtimeUnavailableMessage={
+              agentMode === "create" && !runtimeReady
+                ? selectedTarget
+                  ? `${selectedTarget.name} is unavailable. Go back to choose another runtime.`
+                  : "The selected runtime is unavailable. Go back to choose another runtime."
+                : undefined
+            }
+            manualName={manualName}
+            onManualNameChange={setManualName}
+            manualAppId={manualAppId}
+            onManualAppIdChange={setManualAppId}
+            manualAppSecret={manualAppSecret}
+            onManualAppSecretChange={setManualAppSecret}
+            canSubmit={Boolean(canContinue && manualAppId.trim() && manualAppSecret.trim())}
+            submitting={agentBusy || createConnector.isPending}
+            onBack={() => {
+              attemptRef.current += 1;
+              setStep("configure");
+            }}
+            onSubmit={handleManualConnect}
+          />
         )}
 
         {step === "done" && (

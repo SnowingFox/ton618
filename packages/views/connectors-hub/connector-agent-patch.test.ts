@@ -50,15 +50,20 @@ function makeCard(over: Partial<CaptainCard> = {}): CaptainCard {
 }
 
 describe("connector-agent-patch (TON-606 review fixes)", () => {
-  test("defaultConnectorRuntime never picks an offline device when Cloud is off (M3)", () => {
+  test("defaultConnectorRuntime requires positive online status and rejects offline/unknown/probing/error (M3)", () => {
     const offline = makeTarget("tgt-off", "offline");
+    const unknown = makeTarget("tgt-unk", "unknown");
+    const probing = makeTarget("tgt-prb", "probing" as ExecutionTarget["status"]);
+    const errored = makeTarget("tgt-err", "error");
     const online = makeTarget("tgt-on", "online");
 
-    expect(defaultConnectorRuntime([offline], false, offline)).toBe("");
-    expect(defaultConnectorRuntime([offline, online], false, offline)).toBe("tgt-on");
+    for (const bad of [offline, unknown, probing, errored]) {
+      expect(defaultConnectorRuntime([bad], false, bad)).toBe("");
+      expect(isConnectorRuntimeReady(bad.id, false, bad)).toBe(false);
+    }
+    expect(defaultConnectorRuntime([offline, unknown, errored, online], false, offline)).toBe("tgt-on");
     expect(defaultConnectorRuntime([offline], true, offline)).toBe(IN_CLOUD);
 
-    expect(isConnectorRuntimeReady("tgt-off", false, offline)).toBe(false);
     expect(isConnectorRuntimeReady("tgt-on", false, online)).toBe(true);
     expect(isConnectorRuntimeReady(IN_CLOUD, false, undefined)).toBe(false);
     expect(isConnectorRuntimeReady(IN_CLOUD, true, undefined)).toBe(true);

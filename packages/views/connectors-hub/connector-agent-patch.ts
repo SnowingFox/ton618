@@ -6,7 +6,6 @@ import type {
   UpdateCaptainInput,
 } from "@ton618/core";
 import { NO_PROJECT } from "../captains/captain-dialog-model";
-import { isAway } from "../devboxes/devbox-utils";
 import { IN_CLOUD } from "../projects/machine-menu";
 
 export interface ConnectorAgentDraft {
@@ -19,32 +18,55 @@ export interface ConnectorAgentDraft {
   routeId: string;
 }
 
-/** Pick an eligible default runtime: Cloud when enabled, else an online device, else none (""). */
+/** Positive online confirmation: unknown, probing, error, and offline targets are not eligible (M3). */
+export function isTargetOnline(
+  target: Pick<ExecutionTarget, "status"> | undefined,
+): boolean {
+  return target?.status === "online";
+}
+
+/** Pick an eligible default runtime: Cloud when enabled, else a confirmed online device, else none (""). */
 export function defaultConnectorRuntime(
   targets: readonly ExecutionTarget[],
   cloudOn: boolean,
   preferredTarget?: ExecutionTarget,
 ): string {
   if (cloudOn) return IN_CLOUD;
-  if (preferredTarget && !isAway(preferredTarget)) return preferredTarget.id;
-  const online = targets.find((t) => !isAway(t));
+  if (isTargetOnline(preferredTarget)) return preferredTarget!.id;
+  const online = targets.find((t) => isTargetOnline(t));
   return online ? online.id : "";
 }
 
-/** True only when the selected runtime can actually execute (Cloud enabled, or an online device). */
+/** True only when the selected runtime can execute (Cloud enabled, or a confirmed online device). */
 export function isConnectorRuntimeReady(
   runtime: string,
   cloudOn: boolean,
   selectedTarget: ExecutionTarget | undefined,
 ): boolean {
   if (runtime === IN_CLOUD) return cloudOn;
-  return Boolean(selectedTarget && !isAway(selectedTarget));
+  return isTargetOnline(selectedTarget);
 }
 
 function sameAvatar(a?: CaptainAvatar, b?: CaptainAvatar): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
   return a.kind === b.kind && a.value === b.value && (a.background ?? "") === (b.background ?? "");
+}
+
+/** Build a full reconciliation PATCH from a draft (used after an ambiguous write failure). */
+export function fullConnectorAgentPatch(draft: ConnectorAgentDraft): UpdateCaptainInput {
+  const nextRunOn: "cloud" | "target" = draft.runtime === IN_CLOUD ? "cloud" : "target";
+  const nextTargetId = nextRunOn === "cloud" ? "" : draft.runtime;
+  return {
+    ...(draft.name?.trim() ? { name: draft.name.trim() } : {}),
+    ...(draft.avatar ? { avatar: draft.avatar } : {}),
+    runOn: nextRunOn,
+    targetId: nextTargetId,
+    projectId: draft.projectId === NO_PROJECT ? "" : draft.projectId,
+    harness: draft.harness,
+    modelKey: draft.modelKey || undefined,
+    routeId: draft.routeId || undefined,
+  };
 }
 
 /**

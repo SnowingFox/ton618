@@ -49,6 +49,7 @@ describe("decision primary (TON-181)", () => {
       "workstreams/new-workstream-dialog.tsx",
       "captains/captain-dialog.tsx",
       "connectors-hub/add-connector-dialog.tsx",
+      "connectors-hub/add-connector-manual-step.tsx",
       "shell/create-workspace-dialog.tsx",
       // Hold or resume new turns for the whole server: the one decision this page is for (TON-386).
       "admin/updates-page.tsx",
