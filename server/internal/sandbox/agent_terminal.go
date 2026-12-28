@@ -22,6 +22,9 @@ type AgentTerminals interface {
 // ErrOldAgent: the sandbox runs an agent that has no terminal yet. It gets a newer one when it wakes (outdatedAgent).
 var ErrOldAgent = errors.New("This sandbox was started before the terminal existed. It is there after the sandbox starts again.")
 
+// ErrAgentAway: the agent is not connected right now, after a start of the server for example.
+var ErrAgentAway = errors.New("the sandbox's agent is not connected. Try again in a moment")
+
 // ErrNoTerminalHere: the sandbox was created with earlier settings than that (TON-454). Neither a wake nor a newer
 // agent gives them to it.
 var ErrNoTerminalHere = errors.New("This sandbox is older than the terminal and can't get one, so a new sandbox is needed. A message starts it once this one has paused with all its work saved.")
@@ -96,7 +99,7 @@ func (s *Service) startAgentTerminal(ctx context.Context, t AgentTerminals, r db
 	}
 	nodeID := NodeIDFor(r.ID)
 	if !s.nodes.Connected(nodeID) {
-		return nil, errors.New("the sandbox's agent is not connected. Try again in a moment")
+		return nil, ErrAgentAway
 	}
 	if !t.HasTerminal(nodeID) {
 		return nil, ErrOldAgent
@@ -208,6 +211,9 @@ type terminalView struct {
 
 func (v *terminalView) PID() uint32             { return v.t.sess.PID() }
 func (v *terminalView) Events() <-chan PTYEvent { return v.events }
+
+// Replays marks a session that begins with what the shell wrote before (terminalTail).
+func (v *terminalView) Replays() {}
 
 func (v *terminalView) Err() error {
 	v.t.mu.Lock()

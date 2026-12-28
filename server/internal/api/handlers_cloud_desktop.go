@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -60,8 +61,9 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in struct {
-		Width  int `json:"width"`
-		Height int `json:"height"`
+		Width  int  `json:"width"`
+		Height int  `json:"height"`
+		Asked  bool `json:"asked"` // somebody clicked for it. Without that it wakes nothing
 	}
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &in); err != nil {
@@ -70,7 +72,11 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	st, err := s.cloud.EnsureDesktop(r.Context(), row.ID, in.Width, in.Height)
+	ctx := r.Context()
+	if !in.Asked {
+		ctx = sandbox.AttachOnly(ctx)
+	}
+	st, err := s.cloud.EnsureDesktop(ctx, row.ID, in.Width, in.Height)
 	if err != nil {
 		switch {
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
@@ -160,7 +166,11 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, err := s.cloud.DesktopPortTarget(r.Context(), row.ID, sandbox.DefaultDesktopWSPath, 0)
+	attach := r.Context()
+	if !askedFor(r) {
+		attach = sandbox.AttachOnly(attach)
+	}
+	target, err := s.cloud.DesktopPortTarget(attach, row.ID, sandbox.DefaultDesktopWSPath, 0)
 	if err != nil {
 		switch {
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
@@ -279,8 +289,18 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	s.startCloudWSRevalidatorFor(ctx, r, row.ID, cancel, func() {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
 	})
-	_ = s.cloud.TouchInteractive(ctx, row.ID)
-	s.startCloudWSKeepalive(ctx, row.ID)
+	var clientWrites sync.Mutex // the frames of the desktop, and what we have to say
+	tell := func(msg shellControlMsg, gone bool) {
+		clientWrites.Lock()
+		_ = clientConn.SetWriteDeadline(time.Now().Add(writeDeadline))
+		err := clientConn.WriteJSON(msg) // noVNC takes no notice of a text frame
+		clientWrites.Unlock()
+		if err != nil || gone {
+			closeClient(websocket.CloseNormalClosure, msg.Code)
+			cancel()
+		}
+	}
+	screen := s.cloud.OpenScreen(ctx, row.ID, sandbox.ScreenOptions{Desktop: true, Asked: askedFor(r), Grace: time.Duration(shellDetachGraceNS.Load()), Tell: func(n sandbox.ScreenNews) { tell(sleepNews(n)) }})
 
 	// Close both ends as soon as ctx is cancelled.
 	go func() {
@@ -324,20 +344,12 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 				errCh <- rerr
 				return
 			}
-			_ = clientConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-			w, werr := clientConn.NextWriter(msgType)
-			if werr != nil {
-				errCh <- werr
-				return
-			}
-			if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
+			n, cerr := copyDesktopFrame(clientConn, &clientWrites, msgType, r, buf)
+			screen.Output(int(n))
+			if cerr != nil {
 				if errors.Is(cerr, websocket.ErrReadLimit) {
 					closeClient(websocket.CloseMessageTooBig, "upstream frame too large")
 				}
-				errCh <- cerr
-				return
-			}
-			if cerr := w.Close(); cerr != nil {
 				errCh <- cerr
 				return
 			}
@@ -356,17 +368,30 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
-			_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-			w, werr := upConn.NextWriter(msgType)
-			if werr != nil {
-				errCh <- werr
-				return
+			if msgType == websocket.TextMessage { // from the page and not from its viewer: somebody wants it to stay awake
+				if _, cerr := io.Copy(io.Discard, r); cerr != nil {
+					errCh <- cerr
+					return
+				}
+				screen.Input()
+				continue
 			}
-			if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
-				errCh <- cerr
-				return
+			var kind [1]byte
+			if n, _ := io.ReadFull(r, kind[:]); n == 1 {
+				if isDesktopInput(kind[0]) {
+					if !screen.Input() { // it goes to sleep, and the last key or click went nowhere
+						msg := asleepMsg
+						msg.Unsent = true
+						tell(msg, true)
+						errCh <- sandbox.ErrAsleep
+						return
+					}
+				} else if kind[0] == rfbSetSize {
+					screen.Redrawn()
+				}
+				r = io.MultiReader(bytes.NewReader(kind[:]), r)
 			}
-			if cerr := w.Close(); cerr != nil {
+			if _, cerr := copyDesktopFrame(upConn, nil, msgType, r, buf); cerr != nil {
 				errCh <- cerr
 				return
 			}
@@ -378,4 +403,22 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	<-upDone
 	<-clientDone
 	<-pingDone
+}
+
+// copyDesktopFrame passes one frame on without holding it whole. writes is nil when nobody else writes to the connection.
+func copyDesktopFrame(to *websocket.Conn, writes *sync.Mutex, msgType int, from io.Reader, buf []byte) (int64, error) {
+	if writes != nil {
+		writes.Lock()
+		defer writes.Unlock()
+	}
+	_ = to.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	w, err := to.NextWriter(msgType)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.CopyBuffer(w, from, buf)
+	if err != nil {
+		return n, err
+	}
+	return n, w.Close()
 }

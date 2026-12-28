@@ -330,8 +330,8 @@ export const useExtendCloudSandbox = () =>
 /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
 export function useStartCloudDesktop() {
   const api = useApi();
-  return useMutation<CloudDesktopSession, Error, { id: string; width?: number; height?: number }>({
-    mutationFn: ({ id, width, height }) => api.startCloudSandboxDesktop(id, { width, height }),
+  return useMutation<CloudDesktopSession, Error, { id: string; width?: number; height?: number; asked?: boolean }>({
+    mutationFn: ({ id, ...opts }) => api.startCloudSandboxDesktop(id, opts),
   });
 }
 

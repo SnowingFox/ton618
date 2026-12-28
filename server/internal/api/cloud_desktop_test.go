@@ -798,7 +798,7 @@ func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
 
 	// 2. Editor Desktop session DOES refresh idle deadline AND stays alive while answering pings,
 	//    then gets closed automatically when the client stops replying to pings (Finding #32).
-	edURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
+	edURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?asked=1&token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
 	edConn, _, err := dialer.Dial(edURL, nil)
 	if err != nil {
 		t.Fatalf("editor dial: %v", err)
@@ -806,13 +806,10 @@ func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
 	defer edConn.Close()
 	doRFBHandshakeAndRequestFrame(t, edConn)
 
-	rowAfterEditor, err := svc.SandboxRow(ctx, sb.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rowAfterEditor.ExpiresAt == nil || !rowAfterEditor.ExpiresAt.After(shortExp.Add(2*time.Minute)) {
-		t.Fatalf("editor Desktop session should refresh idle deadline beyond %v, got %v", shortExp, rowAfterEditor.ExpiresAt)
-	}
+	waitDesktopFor(t, 5*time.Second, func() bool {
+		row, err := svc.SandboxRow(ctx, sb.ID)
+		return err == nil && row.ExpiresAt != nil && row.ExpiresAt.After(shortExp.Add(2*time.Minute))
+	})
 
 	// Stop answering pings (simulates a slept laptop / half-open TCP socket).
 	edConn.SetPingHandler(func(string) error { return nil })

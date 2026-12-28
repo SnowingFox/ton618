@@ -224,7 +224,8 @@ export const cloudClientMethods = {
   startCloudSandboxDesktop(
     this: Ton618ApiTransport,
     id: string,
-    opts?: { width?: number; height?: number },
+    /** asked: somebody clicked for it. Without that it wakes nothing. */
+    opts?: { width?: number; height?: number; asked?: boolean },
   ): Promise<CloudDesktopSession> {
     return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/start`, {
       method: "POST",

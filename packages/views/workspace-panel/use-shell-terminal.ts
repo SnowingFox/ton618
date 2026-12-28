@@ -14,6 +14,8 @@ import {
   fitShellTerminal,
   type ShellTerminalLike,
 } from "./shell-model";
+import { isTerminalReply } from "./shell-held-input";
+import { ShellPaste } from "./shell-paste";
 import { shellSessionCache } from "./shell-session-cache";
 
 function isDarkDocument(): boolean {
@@ -25,6 +27,8 @@ export interface UseShellTerminalOptions {
   containerRef: React.RefObject<HTMLDivElement | null>;
   wsRef: React.MutableRefObject<WebSocket | null>;
   readOnlyRef: React.MutableRefObject<boolean>;
+  /** Whether the connection has a shell yet. Before that the server takes no input. */
+  takesInputRef: React.MutableRefObject<boolean>;
   lastSizeRef: React.MutableRefObject<{ cols: number; rows: number }>;
   oscTitleRef: React.MutableRefObject<string | null>;
   sessionKey: string;
@@ -34,6 +38,25 @@ export interface UseShellTerminalOptions {
   connected: boolean;
   updateTooltip: (connected: boolean) => void;
   onHasOutput: () => void;
+  /** Input that has no connection to go to. */
+  onUnsent: (data: string) => void;
+  /** Any key, also one that types nothing. */
+  onKeyDown: () => void;
+  /** Another number means another shell. */
+  shellNumberRef: React.MutableRefObject<number>;
+  /** A paste came too late for its shell. */
+  onLostPaste: () => void;
+  /** The next connection may take the keyboard: the tab was opened, or somebody clicked to connect. A reconnect may not. */
+  chosenRef: React.MutableRefObject<boolean>;
+}
+
+/** Fields that somebody types into, and what lies over the page. */
+const KEEPS_FOCUS = "input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=dialog], [role=menu], [role=listbox]";
+
+/** Whether a terminal that is ready may take the keyboard: somebody chose it, and types nowhere else by now. */
+function mayTakeFocus(container: HTMLElement | null, chosen: boolean): boolean {
+  const now = document.activeElement;
+  return Boolean(container?.contains(now)) || (chosen && !now?.closest(KEEPS_FOCUS));
 }
 
 /**
@@ -44,6 +67,7 @@ export function useShellTerminal({
   containerRef,
   wsRef,
   readOnlyRef,
+  takesInputRef,
   lastSizeRef,
   oscTitleRef,
   sessionKey,
@@ -53,6 +77,11 @@ export function useShellTerminal({
   connected,
   updateTooltip,
   onHasOutput,
+  onUnsent,
+  onKeyDown,
+  shellNumberRef,
+  onLostPaste,
+  chosenRef,
 }: UseShellTerminalOptions) {
   const termRef = React.useRef<Terminal | null>(null);
   const fitRef = React.useRef<FitAddon | null>(null);
@@ -64,6 +93,12 @@ export function useShellTerminal({
   sessionKeyRef.current = sessionKey;
   const onHasOutputRef = React.useRef(onHasOutput);
   onHasOutputRef.current = onHasOutput;
+  const onUnsentRef = React.useRef(onUnsent);
+  onUnsentRef.current = onUnsent;
+  const onKeyDownRef = React.useRef(onKeyDown);
+  onKeyDownRef.current = onKeyDown;
+  const onLostPasteRef = React.useRef(onLostPaste);
+  onLostPasteRef.current = onLostPaste;
 
   const sendResize = React.useCallback(
     (cols: number, rows: number, force = false) => {
@@ -156,7 +191,25 @@ export function useShellTerminal({
       fitShellTerminal(term as unknown as ShellTerminalLike, fitAddon, containerRef.current);
       lastSizeRef.current = { cols: term.cols || 80, rows: term.rows || 24 };
 
+      const send = (data: string) => {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !takesInputRef.current) return onUnsentRef.current(data);
+        for (const chunk of encodeShellInputChunks(data)) {
+          if (ws.readyState !== WebSocket.OPEN) break;
+          ws.send(chunk);
+        }
+      };
+      const clipboard = new ShellPaste({
+        shell: () => (disposed ? -1 : shellNumberRef.current),
+        read: readClipboardText,
+        paste: (text) => term.paste(text),
+        send,
+        isReply: isTerminalReply,
+        onLost: () => onLostPasteRef.current(),
+      });
+
       term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type === "keydown") onKeyDownRef.current();
         const action = classifyShellKeyEvent(ev, term.hasSelection());
         if (action === "copy") {
           const sel = term.getSelection();
@@ -164,24 +217,14 @@ export function useShellTerminal({
           return false;
         }
         if (action === "paste") {
-          if (!readOnlyRef.current) {
-            void readClipboardText().then((text) => {
-              if (text) term.paste(text);
-            });
-          }
+          if (!readOnlyRef.current) void clipboard.start();
           return false;
         }
         return true;
       });
 
       term.onData((data) => {
-        if (readOnlyRef.current) return;
-        const ws = wsRef.current;
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
-        for (const chunk of encodeShellInputChunks(data)) {
-          if (ws.readyState !== WebSocket.OPEN) break;
-          ws.send(chunk);
-        }
+        if (!readOnlyRef.current) clipboard.input(data);
       });
 
       term.onBinary((data) => {
@@ -258,7 +301,7 @@ export function useShellTerminal({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [containerRef, wsRef, readOnlyRef, lastSizeRef, oscTitleRef, updateTooltip, sendResize]);
+  }, [containerRef, wsRef, readOnlyRef, takesInputRef, lastSizeRef, oscTitleRef, updateTooltip, sendResize, shellNumberRef]);
 
   React.useEffect(() => {
     if (termRef.current) {
@@ -266,16 +309,20 @@ export function useShellTerminal({
     }
   }, [effectiveReadOnly]);
 
+  // The only place where a terminal takes the keyboard by itself: its tab was chosen, or it has the focus anyway.
+  const wasActiveRef = React.useRef(active);
   React.useEffect(() => {
+    if (active && !wasActiveRef.current) chosenRef.current = true;
+    wasActiveRef.current = active;
     if (!active || !termReady) return;
     const raf = requestAnimationFrame(() => {
       fitAndSync();
-      if (connected) {
-        termRef.current?.focus();
-      }
+      if (!connected) return;
+      if (mayTakeFocus(containerRef.current, chosenRef.current)) termRef.current?.focus();
+      chosenRef.current = false;
     });
     return () => cancelAnimationFrame(raf);
-  }, [active, termReady, connected, fitAndSync]);
+  }, [active, termReady, connected, fitAndSync, containerRef, chosenRef]);
 
   return { termRef, fitRef, termReady, fitAndSync };
 }

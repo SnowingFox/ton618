@@ -204,8 +204,21 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 		t.Fatalf("a reader woke it: %s %v", row.State, err)
 	}
 
-	// Editor opens shell on paused sandbox -> receives waking status, then ready + prompt!
-	edConn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell?cols=90&rows=30", f.creatorTok, f.teamWS.ID)
+	// An editor's page that connects by itself wakes nothing either (TON-583).
+	byItself, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ctrls := readShellUntil(t, byItself, "", 5*time.Second); len(ctrls) != 1 || ctrls[0].Code != "sandbox_sleeping" {
+		t.Fatalf("a page that connects by itself: %+v", ctrls)
+	}
+	_ = byItself.Close()
+	if row, err := svc.SandboxRow(ctx, sb.ID); err != nil || row.State != protocol.CloudSandboxPaused {
+		t.Fatalf("a page woke it by itself: %s %v", row.State, err)
+	}
+
+	// Editor asks for a shell on paused sandbox -> receives waking status, then ready + prompt!
+	edConn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell?cols=90&rows=30&asked=1", f.creatorTok, f.teamWS.ID)
 	if err != nil {
 		t.Fatalf("editor dial shell on paused sandbox: %v", err)
 	}
@@ -507,6 +520,7 @@ func setupShellTestEnv(t *testing.T, e2bURL string) (*sharingFixture, *httptest.
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
 	cfg.IdleAction = sandbox.IdlePause
+	cfg.ScreenEvery = 50 * time.Millisecond
 	svc := sandbox.New(sandbox.Options{
 		Store:  f.store,
 		Config: cfg,

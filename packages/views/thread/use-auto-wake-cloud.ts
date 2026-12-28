@@ -20,6 +20,18 @@ export const AUTO_WAKE_CLOUD_DEBOUNCE_MS = 200;
 /** Module-level in-flight deduplication across StrictMode double-effects and sibling views. */
 const inFlightAutoWakes = new Set<string>();
 
+/**
+ * Whether a person opened this thread. A tab in the background or a page that is loaded again did it by itself, and that wakes
+ * nothing (TON-583).
+ */
+export function openedByAPerson(): boolean {
+  if (typeof document === "undefined") return true;
+  if (document.visibilityState === "hidden") return false;
+  if (navigator.userActivation?.hasBeenActive) return true; // a click or key since the page was loaded
+  const load = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return !load || load.type === "navigate";
+}
+
 export interface AutoWakeCloudInput {
   threadId: string | undefined;
   isCloudThread: boolean;
@@ -98,12 +110,26 @@ export function useAutoWakeCloud({
   const handledOpenThreadRef = React.useRef<string | null>(null);
   const normalizedThreadId = threadId?.trim() || undefined;
 
-  // Reset per-open guard whenever the user switches to a different thread.
+  // Who opened it is decided when the visit begins, and a page that goes into the background meanwhile wakes nothing.
+  const byAPersonRef = React.useRef<boolean | null>(null);
+  byAPersonRef.current ??= openedByAPerson();
+  const visitedRef = React.useRef(normalizedThreadId);
   React.useEffect(() => {
+    if (visitedRef.current && visitedRef.current !== normalizedThreadId) byAPersonRef.current = openedByAPerson();
+    visitedRef.current = normalizedThreadId;
+    // Reset per-open guard whenever the user switches to a different thread.
     if (handledOpenThreadRef.current && handledOpenThreadRef.current !== normalizedThreadId) {
       handledOpenThreadRef.current = null;
     }
   }, [normalizedThreadId]);
+  React.useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") byAPersonRef.current = false;
+    };
+    document.addEventListener?.("visibilitychange", onHide);
+    return () => document.removeEventListener?.("visibilitychange", onHide);
+  }, []);
 
   const readyToDecide = Boolean(
     normalizedThreadId &&
@@ -131,9 +157,9 @@ export function useAutoWakeCloud({
     if (!readyToDecide || !normalizedThreadId) return;
     if (handledOpenThreadRef.current === normalizedThreadId) return;
 
-    if (!shouldWake) {
+    if (!shouldWake || !byAPersonRef.current) {
       // Initial observation settled without needing a wake (already running/waking, viewer,
-      // Cloud off, or manually slept): lock this visit so a later idle timeout while the tab
+      // Cloud off, manually slept, or opened by the page itself): lock this visit so a later idle timeout while the tab
       // sits open never wakes the sandbox back up in a loop.
       handledOpenThreadRef.current = normalizedThreadId;
       return;
@@ -144,7 +170,7 @@ export function useAutoWakeCloud({
       if (handledOpenThreadRef.current === targetId) return;
       handledOpenThreadRef.current = targetId;
       const sleptNow = manuallySlept ?? isCloudThreadManuallySlept(targetId);
-      if (sleptNow || inFlightAutoWakes.has(targetId)) return;
+      if (!byAPersonRef.current || sleptNow || inFlightAutoWakes.has(targetId)) return;
       inFlightAutoWakes.add(targetId);
       void wakeMutateRef
         .current({ threadId: targetId, source: "auto" })

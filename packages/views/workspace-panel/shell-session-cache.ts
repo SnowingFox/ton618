@@ -10,6 +10,8 @@ export interface CachedShellState {
   pid: number | null;
   cwd: string;
   oscTitle: string | null;
+  /** The shell goes on after its sandbox slept. */
+  keepsShell?: boolean;
   chunks: Uint8Array[];
   totalBytes: number;
 }

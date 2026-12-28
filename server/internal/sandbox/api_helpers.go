@@ -54,6 +54,10 @@ func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *
 	if c.Ref == "" {
 		c.Ref = r.ProviderRef
 	}
+	if onlyAttaches(ctx) {
+		c, err := s.attach(ctx, r, e, c, func(c Conn) bool { return c.AccessToken != "" })
+		return c, e, err
+	}
 	if c.AccessToken == "" && c.Ref != "" {
 		ttl := s.cfg.IdleAfter + s.idleGrace()
 		if r.ExpiresAt != nil {

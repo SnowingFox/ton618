@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -58,8 +60,20 @@ func (a *inputAccess) ok(ctx context.Context) bool {
 // newShellNote is what a person reads who gets a new shell although they had one.
 const newShellNote = "The earlier shell has ended. This is a new one in the same folder."
 
+// shellConnectProblem says why nobody gets into a shell that is there.
+func shellConnectProblem(err error) shellControlMsg {
+	if errors.Is(err, sandbox.ErrAsleep) {
+		return asleepMsg
+	}
+	return shellControlMsg{Type: "error", Code: "connect_failed", Message: err.Error()}
+}
+
 func shellStartProblem(err error) shellControlMsg {
 	switch {
+	case errors.Is(err, sandbox.ErrAsleep):
+		return asleepMsg
+	case errors.Is(err, sandbox.ErrAgentAway): // the page tries again
+		return shellControlMsg{Type: "error", Code: "sandbox_not_ready", Message: err.Error()}
 	case errors.Is(err, sandbox.ErrOldAgent):
 		return shellControlMsg{Type: "error", Code: "old_agent", Message: err.Error()}
 	case err != nil:
@@ -70,19 +84,20 @@ func shellStartProblem(err error) shellControlMsg {
 
 func shellExitMsg(ev sandbox.PTYEvent) shellControlMsg {
 	if ev.Status == "idle_timeout" {
-		return shellControlMsg{Type: "error", Code: "idle_timeout", Message: "Shell closed after 30 minutes without input"}
+		return shellControlMsg{Type: "error", Code: "idle_timeout", Message: fmt.Sprintf("Shell closed after %d hours without input", int(node.MaxPTYIdleTimeout.Hours()))}
 	}
 	return shellControlMsg{Type: "exit", ExitCode: ev.ExitCode, Status: ev.Status, Message: ev.Error}
 }
 
 // shellRefusal is why this connection opens no shell and wakes nothing (nil = it may).
-func (s *Server) shellRefusal(row db.CloudSandboxRow) *shellControlMsg {
+func (s *Server) shellRefusal(row db.CloudSandboxRow, asked bool) *shellControlMsg {
 	if err := s.cloud.TerminalProblem(row); err != nil {
 		return &shellControlMsg{Type: "error", Code: "no_terminal", Message: err.Error()}
 	}
 	asleep := row.ShownState() == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing
-	if asleep && !s.cloud.CanOpen(false) { // a page that is loaded again connects by itself; its Wake button asks for the wake
-		return &shellControlMsg{Type: "error", Code: "sandbox_sleeping", Message: "Machine is sleeping"}
+	if asleep && !(asked && s.cloud.CanOpen(false)) { // a page that connects by itself wakes nothing, and here its Wake button asks for the wake
+		msg := asleepMsg
+		return &msg
 	}
 	return nil
 }
