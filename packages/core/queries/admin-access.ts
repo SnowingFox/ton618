@@ -35,23 +35,27 @@ export function canOpenAdmin(who: WhoAmI | undefined | null): boolean {
   return who.workspaceKind === "team" || (who.workspaceMemberCount ?? 0) > 1;
 }
 
-function isAdminReportQuery(query: Pick<Query, "queryKey">): boolean {
+const OPERATOR_CLOUD_QUERY_KEYS: ReadonlySet<unknown> = new Set([
+  "admin",
+  "kept",
+  "admin-sandboxes",
+  "admin-sandbox",
+]);
+
+function isOperatorCloudQuery(query: Pick<Query, "queryKey">): boolean {
   const [root, second] = query.queryKey;
-  if (root === "admin") return true;
-  if (root === "cloud" && (second === "admin" || second === "admin-sandboxes" || second === "admin-sandbox")) {
-    return true;
-  }
-  return false;
+  return root === "cloud" && OPERATOR_CLOUD_QUERY_KEYS.has(second);
+}
+
+function isAdminReportQuery(query: Pick<Query, "queryKey">): boolean {
+  return query.queryKey[0] === "admin" || isOperatorCloudQuery(query);
 }
 
 function isOperatorReportQuery(query: Pick<Query, "queryKey">): boolean {
   const [root, second, , fourth] = query.queryKey;
   if (root === "admin" && second === "usage-overview" && fourth === "all") return true;
   if (root === "admin" && (second === "machines" || second === "turn-hold")) return true;
-  if (root === "cloud" && (second === "admin" || second === "admin-sandboxes" || second === "admin-sandbox")) {
-    return true;
-  }
-  return false;
+  return isOperatorCloudQuery(query);
 }
 
 type AdminCacheQuery = Pick<Query<unknown, unknown>, "queryKey" | "reset"> & {

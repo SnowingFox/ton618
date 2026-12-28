@@ -249,6 +249,7 @@ describe("admin permission revocation and cache clearing", () => {
     const keyWs = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
     const keyTurnHold = queryKeys.admin.turnHold();
     const keyCloudAdmin = queryKeys.cloud.admin();
+    const keyCloudKept = queryKeys.cloud.kept();
     const keyRuns = queryKeys.admin.runs({ limit: 50 });
     const keyThread = queryKeys.threads.detail("th-1");
     client.setQueryData(queryKeys.auth.whoami(), {
@@ -264,6 +265,7 @@ describe("admin permission revocation and cache clearing", () => {
     client.setQueryData(keyWs, { scope: "workspace", people: [{ name: "Ben" }] });
     client.setQueryData(keyTurnHold, { active: false });
     client.setQueryData(keyCloudAdmin, { providers: [] });
+    client.setQueryData(keyCloudKept, { cantPause: [], cantSave: [], leftovers: [] });
     client.setQueryData(keyRuns, { pages: [[]], pageParams: [undefined] });
     client.setQueryData(keyThread, { id: "th-1" });
 
@@ -276,10 +278,10 @@ describe("admin permission revocation and cache clearing", () => {
     assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), true);
     assert.ok(client.getQueryData(keyAll));
 
-    // operator_only on Updates (turn-hold) drops scope=all, turn-hold and cloud admin, keeping workspace report.
-    const holdQuery = client.getQueryCache().find({ queryKey: keyTurnHold })!;
+    // operator_only on Cloud kept (/api/admin/cloud/kept) drops all operator caches including scope=all, turn-hold, cloud admin & kept, preserving workspace report.
+    const keptQuery = client.getQueryCache().find({ queryKey: keyCloudKept })!;
     assert.equal(
-      dropRefusedAdmin(client, new Ton618ApiError("operator only", { status: 403, code: "operator_only" }), holdQuery),
+      dropRefusedAdmin(client, new Ton618ApiError("operator only", { status: 403, code: "operator_only" }), keptQuery),
       "operator_revoked",
     );
     assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), false);
@@ -287,6 +289,7 @@ describe("admin permission revocation and cache clearing", () => {
     assert.equal(client.getQueryData(keyAll), undefined);
     assert.equal(client.getQueryData(keyTurnHold), undefined);
     assert.equal(client.getQueryData(keyCloudAdmin), undefined);
+    assert.equal(client.getQueryData(keyCloudKept), undefined);
     assert.ok(client.getQueryData(keyWs));
 
     // 403 on Executions (runs) closes Admin gate and wipes workspace Overview report.
