@@ -111,7 +111,8 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	}
 	// 8300: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line; what
 	// the owner sees of a crew's turn (TON-357) adds a sentence. 8750: how to hand work over (TON-428).
-	if len(got) > 8750 {
+	// 8950: crew-batching guidance for the 10-crew default (TON-608).
+	if len(got) > 8950 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	// What the owner sees of a crew's turn, and the way to say more (TON-357).
@@ -508,7 +509,7 @@ func TestResolveBotSetupLocalTargetAndCrewOverrides(t *testing.T) {
 		"Its checkout where you run: `/Users/me/dev/skills` (`$TON618_PROJECT_DIR`)",
 		"- You run on: local target \"Local\" (`local-target`).",
 		"run on cloud machine \"crew box\" (machine `m-crew`), model `gpt-5.5` on route `byok`, harness codex, PRs ready for review.",
-		"- maxConcurrentCrew: 32 live crew threads.",
+		"- maxConcurrentCrew: 10 live crew threads.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("setup missing %q:\n%s", want, got)
@@ -533,7 +534,7 @@ func TestBuildBotPreambleSetupWithoutProject(t *testing.T) {
 	for _, want := range []string{
 		"- Project: none set. Ask your owner which project before starting crew.",
 		"- Work only in the project your owner names; never infer your project from what happens to be on disk.",
-		"- maxConcurrentCrew: 32 live crew threads.",
+		"- maxConcurrentCrew: 10 live crew threads.",
 		"crew_limit",
 	} {
 		if !strings.Contains(got, want) {
@@ -554,6 +555,7 @@ func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 		"must stack",
 		"only when stacking helps",
 		"ton threads send <id>",
+		"run parallel crew threads instead of bundling everything into one thread",
 	} {
 		if strings.Contains(got, banned) {
 			t.Errorf("thin preamble should not contain %q:\n%s", banned, got)
@@ -562,7 +564,9 @@ func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 	for _, want := range []string{
 		"you never edit repository code or commit changes yourself",
 		"Never edit project files or commit code yourself",
-		"run parallel crew threads instead of bundling everything into one thread",
+		"default 10",
+		"don't spawn a separate crew for every small task",
+		"combine small or related tasks into one crew",
 		"map shared files, types and migrations first",
 		"disjoint files run in parallel",
 		"dependent or overlapping pieces stack",

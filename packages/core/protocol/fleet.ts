@@ -22,7 +22,10 @@ export interface CaptainCard extends Thread {
   preview?: string;
 }
 
-/** Upper bound (and default) for a captain's live crew threads; mirrors the server. */
+/** Default cap for a captain's live crew threads when unset; mirrors the server. */
+export const DEFAULT_MAX_CONCURRENT_CREW = 10;
+
+/** Upper bound for a captain's live crew threads; mirrors the server. */
 export const MAX_CONCURRENT_CREW = 32;
 
 export interface BotConfig {

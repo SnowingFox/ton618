@@ -60,7 +60,7 @@ ton threads tell TH-12 "Match this" --quote <ref> --drive briefs/plan.md --attac
 
 ## Limits
 
-A captain can have at most **Max concurrent crew** (default and maximum 32) running or waiting at once. Past that, `ton threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited.
+A captain can have at most **Max concurrent crew** (default 10, maximum 32) running or waiting at once. Captains are guided to batch small or related tasks into one crew thread rather than spawning a separate crew for every small change. Past the limit, `ton threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited.
 
 ## Waking the captain
 
