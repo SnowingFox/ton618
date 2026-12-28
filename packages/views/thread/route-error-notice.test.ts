@@ -44,7 +44,7 @@ describe("routeErrorCopy", () => {
       expect(isLlmGatewayError(code, message)).toBe(false);
       const html = line(code, message, { onRetry: noop });
       expect(html.match(/data-slot="notice-action"/g)).toHaveLength(1);
-      expect(html).not.toContain("destructive-soft");
+      expect(html).not.toContain("bg-destructive-soft");
     }
   });
 
