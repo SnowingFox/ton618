@@ -1,13 +1,13 @@
 import * as React from "react";
-import { Check, Copy, ExternalLink, MessageSquare, Pencil, Zap } from "lucide-react";
+import { Activity, ArrowUpRight, Check, Copy, KeyRound, MessageCircle } from "lucide-react";
 import type { LarkDomain } from "@ton618/core";
-import { Button, Switch, cn, copyText, toast } from "@ton618/ui";
+import { Button, Switch, buttonVariants, cn, copyText, toast } from "@ton618/ui";
 import { larkBotChatUrl, larkConsoleUrl, larkRegionLabel } from "../settings/connectors/lark-integration-model";
 import type { ConnectorWithAgentMeta } from "./connectors-hub-model";
 
 const SECTION_HEADING = "mb-2 text-[11.5px] font-medium text-muted-foreground-2";
-const GHOST_ACTION =
-  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 sm:gap-1.5 rounded-[6px] px-1.5 sm:px-2 text-caption font-normal whitespace-nowrap text-muted-foreground-1 transition-colors duration-100 hover:bg-secondary hover:text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring/35 disabled:pointer-events-none disabled:opacity-50";
+const ROW_TRIGGER =
+  "-mr-2 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] px-2 text-[12.5px] font-medium text-foreground transition-colors duration-100 hover:bg-secondary outline-none focus-visible:ring-1 focus-visible:ring-ring/35";
 
 /** Borderless 34px key-value property row (Capy 0.13.1 flat drawer anatomy). */
 export function DrawerPropertyRow({
@@ -54,15 +54,19 @@ function IconCopyButton({ text, label }: { text: string; label: string }): React
       className="text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
     >
       {copied ? (
-        <Check className="size-3.5 text-success" strokeWidth={1.6} />
+        <Check className="size-3.5 text-success" strokeWidth={1.75} />
       ) : (
-        <Copy className="size-3.5" strokeWidth={1.5} />
+        <Copy className="size-3.5" strokeWidth={1.75} />
       )}
     </Button>
   );
 }
 
-/** Flat Connection section of ConnectorDetailDrawer: Enabled switch, App ID + icon copy, single-line actions. */
+/**
+ * Flat Connection section of ConnectorDetailDrawer:
+ * - Clean 2-column inspector rows (Enabled, App ID, Credentials, Console) matching Agent above.
+ * - Balanced 2-button compact secondary row (Test connection, Open in Feishu/Lark) below.
+ */
 export function ConnectorConnectionSection({
   connector: c,
   region,
@@ -84,6 +88,9 @@ export function ConnectorConnectionSection({
 }): React.JSX.Element {
   const appId = c.lark?.appId ?? "";
   const cloudRegion = larkRegionLabel(region);
+  const showOpenChat = c.kind === "lark" && Boolean(appId);
+  const showActionRow = canManage || showOpenChat;
+
   return (
     <section aria-label="Connection" className="px-5 py-4">
       <h3 className={SECTION_HEADING}>Connection</h3>
@@ -104,6 +111,35 @@ export function ConnectorConnectionSection({
             <IconCopyButton text={appId} label="Copy App ID" />
           </DrawerPropertyRow>
         )}
+
+        {canManage && (
+          <DrawerPropertyRow label="Credentials">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={onEditCredentials}
+              className={ROW_TRIGGER}
+            >
+              <KeyRound className="size-3.5 text-muted-foreground-2" strokeWidth={1.75} />
+              Edit
+            </Button>
+          </DrawerPropertyRow>
+        )}
+
+        {c.kind === "lark" && appId && (
+          <DrawerPropertyRow label={`${cloudRegion} Console`}>
+            <a
+              href={larkConsoleUrl(region, appId)}
+              target="_blank"
+              rel="noreferrer"
+              className={ROW_TRIGGER}
+            >
+              Open
+              <ArrowUpRight className="size-3.5 text-muted-foreground-2" strokeWidth={1.75} />
+            </a>
+          </DrawerPropertyRow>
+        )}
       </div>
 
       {(c.lastError || c.notice) && (
@@ -112,60 +148,43 @@ export function ConnectorConnectionSection({
         </p>
       )}
 
-      <div
-        data-slot="connector-drawer-actions"
-        className="-mx-1.5 mt-2 flex flex-nowrap items-center gap-0.5 overflow-x-auto no-scrollbar sm:-mx-2"
-      >
-        {canManage && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={testing}
-            onClick={onTest}
-            className={GHOST_ACTION}
-          >
-            <Zap className="size-3.5 text-muted-foreground-2" strokeWidth={1.5} />
-            {testing ? "Testing…" : "Test"}
-          </Button>
-        )}
-        {c.kind === "lark" && appId && (
-          <a
-            href={larkBotChatUrl(region, appId)}
-            target="_blank"
-            rel="noreferrer"
-            className={GHOST_ACTION}
-          >
-            <MessageSquare className="size-3.5 text-muted-foreground-2" strokeWidth={1.5} />
-            <span>
-              Open<span className="hidden sm:inline"> in {cloudRegion}</span>
-            </span>
-          </a>
-        )}
-        {c.kind === "lark" && appId && (
-          <a
-            href={larkConsoleUrl(region, appId)}
-            target="_blank"
-            rel="noreferrer"
-            className={GHOST_ACTION}
-          >
-            Console
-            <ExternalLink className="size-3 text-muted-foreground-3" strokeWidth={1.5} />
-          </a>
-        )}
-        {canManage && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onEditCredentials}
-            className={GHOST_ACTION}
-          >
-            <Pencil className="size-3.5 text-muted-foreground-2" strokeWidth={1.5} />
-            Credentials
-          </Button>
-        )}
-      </div>
+      {showActionRow && (
+        <div
+          data-slot="connector-drawer-actions"
+          className={cn(
+            "mt-3 grid gap-2",
+            canManage && showOpenChat ? "grid-cols-2" : "grid-cols-1",
+          )}
+        >
+          {canManage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={testing}
+              onClick={onTest}
+              className="h-7 justify-center gap-1.5 rounded-[6px] text-caption font-medium"
+            >
+              <Activity className="size-3.5 text-muted-foreground-1" strokeWidth={1.75} />
+              {testing ? "Testing…" : "Test connection"}
+            </Button>
+          )}
+          {showOpenChat && (
+            <a
+              href={larkBotChatUrl(region, appId)}
+              target="_blank"
+              rel="noreferrer"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "h-7 justify-center gap-1.5 rounded-[6px] text-caption font-medium",
+              )}
+            >
+              <MessageCircle className="size-3.5 text-muted-foreground-1" strokeWidth={1.75} />
+              Open in {cloudRegion}
+            </a>
+          )}
+        </div>
+      )}
     </section>
   );
 }

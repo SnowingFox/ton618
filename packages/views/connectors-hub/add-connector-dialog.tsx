@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, MessageSquare, X } from "lucide-react";
+import { ArrowLeft, MessageCircle, X } from "lucide-react";
 import {
   projectPlaceProblem,
   useCloudConfig,
@@ -405,7 +405,7 @@ function AddConnectorBody({
               />
             }
           >
-            <X className="size-4" strokeWidth={1.6} aria-hidden="true" />
+            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </DialogClose>
         </div>
 
@@ -529,7 +529,7 @@ function AddConnectorBody({
                   setStep("configure");
                 }}
               >
-                <ArrowLeft className="size-3.5" strokeWidth={1.6} />
+                <ArrowLeft className="size-3.5" strokeWidth={1.75} />
                 Back
               </Button>
               <span className="text-micro text-muted-foreground-3">Esc to close</span>
@@ -579,7 +579,7 @@ function AddConnectorBody({
                     nav.push(captainRoutePath({ id: activeAgent.id }));
                   }}
                 >
-                  <MessageSquare className="size-3.5" strokeWidth={1.55} />
+                  <MessageCircle className="size-3.5" strokeWidth={1.75} />
                   Open agent
                 </Button>
               )}

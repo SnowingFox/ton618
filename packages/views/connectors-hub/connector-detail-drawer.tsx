@@ -1,5 +1,5 @@
 import * as React from "react";
-import { MessageSquare, Settings2, Unplug, X } from "lucide-react";
+import { MessageCircle, Settings2, Unplug, X } from "lucide-react";
 import {
   projectPlaceProblem,
   useCloudConfig,
@@ -277,7 +277,7 @@ export function ConnectorDetailDrawer({
             onClick={onClose}
             className="-mr-1.5 text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground"
           >
-            <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </header>
 
@@ -341,7 +341,7 @@ export function ConnectorDetailDrawer({
                       nav.push(captainRoutePath({ id: agent.id }));
                     }}
                   >
-                    <MessageSquare className="size-3.5" strokeWidth={1.5} />
+                    <MessageCircle className="size-3.5" strokeWidth={1.75} />
                     Open
                   </Button>
                   <Button
@@ -352,7 +352,7 @@ export function ConnectorDetailDrawer({
                     className="size-7 rounded-[6px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                     onClick={() => openCaptainSettings(agent.id, "general")}
                   >
-                    <Settings2 className="size-3.5" strokeWidth={1.5} />
+                    <Settings2 className="size-3.5" strokeWidth={1.75} />
                   </Button>
                 </div>
               )}
@@ -506,7 +506,7 @@ export function ConnectorDetailDrawer({
               className="-ml-2 h-7 rounded-[6px] px-2 text-caption font-normal"
               onClick={() => setConfirmDisconnect(true)}
             >
-              <Unplug className="size-3.5" strokeWidth={1.5} />
+              <Unplug className="size-3.5" strokeWidth={1.75} />
               Disconnect
             </Button>
             {pendingPatch && (

@@ -81,7 +81,7 @@ export function AddConnectorManualStep(p: AddConnectorManualStepProps): React.JS
           className="-ml-2 text-muted-foreground-1"
           onClick={p.onBack}
         >
-          <ArrowLeft className="size-3.5" strokeWidth={1.6} />
+          <ArrowLeft className="size-3.5" strokeWidth={1.75} />
           Back
         </Button>
         <Button type="submit" variant="primary" size="sm" disabled={!p.canSubmit || p.submitting}>

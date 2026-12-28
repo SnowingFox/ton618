@@ -1,9 +1,10 @@
 import * as React from "react";
 import {
+  Activity,
   Cloud,
   Ellipsis,
   Laptop,
-  MessageSquare,
+  MessageCircle,
   Pause,
   Play,
   Plus,
@@ -11,7 +12,6 @@ import {
   Settings2,
   Trash2,
   Unplug,
-  Zap,
 } from "lucide-react";
 import {
   useDeleteConnector,
@@ -172,27 +172,27 @@ export function ConnectorRow({
               />
             }
           >
-            <Ellipsis strokeWidth={1.55} />
+            <Ellipsis strokeWidth={1.75} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48 flat-overlay">
             <DropdownMenuItem onClick={onOpen}>
-              <Settings2 strokeWidth={1.55} /> Manage connector
+              <Settings2 strokeWidth={1.75} /> Manage connector
             </DropdownMenuItem>
             {agent && (
               <DropdownMenuItem
                 onClick={() => nav.push(captainRoutePath({ id: agent.id }))}
               >
-                <MessageSquare strokeWidth={1.55} /> Open agent chat
+                <MessageCircle strokeWidth={1.75} /> Open agent chat
               </DropdownMenuItem>
             )}
             {canManage && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem disabled={test.isPending} onClick={runTest}>
-                  <Zap strokeWidth={1.55} /> {test.isPending ? "Testing…" : "Test connection"}
+                  <Activity strokeWidth={1.75} /> {test.isPending ? "Testing…" : "Test connection"}
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={update.isPending} onClick={togglePause}>
-                  {c.enabled ? <Pause strokeWidth={1.55} /> : <Play strokeWidth={1.55} />}
+                  {c.enabled ? <Pause strokeWidth={1.75} /> : <Play strokeWidth={1.75} />}
                   {c.enabled ? "Pause" : "Resume"}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -201,7 +201,7 @@ export function ConnectorRow({
                   disabled={remove.isPending}
                   onClick={disconnect}
                 >
-                  <Unplug strokeWidth={1.55} /> Disconnect
+                  <Unplug strokeWidth={1.75} /> Disconnect
                 </DropdownMenuItem>
               </>
             )}
@@ -258,21 +258,21 @@ export function UnboundConnectorAgentRow({
               />
             }
           >
-            <Ellipsis strokeWidth={1.55} />
+            <Ellipsis strokeWidth={1.75} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48 flat-overlay">
             <DropdownMenuItem onClick={() => onBindConnector(agent.id)}>
-              <Plus strokeWidth={1.55} /> Bind connector
+              <Plus strokeWidth={1.75} /> Bind connector
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => nav.push(captainRoutePath(agent))}>
-              <MessageSquare strokeWidth={1.55} /> Open agent chat
+              <MessageCircle strokeWidth={1.75} /> Open agent chat
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => openCaptainSettings(agent.id, "general")}>
-              <Settings2 strokeWidth={1.55} /> Agent settings
+              <Settings2 strokeWidth={1.75} /> Agent settings
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => askToDeleteCaptain(agent)}>
-              <Trash2 strokeWidth={1.55} /> Delete agent
+              <Trash2 strokeWidth={1.75} /> Delete agent
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
