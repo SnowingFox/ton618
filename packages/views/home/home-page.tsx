@@ -456,6 +456,8 @@ export function HomePage(): React.JSX.Element {
               projects={projects}
               selected={selectedProject}
               unknown={projectKnown ? undefined : projectState === "gone" ? "gone" : "loading"}
+              targets={targetsQuery.isPending ? undefined : targets}
+              cloudEnabled={cloudEnabled}
               activeTargetId={isCloudAuto ? undefined : activeTarget?.id}
               activeTargetName={activeTarget?.name}
               onSelect={handleSelectProject}

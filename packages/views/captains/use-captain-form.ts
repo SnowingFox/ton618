@@ -21,6 +21,7 @@ import { toast } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { startPlace } from "../projects/project-access-model";
+import { projectUnavailableReason } from "../projects/project-picker-model";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { runtimePlace, runtimeValueFor } from "./captain-runtime-model";
 import { useAvatarDraft } from "./use-avatar-draft";
@@ -255,8 +256,32 @@ export function useCaptainForm(captainId: string | null) {
     projects.find((p) => p.id === projectId) ?? (places.project && !places.project.archived ? places.project : undefined);
   // Only once the list has loaded, so the hint never flashes while projects are loading.
   const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
+  const projectTouchedRef = React.useRef(false);
+
+  const selectedProjectUnavailable = selectedProject
+    ? projectUnavailableReason(selectedProject, {
+        targets: targetsQuery.isPending ? undefined : standaloneTargets,
+        cloudEnabled: false,
+        machines,
+      })
+    : undefined;
+
+  // Never auto-select a broken/unusable remembered project when opening New Captain (TON-594).
+  React.useEffect(() => {
+    if (isEdit || projectTouchedRef.current || projectId === NO_PROJECT) return;
+    if (selectedProjectUnavailable) {
+      setProjectId(NO_PROJECT);
+    }
+  }, [isEdit, projectId, selectedProjectUnavailable]);
+
+  const projectProblem =
+    selectedProjectUnavailable ??
+    (isEdit && projectId !== NO_PROJECT && places.state === "gone"
+      ? "Its project isn't available"
+      : undefined);
 
   const applyProject = (value: string, project?: Project) => {
+    projectTouchedRef.current = true;
     const patch = projectPickPatch(
       project ?? projects.find((p) => p.id === value),
       value,
@@ -557,6 +582,7 @@ export function useCaptainForm(captainId: string | null) {
     existing,
     projects,
     targets,
+    targetsPending: targetsQuery.isPending,
     standaloneTargets,
     machines,
     name,
@@ -567,6 +593,7 @@ export function useCaptainForm(captainId: string | null) {
     avatarDraft,
     projectId,
     selectedProject,
+    projectProblem,
     noProjectsYet,
     problemAt,
     runtimeProblem,

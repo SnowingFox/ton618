@@ -28,8 +28,7 @@ import { ModelPicker } from "../model-picker/model-picker";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {
   NoProjectsHint,
-  ProjectPickerFooter,
-  routeProjectPick,
+  ProjectPicker,
 } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { AvatarEditor } from "./avatar-editor";
@@ -179,43 +178,20 @@ export function CaptainForm({
                 ) : undefined
               }
             >
-              <Select
+              <ProjectPicker
+                projects={f.projects}
                 value={f.projectId}
-                onValueChange={(v) =>
-                  routeProjectPick(v, {
-                    onPick: (value) => f.applyProject(value),
-                    onAdd: () => f.setAddProjectOpen(true),
-                  })
-                }
-              >
-                <SelectTrigger
-                  ref={f.projectTriggerRef}
-                  size="sm"
-                  aria-label="Project"
-                  className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[230px]")}
-                >
-                  <SelectValue className="min-w-0 justify-end">
-                    <span
-                      className={cn(
-                        "truncate",
-                        !f.selectedProject &&
-                          "font-normal text-muted-foreground-2",
-                      )}
-                    >
-                      {f.selectedProject ? f.selectedProject.name : "No project"}
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent align="end" className="flat-overlay">
-                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                  {f.projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                  <ProjectPickerFooter />
-                </SelectContent>
-              </Select>
+                noneValue={NO_PROJECT}
+                selectedProject={f.selectedProject}
+                selectedProblem={f.projectProblem}
+                targets={f.targetsPending ? undefined : f.standaloneTargets}
+                cloudEnabled={false}
+                machines={f.machines}
+                triggerRef={f.projectTriggerRef}
+                triggerClassName="-mr-2 max-w-[230px]"
+                onSelect={(value, project) => f.applyProject(value, project)}
+                onAddProject={() => f.setAddProjectOpen(true)}
+              />
             </DialogRow>
 
             {/* Runtime: your devices (Local / SSH) or Cloud (switchable for captains & workstreams). */}
@@ -276,7 +252,9 @@ export function CaptainForm({
                   </Select>
                 </div>
               </DialogRow>
-              <PlaceProblem className="mb-2.5 text-right">{f.runtimeProblem}</PlaceProblem>
+              {!f.projectProblem && (
+                <PlaceProblem className="mb-2.5 text-right">{f.runtimeProblem}</PlaceProblem>
+              )}
               {f.machineProjectMismatch && (
                 <p
                   data-slot="captain-runtime-project-warning"

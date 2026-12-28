@@ -336,7 +336,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const t = await open("edit-captain");
     await t.page.waitForFunction(() => document.querySelector('[aria-label="Captain name"]')?.value === "Review");
     const save = t.page.getByRole("button", { name: "Save", exact: true });
-    await pick(t.page, "Project", "Notes");
+    await pickNotes(t.page);
     // The crew section opens by itself, with the stored choice still shown.
     await t.page.locator('[data-slot="crew-environment-section"]').getByText(`${STAYS}.`).waitFor();
     const crew = t.page.getByRole("combobox", { name: "Crew runtime", exact: true });
@@ -403,12 +403,38 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.close();
   }, 30_000);
 
-  test("a project whose device was removed starts no workstream, and says why", async () => {
+  test("a project whose device was removed is disabled in the workstream picker with an info tooltip explaining why", async () => {
     const t = await open("workstream", { orphan: true });
     await t.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
-    await pickNotes(t.page);
-    await t.page.locator('[data-slot="new-workstream-footer"]').getByText(`${REMOVED}.`).waitFor();
-    expect(await t.page.getByRole("button", { name: "Create workstream" }).isDisabled()).toBe(true);
+    await t.page.getByRole("combobox", { name: "Project" }).click();
+    const row = t.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "Notes" });
+    await row.waitFor();
+    const option = row.getByRole("option");
+    expect(await option.getAttribute("aria-disabled")).toBe("true");
+    expect(await row.getByText("Personal").isVisible()).toBe(true);
+    // Clicking the disabled option does not select it.
+    await option.click({ force: true });
+    expect(await t.page.getByRole("combobox", { name: "Project" }).innerText()).toContain("No project");
+    // Clicking the sibling info button explains why it cannot be selected (works on touch too).
+    await row.locator('[data-slot="project-unavailable-info"]').click();
+    await t.page.locator('[data-slot="project-unavailable-tooltip"]').getByText(`${REMOVED}.`).waitFor();
+    await t.close();
+  }, 30_000);
+
+  test("New Captain never auto-selects an unusable project and explains why via info tooltip instead of a red form warning (TON-594)", async () => {
+    const t = await open("remembered-captain", { orphan: true });
+    // Remembered broken project falls back to No project with no red PlaceProblem banner.
+    const trigger = t.page.getByRole("combobox", { name: "Project" });
+    await trigger.getByText("No project").waitFor();
+    expect(await t.page.locator('[data-slot="place-problem"]').count()).toBe(0);
+    // Opening the Project picker shows Notes disabled with Personal badge and info tooltip.
+    await trigger.click();
+    const row = t.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "Notes" });
+    await row.waitFor();
+    expect(await row.getByRole("option").getAttribute("aria-disabled")).toBe("true");
+    expect(await row.getByText("Personal").isVisible()).toBe(true);
+    await row.locator('[data-slot="project-unavailable-info"]').hover();
+    await t.page.locator('[data-slot="project-unavailable-tooltip"]').getByText(`${REMOVED}.`).waitFor();
     await t.close();
   }, 30_000);
 

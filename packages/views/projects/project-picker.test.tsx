@@ -1,13 +1,45 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Select, SelectItem } from "@ton618/ui";
+import type { ExecutionTarget, Project } from "@ton618/core";
+import { Select, SelectItem, TooltipProvider } from "@ton618/ui";
 import {
   ADD_PROJECT_VALUE,
   NoProjectsHint,
+  ProjectPicker,
   ProjectPickerFooter,
   routeProjectPick,
 } from "./project-picker";
+import {
+  formatUnavailableReason,
+  isRepoProject,
+  parseRepoSlug,
+  projectScope,
+  projectSecondaryContext,
+  projectUnavailableReason,
+} from "./project-picker-model";
+import { ProjectPickerRow } from "./project-picker-row";
+
+const MAC: ExecutionTarget = {
+  id: "mac",
+  nodeId: "n-mac",
+  name: "MacBook Pro",
+  kind: "local",
+  status: "online",
+  harnesses: [],
+  createdAt: "2026-12-20T00:00:00Z",
+  updatedAt: "2026-12-20T00:00:00Z",
+};
+
+const makeProject = (id: string, name: string, extra: Partial<Project> = {}): Project => ({
+  id,
+  name,
+  targetId: "mac",
+  cwd: `/Users/lee/dev/${name}`,
+  createdAt: "2026-12-20T00:00:00Z",
+  updatedAt: "2026-12-20T00:00:00Z",
+  ...extra,
+});
 
 describe("project picker footer (TON-139)", () => {
   test("an open project picker ends with a separator and Add project", () => {
@@ -47,5 +79,113 @@ describe("project picker footer (TON-139)", () => {
     expect(html).toContain("text-muted-foreground-2");
     // Restrained: no primary/blue or destructive colors.
     expect(html).not.toMatch(/text-(primary|destructive|blue)/);
+  });
+});
+
+describe("project picker model & Capy row (TON-594)", () => {
+  test("distinguishes Personal vs Workspace scope and repo vs folder projects", () => {
+    const wsRepo = makeProject("p1", "story", {
+      repoUrl: "https://github.com/acme/story.git",
+    });
+    const personalRepo = makeProject("p2", "story", {
+      repoUrl: "git@github.com:lee/story.git",
+      onlyUserId: "u-1",
+    });
+    const localFolder = makeProject("p3", "notes", {
+      onlyUserId: "u-1",
+      localFolder: true,
+    });
+
+    expect(projectScope(wsRepo)).toBe("workspace");
+    expect(projectScope(personalRepo)).toBe("personal");
+    expect(projectScope(localFolder)).toBe("personal");
+
+    expect(isRepoProject(wsRepo)).toBe(true);
+    expect(isRepoProject(personalRepo)).toBe(true);
+    expect(isRepoProject(localFolder)).toBe(false);
+
+    expect(parseRepoSlug(wsRepo.repoUrl)).toBe("acme/story");
+    expect(parseRepoSlug(personalRepo.repoUrl)).toBe("lee/story");
+
+    const targetsById = new Map([[MAC.id, MAC]]);
+    expect(projectSecondaryContext(wsRepo, targetsById)).toBe("acme/story");
+    expect(projectSecondaryContext(personalRepo, targetsById)).toBe("lee/story");
+    expect(projectSecondaryContext(localFolder, targetsById)).toBe("MacBook Pro");
+  });
+
+  test("marks orphan or non-matching local folder projects unavailable with their exact reason", () => {
+    const reason = "notes has no folder on a computer any more, so nothing can run in it";
+    const orphan = makeProject("p-orphan", "notes", {
+      targetId: "",
+      onlyUserId: "u-1",
+      runsOn: { anyDevice: false, cloud: false, machines: false, why: reason },
+    });
+    expect(projectUnavailableReason(orphan, { targets: [MAC], cloudEnabled: true })).toBe(reason);
+    expect(formatUnavailableReason(reason)).toBe(`${reason}.`);
+
+    const onOtherMac = makeProject("p-other", "notes", {
+      targetId: "other-mac",
+      onlyUserId: "u-1",
+      runsOn: { anyDevice: false, devices: ["other-mac"], cloud: false, machines: false, why: "Only on Studio" },
+    });
+    expect(projectUnavailableReason(onOtherMac, { targets: [MAC], cloudEnabled: false })).toBe("Only on Studio");
+    expect(projectUnavailableReason(onOtherMac, { targets: [MAC, { ...MAC, id: "other-mac" }], cloudEnabled: false })).toBeUndefined();
+
+    const healthyRepo = makeProject("p-ok", "web", {
+      repoUrl: "https://github.com/acme/web.git",
+      runsOn: { anyDevice: true, cloud: true, machines: false },
+    });
+    expect(projectUnavailableReason(healthyRepo, { targets: [MAC], cloudEnabled: false })).toBeUndefined();
+  });
+
+  test("ProjectPickerRow renders Personal/Workspace badge and disabled + info icon when unavailable", () => {
+    const broken = makeProject("p-broken", "ton618", {
+      onlyUserId: "u-1",
+      localFolder: true,
+      runsOn: {
+        anyDevice: false,
+        cloud: false,
+        machines: false,
+        why: "ton618 has no folder on a computer any more, so nothing can run in it",
+      },
+    });
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <ProjectPickerRow
+          project={broken}
+          selected={false}
+          active={false}
+          secondary="MacBook Pro"
+          unavailableReason={broken.runsOn?.why}
+          index={0}
+          onSelect={() => {}}
+          onHover={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain("opacity-50");
+    expect(html).toContain("Personal");
+    expect(html).toContain('data-slot="project-unavailable-info"');
+    expect(html).toContain("lucide-info");
+  });
+
+  test("ProjectPicker trigger displays selected project scope badge and quiet info icon on selectedProblem", () => {
+    const wsRepo = makeProject("p1", "story", {
+      repoUrl: "https://github.com/acme/story.git",
+    });
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <ProjectPicker
+          projects={[wsRepo]}
+          value="p1"
+          selectedProblem="story has no folder on a computer any more"
+          onSelect={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    expect(html).toContain("story");
+    expect(html).toContain("Workspace");
+    expect(html).toContain('data-slot="project-unavailable-info"');
   });
 });

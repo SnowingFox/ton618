@@ -19,11 +19,6 @@ import {
   DialogTitle,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Skeleton,
   Tooltip,
   TooltipContent,
@@ -35,8 +30,7 @@ import { FundingSheet, useFundingGate } from "../billing/funding-sheet";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {
   NoProjectsHint,
-  ProjectPickerFooter,
-  routeProjectPick,
+  ProjectPicker,
 } from "../projects/project-picker";
 import {
   PHONE_SHEET,
@@ -234,30 +228,17 @@ function NewMachineForm({
             </div>
             <div className="flex min-w-0 flex-col gap-1.5">
               <Label className="text-caption text-muted-foreground-1">Project</Label>
-              <Select
+              <ProjectPicker
+                projects={projects}
                 value={projectId}
-                onValueChange={(v) =>
-                  routeProjectPick(v, {
-                    onPick: setProjectId,
-                    onAdd: () => setAddProjectOpen(true),
-                  })
-                }
-              >
-                <SelectTrigger ref={projectTriggerRef} className="w-full">
-                  <SelectValue>
-                    {selectedProject ? selectedProject.name : "No project"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                  <ProjectPickerFooter />
-                </SelectContent>
-              </Select>
+                noneValue={NO_PROJECT}
+                selectedProject={selectedProject}
+                variant="field"
+                align="start"
+                triggerRef={projectTriggerRef}
+                onSelect={(value) => setProjectId(value)}
+                onAddProject={() => setAddProjectOpen(true)}
+              />
             </div>
           </div>
           <p className="-mt-2 text-micro text-muted-foreground-2">

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Folder, Search, X } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import {
   projectPlaceProblem,
   useAuthMe,
@@ -25,11 +25,6 @@ import {
   DialogDescription,
   DialogTitle,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   cn,
   toast,
 } from "@ton618/ui";
@@ -46,7 +41,7 @@ import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-
 import { isAway } from "../devboxes/devbox-utils";
 import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
 import { DEVICES_UNKNOWN, startPlace, staysOnComputer } from "../projects/project-access-model";
-import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
+import { ProjectPicker } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
@@ -58,9 +53,6 @@ import {
 } from "./workstream-preview-model";
 
 const NO_PROJECT = "__no_project__";
-
-const BARE_TRIGGER =
-  "h-auto cursor-pointer justify-end gap-1.5 border-0 border-transparent bg-transparent px-2 py-1 text-caption font-normal text-muted-foreground-1 shadow-none transition-colors duration-150 hover:bg-secondary/65 hover:text-foreground data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3.5 [&>svg:last-child]:text-muted-foreground-3";
 
 /** Mounted once in the shell; opened with `openNewWorkstreamDialog()`. */
 export function NewWorkstreamDialogHost(): React.JSX.Element {
@@ -317,40 +309,18 @@ export function NewWorkstreamForm(): React.JSX.Element {
           {/* Hairline-divided rows */}
           <div className="flex flex-col divide-y-[0.5px] divide-border-1/80 border-t-[0.5px] border-border-1/80 px-5 max-sm:px-4">
             <DialogRow label="Project">
-              <Select
+              <ProjectPicker
+                projects={projects}
                 value={projectId}
-                onValueChange={(value) =>
-                  routeProjectPick(value, {
-                    onPick: setProjectId,
-                    onAdd: () => setAddProjectOpen(true),
-                  })
-                }
-              >
-                <SelectTrigger
-                  ref={projectTriggerRef}
-                  size="sm"
-                  aria-label="Project"
-                  className={cn(BARE_TRIGGER, "-mr-2 max-w-[240px]")}
-                >
-                  <SelectValue className="min-w-0 justify-end">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <Folder className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-                      <span className={cn("truncate", selectedProject && "text-foreground")}>
-                        {selectedProject ? selectedProject.name : "No project"}
-                      </span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent align="end" className="flat-overlay">
-                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                  <ProjectPickerFooter />
-                </SelectContent>
-              </Select>
+                noneValue={NO_PROJECT}
+                selectedProject={selectedProject}
+                targets={targetsQuery.isPending ? undefined : targets}
+                cloudEnabled={cloudOn}
+                triggerRef={projectTriggerRef}
+                triggerClassName="-mr-2 max-w-[240px]"
+                onSelect={(value) => setProjectId(value)}
+                onAddProject={() => setAddProjectOpen(true)}
+              />
             </DialogRow>
 
             <DialogRow label="Machine">
