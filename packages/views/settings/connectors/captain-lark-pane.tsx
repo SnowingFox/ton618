@@ -2,6 +2,7 @@ import * as React from "react";
 import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, Unplug, Users, Zap } from "lucide-react";
 import {
   useBotIntegrations,
+  useCaptains,
   useConnectorIdentities,
   useWhoAmI,
   useConnectors,
@@ -28,6 +29,7 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   LarkLogo,
+  Pressable,
   Skeleton,
   TextShimmer,
   cn,
@@ -37,7 +39,7 @@ import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog } from "./connector-dialog";
 import { LarkAccessSection } from "./lark-access";
 import { LarkBoundGroupSection } from "./lark-bound-group";
-import { ChatLink, LarkConnectDialog, RegionSegmented } from "./lark-connect-dialog";
+import { ChatLink, ConnectedMoment, LarkConnectDialog, RegionSegmented } from "./lark-connect-dialog";
 import {
   botLarkConnectors,
   larkConnectionPhase,
@@ -46,7 +48,7 @@ import {
   larkRegionLabel,
   larkScopeGrantUrl,
 } from "./lark-integration-model";
-import { CopyButton, LarkQrScan, SuccessCheck, useLarkQrSetup } from "./lark-qr-setup";
+import { CopyButton, LarkQrScan, useLarkQrSetup } from "./lark-qr-setup";
 
 /**
  * Captain settings › Lark: the one place to manage a captain's Feishu/Lark bot.
@@ -66,6 +68,8 @@ export function CaptainLarkPane({
   /** Workstreams bind at most ONE Lark group (TON-229). */
   singleGroupOnly?: boolean;
 }): React.JSX.Element {
+  const captainsQuery = useCaptains();
+  const captain = (captainsQuery.data ?? []).find((c) => c.id === captainId);
   const connectorsQuery = useConnectors();
   const mine = botLarkConnectors(connectorsQuery.data ?? [], captainId);
   const setup = useLarkQrSetup();
@@ -84,24 +88,44 @@ export function CaptainLarkPane({
 
   let body: React.ReactNode;
   if (connectorsQuery.error && !connectorsQuery.data) {
-    return <p role="alert" className="text-caption text-muted-foreground-2">Couldn’t load connections. <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void connectorsQuery.refetch()}>Retry</button></p>;
+    return <p role="alert" className="text-caption text-muted-foreground-2">Couldn’t load connections. <Pressable type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void connectorsQuery.refetch()}>Retry</Pressable></p>;
   }
   if (connectorsQuery.isLoading) {
     body = <BotCardSkeleton />;
   } else if (success) {
     const cloudRegion = success.region ?? region;
+    const connectedAppId = success.appId ?? success.connector?.lark?.appId ?? "";
+    const showChatLink = !singleGroupOnly && Boolean(connectedAppId);
     body = (
-      <PaneCard className="items-center gap-4 px-6 py-8">
-        <ConnectedMomentInline
-          botName={success.botName || success.connector?.name || "Your bot"}
-          captainName={captainName}
-          singleGroupOnly={singleGroupOnly}
-        />
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={setup.stop}>
-            {singleGroupOnly ? "Pick group" : "Done"}
-          </Button>
-          {!singleGroupOnly && <ChatLink region={cloudRegion} appId={success.appId ?? success.connector?.lark?.appId ?? ""} />}
+      <PaneCard className="overflow-hidden">
+        <div className="px-6 pt-8 pb-6">
+          <ConnectedMoment
+            asDialog={false}
+            botName={success.botName || success.connector?.lark?.botName || success.connector?.name || "Your bot"}
+            captainName={captainName}
+            captainId={captainId}
+            captainAvatar={captain?.captainAvatar}
+            region={cloudRegion}
+            description={
+              singleGroupOnly
+                ? "Add it to one Lark group, then bind that group below."
+                : "DM it, or @mention it in a group."
+            }
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t-[0.5px] border-border-1 px-4 py-3">
+          {showChatLink ? (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={setup.stop}>
+                Done
+              </Button>
+              <ChatLink region={cloudRegion} appId={connectedAppId} variant="primary" />
+            </>
+          ) : (
+            <Button type="button" variant="primary" size="sm" onClick={setup.stop}>
+              {singleGroupOnly ? "Pick group" : "Done"}
+            </Button>
+          )}
         </div>
       </PaneCard>
     );
@@ -134,13 +158,13 @@ export function CaptainLarkPane({
                 <LarkLogo size={14} />
                 Connect {larkRegionLabel(region)}
               </Button>
-              <button
+              <Pressable
                 type="button"
-                className="rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
+                className="cursor-pointer rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
                 onClick={() => setManualOpen(true)}
               >
                 Use an existing app
-              </button>
+              </Pressable>
             </div>
           }
         />
@@ -171,33 +195,6 @@ export function CaptainLarkPane({
       {body}
       {adding && <LarkConnectDialog botId={captainId} onClose={() => setAdding(false)} />}
       {manualOpen && <LarkConnectDialog botId={captainId} startManual onClose={() => setManualOpen(false)} />}
-    </div>
-  );
-}
-
-/** The success moment inside the pane (the settings modal already owns the dialog title). */
-function ConnectedMomentInline({
-  botName,
-  captainName,
-  singleGroupOnly = false,
-}: {
-  botName: string;
-  captainName: string;
-  singleGroupOnly?: boolean;
-}): React.JSX.Element {
-  return (
-    <div role="status" data-slot="lark-connected" className="flex flex-col items-center gap-3 text-center">
-      <SuccessCheck size={52} />
-      <div className="flex flex-col gap-1">
-        <p className="text-title-sm leading-snug font-medium text-foreground">
-          {botName} is connected to {captainName}
-        </p>
-        <p className="text-caption text-muted-foreground-2">
-          {singleGroupOnly
-            ? "Add it to one Lark group, then bind that group below."
-            : "DM it, or @mention it in a group."}
-        </p>
-      </div>
     </div>
   );
 }
@@ -441,7 +438,7 @@ function LinkedAccounts({ connectorId, canManage }: { connectorId: string; canMa
       {q.isLoading ? (
         <Skeleton className="h-4 w-40 rounded-[3px]" />
       ) : q.error ? (
-        <button className="text-left text-caption" onClick={() => void q.refetch()}>Couldn’t load accounts. Retry</button>
+        <Pressable type="button" className="cursor-pointer text-left text-caption" onClick={() => void q.refetch()}>Couldn’t load accounts. Retry</Pressable>
       ) : list.length === 0 ? (
         <span className="text-caption text-muted-foreground-3">Nobody yet. People link on their first message.</span>
       ) : (

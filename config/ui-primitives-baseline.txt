@@ -56,8 +56,6 @@ packages/views/projects/project-environment-tab.tsx 1
 packages/views/projects/project-folders-card.tsx 3
 packages/views/projects/project-hover-card.tsx 3
 packages/views/settings/api-keys-settings.tsx 1
-packages/views/settings/connectors/captain-lark-pane.tsx 3
-packages/views/settings/connectors/lark-connect-dialog.tsx 1
 packages/views/settings/connectors/lark-integration-page.tsx 1
 packages/views/settings/local-dev-skip.tsx 1
 packages/views/settings/mcp-settings.tsx 4
