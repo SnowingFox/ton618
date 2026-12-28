@@ -153,6 +153,8 @@ export interface ListLineProps {
   live?: boolean;
   status: React.ReactNode;
   meta: string;
+  /** Optional owner avatar slot right before `scope`. `null` reserves the aligned column when other rows have an owner. */
+  owner?: React.ReactNode;
   scope: React.ReactNode;
   onOpen: () => void;
   /** Its actions, in the row on hover and always on touch screens. null: none, but other rows of the
@@ -163,12 +165,12 @@ export interface ListLineProps {
 }
 
 /** One 44px row. It opens the item's drawer. */
-export function ListLine({ slot, icon, name, marks, live, status, meta, scope, onOpen, menu, menuVisible }: ListLineProps): React.JSX.Element {
+export function ListLine({ slot, icon, name, marks, live, status, meta, owner, scope, onOpen, menu, menuVisible }: ListLineProps): React.JSX.Element {
   const line = (
     <Pressable
       data-slot={slot}
       onClick={onOpen}
-      className="group flex h-11 w-full min-w-0 items-center gap-2.5 rounded-(--radius-card) px-2.5 text-left text-caption transition-colors hover:bg-section sm:gap-3 sm:px-3"
+      className="group flex h-11 w-full min-w-0 items-center gap-2 rounded-(--radius-card) px-2.5 text-left text-caption transition-colors hover:bg-section sm:gap-3 sm:px-3"
     >
       <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground-1">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
@@ -187,7 +189,12 @@ export function ListLine({ slot, icon, name, marks, live, status, meta, scope, o
         </span>
         <span className="hidden min-w-0 flex-1 truncate text-muted-foreground-2 sm:block">{meta}</span>
       </span>
-      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5 text-muted-foreground-2 max-sm:max-w-[96px] sm:w-[108px]">{scope}</span>
+      {owner !== undefined && (
+        <span data-slot="list-line-owner" className="inline-flex size-5 shrink-0 items-center justify-center">
+          {owner}
+        </span>
+      )}
+      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5 text-muted-foreground-2 w-[88px] sm:w-[108px]">{scope}</span>
       {menu !== undefined && <span aria-hidden className="w-6 shrink-0" />}
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 group-hover:text-foreground" />
     </Pressable>
@@ -226,12 +233,13 @@ export function ListEmpty({
   );
 }
 
-export function ListLineSkeleton(): React.JSX.Element {
+export function ListLineSkeleton({ owner }: { owner?: boolean } = {}): React.JSX.Element {
   return (
     <div className="flex h-11 items-center gap-3 px-3">
       <Skeleton className="size-4" />
       <Skeleton className="h-3.5 w-32" />
-      <Skeleton className="ml-auto h-3 w-20" />
+      {owner && <Skeleton className="ml-auto size-[18px] rounded-full" />}
+      <Skeleton className={cn("h-3 w-20", !owner && "ml-auto")} />
     </div>
   );
 }
