@@ -67,7 +67,9 @@ export function connectPath(target: ModelConnectTarget): string {
 }
 
 function brandLabel(id: string): string {
-  return BRAND_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+  return Object.hasOwn(BRAND_LABELS, id)
+    ? BRAND_LABELS[id]!
+    : id.charAt(0).toUpperCase() + id.slice(1);
 }
 
 export function clampEffort(

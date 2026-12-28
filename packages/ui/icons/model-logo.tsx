@@ -93,7 +93,7 @@ export function inferModelMaker(model?: string | null): ModelMaker | undefined {
 /** Normalize a catalog `maker` / provider id to a known maker, if it is one. */
 export function normalizeModelMaker(maker?: string | null): ModelMaker | undefined {
   const k = (maker ?? "").trim().toLowerCase()
-  return k ? MAKER_ALIASES[k] : undefined
+  return k && Object.hasOwn(MAKER_ALIASES, k) ? MAKER_ALIASES[k] : undefined
 }
 
 /**

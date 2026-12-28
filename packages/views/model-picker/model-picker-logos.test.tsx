@@ -121,4 +121,49 @@ describe("composer model picker maker logos", () => {
       renderToStaticMarkup(<CustomProviderLogo size={14} className="shrink-0" />),
     );
   });
+
+  test("handles Object.prototype namespace prefixes and partial catalogs with opaque providerModelId", () => {
+    const protoModel = gatewayModel("blue", {
+      id: "byok:1:constructor/blue",
+      key: "constructor/blue",
+      providerModelId: "constructor/blue",
+      provider: "constructor",
+    });
+    const opaqueGemini = gatewayModel("Gemini 4 Neon", {
+      id: "gateway:opaque-1",
+      key: "relay/blue",
+      providerModelId: "relay/blue",
+    });
+    const opaqueDeepSeek = gatewayModel("DeepSeek V4.1 Flash", {
+      id: "gateway:opaque-2",
+      key: "relay/opaque",
+      providerModelId: "relay/opaque",
+    });
+    const knownKeyOnly = gatewayModel("Fast Model", {
+      id: "gateway:opaque-3",
+      key: "proxy/kimi-k3",
+      providerModelId: "relay/opaque",
+    });
+    const knownProviderOnly = gatewayModel("Internal Alias", {
+      id: "gateway:opaque-4",
+      key: "relay/alias",
+      providerModelId: "relay/alias",
+      provider: "google",
+    });
+
+    expect(resolveModelProviderLogo(protoModel)).toBe("constructor");
+    expect(resolveModelBrandLogo(protoModel)).toBe("constructor");
+    expect(resolveModelProviderLogo(opaqueGemini)).toBe("google");
+    expect(resolveModelProviderLogo(opaqueDeepSeek)).toBe("deepseek");
+    expect(resolveModelProviderLogo(knownKeyOnly)).toBe("kimi");
+    expect(resolveModelProviderLogo(knownProviderOnly)).toBe("google");
+
+    const { groups } = buildPickerGroups({
+      harnessModels: [protoModel, opaqueGemini],
+      favorites: [],
+      modelGrouping: "provider",
+      query: "",
+    });
+    expect(groups.map((g) => g.label)).toEqual(["Google", "Constructor"]);
+  });
 });

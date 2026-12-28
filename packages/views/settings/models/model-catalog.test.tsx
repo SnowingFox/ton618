@@ -98,6 +98,42 @@ describe("modelProviderKey and countProviders", () => {
       ),
     ).toBe("openai");
   });
+
+  test("handles unknown namespaces matching Object.prototype keys without throwing", () => {
+    const protoModels: ModelCatalogEntry[] = [
+      gatewayEntry("blue", {
+        id: "byok:1:constructor/blue",
+        key: "constructor/blue",
+        providerModelId: "constructor/blue",
+        provider: "constructor",
+        maker: "constructor",
+      }),
+      gatewayEntry("green", {
+        id: "byok:1:toString/green",
+        key: "toString/green",
+        providerModelId: "toString/green",
+        provider: "toString",
+      }),
+    ];
+    expect(protoModels.map(modelProviderKey)).toEqual(["constructor", "tostring"]);
+    expect(countProviders(protoModels)).toEqual([
+      { key: "constructor", label: "Constructor", count: 1 },
+      { key: "tostring", label: "Tostring", count: 1 },
+    ]);
+
+    const queryClient = createDefaultQueryClient();
+    queryClient.setQueryData(queryKeys.models.all, protoModels);
+    queryClient.setQueryData(queryKeys.gateway.status(), { officialOff: true });
+    const html = renderToStaticMarkup(
+      <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+        <TooltipProvider>
+          <ModelCatalogSection />
+        </TooltipProvider>
+      </CoreProvider>,
+    );
+    expect(html).toContain("Constructor");
+    expect(html).toContain(">blue<");
+  });
 });
 
 describe("ModelCatalogSection", () => {

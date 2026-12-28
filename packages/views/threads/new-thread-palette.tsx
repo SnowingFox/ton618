@@ -36,6 +36,7 @@ import {
 } from "@ton618/ui";
 import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { resolveModelProviderLogo } from "../common/format";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
@@ -329,7 +330,7 @@ function NewThreadPaletteBody({
         )}
         {project?.onlyUserId && <OnlyYouLock className="ml-auto px-1.5" />}
         <span className={cn("inline-flex h-7 min-w-0 items-center px-1.5", !project?.onlyUserId && "ml-auto")} data-slot="palette-model">
-          {model ? <ModelName name={model.name || model.key} model={model.providerModelId || model.key || model.name} maker={model.maker} size={11} /> : <span className="text-muted-foreground-3">No model</span>}
+          {model ? <ModelName name={model.name || model.key} maker={resolveModelProviderLogo(model)} size={11} /> : <span className="text-muted-foreground-3">No model</span>}
         </span>
       </div>
 

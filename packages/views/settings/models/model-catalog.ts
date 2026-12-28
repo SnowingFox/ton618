@@ -29,7 +29,9 @@ export const PROVIDER_LABELS: Record<string, string> = {
 };
 
 export function providerLabel(key: string): string {
-  return PROVIDER_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
+  return Object.hasOwn(PROVIDER_LABELS, key)
+    ? PROVIDER_LABELS[key]!
+    : key.charAt(0).toUpperCase() + key.slice(1);
 }
 
 /** The model's maker (not the route it is reached through). */
