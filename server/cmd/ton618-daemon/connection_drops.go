@@ -55,7 +55,9 @@ func dropReason(err error) string {
 	}
 	msg := err.Error()
 	switch {
-	case strings.HasPrefix(msg, "nothing from the server"):
+	case strings.HasPrefix(msg, "nothing from the server") ||
+		strings.Contains(msg, "did not answer heartbeat probe") ||
+		strings.Contains(msg, "didn't survive a sleep"):
 		return "no answer (sleep or network change)"
 	case strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout"):
 		return "the network timed out"

@@ -151,8 +151,13 @@ export class DaemonServiceController {
     return this.exec(bin, args, { env: this.env(extra), timeout });
   }
 
-  async status(): Promise<DaemonServiceReport | null> {
-    const res = await this.run(["status", "--json"], {}, 15_000);
+  private serverArgs(serverUrl?: string): string[] {
+    const trimmed = serverUrl?.trim();
+    return trimmed ? ["--server", httpServerUrl(trimmed)] : [];
+  }
+
+  async status(serverUrl?: string): Promise<DaemonServiceReport | null> {
+    const res = await this.run(["status", "--json", ...this.serverArgs(serverUrl)], {}, 15_000);
     return parseReport(res.stdout);
   }
 
@@ -194,17 +199,17 @@ export class DaemonServiceController {
     return { ok: true, report };
   }
 
-  async start(): Promise<boolean> {
-    return (await this.run(["start", "--wait", "0"])).code === 0;
+  async start(serverUrl?: string): Promise<boolean> {
+    return (await this.run(["start", "--wait", "0", ...this.serverArgs(serverUrl)])).code === 0;
   }
 
-  async stop(): Promise<boolean> {
-    return (await this.run(["stop"])).code === 0;
+  async stop(serverUrl?: string): Promise<boolean> {
+    return (await this.run(["stop", ...this.serverArgs(serverUrl)])).code === 0;
   }
 
   /** Remove the service and the saved pairing (sign-out of the desktop's own device). */
-  async uninstall(): Promise<boolean> {
-    return (await this.run(["uninstall"])).code === 0;
+  async uninstall(serverUrl?: string): Promise<boolean> {
+    return (await this.run(["uninstall", ...this.serverArgs(serverUrl)])).code === 0;
   }
 }
 

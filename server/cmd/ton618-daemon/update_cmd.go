@@ -125,6 +125,7 @@ func printUpdate(w io.Writer, u updateReport) {
 func runUpdate(args []string) int {
 	fs := flag.NewFlagSet("ton618-daemon update", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	serverFlag := fs.String("server", "", "Server URL when multiple servers are paired")
 	checkOnly := fs.Bool("check", false, "Only check; install nothing")
 	rollback := fs.Bool("rollback", false, "Go back to the previous version (<binary>.bak)")
 	asJSON := fs.Bool("json", false, "Print the result as JSON")
@@ -133,6 +134,21 @@ func runUpdate(args []string) int {
 			return 0
 		}
 		return 2
+	}
+	if !isExplicitConfig(fs) {
+		targets, matched, err := resolveServiceTargets(fs, *configPath, "", *serverFlag)
+		if err != nil {
+			return fatalf("update: %v", err)
+		}
+		if strings.TrimSpace(*serverFlag) != "" && !matched {
+			return fatalf("update: this computer is not paired with %s", *serverFlag)
+		}
+		if len(targets) > 1 {
+			return fatalf("update: multiple servers are paired; pass --server <url> (see `ton618-daemon status`)")
+		}
+		if len(targets) == 1 {
+			*configPath = targets[0].ConfigPath
+		}
 	}
 	bin, err := daemonBinaryPath()
 	if err != nil {

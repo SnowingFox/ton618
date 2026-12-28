@@ -68,9 +68,9 @@ export interface DaemonControllerLike {
     canAdopt?: CanAdoptNode,
   ): Promise<{ nodeId: string } | null>;
   /** TON-143: sign-out removes the desktop's own background service and pairing. */
-  removeService?(): Promise<void>;
+  removeService?(serverUrl?: string): Promise<void>;
   /** TON-143: leaving remote mode stops the desktop's own background service. */
-  stopService?(): Promise<void>;
+  stopService?(serverUrl?: string): Promise<void>;
 }
 
 export interface AuthManagerOptions {
@@ -498,6 +498,7 @@ export class AuthManager extends EventEmitter {
       );
     }
 
+    const previousRemoteUrl = normalizeHttpUrl(this.state.remoteUrl);
     const remoteUrlChanged = nextRemoteUrl !== this.state.remoteUrl;
     const modeChanged = input.mode !== this.state.mode;
 
@@ -519,11 +520,8 @@ export class AuthManager extends EventEmitter {
 
     if (modeChanged || remoteUrlChanged) {
       // The desktop's own service must not keep serving the old server (TON-143).
-      if (remoteUrlChanged) {
-        await this.daemonManager.removeService?.().catch(() => undefined);
-      } else if (input.mode === "local") {
-        await this.daemonManager.stopService?.().catch(() => undefined);
-      }
+      if (remoteUrlChanged) await this.daemonManager.removeService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
+      else if (input.mode === "local") await this.daemonManager.stopService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
       await this.daemonManager.stop();
       await this.onModeTransition?.(input.mode);
       if (input.mode === "remote" && this.sessionToken) {
@@ -900,7 +898,7 @@ export class AuthManager extends EventEmitter {
     this.save();
 
     await this.daemonManager.stop();
-    await this.daemonManager.removeService?.().catch((err: unknown) => {
+    await this.daemonManager.removeService?.(remote ?? undefined).catch((err: unknown) => {
       console.warn("[ton618:auth] removing the background service failed:", err);
     });
     this.emit("auth-changed");

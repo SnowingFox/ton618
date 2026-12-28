@@ -134,4 +134,64 @@ describe("DaemonManager canAdopt enforcement (TON-308)", () => {
     assert.equal(status.nodeId, "node-bob-cli");
     await dm.stop();
   });
+
+  it("scopes stopService and removeService to the desktop's active server without touching other servers", async () => {
+    const reportJson = makeCliStatusReport({
+      server: "https://beta.example",
+      nodeId: "node-beta-desktop",
+      managedBy: "desktop",
+      daemon: { pid: 6160, nodeId: "node-beta-desktop", server: "https://beta.example", connected: true },
+    });
+    const { service, commands } = fakeService([
+      { code: 0, stdout: reportJson }, // install
+      { code: 0, stdout: reportJson }, // status in stopService
+      { code: 0 }, // stop
+      { code: 0, stdout: reportJson }, // status in removeService
+      { code: 0 }, // uninstall
+    ]);
+
+    const dm = new DaemonManager("ws://127.0.0.1:8618/ws/nodes", {
+      service,
+      serviceAllowed: () => true,
+      findBinary: () => null,
+    });
+
+    await dm.connectRemote("wss://beta.example/ws/nodes", "ton_nt_beta", { nodeId: "node-beta-desktop" });
+    await dm.stopService();
+    await dm.removeService("https://beta.example");
+
+    assert.deepEqual(commands[1], ["status", "--json", "--server", "https://beta.example"]);
+    assert.deepEqual(commands[2], ["stop", "--server", "https://beta.example"]);
+    assert.deepEqual(commands[3], ["status", "--json", "--server", "https://beta.example"]);
+    assert.deepEqual(commands[4], ["uninstall", "--server", "https://beta.example"]);
+    await dm.stop();
+  });
+
+  it("refuses to stop or uninstall when status reports a different server than requested", async () => {
+    const alphaReport = makeCliStatusReport({
+      server: "https://alpha.example",
+      nodeId: "node-alpha-desktop",
+      managedBy: "desktop",
+      daemon: { pid: 7170, nodeId: "node-alpha-desktop", server: "https://alpha.example", connected: true },
+    });
+    const { service, commands } = fakeService([
+      { code: 0, stdout: alphaReport }, // status in stopService
+      { code: 0, stdout: alphaReport }, // status in removeService
+    ]);
+
+    const dm = new DaemonManager("ws://127.0.0.1:8618/ws/nodes", {
+      service,
+      serviceAllowed: () => true,
+      findBinary: () => null,
+    });
+
+    await dm.stopService("https://beta.example");
+    await dm.removeService("https://beta.example");
+
+    assert.deepEqual(commands, [
+      ["status", "--json", "--server", "https://beta.example"],
+      ["status", "--json", "--server", "https://beta.example"],
+    ]);
+    await dm.stop();
+  });
 });

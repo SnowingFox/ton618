@@ -36,8 +36,8 @@ type setupKeyRedeemResponse struct {
 }
 
 // canonicalServerURL parses raw into a normalized http(s) origin + case-preserved base path
-// (M7: scheme and host are case-insensitive; base path case is preserved; userinfo/query/fragment
-// are rejected).
+// (M7: scheme and host are case-insensitive; default ports :80/:443 are normalized away to match
+// URL parsers; base path case is preserved; userinfo/query/fragment are rejected).
 func canonicalServerURL(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -47,9 +47,23 @@ func canonicalServerURL(raw string) (string, bool) {
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
-	host := strings.ToLower(u.Host)
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", false
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	hostPort := host
+	if strings.Contains(host, ":") {
+		hostPort = "[" + host + "]"
+	}
+	if port != "" {
+		hostPort += ":" + port
+	}
 	path := strings.TrimRight(u.Path, "/")
-	return scheme + "://" + host + path, true
+	return scheme + "://" + hostPort + path, true
 }
 
 func sameServer(a, b string) bool {

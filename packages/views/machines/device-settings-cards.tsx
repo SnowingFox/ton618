@@ -10,7 +10,8 @@ import { FactRow, SettingsDrawerHeader } from "../common/settings-drawer";
 import { DeviceAddedAgain } from "./device-added-again";
 import { deviceRowView, deviceUpdateView, displayVersion, sshHostAddress } from "./add-device-model";
 import { DeviceKindBadge, DeviceStatus, deviceKindOf } from "./device-badges";
-import { deviceOfflineHint } from "./device-offline-hint";
+import { DeviceOfflineDrawerGuidance } from "./device-offline-guidance";
+import { deviceOfflineGuidance, deviceOfflineHint } from "./device-offline-hint";
 import { osLabel } from "./device-pairing";
 
 export function DeviceSheetHeader({
@@ -37,26 +38,16 @@ export function DeviceFacts({ device, editable }: { device: PairedDevice; editab
   const update = useUpdateDeviceDaemon();
   const version = deviceUpdateView(device);
   const ssh = device.kind === "ssh";
+  const guidance = ssh ? null : deviceOfflineGuidance(device);
   const hint = ssh ? null : deviceOfflineHint(device);
-  const status = deviceRowView(device, hint);
+  const status = deviceRowView(device, hint, guidance?.lastSeen);
   return (
     <>
       <FactRow label="Status">
         <DeviceStatus online={device.online} label={status.label} className="text-label" />
         {status.detail && <span className="truncate text-caption text-muted-foreground-2">{status.detail}</span>}
       </FactRow>
-      {hint && (
-        <p className="px-4 py-2.5 text-caption text-muted-foreground-1">
-          {hint.fix === "Open Ton618" ? (
-            "Open TON 618 on this computer to reconnect."
-          ) : (
-            <>
-              Run <code className="font-mono text-foreground">ton618-daemon start</code> on this computer to
-              reconnect.
-            </>
-          )}
-        </p>
-      )}
+      {guidance && <DeviceOfflineDrawerGuidance device={device} />}
       <DeviceAddedAgain device={device} className="px-4 py-2.5" />
       {ssh ? (
         <FactRow label="SSH host">
@@ -91,7 +82,7 @@ export function DeviceFacts({ device, editable }: { device: PairedDevice; editab
           )}
         </>
       )}
-      {!device.online && device.lastSeenAt && !hint?.lastSeen && (
+      {!device.online && device.lastSeenAt && !status.detail && (
         <FactRow label="Last seen">
           <span className="text-muted-foreground-1">{formatRelativeTimeAgo(device.lastSeenAt)}</span>
         </FactRow>

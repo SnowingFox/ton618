@@ -102,6 +102,9 @@ func execRunner(name string, args ...string) (string, error) {
 	return text, nil
 }
 
+// openServiceManager is overridden in tests so they never invoke real launchctl/systemctl.
+var openServiceManager = newServiceManager
+
 // newServiceManager returns the manager for this OS, or an error saying why there is none
 // (the caller then runs in the foreground).
 func newServiceManager(label string) (serviceManager, error) {
