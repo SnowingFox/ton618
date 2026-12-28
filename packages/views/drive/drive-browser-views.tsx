@@ -54,16 +54,16 @@ export function DriveCategoryIcon({
   const cat = classifyDriveEntry(entry);
   switch (cat) {
     case "folder":
-      return <Folder strokeWidth={1.6} className={className} aria-hidden="true" />;
+      return <Folder strokeWidth={1.5} className={className} aria-hidden="true" />;
     case "image":
-      return <FileImage strokeWidth={1.6} className={className} aria-hidden="true" />;
+      return <FileImage strokeWidth={1.5} className={className} aria-hidden="true" />;
     case "markdown":
     case "pdf":
-      return <FileText strokeWidth={1.6} className={className} aria-hidden="true" />;
+      return <FileText strokeWidth={1.5} className={className} aria-hidden="true" />;
     case "text":
-      return <FileCode2 strokeWidth={1.6} className={className} aria-hidden="true" />;
+      return <FileCode2 strokeWidth={1.5} className={className} aria-hidden="true" />;
     default:
-      return <File strokeWidth={1.6} className={className} aria-hidden="true" />;
+      return <File strokeWidth={1.5} className={className} aria-hidden="true" />;
   }
 }
 
@@ -83,7 +83,7 @@ export function DriveBrowserSkeleton({ mode }: { mode: DriveViewMode }): React.J
       <div data-slot="drive-grid-skeleton" aria-hidden="true" className="flex flex-col gap-3 p-3">
         <div className="flex flex-col gap-0.5">
           {Array.from({ length: 3 }, (_, i) => (
-            <div key={i} className="flex h-[34px] items-center gap-2.5 px-2">
+            <div key={i} className="flex h-8 items-center gap-2.5 px-2.5">
               <Skeleton className="size-3.5 shrink-0 rounded-full" />
               <Skeleton className="h-3 rounded-full" style={{ width: `${[42, 34, 50][i]}%` }} />
               <Skeleton className="ml-auto h-2.5 w-10 rounded-full" />
@@ -217,7 +217,7 @@ export function DriveBrowserBody({
   if (viewMode === "grid") {
     const { folders, files } = partitionDriveEntries(entries);
     return (
-      <div className="flex flex-col gap-3 px-2.5 py-2">
+      <div className="flex flex-col gap-3 px-2 py-2">
         {folders.length > 0 && (
           <div
             data-slot="drive-folder-grid"
@@ -228,29 +228,40 @@ export function DriveBrowserBody({
               const isVirtual = isVirtualOwnerUploadsEntry(entry);
               const displayName = driveEntryDisplayName(entry);
               const countLabel = formatDriveFolderCount(entry.itemCount);
+              const meta = [
+                countLabel || "Folder",
+                entry.updatedAt ? formatRelativeTime(entry.updatedAt) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ");
               return (
                 <div
                   key={entry.id}
                   data-slot="drive-folder-row"
                   data-owner-uploads={isOwnerFolder ? "true" : undefined}
-                  className="group relative flex h-[34px] items-center rounded-md pr-1.5 transition-colors duration-100 hover:bg-row-hover"
+                  className="group relative flex h-8 items-center rounded-md transition-colors duration-100 hover:bg-row-hover"
                 >
                   <Pressable
                     type="button"
                     onClick={() => onOpenFolder(entry.path)}
                     title={isOwnerFolder ? `${displayName} (owner/)` : entry.path}
-                    className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-normal text-foreground outline-none"
+                    className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-foreground outline-none"
                   >
-                    <Folder strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                    <Folder strokeWidth={1.5} className="size-[15px] shrink-0 text-muted-foreground-2" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">
                       {trimmedQuery ? entry.path : displayName}
                     </span>
-                    <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
-                      {countLabel || (entry.updatedAt ? formatRelativeTime(entry.updatedAt) : "")}
+                    <span
+                      className={cn(
+                        "shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums",
+                        !isVirtual && "group-hover:hidden group-focus-within:hidden",
+                      )}
+                    >
+                      {meta}
                     </span>
                   </Pressable>
                   {!isVirtual && (
-                    <div className="shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                    <div className="hidden shrink-0 items-center pr-1.5 group-focus-within:flex group-hover:flex">
                       <EntryActionMenu
                         captainId={captainId}
                         entry={entry}
@@ -359,7 +370,7 @@ export function DriveBrowserBody({
   return (
     <div
       data-slot="drive-list"
-      className="flex flex-col gap-0.5 px-2.5 py-2"
+      className="flex flex-col gap-0.5 px-2 py-2"
     >
       {entries.map((entry) => {
         const cat = classifyDriveEntry(entry);
@@ -368,6 +379,21 @@ export function DriveBrowserBody({
         const isVirtual = isVirtualOwnerUploadsEntry(entry);
         const displayName = driveEntryDisplayName(entry);
         const countLabel = isFolder ? formatDriveFolderCount(entry.itemCount) : "";
+        const relTime = entry.updatedAt ? formatRelativeTime(entry.updatedAt) : "";
+        const meta = isFolder
+          ? [countLabel || "Folder", relTime].filter(Boolean).join(" · ")
+          : [
+              formatDriveBytes(entry.sizeBytes),
+              entry.version > 1 ? `v${entry.version}` : "",
+              relTime,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+        const tooltip = isOwnerFolder
+          ? `${displayName} (owner/)`
+          : entry.authorName
+            ? `${entry.path} · ${entry.authorName}`
+            : entry.path;
         const thumbSrc =
           cat === "image"
             ? api.driveFileUrl(captainId, entry.path, {
@@ -380,13 +406,13 @@ export function DriveBrowserBody({
             key={entry.id}
             data-slot="drive-list-row"
             data-owner-uploads={isOwnerFolder ? "true" : undefined}
-            className="group flex min-h-[34px] items-center gap-2 rounded-md px-2 py-1 transition-colors duration-100 hover:bg-row-hover"
+            className="group flex h-8 items-center rounded-md transition-colors duration-100 hover:bg-row-hover"
           >
             <Pressable
               type="button"
               onClick={() => (isFolder ? onOpenFolder(entry.path) : onOpenFile(entry.path))}
-              title={isOwnerFolder ? `${displayName} (owner/)` : entry.path}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none"
+              title={tooltip}
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left outline-none"
             >
               {thumbSrc ? (
                 <img
@@ -394,44 +420,28 @@ export function DriveBrowserBody({
                   alt=""
                   loading="lazy"
                   decoding="async"
-                  className="size-5 shrink-0 rounded-[4px] border-[0.5px] border-border-1 object-cover"
+                  className="size-4 shrink-0 rounded-[3px] border-[0.5px] border-border-1 object-cover"
                 />
               ) : (
                 <DriveCategoryIcon entry={entry} className="size-[15px] shrink-0 text-muted-foreground-2" />
               )}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] leading-4 font-normal text-foreground">
-                    {trimmedQuery ? entry.path : displayName}
-                  </span>
-                  {!isFolder && entry.version > 1 && (
-                    <span className="shrink-0 rounded-[4px] bg-secondary px-1 py-px font-mono text-[10px] leading-none text-muted-foreground-2 tabular-nums">
-                      v{entry.version}
-                    </span>
-                  )}
-                </div>
-                {isOwnerFolder ? (
-                  <div className="truncate font-mono text-[11px] text-muted-foreground-3">
-                    owner/
-                  </div>
-                ) : entry.authorName ? (
-                  <div className="truncate text-[11px] text-muted-foreground-3">
-                    {entry.authorName}
-                  </div>
-                ) : null}
-              </div>
-              <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
-                {isFolder ? countLabel || "Folder" : formatDriveBytes(entry.sizeBytes)}
+              <span className="min-w-0 flex-1 truncate text-[13px] font-normal text-foreground">
+                {trimmedQuery ? entry.path : displayName}
               </span>
-              {entry.updatedAt && (
-                <span className="hidden shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums sm:inline">
-                  {formatRelativeTime(entry.updatedAt)}
+              {meta && (
+                <span
+                  className={cn(
+                    "shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums",
+                    !isVirtual && "group-hover:hidden group-focus-within:hidden",
+                  )}
+                >
+                  {meta}
                 </span>
               )}
             </Pressable>
 
             {!isVirtual && (
-              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+              <div className="hidden shrink-0 items-center gap-0.5 pr-1.5 group-focus-within:flex group-hover:flex">
                 {!isFolder && (
                   <Button
                     type="button"
@@ -440,9 +450,9 @@ export function DriveBrowserBody({
                     aria-label={`Copy link for ${entry.name}`}
                     title="Copy link"
                     onClick={() => void onCopyLink(entry)}
-                    className="size-6 [&_svg:not([class*='size-'])]:size-3"
+                    className="size-6 text-muted-foreground-2 hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5"
                   >
-                    <Link2 />
+                    <Link2 strokeWidth={1.5} />
                   </Button>
                 )}
                 <EntryActionMenu

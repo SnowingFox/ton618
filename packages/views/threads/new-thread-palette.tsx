@@ -30,15 +30,15 @@ import {
   ModelName,
   Pressable,
   Skeleton,
-  Textarea,
   cn,
   toast,
 } from "@ton618/ui";
 import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { resolveModelProviderLogo } from "../common/format";
-import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
-import { usePastedDraft } from "../composer/use-pasted-draft";
+import { InlinePasteTextarea } from "../composer/inline-paste-chip";
+import { UnsavedDraftNote } from "../composer/pasted-card";
+import { useInputCaret, usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
 import { deviceTargetId } from "../machines/device-pairing";
 import { AddDeviceDialog } from "../machines/devices-section";
@@ -125,19 +125,16 @@ function NewThreadPaletteBody({
 
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
-  const { draft, typed, cards, edit, setTyped, ...pasted } = usePastedDraft(draftKey);
+  const { draft, display, pasteTokens, edit, setDisplay, ...pasted } = usePastedDraft(draftKey);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
+  const { focusAt, clearPending } = useInputCaret(inputRef, display, { scrollToBottom: true });
   const showAsText = useStableCallback((id: string) => {
-    pasted.showAsText(id);
-    // At once: the clicked button goes away, and the dialog would take the focus.
-    inputRef.current?.focus();
-    // The caret once the text is in the box, so that it stands behind it and in view.
-    window.requestAnimationFrame(() => {
-      const el = inputRef.current;
-      if (!el) return;
-      el.setSelectionRange(el.value.length, el.value.length);
-      el.scrollTop = el.scrollHeight;
-    });
+    const caretAfter = pasted.showAsText(id);
+    focusAt(caretAfter);
+  });
+  const removePaste = useStableCallback((id: string) => {
+    const caretAfter = pasted.removeCard(id);
+    focusAt(caretAfter);
   });
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -281,27 +278,36 @@ function NewThreadPaletteBody({
         <span className="text-foreground">New thread</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3 empty:hidden">
-        <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
-        {pasted.unsaved && <UnsavedDraftNote />}
-      </div>
+      {pasted.unsaved && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+          <UnsavedDraftNote />
+        </div>
+      )}
 
-      <Textarea
-        ref={inputRef}
+      <InlinePasteTextarea
+        inputRef={inputRef}
         autoFocus
-        value={typed}
-        onChange={(e) => setTyped(e.target.value, e.target.selectionStart)}
-        onPaste={pasted.onPaste}
+        value={display}
+        pasteTokens={pasteTokens}
+        onChange={(next, caret) => { clearPending(); setDisplay(next, caret); }}
+        onPaste={(e) => {
+          const caretAfter = pasted.onPaste(e);
+          if (caretAfter !== undefined) focusAt(caretAfter);
+        }}
         onKeyDown={(e) => {
           pasted.onKeyDown(e);
+          if (e.defaultPrevented) return;
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void start();
           }
         }}
+        onExpandPaste={showAsText}
+        onRemovePaste={removePaste}
         placeholder="Ask anything"
-        aria-label="Message"
+        ariaLabel="Message"
         rows={4}
+        backdropClassName="px-4 py-3 text-label"
         className="block field-sizing-fixed min-h-28 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-label text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:min-h-40"
       />
 

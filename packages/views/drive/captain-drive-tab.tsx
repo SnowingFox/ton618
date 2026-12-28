@@ -72,7 +72,6 @@ export function CaptainDriveTab({
     null,
   );
   const [viewMode, setViewMode] = React.useState<DriveViewMode>("list");
-  const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [newFolderOpen, setNewFolderOpen] = React.useState(false);
   const [newFolderName, setNewFolderName] = React.useState("");
@@ -95,7 +94,6 @@ export function CaptainDriveTab({
       setSelectedPath(null);
       setSelectedVersion(null);
       setSearchQuery("");
-      setSearchOpen(false);
     }
     if (!initialPath) return;
     const clean = initialPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -365,13 +363,6 @@ export function CaptainDriveTab({
             onNavigateDir={(dirPath) => {
               setCurrentDir(dirPath);
               setSearchQuery("");
-            }}
-            searchOpen={searchOpen}
-            onToggleSearch={() => {
-              setSearchOpen((v) => {
-                if (v) setSearchQuery("");
-                return !v;
-              });
             }}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}

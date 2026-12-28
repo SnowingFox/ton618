@@ -10,8 +10,10 @@ import { isMachineAsleep, machineStatusMeta, resolveDisplayStatus } from "../mac
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { botOverviewSections, isThreadAwaitingOwner } from "./issue-model";
-import { useOutcomeDecisions } from "./outcomes-tab";
+import { useCaptainOutcomes, useOutcomeDecisions } from "./outcomes-tab";
 import { panelAddMenuEntries, type PanelAddMenuInput, type PanelAddMenuPage } from "./panel-add-menu-model";
+import { PanelHomeOutcomeList } from "./panel-home-outcomes";
+import { PanelHomeSection } from "./panel-home-section";
 import { PanelSearch } from "./panel-search";
 import { dynamicTabLabel, type PanelSearchItem, type SearchScope } from "./panel-search-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
@@ -21,23 +23,22 @@ import type { WorkspacePanelTabId } from "./workspace-panel-store";
 
 const META = {
   ...TAB_META,
-  browser: { label: "Browser", Icon: Globe },
-  shell: { label: "Terminal", Icon: SquareTerminal },
-  files: { label: "Files", Icon: Files },
-  preview: { label: "Preview", Icon: Globe },
-  desktop: { label: "Desktop", Icon: Monitor },
-  thread: { label: "New side thread", Icon: Plus },
-  threads: { label: "Threads", Icon: MessagesSquare },
-  devices: { label: "Devices", Icon: Server },
-  views: { label: "Everything else", Icon: Search },
+  browser: { label: "Browser", ariaLabel: "Browser", Icon: Globe },
+  shell: { label: "Terminal", ariaLabel: "Terminal", Icon: SquareTerminal },
+  files: { label: "Files", ariaLabel: "Files", Icon: Files },
+  preview: { label: "Preview", ariaLabel: "Preview", Icon: Globe },
+  desktop: { label: "Desktop", ariaLabel: "Desktop", Icon: Monitor },
+  thread: { label: "Thread", ariaLabel: "New side thread", Icon: Plus },
+  threads: { label: "Threads", ariaLabel: "Threads", Icon: MessagesSquare },
+  devices: { label: "Devices", ariaLabel: "Devices", Icon: Server },
+  views: { label: "Everything else", ariaLabel: "Everything else", Icon: Search },
 };
 
-/** Unified Capy 0.13.1 vertical list order (TON-607); only items relevant to the thread/captain render. */
-const UNIFIED_ITEMS = [
-  "browser",
-  "shell",
-  "files",
-  "thread",
+/** Horizontal ToolsRow matching Capy's + New tab DOM (TON-609). */
+const TOOL_ITEMS = ["browser", "shell", "files", "thread"] as const;
+
+/** Vertical link rows inside the collapsible More section (TON-609). */
+const MORE_ITEMS = [
   "threads",
   "devices",
   "prs",
@@ -81,9 +82,9 @@ function Notice({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
     <Pressable
       onClick={onOpen}
-      className="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-row-hover"
+      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-secondary"
     >
-      <AlertCircle className="size-[15px] shrink-0 text-foreground/80" strokeWidth={1.6} aria-hidden />
+      <AlertCircle className="size-4 shrink-0 text-foreground/80" strokeWidth={1.6} aria-hidden />
       <span className="truncate">{label}</span>
     </Pressable>
   );
@@ -96,8 +97,8 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   if (!machine) return null;
   const status = resolveDisplayStatus(machine);
   return (
-    <div className="flex h-[34px] items-center gap-2.5 px-2 text-caption text-muted-foreground-2">
-      <Server aria-hidden strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
+    <div className="flex h-8 items-center gap-2 px-2 text-caption text-muted-foreground-2">
+      <Server aria-hidden strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate">{machine.name}</span>
       {canEdit && (isMachineAsleep(status) || status === "error") ? (
         <Button variant="ghost" size="xs" disabled={wake.isPending} onClick={() => wake.mutate(machine.id, {
@@ -109,7 +110,7 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   );
 }
 
-/** The page behind "+": search, and a clean unified vertical list of everything this panel can open (TON-607). */
+/** The page behind "+": search, horizontal ToolsRow, Outcomes (when populated), and collapsible More section (TON-609). */
 export function PanelHome(props: PanelHomeProps) {
   const { threadId, thread, isBot, stream, prs, onOpen, onNewThread, pending } = props;
   const nav = useNavigation();
@@ -137,54 +138,116 @@ export function PanelHome(props: PanelHomeProps) {
   actions.set("devices", () => nav.push("/devices"));
   actions.set("views", () => setScope("views"));
 
+  const canShowOutcomes = Boolean(isBot && actions.has("outcomes"));
+  const outcomes = useCaptainOutcomes(threadId, canShowOutcomes, false);
+  const showOutcomesSection =
+    canShowOutcomes &&
+    !(outcomes.query.error && !outcomes.query.data) &&
+    (outcomes.query.isLoading || outcomes.open.length > 0);
+
   const views: PanelSearchItem[] = entries.map(({ id, count, open }) => ({
     key: id, label: META[id].label, detail: [count, open && "Open"].filter(Boolean).join(" · "), open: actions.get(id)!,
   }));
   for (const id of ["overview", "devices", "thread", "browser"] as const) {
     const open = actions.get(id);
-    if (open && !views.some((v) => v.key === id)) views.push({ key: id, label: META[id].label, open });
+    if (open && !views.some((v) => v.key === id)) {
+      const entry = META[id];
+      views.push({ key: id, label: "ariaLabel" in entry ? entry.ariaLabel : entry.label, open });
+    }
   }
   for (const tab of props.visibleTabs) {
     const label = dynamicTabLabel(tab, queryClient);
     if (label) views.push({ key: tab, label, detail: "Open", open: () => props.onSelect(tab) });
   }
 
+  const tools = TOOL_ITEMS.filter((id) => actions.has(id));
+  const moreItems = MORE_ITEMS.filter((id) => {
+    if (!actions.has(id)) return false;
+    if (id === "outcomes" && showOutcomesSection) return false;
+    return true;
+  });
+
   return (
     <div data-slot="panel-home" className={PANEL_HOME_LAYOUT}>
       <PanelSearch threadId={threadId} autoFocus views={views} prs={prs} scope={scope} onScope={setScope}>
-        <nav
-          aria-label="Workspace actions"
-          data-slot="panel-home-list"
-          className="flex flex-col gap-0.5 pt-0.5"
-        >
+        <div className="@container/newtab flex flex-col gap-2">
           {isBot ? <Attention captainId={threadId} onOpen={() => onOpen("overview")} /> :
             (pending || (thread && isThreadAwaitingOwner(thread.status))) && (
               <Notice label={pending?.label || "Needs you"} onOpen={pending?.onJump ?? (() => onOpen("overview"))} />
             )}
-          {UNIFIED_ITEMS.map((id) => {
-            const open = actions.get(id);
-            if (!open) return null;
-            const { Icon, label } = META[id];
-            const count = counts.get(id);
-            return (
-              <Pressable
-                key={id}
-                data-page={id}
-                onClick={open}
-                className="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover"
-              >
-                <Icon aria-hidden className="size-[15px] shrink-0 stroke-[1.6] text-muted-foreground-2" />
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                {count !== undefined && count > 0 && (
-                  <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
-                    {count}
-                  </span>
-                )}
-              </Pressable>
-            );
-          })}
+
+          {tools.length > 0 && (
+            <div
+              role="toolbar"
+              aria-label="Open a tab"
+              data-slot="panel-home-tools"
+              className="flex h-8 max-w-109 items-center gap-1"
+            >
+              {tools.map((id) => {
+                const open = actions.get(id)!;
+                const entry = META[id];
+                const { Icon, label } = entry;
+                const ariaLabel = "ariaLabel" in entry ? entry.ariaLabel : label;
+                return (
+                  <Pressable
+                    key={id}
+                    data-page={id}
+                    aria-label={ariaLabel}
+                    title={ariaLabel}
+                    onClick={open}
+                    className="relative flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-normal whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset @max-[30rem]/newtab:px-1 @max-[30rem]/newtab:text-xs @max-[22rem]/newtab:w-8"
+                  >
+                    <span className="relative flex shrink-0 [&_svg]:size-4">
+                      <Icon aria-hidden strokeWidth={1.6} />
+                    </span>
+                    <span className="@max-[22rem]/newtab:hidden">{label}</span>
+                  </Pressable>
+                );
+              })}
+            </div>
+          )}
+
+          {showOutcomesSection && (
+            <PanelHomeOutcomeList
+              outcomes={outcomes.open}
+              isLoading={outcomes.query.isLoading}
+              onOpen={props.onOutcome}
+            />
+          )}
+
+          {moreItems.length > 0 && (
+            <PanelHomeSection data-slot="panel-home-more" label="More" empty={false}>
+              <nav aria-label="More workspace views" data-slot="panel-home-list" className="flex flex-col">
+                {moreItems.map((id) => {
+                  const open = actions.get(id)!;
+                  const { Icon, label } = META[id];
+                  const count = counts.get(id);
+                  return (
+                    <Pressable
+                      key={id}
+                      data-page={id}
+                      data-pane-row=""
+                      onClick={open}
+                      className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
+                    >
+                      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground-2">
+                        <Icon aria-hidden strokeWidth={1.6} className="size-4" />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      {count !== undefined && count > 0 && (
+                        <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+                          {count}
+                        </span>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </nav>
+            </PanelHomeSection>
+          )}
+
           <BoundMachine machineId={props.machineId} targetId={thread?.targetId} canEdit={props.canEdit} />
-        </nav>
+        </div>
       </PanelSearch>
     </div>
   );

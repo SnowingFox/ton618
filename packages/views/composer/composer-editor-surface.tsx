@@ -2,8 +2,10 @@ import * as React from "react";
 import type { TurnAttachment } from "@ton618/core";
 import { AutoHeight, Textarea, cn } from "@ton618/ui";
 import type { ComposerTextSegment } from "./composer-logic";
+import { ComposerPasteChip, InlinePasteOverlay } from "./inline-paste-chip";
 import { ComposerMentionChip } from "./mention-chip";
 import { MentionHoverCard } from "./mention-hover-card";
+import type { InlinePasteToken } from "./paste-tokens";
 
 export interface ComposerEditorSurfaceProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -11,6 +13,9 @@ export interface ComposerEditorSurfaceProps {
   placeholder: string;
   autoFocus: boolean;
   attachments: readonly TurnAttachment[];
+  pasteTokens?: readonly InlinePasteToken[];
+  onExpandPaste?: (id: string) => void;
+  onRemovePaste?: (id: string) => void;
   segments: readonly ComposerTextSegment[];
   hasHighlightedTokens: boolean;
   menusOpen: boolean;
@@ -26,6 +31,9 @@ export function ComposerEditorSurface({
   placeholder,
   autoFocus,
   attachments,
+  pasteTokens = [],
+  onExpandPaste,
+  onRemovePaste,
   segments,
   hasHighlightedTokens,
   menusOpen,
@@ -38,6 +46,7 @@ export function ComposerEditorSurface({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
   const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
+  const [hoveredPasteId, setHoveredPasteId] = React.useState<string | null>(null);
   const [mentionHover, setMentionHover] = React.useState<{
     att: TurnAttachment;
     rect: DOMRect;
@@ -181,6 +190,16 @@ export function ComposerEditorSurface({
                   : undefined;
               return seg.kind === "text" ? (
                 <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              ) : seg.kind === "paste" ? (
+                <ComposerPasteChip
+                  key={seg.pasteId}
+                  pasteId={seg.pasteId}
+                  text={seg.text}
+                  lost={seg.lost}
+                  lostOnReload={seg.lostOnReload}
+                  tokenIndex={idx}
+                  hovered={hoveredPasteId === seg.pasteId || hoveredTokenIndex === idx}
+                />
               ) : seg.kind === "mention" && chipAttachment ? (
                 <ComposerMentionChip
                   key={idx}
@@ -210,6 +229,17 @@ export function ComposerEditorSurface({
             })}
             {value.endsWith("\n") ? "​" : null}
           </div>
+        )}
+
+        {pasteTokens.length > 0 && onExpandPaste && onRemovePaste && (
+          <InlinePasteOverlay
+            backdropRef={backdropRef}
+            tokens={pasteTokens}
+            scrollTop={scrollTop}
+            onExpand={onExpandPaste}
+            onRemove={onRemovePaste}
+            onHoverId={setHoveredPasteId}
+          />
         )}
 
         <Textarea
