@@ -24,8 +24,7 @@ export function needsAttention(status: ThreadStatus): boolean {
   return (
     status === "awaiting_approval" ||
     status === "awaiting_plan" ||
-    status === "awaiting_question" ||
-    status === "error"
+    status === "awaiting_question"
   );
 }
 

@@ -175,13 +175,10 @@ export function MainSidebar({
     myThreadsQuery.isPending ||
     (projectsQuery.isPending && !bootstrapQuery.data?.projects);
 
-  const fleetBadge = fleetQuery.data
-    ? fleetQuery.data.needsAttentionCount > 0
-      ? { value: fleetQuery.data.needsAttentionCount, strong: true }
-      : fleetQuery.data.workingCount > 0
-        ? { value: fleetQuery.data.workingCount, strong: false }
-        : null
-    : null;
+  const fleetWorkingCount =
+    fleetQuery.data && fleetQuery.data.workingCount > 0
+      ? fleetQuery.data.workingCount
+      : null;
 
   const handlePinToggle = (thread: Thread) => {
     updateThread.mutate(
@@ -366,7 +363,7 @@ export function MainSidebar({
           {SIDEBAR_PRIMARY_NAV.map((item) => {
             const Icon = item.icon;
             const active = item.match(nav.pathname);
-            const badge = item.to === "/fleet" ? fleetBadge : null;
+            const badge = item.to === "/fleet" ? fleetWorkingCount : null;
             return (
               <AppLink
                 key={item.to}
@@ -381,17 +378,12 @@ export function MainSidebar({
               >
                 <Icon className="size-3.5 shrink-0" />
                 <span className="truncate">{item.label}</span>
-                {badge && (
+                {badge !== null && (
                   <span
-                    title={badge.strong ? "Need you" : "Working"}
-                    className={cn(
-                      "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
-                      badge.strong
-                        ? "bg-foreground text-background"
-                        : "bg-secondary text-muted-foreground-1",
-                    )}
+                    title="Working"
+                    className="ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] leading-none font-medium text-muted-foreground-1 tabular-nums"
                   >
-                    {badge.value}
+                    {badge}
                   </span>
                 )}
               </AppLink>

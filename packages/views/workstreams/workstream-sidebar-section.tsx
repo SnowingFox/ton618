@@ -13,7 +13,7 @@ import { Pressable,
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { CaptainRowSkeleton } from "../captains/captain-sidebar-section";
-import { plainPreview } from "../captains/fleet-shared";
+import { needsAttention, plainPreview } from "../captains/fleet-shared";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { AppLink, useNavigation, workstreamRoutePath } from "../navigation";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
@@ -106,7 +106,7 @@ export function SidebarWorkstreamsSection({
 
 function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active: boolean; onNavigate?: () => void }) {
   const working = ws.status === "running";
-  const waitingOnYou = ws.status === "awaiting_approval" || ws.status === "awaiting_plan" || ws.status === "awaiting_question";
+  const waitingOnYou = needsAttention(ws.status);
   const needsYou = ws.needsYou || waitingOnYou;
   const name = ws.title || "Workstream";
   const preview = plainPreview(ws.preview);

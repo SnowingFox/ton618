@@ -24,7 +24,7 @@ import { AppLink, captainRoutePath, useNavigation } from "../navigation";
 import { ThreadOverflowMenu, type ThreadMenuHandle } from "../thread/thread-overflow-menu";
 import { CaptainAvatar } from "./captain-avatar";
 import { sidebarCaptains } from "./captain-order";
-import { plainPreview } from "./fleet-shared";
+import { needsAttention, plainPreview } from "./fleet-shared";
 import { openNewCaptainDialog } from "./captain-dialog-store";
 
 /** Which rows were open, saved by versions before TON-498. */
@@ -49,10 +49,7 @@ export function CaptainRow({
   onNavigate,
 }: CaptainRowProps): React.JSX.Element {
   const working = captain.status === "running";
-  const waitingOnYou =
-    captain.status === "awaiting_approval" ||
-    captain.status === "awaiting_plan" ||
-    captain.status === "awaiting_question";
+  const waitingOnYou = needsAttention(captain.status);
   const needsYou = captain.needsYou || waitingOnYou;
   const crewCount = Math.max(captain.crewCount ?? 0, crew.length);
   const openCrew = Math.max(
@@ -259,7 +256,7 @@ export function SidebarCaptainsSection({
     return map;
   }, [threads]);
 
-  const needsYouCount = captains.filter((c) => c.needsYou).length;
+  const needsYouCount = captains.filter((c) => c.needsYou || needsAttention(c.status)).length;
 
   return (
     <div data-slot="sidebar-captains" className="flex flex-col gap-0.5">

@@ -14,7 +14,6 @@ import { Pressable,
   SettingsSection,
   Skeleton,
   TextShimmer,
-  cn,
 } from "@ton618/ui";
 import {
   formatCostUsd,
@@ -30,15 +29,13 @@ import {
   FleetStatusGlyph,
   fleetBucketOf,
   plainPreview,
-  type FleetBucket,
 } from "./fleet-shared";
 
-type FleetFilter = "all" | FleetBucket | "needs-you";
+type FleetFilter = "all" | "working" | "waiting" | "idle";
 
 const FILTERS: readonly { id: FleetFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "working", label: "Working" },
-  { id: "needs-you", label: "Needs you" },
   { id: "waiting", label: "Waiting" },
   { id: "idle", label: "Idle" },
 ];
@@ -58,20 +55,22 @@ export function FleetPage(): React.JSX.Element {
   const threads = React.useMemo(() => {
     const list = [...(summary?.threads ?? [])];
     list.sort((a, b) => {
-      const rank = (t: FleetThreadStatus) =>
-        t.needsAttention ? 0 : t.status === "running" ? 1 : 2;
+      const rank = (t: FleetThreadStatus) => {
+        const bucket = fleetBucketOf(t.status);
+        if (bucket === "working") return 0;
+        if (bucket === "waiting") return 1;
+        return 2;
+      };
       const r = rank(a) - rank(b);
       if (r !== 0) return r;
       return Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt);
     });
     return list.filter((t) => {
       if (filter === "all") return true;
-      if (filter === "needs-you") return t.needsAttention;
       return fleetBucketOf(t.status) === filter;
     });
   }, [summary, filter]);
 
-  const attention = (summary?.threads ?? []).filter((t) => t.needsAttention);
   const tasks = summary?.activeTasks ?? [];
 
   return (
@@ -88,9 +87,9 @@ export function FleetPage(): React.JSX.Element {
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Counts */}
-          <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <section className="grid grid-cols-3 gap-2.5 sm:grid-cols-3">
             {fleetQuery.isLoading ? (
-              Array.from({ length: 4 }, (_, i) => (
+              Array.from({ length: 3 }, (_, i) => (
                 <Skeleton key={i} className="h-[70px] rounded-[var(--radius-card)]" />
               ))
             ) : (
@@ -101,14 +100,6 @@ export function FleetPage(): React.JSX.Element {
                   icon={<DotGridLoader size={9} label="Working" className="text-foreground/70" />}
                   onClick={() => setFilter(filter === "working" ? "all" : "working")}
                   active={filter === "working"}
-                />
-                <FleetStat
-                  label="Needs you"
-                  value={summary?.needsAttentionCount ?? 0}
-                  emphasis
-                  icon={<span className="size-1.5 rounded-full bg-foreground" />}
-                  onClick={() => setFilter(filter === "needs-you" ? "all" : "needs-you")}
-                  active={filter === "needs-you"}
                 />
                 <FleetStat
                   label="Waiting"
@@ -127,26 +118,6 @@ export function FleetPage(): React.JSX.Element {
               </>
             )}
           </section>
-
-          {/* Needs you */}
-          {attention.length > 0 && (
-            <SettingsSection title="Needs you" count={attention.length}>
-              <SettingsCard>
-                {attention.map((t) => {
-                  const selfCaptain = captainsById.get(t.threadId);
-                  return (
-                    <FleetThreadRow
-                      key={t.threadId}
-                      thread={t}
-                      captain={t.captainId ? captainsById.get(t.captainId) : undefined}
-                      selfCaptain={selfCaptain}
-                      showPreview
-                    />
-                  );
-                })}
-              </SettingsCard>
-            </SettingsSection>
-          )}
 
           {/* Captains */}
           <SettingsSection title="Captains" count={summary?.captains.length ?? 0}>
@@ -246,13 +217,11 @@ function FleetThreadRow({
   captain,
   selfCaptain,
   isCaptain = false,
-  showPreview = false,
 }: {
   thread: FleetThreadStatus;
   captain?: CaptainCard;
   selfCaptain?: CaptainCard;
   isCaptain?: boolean;
-  showPreview?: boolean;
 }): React.JSX.Element {
   const meta = getThreadStatusMeta(thread.status);
   const to = selfCaptain
@@ -285,9 +254,7 @@ function FleetThreadRow({
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
           <HarnessLogo harness={thread.harness} size={10} />
-          <span className={cn("shrink-0", thread.needsAttention && "font-medium text-foreground")}>
-            {meta.label}
-          </span>
+          <span className="shrink-0">{meta.label}</span>
           {thread.targetName && (
             <span className="min-w-0 truncate">· {thread.targetName}</span>
           )}
@@ -300,11 +267,6 @@ function FleetThreadRow({
             </span>
           )}
         </span>
-        {(showPreview || thread.needsAttention) && thread.lastPreview && (
-          <span className="line-clamp-2 text-caption text-muted-foreground-1">
-            {plainPreview(thread.lastPreview)}
-          </span>
-        )}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
         <span className="text-micro text-muted-foreground-3 tabular-nums">
@@ -334,9 +296,6 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
     >
       <span className="relative shrink-0">
         <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={36} />
-        {captain.needsYou && (
-          <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-card" />
-        )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
@@ -351,7 +310,6 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
         <span className="mt-1 flex items-center gap-2 text-micro text-muted-foreground-2 tabular-nums">
           <span>{captain.crewCount} crew</span>
           {captain.openCrewCount > 0 && <span>· {captain.openCrewCount} active</span>}
-          {captain.needsYou && <span className="font-medium text-foreground">· Needs you</span>}
           <span className="ml-auto text-muted-foreground-3">
             {formatRelativeTime(captain.lastActivityAt)}
           </span>

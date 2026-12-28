@@ -23,16 +23,11 @@ import (
 
 const staleTaskGraceWindow = 10 * time.Minute
 
+// threadNeedsAttention reports whether a thread is actively waiting on a person.
+// Errored threads are not counted so old failures do not stay marked "Needs you"
+// or "Crew needs you" indefinitely (TON-591).
 func threadNeedsAttention(st protocol.ThreadStatus) bool {
-	switch st {
-	case protocol.ThreadStatusAwaitingApproval,
-		protocol.ThreadStatusAwaitingQuestion,
-		protocol.ThreadStatusAwaitingPlan,
-		protocol.ThreadStatusError:
-		return true
-	default:
-		return false
-	}
+	return threadIsWaiting(st)
 }
 
 func threadIsWaiting(st protocol.ThreadStatus) bool {
