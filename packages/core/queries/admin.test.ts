@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { isAdminPrincipal, ledgerCursor, nextPageCursor, runCursor, timeCursor } from "./admin";
+import {
+  canOpenAdmin,
+  isAdminPrincipal,
+  isOperatorPrincipal,
+  ledgerCursor,
+  nextPageCursor,
+  runCursor,
+  timeCursor,
+} from "./admin";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
 
 describe("admin cursors", () => {
@@ -32,6 +40,46 @@ describe("admin gating", () => {
     assert.equal(isAdminPrincipal({ kind: "user", workspaceId: "w", role: "member" }), false);
     assert.equal(isAdminPrincipal({ kind: "node", workspaceId: "w" }), false);
     assert.equal(isAdminPrincipal(undefined), false);
+  });
+
+  it("canOpenAdmin hides /admin from 1-person personal non-operators and regular members", () => {
+    // 1-person personal workspace owner (non-operator) -> hidden
+    assert.equal(
+      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: false, workspaceKind: "personal", workspaceMemberCount: 1 }),
+      false,
+    );
+    // Regular team member -> hidden
+    assert.equal(
+      canOpenAdmin({ kind: "user", workspaceId: "w", role: "member", operator: false, workspaceKind: "team", workspaceMemberCount: 5 }),
+      false,
+    );
+    // Team workspace admin / owner (non-operator) -> visible, not operator
+    assert.equal(
+      canOpenAdmin({ kind: "user", workspaceId: "w", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 3 }),
+      true,
+    );
+    assert.equal(
+      isOperatorPrincipal({ kind: "user", workspaceId: "w", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 3 }),
+      false,
+    );
+    // Multi-member personal workspace owner -> visible
+    assert.equal(
+      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: false, workspaceKind: "personal", workspaceMemberCount: 2 }),
+      true,
+    );
+    // Server operator even in a 1-person personal workspace -> visible and operator
+    assert.equal(
+      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: true, workspaceKind: "personal", workspaceMemberCount: 1 }),
+      true,
+    );
+    assert.equal(
+      isOperatorPrincipal({ kind: "user", workspaceId: "w", role: "owner", operator: true, workspaceKind: "personal", workspaceMemberCount: 1 }),
+      true,
+    );
+    // Local owner -> visible and operator
+    assert.equal(canOpenAdmin({ kind: "local_owner", workspaceId: "w" }), true);
+    assert.equal(isOperatorPrincipal({ kind: "local_owner", workspaceId: "w" }), true);
+    assert.equal(canOpenAdmin(undefined), false);
   });
 });
 

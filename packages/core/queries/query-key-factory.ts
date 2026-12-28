@@ -2,6 +2,7 @@ import type {
   AdminEventsQuery,
   AdminRange,
   AdminRunsQuery,
+  AdminUsageOverviewQuery,
   AuditLogQuery,
   BillingUsageQuery,
   GatewayRequestsQuery,
@@ -283,6 +284,8 @@ export const queryKeys = {
   admin: {
     all: ["admin"] as const,
     overview: (range: AdminRange) => ["admin", "overview", range] as const,
+    usageOverview: (q: AdminUsageOverviewQuery) =>
+      ["admin", "usage-overview", q.range ?? "30d", q.scope ?? "workspace", q.tz ?? ""] as const,
     machines: () => ["admin", "machines"] as const,
     machine: (id: string) => ["admin", "machines", id] as const,
     machineMetrics: (id: string, range: MachineMetricsRange) =>

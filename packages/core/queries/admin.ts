@@ -17,6 +17,7 @@ import type {
   AdminRange,
   AdminRunsQuery,
   AdminStorageStatus,
+  AdminUsageOverviewQuery,
   AuditLogQuery,
   BillingUsageQuery,
   CheckGrantInput,
@@ -34,6 +35,7 @@ import type {
   AdminRun,
   AdminStability,
   AdminTrace,
+  AdminUsageOverview,
   AuditLogEntry,
   GatewayRequestLog,
   MachineMetricsSeries,
@@ -127,6 +129,26 @@ export function isAdminPrincipal(who: WhoAmI | undefined | null): boolean {
   if (!who) return false;
   if (who.kind === "local_owner") return true;
   return who.role === "owner" || who.role === "admin";
+}
+
+/** True for the server operator (or local owner in local mode). */
+export function isOperatorPrincipal(who: WhoAmI | undefined | null): boolean {
+  if (!who) return false;
+  if (typeof who.operator === "boolean") return who.operator;
+  return who.kind === "local_owner";
+}
+
+/**
+ * True when the caller may open the /admin area:
+ * - server operators (including local owner in local mode)
+ * - workspace owners/admins of a team workspace or any multi-member workspace
+ * False for ordinary members and for non-operator users in a 1-person personal workspace.
+ */
+export function canOpenAdmin(who: WhoAmI | undefined | null): boolean {
+  if (!who) return false;
+  if (isOperatorPrincipal(who)) return true;
+  if (who.role !== "owner" && who.role !== "admin") return false;
+  return who.workspaceKind === "team" || (who.workspaceMemberCount ?? 0) > 1;
 }
 
 // ==================== Billing ====================
@@ -359,6 +381,23 @@ export function useAdminOverview(
     ...options,
     queryKey: queryKeys.admin.overview(range),
     queryFn: ({ signal }) => api.getAdminOverview(range, signal),
+  });
+}
+
+export function useAdminUsageOverview(
+  query: AdminUsageOverviewQuery,
+  options?: QueryOptionOverrides<
+    AdminUsageOverview,
+    ReturnType<typeof queryKeys.admin.usageOverview>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+    ...options,
+    queryKey: queryKeys.admin.usageOverview(query),
+    queryFn: ({ signal }) => api.getAdminUsageOverview(query, signal),
   });
 }
 

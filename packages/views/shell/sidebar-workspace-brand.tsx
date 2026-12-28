@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Building2, Check, ChevronsUpDown, Plus, Users } from "lucide-react";
 import {
-  isAdminPrincipal,
+  canOpenAdmin,
   useAuthMe,
   useBootstrap,
   useNodes,
@@ -41,7 +41,7 @@ export function SidebarAccountFooter({
   const quotasQuery = useQuotas();
   const wsStatus = useWorkspaceWsStatus();
   const whoamiQuery = useWhoAmI();
-  const isAdmin = isAdminPrincipal(whoamiQuery.data);
+  const isAdmin = canOpenAdmin(whoamiQuery.data);
 
   const nodes = nodesQuery.data ?? [];
   const onlineNodeCount = nodes.filter((n) => n.status === "online").length;

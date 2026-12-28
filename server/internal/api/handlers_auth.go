@@ -15,16 +15,19 @@ import (
 
 // WhoAmI is GET /api/auth/whoami (packages/core/protocol/auth.ts WhoAmI).
 type WhoAmI struct {
-	Kind        auth.PrincipalKind `json:"kind"`
-	WorkspaceID string             `json:"workspaceId"`
-	UserID      string             `json:"userId,omitempty"`
-	Role        auth.Role          `json:"role,omitempty"`
-	APIKeyID    string             `json:"apiKeyId,omitempty"`
-	Scopes      []auth.Scope       `json:"scopes,omitempty"`
-	NodeID      string             `json:"nodeId,omitempty"`
-	MachineID   string             `json:"machineId,omitempty"`
-	ThreadID    string             `json:"threadId,omitempty"`
-	TurnID      string             `json:"turnId,omitempty"`
+	Kind                 auth.PrincipalKind `json:"kind"`
+	WorkspaceID          string             `json:"workspaceId"`
+	UserID               string             `json:"userId,omitempty"`
+	Role                 auth.Role          `json:"role,omitempty"`
+	Operator             bool               `json:"operator"`
+	WorkspaceKind        string             `json:"workspaceKind,omitempty"`
+	WorkspaceMemberCount int                `json:"workspaceMemberCount,omitempty"`
+	APIKeyID             string             `json:"apiKeyId,omitempty"`
+	Scopes               []auth.Scope       `json:"scopes,omitempty"`
+	NodeID               string             `json:"nodeId,omitempty"`
+	MachineID            string             `json:"machineId,omitempty"`
+	ThreadID             string             `json:"threadId,omitempty"`
+	TurnID               string             `json:"turnId,omitempty"`
 }
 
 // GET /api/auth/whoami
@@ -34,10 +37,23 @@ func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, WhoAmI{
-		Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID,
-		Scopes: p.Scopes, NodeID: p.NodeID, MachineID: p.MachineID, ThreadID: p.ThreadID, TurnID: p.TurnID,
-	})
+	out := WhoAmI{
+		Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role,
+		Operator: s.isBillingOperatorPrincipal(p),
+		APIKeyID: p.APIKeyID, Scopes: p.Scopes, NodeID: p.NodeID, MachineID: p.MachineID,
+		ThreadID: p.ThreadID, TurnID: p.TurnID,
+	}
+	if s.db != nil && p.Kind != auth.PrincipalNode && p.Kind != auth.PrincipalTurn {
+		wsID := p.WorkspaceID
+		if wsID == "" {
+			wsID = s.workspaceID
+		}
+		if kind, members, err := s.db.WorkspaceKindAndMemberCount(r.Context(), wsID); err == nil {
+			out.WorkspaceKind = kind
+			out.WorkspaceMemberCount = members
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // apiKeysCaller returns the caller allowed to manage API keys (users only) or writes 403.
