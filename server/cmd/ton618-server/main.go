@@ -468,6 +468,7 @@ func main() {
 	}
 	apiServer.StartAttachmentCleanup(watchCtx)
 	apiServer.StartCloudSyncCleanup(watchCtx)
+	apiServer.StartIdleThreadSweep(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
 	startEventLogShortening(watchCtx, store, os.Getenv(eventLogDaysEnv), logger)
 	gitWatcher.Start(watchCtx)

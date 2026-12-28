@@ -132,7 +132,12 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, missing)
 		return false
 	}
-	ctx := context.WithoutCancel(r.Context()) // it is deleted, whether or not somebody waits for the answer
+	s.afterThreadDeletion(context.WithoutCancel(r.Context()), th, gone) // it is deleted, whether or not somebody waits for the answer
+	return true
+}
+
+// afterThreadDeletion tells everybody that th is deleted, and stops and cleans up what it left.
+func (s *Server) afterThreadDeletion(ctx context.Context, th protocol.Thread, gone db.ThreadDeletion) {
 	// What runs now is taken before anybody hears of it: a crew thread can be restored and run again at once.
 	var running []turn.RunningTurn
 	if s.coordinator != nil {
@@ -166,7 +171,6 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}()
-	return true
 }
 
 func crewIDs(crew []protocol.Thread) []string {
