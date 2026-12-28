@@ -22,18 +22,26 @@ func TestMigration139ConnectorManagedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Partial index idx_threads_connector_agents exists and is valid.
-	var valid bool
-	var indexDef string
-	if err := d.pool.QueryRow(ctx, `
-		SELECT i.indisvalid, pg_get_indexdef(i.indexrelid)
-		FROM pg_index i
-		WHERE i.indexrelid = to_regclass('idx_threads_connector_agents')
-	`).Scan(&valid, &indexDef); err != nil {
-		t.Fatalf("idx_threads_connector_agents missing: %v", err)
-	}
-	if !valid || !strings.Contains(indexDef, "captain_kind = 'connector'") {
-		t.Fatalf("unexpected index: valid=%v def=%q", valid, indexDef)
+	// 1. Both concurrent indexes from migration 140 exist and are valid.
+	for _, want := range []struct {
+		name string
+		frag string
+	}{
+		{"idx_threads_connector_agents", "captain_kind = 'connector'"},
+		{"idx_external_conversations_archived_bot_id", "(archived_bot_id)"},
+	} {
+		var valid bool
+		var indexDef string
+		if err := d.pool.QueryRow(ctx, `
+			SELECT i.indisvalid, pg_get_indexdef(i.indexrelid)
+			FROM pg_index i
+			WHERE i.indexrelid = to_regclass($1)
+		`, want.name).Scan(&valid, &indexDef); err != nil {
+			t.Fatalf("%s missing: %v", want.name, err)
+		}
+		if !valid || !strings.Contains(indexDef, want.frag) {
+			t.Fatalf("unexpected index %s: valid=%v def=%q", want.name, valid, indexDef)
+		}
 	}
 
 	// 2. normalizeCaptainKind keeps "connector" on captains and drops it on plain threads.
@@ -177,17 +185,25 @@ func TestMigration139ConnectorManagedAgents(t *testing.T) {
 		t.Fatalf("create workstreams connector: %v", err)
 	}
 
-	// Re-run migration 139 twice to verify both behavior and idempotency.
-	rawSQL, err := migrationsFS.ReadFile("migrations/139_connector_managed_agents.sql")
-	if err != nil {
-		t.Fatalf("read migration 139: %v", err)
+	// A paused legacy conversation logs an inbound message without creating a turn.
+	paused := true
+	if _, err := d.UpdateConversationFlags(ctx, legacyConv.ID, nil, &paused, false); err != nil {
+		t.Fatalf("pause legacy conversation: %v", err)
 	}
+	const pausedLine = "Inbound message logged while paused"
+	if _, err := d.AddConversationMessage(ctx, protocol.ConversationMessage{
+		ConversationID: legacyConv.ID, Direction: "in", SenderKind: "external", Text: pausedLine,
+	}); err != nil {
+		t.Fatalf("add paused message: %v", err)
+	}
+
+	// Re-run migrations 139 and 140 twice to verify both behavior and idempotency.
 	for run := 1; run <= 2; run++ {
-		if _, err := d.pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = '139_connector_managed_agents.sql'`); err != nil {
+		if _, err := d.pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version IN ('139_connector_managed_agents.sql', '140_connector_managed_agents_indexes.sql')`); err != nil {
 			t.Fatalf("run %d clear schema_migrations: %v", run, err)
 		}
 		if err := d.Migrate(ctx); err != nil {
-			t.Fatalf("run %d Migrate (sql=%d bytes): %v", run, len(rawSQL), err)
+			t.Fatalf("run %d Migrate: %v", run, err)
 		}
 	}
 
@@ -203,7 +219,7 @@ func TestMigration139ConnectorManagedAgents(t *testing.T) {
 		t.Fatalf("workstreams connector lost: %v", err)
 	}
 
-	// Historical transcripts (regular captain, integration thread, turn, and issue) must stay intact.
+	// Historical transcripts (regular captain, integration thread, turn, issue, and paused chat log) must stay intact.
 	if _, err := d.GetThread(ctx, regularCap.ID); err != nil {
 		t.Fatalf("regular captain deleted: %v", err)
 	}
@@ -215,6 +231,18 @@ func TestMigration139ConnectorManagedAgents(t *testing.T) {
 	}
 	if gotIssue, err := d.GetIssue(ctx, ws.ID, histIssue.ID); err != nil || gotIssue.Title != "Historical issue from chat" {
 		t.Fatalf("historical issue lost: %+v (%v)", gotIssue, err)
+	}
+	var archivedBotID *string
+	var archivedConnID *string
+	if err := d.pool.QueryRow(ctx, `SELECT connector_id, archived_bot_id FROM external_conversations WHERE id = $1`, legacyConv.ID).Scan(&archivedConnID, &archivedBotID); err != nil {
+		t.Fatalf("archived external_conversation missing: %v", err)
+	}
+	if archivedConnID != nil || archivedBotID == nil || *archivedBotID != regularCap.ID {
+		t.Fatalf("unexpected archived conversation columns: connector_id=%v archived_bot_id=%v", archivedConnID, archivedBotID)
+	}
+	msgs, err := d.ListConversationMessages(ctx, legacyConv.ID, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != pausedLine {
+		t.Fatalf("paused conversation log lost: len=%d err=%v", len(msgs), err)
 	}
 
 	// Batch conversation counts report 2 for managedConn and nothing for retired legacyConn.

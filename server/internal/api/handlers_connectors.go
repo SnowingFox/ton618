@@ -273,53 +273,13 @@ func (s *Server) reloadConnector(id string) {
 }
 
 func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	p := auth.FromContext(ctx)
 	wsID := s.callerWorkspaceID(r)
-	list, err := s.db.ListConnectors(ctx, wsID)
+	list, err := s.db.ListConnectors(r.Context(), wsID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	targetNames := s.visibleTargetNamesForPrincipal(ctx, p, wsID)
-	convCounts, _ := s.db.CountExternalConversationsByConnector(ctx, wsID)
-	type botEntry struct {
-		bot protocol.Thread
-		ok  bool
-	}
-	bots := map[string]botEntry{}
-	out := make([]protocol.Connector, 0, len(list))
-	for _, c := range list {
-		if c.IsWorkstreamsScope() {
-			if !s.canAccessConnector(ctx, p, c) {
-				continue
-			}
-			v := c.Masked()
-			v.CanManage = s.canManageConnector(ctx, p, "")
-			s.enrichConnectorView(&v, protocol.Thread{}, false, targetNames, convCounts)
-			out = append(out, v)
-			continue
-		}
-		botID := strings.TrimSpace(c.BotID)
-		if botID == "" {
-			continue
-		}
-		be, seen := bots[botID]
-		if !seen {
-			if bot, bErr := s.db.GetThread(ctx, botID); bErr == nil && bot.WorkspaceID == c.WorkspaceID {
-				be = botEntry{bot: bot, ok: s.canAccessThread(p, bot)}
-			}
-			bots[botID] = be
-		}
-		if !be.ok {
-			continue
-		}
-		v := c.Masked()
-		v.CanManage = s.canManageConnectorThread(p, be.bot)
-		s.enrichConnectorView(&v, be.bot, true, targetNames, convCounts)
-		out = append(out, v)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.buildConnectorListViews(r, wsID, list))
 }
 
 func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +368,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "a connector's scope cannot change")
 		return
 	}
+	prevBotID := cur.BotID
 	in.Kind = cur.Kind
 	in.Scope = nil
 	if err := applyConnectorInput(&cur, in); err != nil {
@@ -424,6 +385,14 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.validateConnectorAgentForCaller(r.Context(), auth.FromContext(r.Context()), cur.WorkspaceID, cur.BotID); err != nil {
 			writeBotValidationError(w, err)
+			return
+		}
+		if err := s.checkConnectorRebindAudience(r.Context(), cur.WorkspaceID, cur.ID, prevBotID, cur.BotID); err != nil {
+			if errors.Is(err, errRebindWidensHistory) {
+				writeError(w, http.StatusConflict, "visibility_mismatch", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
 	}

@@ -501,7 +501,7 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 	}
 	detail.Messages = msgs
 	if conv.ThreadID != "" {
-		if th, err := s.db.GetThread(ctx, conv.ThreadID); err == nil {
+		if th, err := s.db.GetThread(ctx, conv.ThreadID); err == nil && s.canAccessThread(auth.FromContext(ctx), th) {
 			if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) && th.Status == protocol.ThreadStatusIdle {
 				th.Status = protocol.ThreadStatusRunning
 			}

@@ -314,6 +314,11 @@ func TestManagedConnectorAgentsLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("unexpected rebound connector: %+v", rebound)
 	}
 
+	// 9b. Refuses rebinding a connector with conversation history from a private agent back to a workspace agent.
+	if r := do(http.MethodPatch, "/api/connectors/"+conn.ID, map[string]any{"botId": cloudAgent.ID}); r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "visibility_mismatch") {
+		t.Fatalf("rebind private->workspace with history = %d %s, want 409 visibility_mismatch", r.Code, r.Body.String())
+	}
+
 	// 10. Edit managed connector agent runtime (device -> cloud) and refuse demotion.
 	if r := do(http.MethodPatch, "/api/bots/"+deviceAgent.ID, map[string]any{"isCaptain": false}); r.Code != http.StatusBadRequest {
 		t.Fatalf("demote connector agent via /api/bots = %d, want 400", r.Code)
@@ -343,5 +348,89 @@ func TestManagedConnectorAgentsLifecycleAndIsolation(t *testing.T) {
 		if len(after) != 1 || after[0].ID != deviceAgent.ID {
 			t.Fatalf("expected only deviceAgent left, got %+v", after)
 		}
+	}
+}
+
+func TestConnectorSummariesMaskPersonalModelKeysAndListIgnoresThreadCap(t *testing.T) {
+	f := newSharingFixture(t)
+	const personalModel = "personal-custom-model-secret"
+	pc, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID,
+		Scope:       "personal",
+		OwnerUserID: f.creator.ID,
+		Name:        "Personal Route",
+		Kind:        "custom",
+		RouteKind:   protocol.RouteKindBYOK,
+		BaseURL:     "https://example.invalid",
+		Models:      []string{personalModel},
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("create personal provider config: %v", err)
+	}
+
+	rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodPost, "/api/bots", map[string]any{
+		"name":        "Personal Model Agent",
+		"captainKind": "connector",
+		"targetId":    "tgt-" + f.teamWS.ID,
+		"runOn":       "target",
+		"visibility":  "workspace",
+		"harness":     "opencode",
+		"routeId":     pc.ID,
+		"modelKey":    personalModel,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent: %d %s", rec.Code, rec.Body.String())
+	}
+	var agent protocol.CaptainCard
+	_ = json.Unmarshal(rec.Body.Bytes(), &agent)
+
+	conn, err := f.store.CreateConnector(f.ctx, protocol.Connector{
+		WorkspaceID: f.teamWS.ID,
+		Kind:        protocol.ConnectorKindLark,
+		Scope:       protocol.ConnectorScopeBot,
+		Name:        "Personal Route Bot",
+		BotID:       agent.ID,
+		Enabled:     false,
+		Lark:        &protocol.LarkConnectorConfig{AppID: "cli_pm_" + randomHex(3), Domain: "feishu", AppSecret: "sec"},
+	})
+	if err != nil {
+		t.Fatalf("create connector: %v", err)
+	}
+
+	for _, state := range []string{"active", "removed"} {
+		if state == "removed" {
+			if err := f.store.DeleteProviderConfig(f.ctx, pc.ID); err != nil {
+				t.Fatalf("delete provider config: %v", err)
+			}
+		}
+		for _, who := range []struct {
+			name string
+			tok  string
+			own  bool
+		}{
+			{"owner", f.creatorTok, true},
+			{"member", f.viewerTok, false},
+			{"admin", f.adminTok, false},
+		} {
+			for _, path := range []string{"/api/bots?kind=connector", "/api/connectors", "/api/connectors/" + conn.ID} {
+				r := f.do(who.tok, f.teamWS.ID, http.MethodGet, path, nil)
+				if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), agent.Title) {
+					t.Fatalf("%s %s %s: status=%d", state, who.name, path, r.Code)
+				}
+				if got := strings.Contains(r.Body.String(), personalModel); got != who.own {
+					t.Fatalf("%s %s %s: personalModel present=%v, want %v", state, who.name, path, got, who.own)
+				}
+			}
+		}
+	}
+
+	// Managed connector agents remain listed even when >500 newer ordinary threads exist.
+	for i := 0; i < 505; i++ {
+		f.thread("workspace", false)
+	}
+	r := f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, "/api/bots?kind=connector", nil)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), agent.ID) {
+		t.Fatalf("connector agent missing after 505 ordinary threads: status=%d", r.Code)
 	}
 }

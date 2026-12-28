@@ -237,8 +237,13 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 			return "", errors.New("this Lark app is already connected with a different scope; disconnect it first")
 		}
 		prevBotID := c.BotID
-		if scope == protocol.ConnectorScopeBot && prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
-			return "", errors.New("this Lark app is already connected to another captain you don't manage")
+		if scope == protocol.ConnectorScopeBot && prevBotID != botID {
+			if !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
+				return "", errors.New("this Lark app is already connected to another captain you don't manage")
+			}
+			if err := s.checkConnectorRebindAudience(ctx, workspaceID, c.ID, prevBotID, botID); err != nil {
+				return "", err
+			}
 		}
 		c.BotID = botID
 		c.Enabled = true
