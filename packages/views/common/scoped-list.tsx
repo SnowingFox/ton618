@@ -158,10 +158,12 @@ export interface ListLineProps {
   /** Its actions, in the row on hover and always on touch screens. null: none, but other rows of the
    * list have some, so the columns stay in line. */
   menu?: React.ReactNode;
+  /** Keep `menu` visible at rest instead of hover-only (e.g. an offline reconnect cue). */
+  menuVisible?: boolean;
 }
 
 /** One 44px row. It opens the item's drawer. */
-export function ListLine({ slot, icon, name, marks, live, status, meta, scope, onOpen, menu }: ListLineProps): React.JSX.Element {
+export function ListLine({ slot, icon, name, marks, live, status, meta, scope, onOpen, menu, menuVisible }: ListLineProps): React.JSX.Element {
   const line = (
     <Pressable
       data-slot={slot}
@@ -194,7 +196,14 @@ export function ListLine({ slot, icon, name, marks, live, status, meta, scope, o
   return (
     <div className="group/line relative">
       {line}
-      <span className="absolute top-1/2 right-[34px] -translate-y-1/2 opacity-0 transition-opacity group-hover/line:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100 sm:right-9">
+      <span
+        className={cn(
+          "absolute top-1/2 right-[34px] -translate-y-1/2 transition-opacity sm:right-9",
+          menuVisible
+            ? "opacity-100"
+            : "opacity-0 group-hover/line:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100",
+        )}
+      >
         {menu}
       </span>
     </div>

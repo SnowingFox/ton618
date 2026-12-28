@@ -35,3 +35,34 @@ export function deviceOfflineHint(
   const detail = parts.join(" · ");
   return { lastSeen, fix, detail, text: `Offline · ${detail}` };
 }
+
+export interface DeviceOfflineGuidance {
+  /** Desktop app owns the pairing vs standalone CLI background service. */
+  mode: "desktop" | "cli";
+  /** Relative last-seen time such as "2h ago" (empty if never seen). */
+  lastSeen: string;
+  /** Primary command to start or restore the CLI background service. */
+  startCommand: string;
+  /** Secondary command to inspect paired server daemons. */
+  statusCommand: string;
+}
+
+/**
+ * Restrained reconnect guidance for any offline non-SSH device (TON-595).
+ * Unlike `deviceOfflineHint`, this is immediately available whenever a device is offline
+ * so the row popover and device drawer always offer a clear next step.
+ */
+export function deviceOfflineGuidance(
+  device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "revokedAt" | "kind">,
+): DeviceOfflineGuidance | null {
+  if (device.online || device.revokedAt || device.kind === "ssh") return null;
+  const seen = device.lastSeenAt ? Date.parse(device.lastSeenAt) : Number.NaN;
+  const lastSeen = Number.isNaN(seen) ? "" : formatRelativeTimeAgo(device.lastSeenAt);
+  const mode = device.runsAs === "desktop" && device.kind !== "pool" ? "desktop" : "cli";
+  return {
+    mode,
+    lastSeen,
+    startCommand: "ton618-daemon start",
+    statusCommand: "ton618-daemon status",
+  };
+}

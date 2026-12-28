@@ -102,4 +102,24 @@ describe("daemon service (TON-143)", () => {
     assert.equal(await svc.start(), false);
     assert.equal(calls.length, 0);
   });
+
+  it("scopes status/start/stop/uninstall to a specific server with --server", async () => {
+    const { exec, calls } = fakeExec([
+      { code: 0, stdout: report({ server: "https://beta.example" }) },
+      { code: 0 },
+      { code: 0 },
+      { code: 0 },
+    ]);
+    const svc = new DaemonServiceController({ findBinary: () => "/b", exec });
+    await svc.status("wss://beta.example/ws/nodes");
+    await svc.start("wss://beta.example/ws/nodes");
+    await svc.stop("https://beta.example/");
+    await svc.uninstall("https://beta.example");
+    assert.deepEqual(calls.map((c) => c.args), [
+      ["status", "--json", "--server", "https://beta.example"],
+      ["start", "--wait", "0", "--server", "https://beta.example"],
+      ["stop", "--server", "https://beta.example"],
+      ["uninstall", "--server", "https://beta.example"],
+    ]);
+  });
 });

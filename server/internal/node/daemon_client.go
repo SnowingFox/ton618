@@ -84,6 +84,11 @@ type DaemonConfig struct {
 	// SleepGap: a daemon that didn't run for longer than this asks whether its connection is still there (daemon_sleep.go).
 	// 0 = it never asks.
 	SleepGap time.Duration
+	// ProbeInterval: when no frame arrives for this long, send a WebSocket ping and drop the
+	// half-open connection if the server does not answer within ProbeTimeout (default 5s).
+	// 0 = rely only on serverSilence.
+	ProbeInterval time.Duration
+	ProbeTimeout  time.Duration
 }
 
 // serverSilence is how long the daemon waits for any message before it takes the connection for
@@ -224,16 +229,18 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 			c.cfg.OnDisconnected(err)
 		}
 
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 		}
 	}
 }
@@ -359,6 +366,7 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 		drainCh:      make(chan struct{}),
 		pongs:        make(chan string, 1),
 	}
+	sess.lastRead.Store(time.Now().UnixNano())
 	conn.SetPongHandler(sess.heardPong)
 
 	go func() {
@@ -375,6 +383,9 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 	}
 	if c.cfg.SleepGap > 0 {
 		go sess.watchSleep(c.cfg.SleepGap)
+	}
+	if c.cfg.ProbeInterval > 0 {
+		go sess.watchLiveness(c.cfg.ProbeInterval, c.cfg.ProbeTimeout)
 	}
 
 	// The session is served in its own goroutine so a draining server (node.drain, TON-145)
@@ -406,6 +417,7 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 				readErr = sess.endReason(err)
 				return
 			}
+			sess.lastRead.Store(time.Now().UnixNano())
 			if f.Type == FrameNodeDrain {
 				sess.markDraining()
 				continue
@@ -585,7 +597,8 @@ type daemonSession struct {
 	drainCh   chan struct{} // closed on node.drain
 	drainOnce sync.Once
 
-	pongs chan string // the newest answer to a question of answers
+	pongs    chan string  // the newest answer to a question of answers
+	lastRead atomic.Int64 // unix nano of last frame read from server
 }
 
 func (s *daemonSession) writeFrame(f Frame) error {

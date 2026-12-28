@@ -21,6 +21,9 @@ const (
 // errSlept ends a session whose server didn't answer after a sleep. The next one starts at once.
 var errSlept = errors.New("the connection didn't survive a sleep")
 
+// errSilentServer ends a session when no message arrived for ProbeInterval and a ping went unanswered.
+var errSilentServer = errors.New("server did not answer heartbeat probe")
+
 // sleptFor is how long nothing ran here between two looks. Some systems let the monotonic clock stand still during a sleep,
 // others move it on with the wall clock. The larger one counts.
 func sleptFor(last, now time.Time) time.Duration {
@@ -42,6 +45,34 @@ func (s *daemonSession) watchSleep(gap time.Duration) {
 			s.lost(fmt.Errorf("%w of %s", errSlept, away.Round(time.Second)))
 			return
 		}
+	}
+}
+
+// watchLiveness probes the server with a WebSocket ping when no frame has arrived for quiet.
+// This catches half-open TCP connections (network/VPN change without sleep) well before serverSilence.
+func (s *daemonSession) watchLiveness(quiet, probeWait time.Duration) {
+	if probeWait <= 0 {
+		probeWait = 5 * time.Second
+	}
+	checkEvery := min(max(quiet/3, 50*time.Millisecond), 5*time.Second)
+	tick := time.NewTicker(checkEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		last := time.Unix(0, s.lastRead.Load())
+		if time.Since(last) < quiet {
+			continue
+		}
+		if s.answers(probeWait) {
+			s.lastRead.Store(time.Now().UnixNano())
+			continue
+		}
+		s.lost(fmt.Errorf("%w after %s of silence", errSilentServer, quiet.Round(time.Second)))
+		return
 	}
 }
 

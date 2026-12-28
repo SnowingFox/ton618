@@ -81,15 +81,20 @@ func replacePairing(configPath string, next savedConfig) error {
 // previousTokens are the tokens serverURL itself issued to this computer earlier, newest first.
 func previousTokens(configPath, serverURL string) []string {
 	var tokens []string
+	seen := map[string]bool{}
 	all := loadPairingHistory(configPath)
 	if current, err := loadSavedConfig(configPath); err == nil {
 		all = append([]savedConfig{current}, all...)
+	}
+	if legacy := defaultConfigPath(); legacy != configPath {
+		all = append(all, loadPairingHistory(legacy)...)
 	}
 	for _, c := range all {
 		if len(tokens) == maxPreviousTokens {
 			break
 		}
-		if c.Token != "" && (c.Kind == "" || c.Kind == "device") && sameServer(c.Server, serverURL) {
+		if c.Token != "" && !seen[c.Token] && (c.Kind == "" || c.Kind == "device") && sameServer(c.Server, serverURL) {
+			seen[c.Token] = true
 			tokens = append(tokens, c.Token)
 		}
 	}
@@ -98,7 +103,8 @@ func previousTokens(configPath, serverURL string) []string {
 
 // removePairingFiles forgets this computer's pairing and every earlier one.
 func removePairingFiles(configPath string) error {
-	for _, p := range []string{configPath, pairingHistoryPath(configPath), statePathFor(configPath), lockPathFor(configPath)} {
+	updateLock := strings.TrimSuffix(configPath, ".json") + ".update.lock"
+	for _, p := range []string{configPath, pairingHistoryPath(configPath), statePathFor(configPath), lockPathFor(configPath), updatePathFor(configPath), updateLock} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", p, err)
 		}

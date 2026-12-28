@@ -219,7 +219,12 @@ func runPairTo(args []string, out io.Writer) int {
 		return fatalf("pair: --pool is retired with the docker machines (TON-207); pair without it and ask an admin to share the device")
 	}
 	serverURL := strings.TrimRight(strings.TrimSpace(*server), "/")
-	svcLabel := serviceLabel(*label)
+	target, err := resolveTargetForServer(fs, *configPath, *label, serverURL)
+	if err != nil {
+		return fatalf("pair: %v", err)
+	}
+	cfgPath := target.ConfigPath
+	svcLabel := target.Label
 
 	ctx, stop := signalContext()
 	defer stop()
@@ -228,19 +233,19 @@ func runPairTo(args []string, out io.Writer) int {
 
 	// Already paired with this server: keep the pairing (redeeming --key if given so the dialog
 	// resolves instead of waiting), or pair fresh if revoked / owned by someone else (TON-334).
-	if existing, err := loadSavedConfig(*configPath); err == nil && !*force && sameServer(existing.Server, serverURL) && (existing.Kind == "" || existing.Kind == kind) {
+	if existing, err := loadSavedConfig(cfgPath); err == nil && !*force && sameServer(existing.Server, serverURL) && (existing.Kind == "" || existing.Kind == kind) {
 		if code, keep := tryKeepExistingPairing(ctx, p, existing, strings.TrimSpace(*key), out); keep {
 			if code != 0 || *noRun {
 				return code
 			}
 			if *foreground {
-				return runForeground(ctx, *configPath, existing)
+				return runForeground(ctx, cfgPath, existing)
 			}
-			return installAndWait(ctx, svcLabel, *configPath, existing, false, out)
+			return installAndWait(ctx, svcLabel, cfgPath, existing, false, out)
 		}
 	}
 
-	previous := previousTokens(*configPath, serverURL)
+	previous := previousTokens(cfgPath, serverURL)
 	res, err := p.pair(ctx, pairStartRequest{
 		Hostname: hostname,
 		OS:       runtime.GOOS,
@@ -263,18 +268,18 @@ func runPairTo(args []string, out io.Writer) int {
 		Name:     strings.TrimSpace(*name),
 		PairedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := replacePairing(*configPath, saved); err != nil {
-		return fatalf("pair: save %s: %v", *configPath, err)
+	if err := replacePairing(cfgPath, saved); err != nil {
+		return fatalf("pair: save %s: %v", cfgPath, err)
 	}
-	fmt.Fprintf(out, "Paired as %s. Saved to %s.\n", res.NodeID, *configPath)
+	fmt.Fprintf(out, "Paired as %s. Saved to %s.\n", res.NodeID, cfgPath)
 	printPairingOutcome(out, res, len(previous) > 0)
 	if *noRun {
 		return 0
 	}
 	if *foreground {
-		return runForeground(ctx, *configPath, saved)
+		return runForeground(ctx, cfgPath, saved)
 	}
-	return installAndWait(ctx, svcLabel, *configPath, saved, true, out)
+	return installAndWait(ctx, svcLabel, cfgPath, saved, true, out)
 }
 
 // runForeground runs the saved pairing in this terminal (pair --foreground, run).
@@ -287,7 +292,7 @@ func runForeground(ctx context.Context, configPath string, saved savedConfig) in
 // in the foreground, as before.
 // newPairing: a pairing was just written, so a service already running the old one restarts.
 func installAndWait(ctx context.Context, label, configPath string, saved savedConfig, newPairing bool, out io.Writer) int {
-	mgr, err := newServiceManager(label)
+	mgr, err := openServiceManager(label)
 	if err != nil {
 		fmt.Fprintf(out, "Can't install the background service: %v.\nRunning in this terminal instead; keep it open.\n", err)
 		return runForeground(ctx, configPath, saved)
@@ -304,10 +309,13 @@ func installAndWait(ctx context.Context, label, configPath string, saved savedCo
 	return waitConnected(ctx, mgr, statePathFor(configPath), saved.NodeID, 45*time.Second, out)
 }
 
+// resolveDaemonBinary is overridden in tests running under `go test` (whose executable lives in go-build).
+var resolveDaemonBinary = daemonBinaryPath
+
 // ensureService installs or refreshes the service. Another daemon already running this pairing
 // in the foreground (an older `pair`, `run`) is stopped first so the two never fight.
 func ensureService(mgr serviceManager, label, configPath string, out io.Writer) (changed bool, code int) {
-	bin, err := daemonBinaryPath()
+	bin, err := resolveDaemonBinary()
 	if err != nil {
 		return false, fatalf("can't find this program's path: %v", err)
 	}
@@ -414,6 +422,7 @@ func orUnknown(s string) string {
 func runSaved(args []string) int {
 	fs := flag.NewFlagSet("ton618-daemon run", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	server := fs.String("server", "", "Server URL when multiple servers are paired")
 	service := fs.String("service", "", "Set by the background service: its label")
 	runsAs := fs.String("runs-as", "", "How this run is kept alive: service | desktop | terminal")
 	if err := fs.Parse(args); err != nil {
@@ -422,20 +431,36 @@ func runSaved(args []string) int {
 		}
 		return 2
 	}
+	cfgPath := *configPath
+	if *service == "" && !isExplicitConfig(fs) {
+		targets, matched, err := resolveServiceTargets(fs, *configPath, "", *server)
+		if err != nil {
+			return fatalf("run: %v", err)
+		}
+		if strings.TrimSpace(*server) != "" && !matched {
+			return fatalf("run: this computer is not paired with %s", *server)
+		}
+		if len(targets) > 1 {
+			return fatalf("run: multiple servers are paired; pass --server <url> (see `ton618-daemon status`)")
+		}
+		if len(targets) == 1 {
+			cfgPath = targets[0].ConfigPath
+		}
+	}
 	// A version the self-update just installed gets one trial (TON-198): after too many failed
 	// starts the previous binary is put back before anything else can fail.
-	if *service != "" && trialOnStart(*configPath, newLogger().Printf) {
+	if *service != "" && trialOnStart(cfgPath, newLogger().Printf) {
 		return 3 // the service manager starts the restored binary
 	}
-	saved, err := loadSavedConfig(*configPath)
+	saved, err := loadSavedConfig(cfgPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if *service != "" {
 				// The pairing was removed (uninstall, desktop sign-out) but the service is still
 				// loaded: idle instead of exiting, so launchd/systemd do not restart us in a loop.
-				return idleWithoutPairing(*configPath)
+				return idleWithoutPairing(cfgPath)
 			}
-			return fatalf("run: no pairing at %s; run `ton618-daemon pair --server <url>` first", *configPath)
+			return fatalf("run: no pairing at %s; run `ton618-daemon pair --server <url>` first", cfgPath)
 		}
 		return fatalf("run: %v", err)
 	}
@@ -451,7 +476,7 @@ func runSaved(args []string) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	return runWithConfig(ctx, *configPath, saved, mode, *service)
+	return runWithConfig(ctx, cfgPath, saved, mode, *service)
 }
 
 // idleWithoutPairing waits (as a service with nothing to run) until the pairing appears or the
@@ -605,6 +630,8 @@ func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL,
 		},
 		OnDisconnected: state.disconnected,
 		StreamGrace:    deviceStreamGrace(logger),
+		SleepGap:       5 * time.Second,
+		ProbeInterval:  30 * time.Second,
 		Drops:          state.drops,
 		OnUpdateCheck:  upd.requestNow,
 		RetryAfter: func(err error) time.Duration {

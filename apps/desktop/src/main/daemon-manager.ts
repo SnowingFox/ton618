@@ -87,6 +87,7 @@ export class DaemonManager {
   private readonly serviceAllowedOverride?: () => boolean;
   private readonly findBinaryOverride?: () => string | null;
   private serviceMode = false;
+  private activeServiceServerUrl: string | undefined = undefined;
   private servicePoll: ReturnType<typeof setInterval> | null = null;
   private stableBinary: string | null = null;
 
@@ -284,6 +285,16 @@ export class DaemonManager {
     return this.start(childOpts);
   }
 
+  private serviceTargetUrl(serverUrl?: string): string | undefined {
+    const trimmed = serverUrl?.trim();
+    if (trimmed) return trimmed;
+    if (this.activeServiceServerUrl) return this.activeServiceServerUrl;
+    if (this.status.serverWsUrl && this.status.serverWsUrl !== this.defaultServerWsUrl) {
+      return this.status.serverWsUrl;
+    }
+    return undefined;
+  }
+
   /**
    * Adopt a background service the CLI installed for `wsUrl`'s server (`ton618-daemon pair`):
    * this computer already is a device there, so the desktop must not add a second one or run a
@@ -295,20 +306,22 @@ export class DaemonManager {
   ): Promise<{ nodeId: string } | null> {
     if (!this.serviceAllowed()) return null;
     if (typeof canAdopt !== "function") return null;
-    const report = await this.service.status();
+    const targetWsUrl = this.resolveTargetWsUrl(wsUrl);
+    const report = await this.service.status(targetWsUrl);
     if (!report?.paired || !report.nodeId || report.managedBy === "desktop") return null;
-    if (!sameServerUrl(report.server, this.resolveTargetWsUrl(wsUrl))) return null;
+    if (!sameServerUrl(report.server, targetWsUrl)) return null;
     // Only a device of the signed-in person (someone else may have paired this computer).
     if (!(await canAdopt(report.nodeId))) return null;
     // A service someone stopped on purpose (`ton618-daemon stop`) stays stopped; only one that
     // was never installed as a service is started here.
     if (!report.serviceStatus.installed) {
-      await this.service.start();
+      await this.service.start(targetWsUrl);
     }
     await this.stopChild();
     this.serviceMode = true;
+    this.activeServiceServerUrl = targetWsUrl;
     this.startServicePoll();
-    this.applyReport(await this.service.status(), this.resolveTargetWsUrl(wsUrl));
+    this.applyReport(await this.service.status(targetWsUrl), targetWsUrl);
     return { nodeId: report.nodeId };
   }
 
@@ -318,7 +331,8 @@ export class DaemonManager {
     nodeId: string,
     canAdopt?: CanAdoptNode,
   ): Promise<DaemonStatus | null> {
-    const serverUrl = httpServerUrl(this.resolveTargetWsUrl(wsUrl));
+    const targetWsUrl = this.resolveTargetWsUrl(wsUrl);
+    const serverUrl = httpServerUrl(targetWsUrl);
     const result = await this.service.install({
       serverUrl,
       nodeId,
@@ -340,8 +354,9 @@ export class DaemonManager {
     // A child from an earlier start (local mode) must not run next to the service.
     await this.stopChild();
     this.serviceMode = true;
+    this.activeServiceServerUrl = targetWsUrl;
     this.startServicePoll();
-    return this.applyReport(result.report, this.resolveTargetWsUrl(wsUrl));
+    return this.applyReport(result.report, targetWsUrl);
   }
 
   private startServicePoll(): void {
@@ -359,7 +374,8 @@ export class DaemonManager {
 
   private async refreshService(): Promise<void> {
     if (!this.serviceMode) return;
-    const report = await this.service.status();
+    const target = this.serviceTargetUrl();
+    const report = await this.service.status(target);
     this.applyReport(report, this.status.serverWsUrl);
   }
 
@@ -384,30 +400,34 @@ export class DaemonManager {
    * The app is quitting and the person chose to take the device offline (or signed out):
    * stop the service and keep it stopped until the app starts it again.
    */
-  async stopService(): Promise<void> {
+  async stopService(serverUrl?: string): Promise<void> {
+    const target = this.serviceTargetUrl(serverUrl);
     if (!this.serviceMode) {
-      const report = await this.service.status();
+      const report = await this.service.status(target);
       if (!(report?.paired && report.managedBy === "desktop" && report.serviceStatus.installed)) return;
     }
     this.stopServicePoll();
-    await this.service.stop();
+    await this.service.stop(target);
     this.serviceMode = false;
+    this.activeServiceServerUrl = undefined;
     this.emit({ running: false, connected: false, pid: undefined, error: undefined });
   }
 
   /** Sign-out: remove the service and the desktop's saved pairing (never a CLI pairing). */
-  async removeService(): Promise<void> {
+  async removeService(serverUrl?: string): Promise<void> {
     this.stopServicePoll();
-    const report = await this.service.status();
+    const target = this.serviceTargetUrl(serverUrl);
+    const report = await this.service.status(target);
     if (report?.paired && report.managedBy === "desktop") {
-      await this.service.uninstall();
+      await this.service.uninstall(target);
     }
     this.serviceMode = false;
+    this.activeServiceServerUrl = undefined;
   }
 
   /** Whether the background service runs a pairing with `wsUrl`'s server (for adoption checks). */
   async serviceServes(wsUrl: string): Promise<boolean> {
-    const report = await this.service.status();
+    const report = await this.service.status(wsUrl);
     return Boolean(report?.paired && sameServerUrl(report.server, wsUrl));
   }
 

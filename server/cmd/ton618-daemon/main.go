@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -95,6 +96,8 @@ func runDaemonMode(args []string) int {
 		UpdateMode:    string(modeDesktop), // the desktop app ships and updates this binary
 		Metrics:       node.NewHostMetrics("", ""),
 		StreamGrace:   deviceStreamGrace(logger),
+		SleepGap:      5 * time.Second,
+		ProbeInterval: 30 * time.Second,
 	})
 
 	ctx, stop := signalContext()

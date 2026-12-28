@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deviceOfflineHint, OFFLINE_HINT_AFTER_MS } from "./device-offline-hint";
+import { deviceOfflineGuidance, deviceOfflineHint, OFFLINE_HINT_AFTER_MS } from "./device-offline-hint";
 
 const now = Date.parse("2026-12-15T12:00:00Z");
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -37,5 +37,38 @@ describe("deviceOfflineHint (TON-143)", () => {
     const hint = deviceOfflineHint({ online: false, kind: "device" }, now);
     expect(hint?.text).toBe("Offline · run ton618-daemon start on it");
     expect(hint?.detail).toBe("run ton618-daemon start on it");
+  });
+});
+
+describe("deviceOfflineGuidance (TON-595)", () => {
+  test("returns null for online, revoked, and ssh devices", () => {
+    expect(deviceOfflineGuidance({ online: true, kind: "device" })).toBeNull();
+    expect(deviceOfflineGuidance({ online: false, kind: "device", revokedAt: ago(1) })).toBeNull();
+    expect(deviceOfflineGuidance({ online: false, kind: "ssh" })).toBeNull();
+  });
+
+  test("distinguishes desktop vs CLI offline devices immediately (no 5-minute delay)", () => {
+    const desktop = deviceOfflineGuidance({
+      online: false,
+      kind: "device",
+      runsAs: "desktop",
+      lastSeenAt: ago(30_000),
+    });
+    expect(desktop?.mode).toBe("desktop");
+    expect(desktop?.lastSeen).not.toBe("");
+
+    const cli = deviceOfflineGuidance({
+      online: false,
+      kind: "device",
+      runsAs: "service",
+      lastSeenAt: ago(30_000),
+    });
+    expect(cli?.mode).toBe("cli");
+    expect(cli?.startCommand).toBe("ton618-daemon start");
+    expect(cli?.statusCommand).toBe("ton618-daemon status");
+
+    const pool = deviceOfflineGuidance({ online: false, kind: "pool", runsAs: "desktop" });
+    expect(pool?.mode).toBe("cli");
+    expect(pool?.lastSeen).toBe("");
   });
 });
