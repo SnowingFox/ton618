@@ -150,8 +150,17 @@ type Connector struct {
 	FirstMessageAt string `json:"firstMessageAt,omitempty"`
 	// CanManage tells the caller whether they may change, pause or disconnect this connector:
 	// workspace owners and admins, and the owner of its captain (set per request; never stored).
-	CanManage bool                   `json:"canManage"`
-	Lark      *LarkConnectorConfig   `json:"lark,omitempty"`
+	CanManage bool `json:"canManage"`
+	// Bound managed connector agent summary metadata (set per request; never stored).
+	AgentTitle        string                 `json:"agentTitle,omitempty"`
+	AgentAvatar       *CaptainAvatar         `json:"agentAvatar,omitempty"`
+	AgentRunOn        string                 `json:"agentRunOn,omitempty"`
+	AgentTargetName   string                 `json:"agentTargetName,omitempty"`
+	AgentModelKey     string                 `json:"agentModelKey,omitempty"`
+	AgentHarness      HarnessID              `json:"agentHarness,omitempty"`
+	AgentStatus       ThreadStatus           `json:"agentStatus,omitempty"`
+	ConversationCount int                    `json:"conversationCount,omitempty"`
+	Lark              *LarkConnectorConfig   `json:"lark,omitempty"`
 	GitHub    *GitHubConnectorConfig `json:"github,omitempty"`
 	State     json.RawMessage        `json:"-"`
 	CreatedAt string                 `json:"createdAt"`

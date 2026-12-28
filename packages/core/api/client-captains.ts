@@ -73,8 +73,23 @@ export const captainClientMethods = {
   },
 
   // Captains & fleet supervision
-  async listCaptains(this: Ton618ApiTransport, signal?: AbortSignal): Promise<CaptainCard[]> {
-    const data = await this.request<unknown>("/api/captains", { signal });
+  async listCaptains(
+    this: Ton618ApiTransport,
+    signal?: AbortSignal,
+    kind?: "connector" | "regular" | "workstream" | "all",
+  ): Promise<CaptainCard[]> {
+    const data = await this.request<unknown>("/api/captains", {
+      query: kind ? { kind } : undefined,
+      signal,
+    });
+    return asArray<CaptainCard>(data);
+  },
+
+  async listConnectorAgents(this: Ton618ApiTransport, signal?: AbortSignal): Promise<CaptainCard[]> {
+    const data = await this.request<unknown>("/api/bots", {
+      query: { kind: "connector" },
+      signal,
+    });
     return asArray<CaptainCard>(data);
   },
 

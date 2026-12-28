@@ -20,6 +20,14 @@ func (e errNotCaptain) Error() string {
 	return "only captains can be connected to a chat app: thread " + e.threadID + " is not a captain (bot)"
 }
 
+// errNotConnectorAgent is returned when a bot-scoped connector would be bound to a regular
+// sidebar captain (captain_kind = ”) instead of a managed connector agent (captain_kind = 'connector').
+type errNotConnectorAgent struct{ threadID string }
+
+func (e errNotConnectorAgent) Error() string {
+	return "connectors must be bound to a managed connector agent, not a regular captain"
+}
+
 // errBotNotFound is returned when botID does not exist, belongs to another workspace, or is a
 // private thread the caller cannot access (TON-290).
 type errBotNotFound struct{ botID string }
@@ -66,7 +74,58 @@ func (s *Server) validateBotForCaller(ctx context.Context, p auth.Principal, wor
 	return nil
 }
 
-// writeBotValidationError maps validateBot / validateBotForCaller errors to 4xx responses.
+// validateConnectorAgent checks that botID is an existing managed connector agent
+// (IsCaptain && CaptainKind == "connector") in workspaceID.
+func (s *Server) validateConnectorAgent(ctx context.Context, workspaceID, botID string) error {
+	t, err := s.db.GetThread(ctx, botID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return errBotNotFound{botID: botID}
+		}
+		return err
+	}
+	if workspaceID != "" && t.WorkspaceID != workspaceID {
+		return errBotNotFound{botID: botID}
+	}
+	if !t.IsCaptain {
+		return errNotCaptain{threadID: botID}
+	}
+	if protocol.IsWorkstream(t) {
+		return errWorkstreamUsesWorkspaceLarkBot
+	}
+	if !protocol.IsConnectorAgent(t) {
+		return errNotConnectorAgent{threadID: botID}
+	}
+	return nil
+}
+
+// validateConnectorAgentForCaller checks that botID is an existing managed connector agent in
+// workspaceID that caller p may access. Missing, cross-workspace, and inaccessible private threads
+// return errBotNotFound so private IDs cannot be probed or hijacked.
+func (s *Server) validateConnectorAgentForCaller(ctx context.Context, p auth.Principal, workspaceID, botID string) error {
+	t, err := s.db.GetThread(ctx, botID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return errBotNotFound{botID: botID}
+		}
+		return err
+	}
+	if (workspaceID != "" && t.WorkspaceID != workspaceID) || !s.canAccessThread(p, t) {
+		return errBotNotFound{botID: botID}
+	}
+	if !t.IsCaptain {
+		return errNotCaptain{threadID: botID}
+	}
+	if protocol.IsWorkstream(t) {
+		return errWorkstreamUsesWorkspaceLarkBot
+	}
+	if !protocol.IsConnectorAgent(t) {
+		return errNotConnectorAgent{threadID: botID}
+	}
+	return nil
+}
+
+// writeBotValidationError maps validateBot / validateBotForCaller / validateConnectorAgent errors to 4xx responses.
 func writeBotValidationError(w http.ResponseWriter, err error) {
 	var nf errBotNotFound
 	if errors.As(err, &nf) {
@@ -76,6 +135,15 @@ func writeBotValidationError(w http.ResponseWriter, err error) {
 	var nc errNotCaptain
 	if errors.As(err, &nc) {
 		writeError(w, http.StatusUnprocessableEntity, "not_a_captain", err.Error())
+		return
+	}
+	if errors.Is(err, errWorkstreamUsesWorkspaceLarkBot) {
+		writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", err.Error())
+		return
+	}
+	var nca errNotConnectorAgent
+	if errors.As(err, &nca) {
+		writeError(w, http.StatusUnprocessableEntity, "not_a_connector_agent", nca.Error())
 		return
 	}
 	writeError(w, http.StatusBadRequest, "validation_error", err.Error())

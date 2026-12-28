@@ -12,7 +12,7 @@ import {
 } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
-import { CaptainsCanvas } from "../outcomes/captains-page";
+import { OutcomesBoard } from "../outcomes/captains-page";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions, useOutcomeDecisions } from "./outcomes-tab";
 
@@ -409,59 +409,28 @@ describe("L1: panel and Needs you fetch active outcomes separately from closed h
   });
 });
 
-describe("CaptainsCanvas shows every open outcome on a captain card (TON-336)", () => {
-  test("renders both open outcomes under the same captain", () => {
+describe("OutcomesBoard shows every open outcome for a captain (TON-336, TON-606)", () => {
+  test("renders both open outcomes on /captains/outcomes", () => {
     const client = createDefaultQueryClient();
-    const fleet: FleetSummary = {
-      captains: [
-        {
-          id: "cap-1",
-          code: "TH-1",
-          workspaceId: "ws-1",
-          targetId: "tgt-1",
-          cwd: "/tmp",
-          title: "Ops",
-          harness: "claude-code",
-          modelKey: "claude-opus-5-5",
-          routeId: "magpie",
-          effort: "high",
-          status: "idle",
-          isCaptain: true,
-          createdAt: AT,
-          updatedAt: AT,
-          lastActivityAt: AT,
-          crewCount: 0,
-          openCrewCount: 0,
-          needsYou: false,
-        },
-      ],
-      threads: [],
-      totalThreads: 1,
-      workingCount: 0,
-      waitingCount: 0,
-      needsAttentionCount: 0,
-      idleCount: 1,
-      activeTasks: [],
-    };
     const outcomes = [
       makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" }),
       makeOutcome({ id: "oc-2", code: "OC-2", metric: "Open in_review issues", unit: "issues", current: 10, target: 3 }),
     ];
-    client.setQueryData(queryKeys.fleet.summary(), fleet);
-    client.setQueryData(queryKeys.outcomes.list({ status: "open" }), outcomes);
+    client.setQueryData(queryKeys.outcomes.list({ status: "active" }), outcomes);
+    client.setQueryData(queryKeys.outcomes.list({ status: "closed" }), []);
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", workspaceId: "ws-1", userId: "u-1", signedIn: true });
 
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
           <WebNavigationProvider>
             <TooltipProvider>
-              <CaptainsCanvas />
+              <OutcomesBoard onCreate={() => {}} />
             </TooltipProvider>
           </WebNavigationProvider>
         </CoreProvider>
       </MemoryRouter>,
     );
-    expect(html.match(/data-slot="captain-canvas-outcome"/g)?.length).toBe(2);
     expect(html).toContain("PR required-CI p90");
     expect(html).toContain("Open in_review issues");
   });

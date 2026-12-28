@@ -49,6 +49,10 @@ function resolveCachedBotRouteTarget(
   const cap = captains?.find((c) => c.id === threadId);
   if (cap) return { id: cap.id, isCaptain: true, captainKind: cap.captainKind };
 
+  const connectorAgents = queryClient.getQueryData<CaptainCard[]>(queryKeys.captains.connectors);
+  const conn = connectorAgents?.find((c) => c.id === threadId);
+  if (conn) return { id: conn.id, isCaptain: true, captainKind: "connector" };
+
   const fleet = queryClient.getQueryData<FleetSummary>(queryKeys.fleet.summary());
   const fleetCap = fleet?.captains.find((c) => c.id === threadId);
   if (fleetCap) return { id: fleetCap.id, isCaptain: true, captainKind: fleetCap.captainKind };
@@ -190,6 +194,7 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/automations/new" element={<NewAutomationRoute />} />
       <Route path="/automations/:automationId" element={<AutomationRoute />} />
       <Route path="/captains" element={<CaptainsPage tab="captains" />} />
+      <Route path="/captains/connectors" element={<CaptainsPage tab="connectors" />} />
       <Route path="/captains/outcomes" element={<CaptainsPage tab="outcomes" />} />
       <Route path="/captains/outcomes/:outcomeRef" element={<OutcomeDetailRoute />} />
       <Route path="/captains/automations" element={<CaptainsPage tab="automations" automationsBoard={<AutomationsBoard showTemplates />} />} />

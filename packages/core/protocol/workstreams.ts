@@ -4,11 +4,12 @@ import type { FirstMessage } from "./first-message";
 import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef } from "./targets";
 
 /**
- * Workstreams (TON-228): a workstream is a team captain. It is a captain thread with
- * `captainKind: "workstream"`; its creator and editors are its members, every member's message
- * makes it answer, and it runs on the selected Cloud or device runtime.
+ * Workstreams (TON-228) and Managed Connector Agents (TON-605):
+ * - `""`: regular sidebar Captain
+ * - `"workstream"`: team captain (Workstream)
+ * - `"connector"`: managed connector agent decoupled from regular sidebar Captains
  */
-export type CaptainKind = "" | "workstream";
+export type CaptainKind = "" | "workstream" | "connector";
 
 /** How a captain's conversation is drawn: transcript (default) or chat (workstreams). */
 export type ChatLayout = "" | "chat";
@@ -160,6 +161,10 @@ export interface QueuedSendResponse {
 
 export function isWorkstream(thread: { isCaptain?: boolean; captainKind?: string } | null | undefined): boolean {
   return Boolean(thread?.isCaptain && thread.captainKind === "workstream");
+}
+
+export function isConnectorAgent(thread: { isCaptain?: boolean; captainKind?: string } | null | undefined): boolean {
+  return Boolean(thread?.isCaptain && thread.captainKind === "connector");
 }
 
 /** Matches server `protocol.UsesChatLayout`: every captain (personal & workstream) uses chat layout. */

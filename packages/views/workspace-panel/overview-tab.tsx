@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
+  isConnectorAgent,
   isWorkstream,
   useIssue,
   useIssues,
@@ -134,6 +135,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
     );
   }
   if (props.isBot) {
+    const isConnector = isConnectorAgent(props.thread);
     return (
       <BotOverview
         key={props.threadId}
@@ -149,6 +151,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenOutcome={props.onOpenOutcome}
         onOpenDrive={props.onOpenDrive}
         onJumpToRequest={props.onJumpToRequest}
+        hideIntegrations={!isConnector}
         className={props.className}
       />
     );

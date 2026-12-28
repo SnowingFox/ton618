@@ -1,4 +1,4 @@
-import type { ChatLayout, WorkstreamConfig } from "./workstreams";
+import type { CaptainKind, ChatLayout, WorkstreamConfig } from "./workstreams";
 import type { BackgroundTask, HarnessId } from "./blocks";
 import type { IssueStatus } from "./issues";
 import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment, TurnIntent, TurnStatus } from "./targets";
@@ -16,6 +16,8 @@ export interface CaptainAvatar {
 /** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
 export interface CaptainCard extends Thread {
   targetName?: string;
+  ownerName?: string;
+  ownerAvatarUrl?: string;
   crewCount: number;
   openCrewCount: number;
   needsYou: boolean;
@@ -93,6 +95,9 @@ export interface CreateCaptainInput {
   name: string;
   description?: string;
   avatar?: CaptainAvatar;
+  captainKind?: CaptainKind;
+  visibility?: "workspace" | "private";
+  runOn?: "cloud" | "target";
   projectId?: string;
   targetId?: string;
   machineId?: string;
@@ -117,6 +122,7 @@ export interface UpdateCaptainInput {
   name?: string;
   description?: string;
   avatar?: CaptainAvatar;
+  runOn?: "cloud" | "target";
   projectId?: string;
   targetId?: string;
   machineId?: string;

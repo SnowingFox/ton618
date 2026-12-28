@@ -219,10 +219,16 @@ func NewIntegrationThread(bot protocol.Thread, c protocol.Connector, conv protoc
 	if cwd == "" {
 		cwd = bot.Cwd
 	}
+	branch := ""
+	if bot.RunOn == "cloud" || strings.HasPrefix(bot.TargetID, "cloud-") {
+		branch = bot.Branch
+	}
 	return protocol.Thread{
 		WorkspaceID:      bot.WorkspaceID,
 		ProjectID:        bot.ProjectID,
 		TargetID:         bot.TargetID,
+		RunOn:            bot.RunOn,
+		Branch:           branch,
 		CreatedByUserID:  bot.CreatedByUserID,
 		Visibility:       bot.Visibility,
 		EditorUserIDs:    bot.EditorUserIDs,

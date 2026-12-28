@@ -398,8 +398,12 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "bot not found")
 		return
 	}
+	connIDs := s.connectorIDsForBot(r.Context(), bot.WorkspaceID, bot.ID)
 	if !s.deleteThreadAndSandboxes(w, r, bot, "bot not found") {
 		return
+	}
+	for _, cid := range connIDs {
+		s.reloadConnector(cid)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
