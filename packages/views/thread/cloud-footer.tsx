@@ -197,12 +197,12 @@ export function CloudFooterSummary({
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
-      <div className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 px-4 py-3">
+      <div className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-label font-semibold text-foreground">
+          <span className="truncate text-[13px] leading-snug font-medium text-foreground">
             {hardware.title}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-caption">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px]">
             <CloudStateMark meta={state} size={9} />
             <span
               className={cn(
@@ -224,7 +224,7 @@ export function CloudFooterSummary({
           </span>
         </div>
         {hardware.spec ? (
-          <span className="truncate text-caption text-muted-foreground-2 tabular-nums">
+          <span className="truncate text-[12px] text-muted-foreground-2 tabular-nums">
             {hardware.spec}
           </span>
         ) : config === undefined ? (
@@ -232,7 +232,7 @@ export function CloudFooterSummary({
         ) : null}
         {branch && (
           <span className="mt-0.5 flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground-3">
-            <GitBranch className="size-3 shrink-0" />
+            <GitBranch strokeWidth={1.6} className="size-3 shrink-0" />
             <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
@@ -240,14 +240,14 @@ export function CloudFooterSummary({
         {carried && <span data-slot="footer-carried-work" className="break-words text-micro text-muted-foreground-2">{carried}</span>}
       </div>
       {open && sandbox && (unsaved === "warn" || unsaved === "waits") && (
-        <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-4 py-2.5">
+        <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-3.5 py-2.5">
           {unsaved === "warn" ? <SandboxNotPushedLine sandbox={sandbox} /> : <SandboxWaitsLine sandbox={sandbox} />}
         </div>
       )}
       {showMetrics && live && (
         <CloudMetricsPanel key={live.id} sandboxId={live.id} provider={live.provider} hardware={hardware} enabled={open} />
       )}
-      <div className="flex flex-col p-1.5">
+      <div className="flex flex-col gap-0.5 p-1.5">
         {config?.enabled && live && whoami.data?.userId === live.ownerUserId && (
           <CloudMemoryLink enabled={open} onOpen={() => { onClose(); nav.push(sandboxesPath()); }} />
         )}
@@ -256,11 +256,11 @@ export function CloudFooterSummary({
             type="button"
             data-slot="footer-switch-runtime"
             onClick={onSwitch}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+            className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-foreground outline-none transition-colors duration-100 hover:bg-row-hover focus-visible:bg-row-hover"
           >
-            <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
+            <Laptop strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate">Continue on a device…</span>
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+            <ChevronRight strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-3" />
           </Pressable>
         )}
         <Pressable
@@ -270,11 +270,11 @@ export function CloudFooterSummary({
             onClose();
             nav.push(sandboxesPath(historyId ?? SANDBOX_HISTORY));
           }}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground"
+          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover focus-visible:text-foreground"
         >
-          <History className="size-3.5 shrink-0 text-muted-foreground-3" />
+          <History strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-3" />
           <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
-          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+          <ChevronRight strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-3" />
         </Pressable>
       </div>
     </div>

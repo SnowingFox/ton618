@@ -71,7 +71,7 @@ export function CaptainDriveTab({
   const [selectedVersion, setSelectedVersion] = React.useState<number | null>(
     null,
   );
-  const [viewMode, setViewMode] = React.useState<DriveViewMode>("grid");
+  const [viewMode, setViewMode] = React.useState<DriveViewMode>("list");
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [newFolderOpen, setNewFolderOpen] = React.useState(false);

@@ -19,6 +19,7 @@ import {
   useBotFiles,
   usePlatform,
   useSaveBotFile,
+  useTargets,
   useThreadAccess,
   type TargetFileEntry,
   type Thread,
@@ -27,6 +28,7 @@ import {
 import {
   Pressable, Button,
   Input,
+  Kbd,
   Markdown,
   Skeleton,
   Textarea,
@@ -373,26 +375,56 @@ export function FilesTab({
   React.useEffect(() => {
     if (preview && !validPreview) setPreview(null);
   }, [preview, validPreview]);
+  const targetsQuery = useTargets();
+  const target = React.useMemo(
+    () => (targetId ? (targetsQuery.data ?? []).find((t) => t.id === targetId) : undefined),
+    [targetsQuery.data, targetId],
+  );
   const root = folder.cwd?.split(/[\\/]/).filter(Boolean).pop();
-  const iconClass = "size-3.5 shrink-0 text-muted-foreground-1";
+  const iconClass = "size-[15px] shrink-0 stroke-[1.6] text-muted-foreground-2";
+  const repoBadge = target ? (
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+      {thread?.worktreePath && (
+        <span className="text-[11.5px] font-normal text-muted-foreground-2">Worktree</span>
+      )}
+      <span
+        data-slot="files-device-pill"
+        className="inline-flex max-w-[140px] items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card px-2 py-0.5 text-[11.5px] font-normal text-foreground/85"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            target.status === "online" ? "bg-success" : "bg-muted-foreground-3",
+          )}
+        />
+        <span className="truncate">{target.name}</span>
+      </span>
+    </span>
+  ) : undefined;
   return (
     <div data-slot="workspace-files-tab" className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)}>
       <div className={cn("min-h-0 flex-1 flex-col", validPreview || botPath ? "hidden" : "flex")}>
-        <div className="mx-2 flex h-9 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 pl-1.5">
-          <Search className={iconClass} />
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border-1 px-3">
+          <Search strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-2" />
           <Input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }}
             aria-label="Search files" placeholder="Search files"
-            className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1 text-[12.5px] shadow-none max-sm:text-base" />
-          {search && <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X /></Button>}
-          <Button variant="ghost" size="icon-xs" aria-label="Refresh files" onClick={refresh}><RefreshCw /></Button>
+            className="h-7 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-[13px] font-normal text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:ring-0 focus-visible:shadow-none max-sm:text-base" />
+          {search ? (
+            <Button variant="ghost" size="icon-xs" aria-label="Clear search" className="text-muted-foreground-2 hover:text-foreground" onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X strokeWidth={1.6} /></Button>
+          ) : (
+            <Kbd className="max-sm:hidden">⌘P</Kbd>
+          )}
+          <Button variant="ghost" size="icon-xs" aria-label="Refresh files" className="text-muted-foreground-2 hover:text-foreground" onClick={refresh}><RefreshCw strokeWidth={1.6} /></Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
           {captainId && !driveDenied && <ContextFileTree title={`${isBot ? thread?.title || "Captain" : "Captain"} · Drive`}
-            icon={<HardDrive className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
+            icon={<HardDrive strokeWidth={1.6} className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
             loading={drive.isLoading || pending} notice={drive.error && <LoadError retry={() => void drive.refetch()} />}
             onOpen={(path) => setPreview({ source: "drive", owner: captainId, path })} />}
-          {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 className={iconClass} />}
+          {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 strokeWidth={1.6} className={iconClass} />}
+            trailing={repoBadge}
             query={query} entries={files} git={status} capped={(repo.filesQuery.data?.length ?? 0) >= LIST_LIMIT}
             loading={repo.isLoading || pending}
             notice={repo.noFolder ? <NoFolderState folder={folder} size="sm" /> : repo.unavailable && (
@@ -400,10 +432,10 @@ export function FilesTab({
             )}
             actions={(status.size > 0 || changedOnly) && (
               <Button size="icon-xs" variant="ghost" aria-label="Changed files only" title="Changed files only" aria-pressed={changedOnly}
-                className="aria-pressed:bg-row-active" onClick={() => setChangedOnly(!changedOnly)}><ListFilter /></Button>
+                className="text-muted-foreground-2 hover:text-foreground aria-pressed:bg-row-active aria-pressed:text-foreground" onClick={() => setChangedOnly(!changedOnly)}><ListFilter strokeWidth={1.6} /></Button>
             )}
             onOpen={(path) => onOpenWorkspaceFile ? onOpenWorkspaceFile(path) : setPreview({ source: "repo", owner: repoKey, path })} />}
-          {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen className={iconClass} />} entries={homeFiles}
+          {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen strokeWidth={1.6} className={iconClass} />} entries={homeFiles}
             query={query} loading={home.isLoading || pending} onOpen={onFocusBotFile}
             notice={home.error && <LoadError retry={() => void home.refetch()} />} />}
           {!isBot && !hasRepo && (!captainId || driveDenied) && <NoFolderState size="sm" folder={folder} />}

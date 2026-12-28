@@ -6,9 +6,19 @@ import { buildFileTree, flattenVisibleTree, pickInitialExpandedDirs } from "../t
 import { gitStatusMeta } from "../thread/workspace-files-availability";
 import { FileName } from "../common/file-name";
 
+const TREE_SKELETON_ROWS = [
+  { indent: 0, width: "38%" },
+  { indent: 14, width: "54%" },
+  { indent: 28, width: "32%" },
+  { indent: 28, width: "46%" },
+  { indent: 14, width: "28%" },
+  { indent: 0, width: "44%" },
+] as const;
+
 export function ContextFileTree({
   title,
   icon,
+  trailing,
   entries,
   loading,
   notice,
@@ -20,6 +30,7 @@ export function ContextFileTree({
 }: {
   title: string;
   icon: React.ReactNode;
+  trailing?: React.ReactNode;
   entries: readonly TargetFileEntry[];
   loading: boolean;
   notice?: React.ReactNode;
@@ -63,43 +74,49 @@ export function ContextFileTree({
   const count = entries.filter((e) => !e.isDir).length;
   return (
     <section className="min-w-0" data-slot="file-root">
-      <div className="flex h-7 items-center gap-1 max-sm:h-9">
+      <div className="flex h-[34px] items-center gap-1 max-sm:h-9">
         <Pressable
           aria-expanded={!collapsed}
           onClick={() => setCollapsed(!collapsed)}
-          className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] hover:bg-row-hover focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover focus-visible:ring-1 focus-visible:ring-ring"
         >
           {collapsed ? (
-            <ChevronRight className="size-3 shrink-0 text-muted-foreground-2" />
+            <ChevronRight strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
           ) : (
-            <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
+            <ChevronDown strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
           )}
           {icon}
           <span className="min-w-0 flex-1 truncate">{title}</span>
-          {loading ? (
-            <Skeleton className="h-3 w-5" />
-          ) : (
-            !notice && (
-              <span className="min-w-6 text-right text-micro text-muted-foreground-2 tabular-nums">
-                {count}
-                {capped && "+"}
-              </span>
-            )
-          )}
+          {trailing}
+          {!trailing &&
+            (loading ? (
+              <Skeleton className="h-3 w-5 rounded-full" />
+            ) : (
+              !notice && count > 0 && (
+                <span className="min-w-5 text-right text-[11.5px] font-normal text-muted-foreground-3 tabular-nums">
+                  {count}
+                  {capped && "+"}
+                </span>
+              )
+            ))}
         </Pressable>
         {actions}
       </div>
       {!collapsed &&
         (notice ||
           (loading ? (
-            <div className="ml-10 flex flex-col gap-3 py-1.5">
-              <Skeleton className="h-3 w-2/3" />
-              <Skeleton className="h-3 w-1/2" />
+            <div data-slot="file-tree-skeleton" aria-hidden="true" className="ml-[25px] flex flex-col gap-1.5 border-l border-border-1 py-1.5 pl-3">
+              {TREE_SKELETON_ROWS.map((row, i) => (
+                <div key={i} className="flex h-6 items-center gap-2" style={{ paddingLeft: row.indent }}>
+                  <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                  <Skeleton className="h-3 rounded-full" style={{ width: row.width }} />
+                </div>
+              ))}
             </div>
           ) : !rows.length ? (
-            <p className="py-1 pl-10 text-caption text-muted-foreground-2">
+            <div className="ml-[25px] border-l border-border-1 py-1 pl-3 text-[12.5px] text-muted-foreground-3">
               {query ? "No matches" : "No files yet"}
-            </p>
+            </div>
           ) : (
             <div ref={rowsRef} role="tree" aria-label={title}>
               {rows.map(({ node, depth, isExpanded, parentPath }, index) => {
@@ -144,7 +161,7 @@ export function ContextFileTree({
                       e.preventDefault();
                     }}
                     className={cn(
-                      "flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-2 pl-3 text-left text-[12.5px] hover:bg-row-hover focus-visible:bg-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring max-sm:h-8",
+                      "flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-3 text-left text-[12.5px] font-normal transition-colors hover:bg-row-hover focus-visible:bg-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring max-sm:h-8",
                       node.isDir && "text-muted-foreground-1",
                     )}
                   >

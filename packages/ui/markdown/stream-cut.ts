@@ -15,6 +15,8 @@ const DELIMITER_RE = /^\s*\|[\s|:-]*$/
 const MAYBE_NUMBER_RE = /^\s*(?:[-*+>]\s+)*\d{1,9}$/
 /** Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Tibetan, Burmese, Khmer. */
 const NO_SPACES_RE = /[\u0E00-\u109F\u1780-\u17FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{3FFFF}]/u
+/** Typographic punctuation often written adjacent to CJK without spaces (em-dash, ellipsis, smart quotes, middle dot). */
+const BREAK_PUNCT_RE = /[\u00B7\u2014\u2018-\u201F\u2026]/
 /** Belongs to the character before it. */
 const JOINS_BEFORE_RE = /[\p{M}\p{Variation_Selector}\p{Emoji_Modifier}\u200D\uDC00-\uDFFF]/u
 const WORD_RE = /[\p{L}\p{N}]/u
@@ -158,7 +160,14 @@ export function wholeEnd(text: string, laid: number, from: number, tail: StreamT
 /** The end of the last word before `end`, or `end` itself when nothing says that a word goes on there. */
 function lastWordEnd(text: string, lineStart: number, end: number): number {
   let start = end
-  while (start > lineStart && !isSpace(text[start - 1]) && !NO_SPACES_RE.test(text[start - 1]!)) start -= 1
+  while (
+    start > lineStart &&
+    !isSpace(text[start - 1]) &&
+    !NO_SPACES_RE.test(text[start - 1]!) &&
+    !BREAK_PUNCT_RE.test(text[start - 1]!)
+  ) {
+    start -= 1
+  }
   const word = text.slice(start, end)
   return word.length > MAX_WORD || word.includes("/") ? end : start
 }
@@ -168,12 +177,32 @@ function cutsAt(text: string, at: number): boolean {
   const after = text[at]
   if (after === undefined) return true
   if (JOINS_BEFORE_RE.test(after) || before === "\u200D") return false
-  return isSpace(after) || isSpace(before) || NO_SPACES_RE.test(after) || (before !== undefined && NO_SPACES_RE.test(before))
+  return (
+    isSpace(after) ||
+    isSpace(before) ||
+    NO_SPACES_RE.test(after) ||
+    BREAK_PUNCT_RE.test(after) ||
+    (before !== undefined && (NO_SPACES_RE.test(before) || BREAK_PUNCT_RE.test(before)))
+  )
 }
 
-/** The end of the piece of text that starts at `from`: about `size` characters, up to `ready`. */
+/** Visual weight of a slice: CJK ideographs are ~2x wider than Latin letters, so pacing treats them evenly. */
+export function visualWidth(text: string): number {
+  let width = 0
+  for (const ch of text) width += NO_SPACES_RE.test(ch) ? 2 : 1
+  return width
+}
+
+/** The end of the piece of text that starts at `from`: about `size` visual units, up to `ready`. */
 export function pieceEnd(text: string, from: number, size: number, ready: number): number {
-  let end = Math.min(ready, from + Math.max(1, Math.round(size)))
+  const target = Math.max(1, Math.round(size))
+  let end = from
+  let width = 0
+  while (end < ready && width < target) {
+    width += NO_SPACES_RE.test(text[end]!) ? 2 : 1
+    end += 1
+  }
+  if (end === from && end < ready) end += 1
   while (end < ready && !(cutsAt(text, end) && WORD_RE.test(text.slice(from, end)))) end += 1
   return end
 }

@@ -114,7 +114,7 @@ test.skipIf(!hasChromium())(
       await box.fill("");
       await page.locator('[data-slot="workspace-panel-add"]').click();
       await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
-      await page.locator('[data-slot="panel-shortcuts"]').getByText("Files", { exact: true }).click();
+      await page.locator('[data-slot="panel-home"] [data-page="files"]').click();
       const panel = page.locator('[data-slot="workspace-files-tab"]');
       const repo = panel.getByRole("tree", { name: "atlas", exact: true });
       const root = repo.getByRole("treeitem", { name: "src", exact: true });

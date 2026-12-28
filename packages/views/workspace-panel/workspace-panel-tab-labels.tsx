@@ -6,7 +6,7 @@ import {
   useSandboxPreview,
   type Flow,
 } from "@ton618/core";
-import { DotGridLoader } from "@ton618/ui";
+import { DotGridLoader, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { useWorkingSteps } from "./flow-live";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { IssueStatusIcon } from "./issue-primitives";
@@ -89,7 +89,7 @@ function FlowTabLabelLoaded({ flow }: { flow: Flow }): React.JSX.Element {
   return (
     <span className="flex items-center gap-1.5" title={`${flow.code} ${flow.title}`}>
       {working ? (
-        <DotGridLoader size={10} label="Working" className="shrink-0 text-foreground/75" />
+        <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
       ) : (
         <Workflow className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
       )}
@@ -163,12 +163,27 @@ export function PreviewTabLabel({ previewId }: { previewId: string }): React.JSX
   const label =
     preview.title ||
     (preview.kind === "html" ? preview.filePath?.split("/").pop() || "HTML" : `Port ${preview.port ?? ""}`);
+  const fullName = preview.filePath?.split("/").pop() || label;
   return (
-    <span className="flex max-w-[160px] items-center gap-1.5" title={label}>
-      <Icon className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      <span data-slot="wtab-label" className="max-w-[140px] truncate whitespace-nowrap">
-        {label}
-      </span>
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        delay={250}
+        render={
+          <span className="flex max-w-[160px] items-center gap-1.5">
+            <Icon strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+            <span
+              data-slot="wtab-label"
+              className={cn(
+                "max-w-[140px] truncate whitespace-nowrap",
+                preview.kind === "html" && "italic",
+              )}
+            >
+              {label}
+            </span>
+          </span>
+        }
+      />
+      <TooltipContent side="bottom" sideOffset={6}>{fullName}</TooltipContent>
+    </Tooltip>
   );
 }
