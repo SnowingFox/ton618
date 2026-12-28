@@ -195,7 +195,7 @@ function EnvironmentEditor({
 
           <SettingsSection
             title="Repositories"
-            description="Cloned under /workspace. initialize runs on a fresh clone; refresh runs in a sandbox from a snapshot, when the setup or a lockfile has changed since."
+            description="Cloned under /workspace. initialize runs on a fresh clone, refresh after a snapshot when the setup has changed."
             action={
               !readOnly && (
                 <Button
