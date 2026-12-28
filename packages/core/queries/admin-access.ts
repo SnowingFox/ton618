@@ -47,35 +47,50 @@ function isAdminReportQuery(query: Pick<Query, "queryKey">): boolean {
 function isOperatorReportQuery(query: Pick<Query, "queryKey">): boolean {
   const [root, second, , fourth] = query.queryKey;
   if (root === "admin" && second === "usage-overview" && fourth === "all") return true;
-  if (root === "admin" && second === "machines") return true;
+  if (root === "admin" && (second === "machines" || second === "turn-hold")) return true;
   if (root === "cloud" && (second === "admin" || second === "admin-sandboxes" || second === "admin-sandbox")) {
     return true;
   }
   return false;
 }
 
+type AdminCacheQuery = Pick<Query<unknown, unknown>, "queryKey" | "reset"> & {
+  setState: (state: { data: undefined; dataUpdatedAt: number }) => void;
+};
+
 /**
  * Cancel in-flight reads, reset observed entries (so no stale rows survive on screen),
  * and remove cached admin reports across every range and scope.
+ * When `refusedQuery` is passed from QueryCache.onError, its cached data is cleared without
+ * resetting its error state so the failed query never retriggers a duplicate read.
  */
 export function clearAdminQueries(
   queryClient: QueryClient,
   scope: "all" | "operator" = "all",
+  refusedQuery?: AdminCacheQuery,
 ): void {
   const predicate = scope === "operator" ? isOperatorReportQuery : isAdminReportQuery;
   void queryClient.cancelQueries({ predicate });
   for (const query of queryClient.getQueryCache().getAll()) {
-    if (predicate(query)) {
+    if (!predicate(query)) continue;
+    if (refusedQuery && query === refusedQuery) {
+      query.setState({ data: undefined, dataUpdatedAt: 0 });
+    } else {
       query.reset();
     }
   }
-  queryClient.removeQueries({ predicate });
+  queryClient.removeQueries({
+    predicate: (query) => predicate(query) && (!refusedQuery || query !== refusedQuery),
+  });
 }
 
 /**
  * Reconcile a fresh `/api/auth/me` role for the active workspace against cached
  * `/api/auth/whoami` and `/api/admin/*` reports so a same-account role demotion
  * closes the Admin gate and wipes cached/in-flight reports immediately.
+ * Note: `/api/auth/me` does not authoritatively populate `operator` (its embedded
+ * WhoAmI serializes the zero value `false`), so operator status is owned by
+ * `/api/auth/whoami` and `403 operator_only` refusals rather than `me.operator`.
  */
 export function syncActiveWorkspaceRoleToAdminState(
   me: AuthMe,
@@ -112,20 +127,6 @@ export function syncActiveWorkspaceRoleToAdminState(
     return;
   }
 
-  const operatorRevoked =
-    typeof me.operator === "boolean" && !me.operator && Boolean(prevWho?.operator);
-  if (operatorRevoked && prevWho) {
-    queryClient.setQueryData<WhoAmI>(queryKeys.auth.whoami(), {
-      ...prevWho,
-      role: confirmedRole ?? prevWho.role,
-      workspaceKind: confirmedKind ?? prevWho.workspaceKind,
-      operator: false,
-    });
-    clearAdminQueries(queryClient, "operator");
-    void queryClient.invalidateQueries({ queryKey: queryKeys.auth.whoami() });
-    return;
-  }
-
   const roleChanged = Boolean(prevWho && confirmedRole && prevWho.role !== confirmedRole);
   const kindChanged = Boolean(
     prevWho && confirmedKind && prevWho.workspaceKind && prevWho.workspaceKind !== confirmedKind,
@@ -155,6 +156,7 @@ export type AdminRefusalEffect = "none" | "operator_revoked" | "admin_revoked";
 export function handleAdminAccessRefusal(
   queryClient: QueryClient,
   error: unknown,
+  refusedQuery?: AdminCacheQuery,
 ): AdminRefusalEffect {
   if (!(error instanceof Ton618ApiError) || (error.status !== 401 && error.status !== 403)) {
     return "none";
@@ -164,7 +166,7 @@ export function handleAdminAccessRefusal(
     queryClient.setQueryData<WhoAmI | undefined>(queryKeys.auth.whoami(), (prev) =>
       prev ? { ...prev, operator: false } : prev,
     );
-    clearAdminQueries(queryClient, "operator");
+    clearAdminQueries(queryClient, "operator", refusedQuery);
     void queryClient.invalidateQueries({ queryKey: queryKeys.auth.whoami() });
     return "operator_revoked";
   }
@@ -172,7 +174,22 @@ export function handleAdminAccessRefusal(
   queryClient.setQueryData<WhoAmI | undefined>(queryKeys.auth.whoami(), (prev) =>
     prev ? { ...prev, role: "member", operator: false } : prev,
   );
-  clearAdminQueries(queryClient, "all");
+  clearAdminQueries(queryClient, "all", refusedQuery);
   void queryClient.invalidateQueries({ queryKey: queryKeys.auth.whoami() });
   return "admin_revoked";
+}
+
+/**
+ * QueryCache.onError hook: any admin or operator-only read refused with 401/403
+ * immediately retires the corresponding cached reports across all Admin pages
+ * (Overview, Executions, Stability, Updates, Cloud providers, etc.).
+ * Unrelated resource refusals (threads, user sandboxes, projects) are ignored.
+ */
+export function dropRefusedAdmin(
+  queryClient: QueryClient,
+  error: unknown,
+  query: AdminCacheQuery,
+): AdminRefusalEffect {
+  if (!isAdminReportQuery(query)) return "none";
+  return handleAdminAccessRefusal(queryClient, error, query);
 }

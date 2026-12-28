@@ -325,5 +325,30 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
     } finally {
       await failed.close();
     }
+
+    // 4. Cross-page 403 on Executions retires cached Overview immediately on return.
+    let runsDenied = false;
+    const cross = await openApp("/admin/overview", {
+      whoami: wsAdmin,
+      respond: (url) => {
+        if (runsDenied && (url.pathname === "/api/admin/runs" || url.pathname === "/api/admin/usage-overview")) {
+          return { status: 403, json: { code: "forbidden", message: "admin access required" } };
+        }
+      },
+    });
+    try {
+      await cross.page.getByText("Ben Rivera").waitFor();
+      runsDenied = true;
+      cross.data["/api/auth/whoami"] = wsMember;
+      const refused = cross.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/runs" && r.status() === 403);
+      await cross.page.locator('aside a[href="/admin/runs"]').click();
+      await (await refused).finished();
+      await cross.page.getByText("Admin access required").waitFor();
+      await cross.page.goBack();
+      await cross.page.getByText("Admin access required").waitFor();
+      expect((await cross.page.locator("body").innerText()).includes("Ben Rivera")).toBe(false);
+    } finally {
+      await cross.close();
+    }
   }, 30_000);
 });

@@ -28,9 +28,7 @@ import type {
   MachineMetricsRange,
   UsageSummaryQuery,
 } from "../api/client";
-import { Ton618ApiError } from "../api/client-transport";
 import { useApi } from "../platform/context";
-import { handleAdminAccessRefusal } from "./admin-access";
 import { useWorkspaceMutation } from "./workspace-mutation";
 import type {
   AdminOverview,
@@ -128,6 +126,7 @@ function useCursorList<T>(
 export {
   canOpenAdmin,
   clearAdminQueries,
+  dropRefusedAdmin,
   handleAdminAccessRefusal,
   isAdminPrincipal,
   isOperatorPrincipal,
@@ -376,22 +375,11 @@ export function useAdminUsageOverview(
   >,
 ) {
   const api = useApi();
-  const queryClient = useQueryClient();
   return useQuery({
     staleTime: 30_000,
-    retry: (count, error) =>
-      !(error instanceof Ton618ApiError && (error.status === 401 || error.status === 403)) &&
-      count < 1,
     ...options,
     queryKey: queryKeys.admin.usageOverview(query),
-    queryFn: async ({ signal }) => {
-      try {
-        return await api.getAdminUsageOverview(query, signal);
-      } catch (error) {
-        handleAdminAccessRefusal(queryClient, error);
-        throw error;
-      }
-    },
+    queryFn: ({ signal }) => api.getAdminUsageOverview(query, signal),
   });
 }
 

@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { Ton618ApiError } from "../api/client-transport";
 import {
   canOpenAdmin,
+  dropRefusedAdmin,
   handleAdminAccessRefusal,
   isAdminPrincipal,
   isOperatorPrincipal,
@@ -239,6 +240,101 @@ describe("admin permission revocation and cache clearing", () => {
     assert.equal(handleAdminAccessRefusal(client, new Ton618ApiError("forbidden", { status: 403, code: "forbidden" })), "admin_revoked");
     assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), false);
     assert.equal(client.getQueryData(keyWs), undefined);
+    client.clear();
+  });
+
+  it("dropRefusedAdmin handles cross-page admin/operator refusals and ignores unrelated resource refusals", () => {
+    const client = new QueryClient();
+    const keyAll = queryKeys.admin.usageOverview({ range: "30d", scope: "all", tz: "UTC" });
+    const keyWs = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
+    const keyTurnHold = queryKeys.admin.turnHold();
+    const keyCloudAdmin = queryKeys.cloud.admin();
+    const keyRuns = queryKeys.admin.runs({ limit: 50 });
+    const keyThread = queryKeys.threads.detail("th-1");
+    client.setQueryData(queryKeys.auth.whoami(), {
+      kind: "user",
+      userId: "u-1",
+      workspaceId: "ws-team",
+      role: "admin",
+      operator: true,
+      workspaceKind: "team",
+      workspaceMemberCount: 5,
+    });
+    client.setQueryData(keyAll, { scope: "all", people: [{ name: "Clara" }] });
+    client.setQueryData(keyWs, { scope: "workspace", people: [{ name: "Ben" }] });
+    client.setQueryData(keyTurnHold, { active: false });
+    client.setQueryData(keyCloudAdmin, { providers: [] });
+    client.setQueryData(keyRuns, { pages: [[]], pageParams: [undefined] });
+    client.setQueryData(keyThread, { id: "th-1" });
+
+    // Unrelated thread 403 does not revoke Admin permissions.
+    const threadQuery = client.getQueryCache().find({ queryKey: keyThread })!;
+    assert.equal(
+      dropRefusedAdmin(client, new Ton618ApiError("forbidden", { status: 403, code: "forbidden" }), threadQuery),
+      "none",
+    );
+    assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.ok(client.getQueryData(keyAll));
+
+    // operator_only on Updates (turn-hold) drops scope=all, turn-hold and cloud admin, keeping workspace report.
+    const holdQuery = client.getQueryCache().find({ queryKey: keyTurnHold })!;
+    assert.equal(
+      dropRefusedAdmin(client, new Ton618ApiError("operator only", { status: 403, code: "operator_only" }), holdQuery),
+      "operator_revoked",
+    );
+    assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), false);
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.equal(client.getQueryData(keyAll), undefined);
+    assert.equal(client.getQueryData(keyTurnHold), undefined);
+    assert.equal(client.getQueryData(keyCloudAdmin), undefined);
+    assert.ok(client.getQueryData(keyWs));
+
+    // 403 on Executions (runs) closes Admin gate and wipes workspace Overview report.
+    const runsQuery = client.getQueryCache().find({ queryKey: keyRuns })!;
+    assert.equal(
+      dropRefusedAdmin(client, new Ton618ApiError("forbidden", { status: 403, code: "forbidden" }), runsQuery),
+      "admin_revoked",
+    );
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), false);
+    assert.equal(client.getQueryData(keyWs), undefined);
+    client.clear();
+  });
+
+  it("routine auth/me refresh with unset operator=false does not demote an unchanged operator", () => {
+    const client = new QueryClient();
+    useWorkspaceStore.getState().setActiveWorkspaceId("ws-solo");
+    client.setQueryData(queryKeys.auth.whoami(), {
+      kind: "user",
+      userId: "u-op",
+      workspaceId: "ws-solo",
+      role: "owner",
+      operator: true,
+      workspaceKind: "personal",
+      workspaceMemberCount: 1,
+    });
+    const keyAll = queryKeys.admin.usageOverview({ range: "7d", scope: "all", tz: "UTC" });
+    client.setQueryData(keyAll, { scope: "all", range: "7d", people: [{ name: "Clara" }] });
+
+    // Production /api/auth/me embeds WhoAmI with zero-valued operator: false.
+    syncActiveWorkspaceRoleToAdminState(
+      {
+        kind: "user",
+        userId: "u-op",
+        workspaceId: "ws-solo",
+        activeWorkspaceId: "ws-solo",
+        role: "owner",
+        operator: false,
+        signedIn: true,
+        workspaces: [{ id: "ws-solo", name: "Personal", slug: "personal", kind: "personal", role: "owner", allowPrivateThreads: true, createdAt: "", updatedAt: "" }],
+      },
+      client,
+    );
+
+    const who = client.getQueryData<Parameters<typeof canOpenAdmin>[0]>(queryKeys.auth.whoami());
+    assert.equal(isOperatorPrincipal(who), true);
+    assert.equal(canOpenAdmin(who), true);
+    assert.ok(client.getQueryData(keyAll));
+    assert.equal(client.getQueryState(queryKeys.auth.whoami())?.isInvalidated, false);
     client.clear();
   });
 });
