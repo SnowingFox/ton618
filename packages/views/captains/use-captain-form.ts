@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  DEFAULT_MAX_CONCURRENT_CREW,
   MAX_CONCURRENT_CREW,
   useBotCard,
   useCaptains,
@@ -162,7 +163,7 @@ export function useCaptainForm(captainId: string | null) {
     Boolean(existing?.botConfig?.crewEffort),
   );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
-    existing?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
+    existing?.botConfig?.maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
     existing?.botConfig?.branchPrefix ?? "ton618",
@@ -212,7 +213,7 @@ export function useCaptainForm(captainId: string | null) {
       setCrewRouteId(cfg.crewRouteId ?? "");
       if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
       setCrewEffortPinned(Boolean(cfg.crewEffort));
-      if (typeof cfg.maxConcurrentCrew === "number") {
+      if (typeof cfg.maxConcurrentCrew === "number" && cfg.maxConcurrentCrew > 0) {
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
       if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
@@ -395,7 +396,7 @@ export function useCaptainForm(captainId: string | null) {
       : undefined;
     const clampedMax = Math.min(
       MAX_CONCURRENT_CREW,
-      Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)),
+      Math.max(1, Math.round(maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW)),
     );
 
     return {
@@ -571,7 +572,7 @@ export function useCaptainForm(captainId: string | null) {
 
   const crewSummaryHint = [
     crewRuntime === SAME_AS_CAPTAIN ? "Same runtime" : "Custom runtime",
-    `Max ${Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)))}`,
+    `Max ${Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || DEFAULT_MAX_CONCURRENT_CREW)))}`,
     prDefaultDraft ? "Draft PRs" : null,
   ]
     .filter(Boolean)

@@ -202,6 +202,9 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 	})
 
 	t.Run("default cap when unset", func(t *testing.T) {
+		if turn.DefaultMaxConcurrentCrew != 10 {
+			t.Fatalf("DefaultMaxConcurrentCrew = %d, want 10", turn.DefaultMaxConcurrentCrew)
+		}
 		if got := botMaxConcurrentCrew(protocol.Thread{}); got != turn.DefaultMaxConcurrentCrew {
 			t.Fatalf("unset cap = %d, want %d", got, turn.DefaultMaxConcurrentCrew)
 		}
@@ -210,6 +213,31 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		}
 		if got := botMaxConcurrentCrew(protocol.Thread{BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 7}}); got != 7 {
 			t.Fatalf("configured cap = %d", got)
+		}
+		if got := botMaxConcurrentCrew(protocol.Thread{BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 20}}); got != 20 {
+			t.Fatalf("explicit override above default = %d, want 20", got)
+		}
+	})
+
+	t.Run("default cap of 10 enforced on unset captain", func(t *testing.T) {
+		defBot := mkBot("DefaultCap "+suffix, nil)
+		for i := 0; i < turn.DefaultMaxConcurrentCrew; i++ {
+			th, err := srv.db.CreateThread(ctx, protocol.Thread{
+				WorkspaceID: db.DefaultWorkspaceID, TargetID: botMachine.TargetID,
+				Title: fmt.Sprintf("live-%d", i), Harness: protocol.HarnessClaudeCode,
+				Status: protocol.ThreadStatusRunning, CaptainID: defBot.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
+		}
+		_, rec := create(tokenFor(defBot), "", map[string]any{"title": "11th crew"})
+		var body map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		wantMsg := fmt.Sprintf(crewLimitMessage, 10, 10)
+		if rec.Code != http.StatusTooManyRequests || body["code"] != "crew_limit" || body["error"] != wantMsg {
+			t.Fatalf("11th crew on default captain: %d %s (want 429 crew_limit %q)", rec.Code, rec.Body.String(), wantMsg)
 		}
 	})
 
