@@ -63,6 +63,7 @@ import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { CloudFooterChip, CloudFooterSkeleton, keptAtLeast } from "./cloud-footer-chip";
+import { SandboxNotPushedLine, SandboxWaitsLine, unsavedWork } from "./sandbox-not-pushed-line";
 import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -192,6 +193,7 @@ export function CloudFooterSummary({
   const carried = carriedWorkLine(changesQuery.data, formatRelativeTimeAgo);
   const showMenu = Boolean((live && !readOnly) || canDownload);
   const kept = keptAtLeast(sandbox);
+  const unsaved = open ? unsavedWork(sandbox) : null;
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -237,6 +239,11 @@ export function CloudFooterSummary({
         {kept && <span data-slot="footer-kept-until" className="text-micro text-muted-foreground-2">{kept}</span>}
         {carried && <span data-slot="footer-carried-work" className="break-words text-micro text-muted-foreground-2">{carried}</span>}
       </div>
+      {open && sandbox && (unsaved === "warn" || unsaved === "waits") && (
+        <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-4 py-2.5">
+          {unsaved === "warn" ? <SandboxNotPushedLine sandbox={sandbox} /> : <SandboxWaitsLine sandbox={sandbox} />}
+        </div>
+      )}
       {showMetrics && live && (
         <CloudMetricsPanel key={live.id} sandboxId={live.id} provider={live.provider} hardware={hardware} enabled={open} />
       )}
