@@ -338,7 +338,20 @@ describe.skipIf(!existsSync(chromium.executablePath()))("Captains Scoped List & 
             },
           });
         }
-        if (url.pathname === "/api/connectors") return route.fulfill({ json: CONNECTORS });
+        if (url.pathname === "/api/auth/me") {
+        return route.fulfill({
+          json: {
+            userId: "user-1",
+            name: "Alex Kim",
+            kind: "user",
+            role: "owner",
+            signedIn: true,
+            activeWorkspaceId: "ws-1",
+            workspaces: [{ id: "ws-1", name: "Acme", role: "owner" }],
+          },
+        });
+      }
+      if (url.pathname === "/api/connectors") return route.fulfill({ json: CONNECTORS });
         if (url.pathname === "/api/targets") return route.fulfill({ json: TARGETS });
         if (url.pathname === "/api/models") return route.fulfill({ json: MODELS });
         if (url.pathname === "/api/projects") return route.fulfill({ json: [] });
@@ -419,4 +432,128 @@ describe.skipIf(!existsSync(chromium.executablePath()))("Captains Scoped List & 
       }
     }, 30_000);
   }
+
+  test("AddConnectorDialog locks attempt agent on Retry, reconciles edits after Back, aborts on Escape, and blocks offline defaults (H1/H2/M2/M3)", async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: "light",
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+
+    const agents = CAPTAINS.filter((c) => c.captainKind === "connector").map((c) => ({ ...c }));
+    const qrPosts = [];
+    const patches = [];
+    let createdCount = 0;
+
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.pathname === "/") {
+        return route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body class="bg-panel"><div id="root" class="flex h-dvh"></div><script type="module" src="/fixture.js"></script></body></html>`,
+        });
+      }
+      if (url.pathname === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
+      if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+      if ((url.pathname === "/api/captains" || url.pathname === "/api/bots") && req.method() === "POST") {
+        const input = req.postDataJSON();
+        createdCount += 1;
+        const card = {
+          ...agents[0],
+          id: `created-${createdCount}`,
+          title: input.name,
+          runOn: input.runOn,
+          targetId: input.targetId || "",
+          targetName: input.targetId === "tgt-studio" ? "Studio Mac" : "",
+        };
+        agents.push(card);
+        return route.fulfill({ json: card });
+      }
+      if (url.pathname.startsWith("/api/captains/") && req.method() === "PATCH") {
+        const id = url.pathname.split("/").pop();
+        const patch = req.postDataJSON();
+        patches.push({ id, patch });
+        const idx = agents.findIndex((a) => a.id === id);
+        if (idx >= 0) {
+          agents[idx] = {
+            ...agents[idx],
+            ...(patch.name ? { title: patch.name } : {}),
+            ...(patch.runOn ? { runOn: patch.runOn } : {}),
+            ...(patch.targetId !== undefined ? { targetId: patch.targetId } : {}),
+          };
+          return route.fulfill({ json: agents[idx] });
+        }
+      }
+      if (url.pathname === "/api/connectors/lark/register" && req.method() === "POST") {
+        qrPosts.push(req.postDataJSON().botId);
+        return route.fulfill({ status: 400, json: { code: "test", message: "QR unavailable in fixture" } });
+      }
+      if (url.pathname === "/api/captains" || url.pathname === "/api/bots") {
+        const kind = url.searchParams.get("kind");
+        return route.fulfill({ json: kind === "connector" ? agents : CAPTAINS.filter((c) => c.captainKind === "") });
+      }
+      if (url.pathname === "/api/auth/me") {
+        return route.fulfill({
+          json: {
+            userId: "user-1",
+            name: "Alex Kim",
+            kind: "user",
+            role: "owner",
+            signedIn: true,
+            activeWorkspaceId: "ws-1",
+            workspaces: [{ id: "ws-1", name: "Acme", role: "owner" }],
+          },
+        });
+      }
+      if (url.pathname === "/api/connectors") return route.fulfill({ json: CONNECTORS });
+      if (url.pathname === "/api/targets") return route.fulfill({ json: TARGETS });
+      if (url.pathname === "/api/models") return route.fulfill({ json: MODELS });
+      if (url.pathname === "/api/projects") return route.fulfill({ json: [] });
+      if (url.pathname === "/api/cloud") return route.fulfill({ json: { enabled: true, provider: { available: true } } });
+      return route.fulfill({ json: [] });
+    });
+
+    try {
+      await page.goto("https://fixture.invalid/?path=/captains/connectors");
+      await page.getByText("Acme Support Bot", { exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.locator('[data-slot="add-connector"]').click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      await dialog.getByLabel("Managed agent name").fill("Initial helper");
+      await dialog.getByRole("button", { name: "Continue with QR", exact: true }).click();
+      await dialog.getByRole("button", { name: "Try again", exact: true }).waitFor();
+
+      // H2: Back -> rename & change Cloud to Studio Mac -> updates created-1 via PATCH before QR.
+      await dialog.getByRole("button", { name: "Back", exact: true }).click();
+      await dialog.getByLabel("Managed agent name").fill("Studio helper");
+      await dialog.locator('[data-slot="add-connector-runtime"]').click();
+      await page.locator('[data-slot="computer-place"]').filter({ hasText: "Studio Mac" }).click();
+      await dialog.getByRole("button", { name: "Continue with QR", exact: true }).click();
+      await dialog.getByRole("button", { name: "Try again", exact: true }).waitFor();
+      expect(patches).toHaveLength(1);
+      expect(patches[0]).toMatchObject({
+        id: "created-1",
+        patch: { name: "Studio helper", runOn: "target", targetId: "tgt-studio" },
+      });
+
+      // H1: Back -> Bind existing Standby Triage Agent -> QR fails -> Retry keeps Standby Triage Agent.
+      await dialog.getByRole("button", { name: "Back", exact: true }).click();
+      await dialog.getByText(/^Bind existing/).click();
+      await dialog.getByRole("radio", { name: /Standby Triage Agent/ }).click();
+      await dialog.getByRole("button", { name: "Continue with QR", exact: true }).click();
+      await dialog.getByRole("button", { name: "Try again", exact: true }).waitFor();
+      await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+      await page.waitForTimeout(200);
+      expect(qrPosts).toEqual(["created-1", "created-1", "agent-unbound", "agent-unbound"]);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
 });

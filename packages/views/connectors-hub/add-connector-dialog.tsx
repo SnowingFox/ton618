@@ -8,6 +8,7 @@ import {
   useModels,
   useProjects,
   useTargets,
+  useWorkspaceStore,
   type CaptainCard,
   type HarnessId,
   type LarkDomain,
@@ -43,8 +44,17 @@ import { larkRegionLabel } from "../settings/connectors/lark-integration-model";
 import { LarkQrScan, useLarkQrSetup } from "../settings/connectors/lark-qr-setup";
 import { PHONE_SHEET } from "../settings/responsive";
 import { AddConnectorAgentFields, type ConnectorAgentMode } from "./add-connector-agent-fields";
+import {
+  defaultConnectorRuntime,
+  diffConnectorAgentPatch,
+  isConnectorRuntimeReady,
+} from "./connector-agent-patch";
 import { RuntimeBadge } from "./connector-row";
-import { useCreateConnectorAgent, useManagedConnectorAgents } from "./use-connector-agents";
+import {
+  useCreateConnectorAgent,
+  useManagedConnectorAgents,
+  useUpdateConnectorAgent,
+} from "./use-connector-agents";
 
 type Step = "configure" | "scan" | "manual" | "done";
 
@@ -57,6 +67,7 @@ export function AddConnectorDialog({
   initialAgentId?: string | null;
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
+  const scopeRevision = useWorkspaceStore((s) => s.scopeRevision);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -65,7 +76,7 @@ export function AddConnectorDialog({
       >
         {open && (
           <AddConnectorBody
-            key={initialAgentId ?? "new"}
+            key={`${scopeRevision}:${initialAgentId ?? "new"}`}
             initialAgentId={initialAgentId ?? null}
             onClose={() => onOpenChange(false)}
           />
@@ -90,6 +101,7 @@ function AddConnectorBody({
   const agentsQuery = useManagedConnectorAgents();
   const composer = useComposerStore();
   const createAgent = useCreateConnectorAgent();
+  const updateAgent = useUpdateConnectorAgent();
   const createConnector = useCreateConnector();
   const setup = useLarkQrSetup();
 
@@ -111,7 +123,10 @@ function AddConnectorBody({
     initialAgentId ? "existing" : "create",
   );
   const [selectedAgentId, setSelectedAgentId] = React.useState<string>(initialAgentId ?? "");
+  // Remember a newly created agent so Back -> Continue updates it in place instead of duplicating it.
   const [createdAgent, setCreatedAgent] = React.useState<CaptainCard | null>(null);
+  // Single confirmed agent for the active setup attempt (used by scan, Retry, ConnectedMoment, and Open agent).
+  const [activeAgent, setActiveAgent] = React.useState<CaptainCard | null>(null);
 
   const [agentName, setAgentName] = React.useState("");
   const avatarDraft = useAvatarDraft(agentName, null);
@@ -127,6 +142,20 @@ function AddConnectorBody({
   const [manualAppId, setManualAppId] = React.useState("");
   const [manualAppSecret, setManualAppSecret] = React.useState("");
   const [manualDoneBotName, setManualDoneBotName] = React.useState("");
+
+  // Guard late async continuations after Escape/dismissal, Back, or account/workspace switches (H3, M2).
+  const mountedRef = React.useRef(true);
+  const attemptRef = React.useRef(0);
+  const stopSetupRef = React.useRef(setup.stop);
+  stopSetupRef.current = setup.stop;
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptRef.current += 1;
+      stopSetupRef.current();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (agentMode === "existing" && !selectedAgentId && existingAgents.length > 0) {
@@ -144,7 +173,8 @@ function AddConnectorBody({
     cloudEnabled: cloudLoading ? undefined : cloudOn,
   });
   const waiting = targetsQuery.isPending || cloudLoading;
-  const runtime = pickedRuntime ?? (cloudOn ? IN_CLOUD : start.target ? start.target.id : "");
+  // Never auto-default to an offline device (M3).
+  const runtime = pickedRuntime ?? defaultConnectorRuntime(targets, cloudOn, start.target);
   const computers = React.useMemo(
     () => targets.map((t) => menuComputer(t, selectedProject, t.id)),
     [targets, selectedProject],
@@ -154,6 +184,7 @@ function AddConnectorBody({
   const placeProblem = selectedProject
     ? projectPlaceProblem(selectedProject, runtime === IN_CLOUD ? "cloud" : selectedTarget ?? {})
     : undefined;
+  const runtimeReady = isConnectorRuntimeReady(runtime, cloudOn, selectedTarget);
   const localWork = useLocalWorkOffer(
     selectedProject,
     Boolean(!waiting && !placeProblem && cloudOn && runtime === IN_CLOUD),
@@ -176,26 +207,53 @@ function AddConnectorBody({
     }
   }, [step, setup.phase]);
 
-  const chosenExistingAgent = existingAgents.find((a) => a.id === selectedAgentId) ?? createdAgent;
-  const effectiveAgentName =
-    agentMode === "existing"
-      ? chosenExistingAgent?.title || "Managed agent"
-      : agentName.trim() || "Connector Agent";
+  const chosenExistingAgent = existingAgents.find((a) => a.id === selectedAgentId) ?? null;
+  const agentBusy = createAgent.isPending || updateAgent.isPending;
 
   const canContinue =
     agentMode === "existing"
-      ? Boolean(chosenExistingAgent) && !createAgent.isPending
-      : Boolean(
-          agentName.trim() &&
-            !waiting &&
-            !placeProblem &&
-            (runtime === IN_CLOUD ? cloudOn : Boolean(selectedTarget)) &&
-            !createAgent.isPending,
-        );
+      ? Boolean(chosenExistingAgent) && !agentBusy
+      : Boolean(agentName.trim() && !waiting && !placeProblem && runtimeReady && !agentBusy);
 
-  const ensureAgent = async (): Promise<CaptainCard | null> => {
-    if (agentMode === "existing") return chosenExistingAgent ?? null;
-    if (createdAgent) return createdAgent;
+  const isAttemptAlive = (myAttempt: number, myScope: number): boolean =>
+    mountedRef.current &&
+    attemptRef.current === myAttempt &&
+    useWorkspaceStore.getState().scopeRevision === myScope;
+
+  const ensureAgent = async (myAttempt: number, myScope: number): Promise<CaptainCard | null> => {
+    if (agentMode === "existing") {
+      return chosenExistingAgent;
+    }
+    if (!agentName.trim() || placeProblem || !runtimeReady) {
+      return null;
+    }
+    if (createdAgent) {
+      const patch = diffConnectorAgentPatch(createdAgent, {
+        name: agentName.trim(),
+        avatar: avatarDraft.avatar,
+        runtime,
+        projectId,
+        harness,
+        modelKey,
+        routeId,
+      });
+      if (!patch) return createdAgent;
+      try {
+        const updated = await updateAgent.mutateAsync({ id: createdAgent.id, patch });
+        if (!updated?.id) {
+          throw new Error("Could not update managed agent");
+        }
+        if (isAttemptAlive(myAttempt, myScope)) {
+          setCreatedAgent(updated);
+        }
+        return updated;
+      } catch (err) {
+        if (isAttemptAlive(myAttempt, myScope)) {
+          toast.error(err instanceof Error ? err.message : "Could not update managed agent");
+        }
+        return null;
+      }
+    }
     try {
       const card = await createAgent.mutateAsync({
         name: agentName.trim(),
@@ -208,11 +266,14 @@ function AddConnectorBody({
         modelKey: modelKey || undefined,
         routeId: routeId || undefined,
       });
-      setCreatedAgent(card);
-      setSelectedAgentId(card.id);
+      if (isAttemptAlive(myAttempt, myScope)) {
+        setCreatedAgent(card);
+      }
       return card;
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create managed agent");
+      if (isAttemptAlive(myAttempt, myScope)) {
+        toast.error(err instanceof Error ? err.message : "Could not create managed agent");
+      }
       return null;
     }
   };
@@ -220,22 +281,29 @@ function AddConnectorBody({
   const handleStartQr = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!canContinue) return;
-    const agent = await ensureAgent();
-    if (!agent) return;
+    const myAttempt = ++attemptRef.current;
+    const myScope = useWorkspaceStore.getState().scopeRevision;
+    const agent = await ensureAgent(myAttempt, myScope);
+    if (!agent || !isAttemptAlive(myAttempt, myScope)) return;
+    setActiveAgent(agent);
     setStep("scan");
     setup.start({ region, botId: agent.id });
   };
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canContinue) return;
     const trimmedAppId = manualAppId.trim();
     const trimmedSecret = manualAppSecret.trim();
     if (!trimmedAppId || !trimmedSecret) {
       toast.error("App ID and App Secret are required");
       return;
     }
-    const agent = await ensureAgent();
-    if (!agent) return;
+    const myAttempt = ++attemptRef.current;
+    const myScope = useWorkspaceStore.getState().scopeRevision;
+    const agent = await ensureAgent(myAttempt, myScope);
+    if (!agent || !isAttemptAlive(myAttempt, myScope)) return;
+    setActiveAgent(agent);
     const connectorName = manualName.trim() || `${larkRegionLabel(region)} · ${agent.title || "Agent"}`;
     createConnector.mutate(
       {
@@ -248,15 +316,21 @@ function AddConnectorBody({
       },
       {
         onSuccess: (created) => {
+          if (!isAttemptAlive(myAttempt, myScope)) return;
           setManualDoneBotName(created.lark?.botName || created.name || connectorName);
           setStep("done");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          if (isAttemptAlive(myAttempt, myScope)) toast.error(err.message);
+        },
       },
     );
   };
 
-  const boundAgentId = createdAgent?.id || chosenExistingAgent?.id || "";
+  const activeName = activeAgent?.title || "Managed agent";
+  const activeRuntimeTarget = activeAgent?.targetId
+    ? targets.find((t) => t.id === activeAgent.targetId)?.name
+    : undefined;
   const session = setup.session;
   const doneBotName =
     session?.botName || session?.connector?.lark?.botName || session?.connector?.name || manualDoneBotName || "Your bot";
@@ -286,7 +360,10 @@ function AddConnectorBody({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Close"
-                onClick={() => setup.stop()}
+                onClick={() => {
+                  attemptRef.current += 1;
+                  setup.stop();
+                }}
                 className="-mr-1.5 text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
               />
             }
@@ -359,7 +436,11 @@ function AddConnectorBody({
               <div className="flex items-center gap-2.5">
                 <span className="hidden text-micro text-muted-foreground-3 sm:inline">⌘↵</span>
                 <Button type="submit" variant="primary" size="sm" disabled={!canContinue}>
-                  {createAgent.isPending ? "Creating…" : "Continue with QR"}
+                  {updateAgent.isPending
+                    ? "Saving…"
+                    : createAgent.isPending
+                      ? "Creating…"
+                      : "Continue with QR"}
                 </Button>
               </div>
             </div>
@@ -369,27 +450,29 @@ function AddConnectorBody({
         {step === "scan" && (
           <div className="flex flex-col">
             <div className="flex flex-col items-center gap-3 px-5 pt-3 pb-4">
-              <div className="inline-flex items-center gap-1.5 rounded-md bg-section px-2.5 py-1 text-caption text-muted-foreground-1">
-                <CaptainAvatar
-                  avatar={createdAgent?.captainAvatar ?? chosenExistingAgent?.captainAvatar}
-                  name={effectiveAgentName}
-                  seed={boundAgentId || "agent"}
-                  size={16}
-                />
-                <span className="max-w-[200px] truncate font-medium text-foreground">
-                  {effectiveAgentName}
-                </span>
-                <span className="text-muted-foreground-3">·</span>
-                <RuntimeBadge
-                  runOn={createdAgent?.runOn ?? chosenExistingAgent?.runOn ?? (runtime === IN_CLOUD ? "cloud" : "target")}
-                  targetName={createdAgent?.targetName ?? chosenExistingAgent?.targetName ?? selectedTarget?.name}
-                />
-              </div>
+              {activeAgent && (
+                <div className="inline-flex items-center gap-1.5 rounded-md bg-section px-2.5 py-1 text-caption text-muted-foreground-1">
+                  <CaptainAvatar
+                    avatar={activeAgent.captainAvatar}
+                    name={activeName}
+                    seed={activeAgent.id}
+                    size={16}
+                  />
+                  <span className="max-w-[200px] truncate font-medium text-foreground">
+                    {activeName}
+                  </span>
+                  <span className="text-muted-foreground-3">·</span>
+                  <RuntimeBadge
+                    runOn={activeAgent.runOn}
+                    targetName={activeAgent.targetName || activeRuntimeTarget}
+                  />
+                </div>
+              )}
               <LarkQrScan
                 region={region}
                 setup={setup}
                 onRetry={() => {
-                  if (boundAgentId) setup.start({ region, botId: boundAgentId });
+                  if (activeAgent) setup.start({ region, botId: activeAgent.id });
                 }}
               />
             </div>
@@ -400,6 +483,7 @@ function AddConnectorBody({
                 size="sm"
                 className="-ml-2 text-muted-foreground-1"
                 onClick={() => {
+                  attemptRef.current += 1;
                   setup.stop();
                   setStep("configure");
                 }}
@@ -463,7 +547,10 @@ function AddConnectorBody({
                 variant="ghost"
                 size="sm"
                 className="-ml-2 text-muted-foreground-1"
-                onClick={() => setStep("configure")}
+                onClick={() => {
+                  attemptRef.current += 1;
+                  setStep("configure");
+                }}
               >
                 <ArrowLeft className="size-3.5" strokeWidth={1.6} />
                 Back
@@ -473,13 +560,13 @@ function AddConnectorBody({
                 variant="primary"
                 size="sm"
                 disabled={
+                  !canContinue ||
                   !manualAppId.trim() ||
                   !manualAppSecret.trim() ||
-                  createAgent.isPending ||
                   createConnector.isPending
                 }
               >
-                {createAgent.isPending || createConnector.isPending ? "Connecting…" : "Connect"}
+                {agentBusy || createConnector.isPending ? "Connecting…" : "Connect"}
               </Button>
             </div>
           </form>
@@ -488,17 +575,17 @@ function AddConnectorBody({
         {step === "done" && (
           <div className="flex flex-col">
             <div className="px-5 pt-2 pb-5">
-              <ConnectedMoment botName={doneBotName} captainName={effectiveAgentName} />
+              <ConnectedMoment botName={doneBotName} captainName={activeName} />
             </div>
             <div className="flex items-center justify-end gap-2 border-t-[0.5px] border-border-1 px-5 py-3">
-              {boundAgentId && (
+              {activeAgent && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     onClose();
-                    nav.push(captainRoutePath({ id: boundAgentId }));
+                    nav.push(captainRoutePath({ id: activeAgent.id }));
                   }}
                 >
                   <MessageSquare className="size-3.5" strokeWidth={1.55} />

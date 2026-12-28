@@ -5,6 +5,7 @@ import {
   useAuthMe,
   useOutcome,
   useOutcomes,
+  useWorkspaceStore,
   type Outcome,
 } from "@ton618/core";
 import { Pressable, Button, Skeleton, ViewTabs, cn } from "@ton618/ui";
@@ -41,15 +42,25 @@ const TABS: readonly { id: CaptainsTab; label: string; to: string }[] = [
  * `/captains`: scoped list of regular captains, dedicated Connectors hub for managed connector
  * agents, outcomes board, and automations. Top bar: breadcrumb on the left, search + `+` on the right.
  */
-export function CaptainsPage({
+export function CaptainsPage(props: {
+  tab: CaptainsTab;
+  /** `/captains/outcomes/:ref`: the detail view. */
+  outcomeRef?: string;
+  /** TON-168's automations list, mounted in the fourth tab. */
+  automationsBoard?: React.ReactNode;
+}): React.JSX.Element {
+  // Reset page, search, drawers and open creation drafts whenever the signed-in reader or workspace changes.
+  const scopeRevision = useWorkspaceStore((s) => s.scopeRevision);
+  return <ReaderCaptainsPage key={scopeRevision} {...props} />;
+}
+
+function ReaderCaptainsPage({
   tab,
   outcomeRef,
   automationsBoard,
 }: {
   tab: CaptainsTab;
-  /** `/captains/outcomes/:ref`: the detail view. */
   outcomeRef?: string;
-  /** TON-168's automations list, mounted in the fourth tab. */
   automationsBoard?: React.ReactNode;
 }): React.JSX.Element {
   const nav = useNavigation();
@@ -438,5 +449,3 @@ function OutcomeDetailRoute({
     </div>
   );
 }
-
-

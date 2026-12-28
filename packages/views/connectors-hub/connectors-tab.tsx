@@ -191,6 +191,9 @@ export function ConnectorsTab({
           connector={selected.connector}
           agent={selected.agent}
           agents={agents}
+          agentsLoading={agentsQuery.isLoading}
+          agentsError={agentsQuery.isError}
+          onRetryAgents={() => void agentsQuery.refetch()}
           onClose={() => setSelectedId(null)}
         />
       )}

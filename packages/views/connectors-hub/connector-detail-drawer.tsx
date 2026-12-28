@@ -35,6 +35,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   Switch,
   TextShimmer,
   buttonVariants,
@@ -59,6 +60,11 @@ import { larkBotChatUrl, larkConsoleUrl, larkRegionLabel } from "../settings/con
 import { CopyButton } from "../settings/connectors/lark-qr-setup";
 import { StatusDot } from "../settings/settings-page-header";
 import {
+  defaultConnectorRuntime,
+  diffConnectorAgentPatch,
+  isConnectorRuntimeReady,
+} from "./connector-agent-patch";
+import {
   connectorStatusSummary,
   type ConnectorWithAgentMeta,
   type ResolvedConnectorAgent,
@@ -69,11 +75,17 @@ export function ConnectorDetailDrawer({
   connector: c,
   agent,
   agents,
+  agentsLoading = false,
+  agentsError = false,
+  onRetryAgents,
   onClose,
 }: {
   connector: ConnectorWithAgentMeta;
   agent: ResolvedConnectorAgent | undefined;
   agents: readonly CaptainCard[];
+  agentsLoading?: boolean;
+  agentsError?: boolean;
+  onRetryAgents?: () => void;
   onClose: () => void;
 }): React.JSX.Element {
   const nav = useNavigation();
@@ -97,6 +109,8 @@ export function ConnectorDetailDrawer({
   const busy = summary.phase === "waiting" || summary.phase === "connecting";
   const canManage = c.canManage !== false;
   const cloudOn = cloud.data?.enabled ?? false;
+  // Require the loaded managed-agent card before allowing edits so delayed loads never clear untouched fields (M1).
+  const loadedCard = agent?.card;
 
   const targets = React.useMemo(
     () => (targetsQuery.data ?? []).filter((t) => !t.machineId && t.kind !== "cloud"),
@@ -107,36 +121,40 @@ export function ConnectorDetailDrawer({
     [projectsQuery.data],
   );
 
-  // Agent configuration draft (resets when switching bound agent).
-  const initialRuntime =
-    agent?.runOn === "cloud"
+  const cardRuntime = loadedCard
+    ? loadedCard.runOn === "cloud"
       ? IN_CLOUD
-      : agent?.targetId
-        ? agent.targetId
-        : cloudOn
-          ? IN_CLOUD
-          : targets[0]?.id ?? "";
-  const [runtime, setRuntime] = React.useState<string>(initialRuntime);
-  const [projectId, setProjectId] = React.useState<string>(agent?.card?.projectId || NO_PROJECT);
-  const [harness, setHarness] = React.useState<HarnessId>(agent?.harness ?? "claude-code");
-  const [modelKey, setModelKey] = React.useState<string>(agent?.modelKey ?? "");
-  const [routeId, setRouteId] = React.useState<string>(agent?.card?.routeId ?? "");
+      : loadedCard.targetId || defaultConnectorRuntime(targets, cloudOn)
+    : "";
+
+  const [runtime, setRuntime] = React.useState<string>(cardRuntime);
+  const [projectId, setProjectId] = React.useState<string>(loadedCard?.projectId || NO_PROJECT);
+  const [harness, setHarness] = React.useState<HarnessId>(loadedCard?.harness ?? "claude-code");
+  const [modelKey, setModelKey] = React.useState<string>(loadedCard?.modelKey ?? "");
+  const [routeId, setRouteId] = React.useState<string>(loadedCard?.routeId ?? "");
 
   React.useEffect(() => {
+    if (!loadedCard) return;
     setRuntime(
-      agent?.runOn === "cloud"
+      loadedCard.runOn === "cloud"
         ? IN_CLOUD
-        : agent?.targetId
-          ? agent.targetId
-          : cloudOn
-            ? IN_CLOUD
-            : targets[0]?.id ?? "",
+        : loadedCard.targetId || defaultConnectorRuntime(targets, cloudOn),
     );
-    setProjectId(agent?.card?.projectId || NO_PROJECT);
-    setHarness(agent?.harness ?? "claude-code");
-    setModelKey(agent?.modelKey ?? "");
-    setRouteId(agent?.card?.routeId ?? "");
-  }, [agent?.id, agent?.runOn, agent?.targetId, agent?.card?.projectId, agent?.harness, agent?.modelKey, agent?.card?.routeId, cloudOn, targets]);
+    setProjectId(loadedCard.projectId || NO_PROJECT);
+    setHarness(loadedCard.harness ?? "claude-code");
+    setModelKey(loadedCard.modelKey ?? "");
+    setRouteId(loadedCard.routeId ?? "");
+  }, [
+    loadedCard?.id,
+    loadedCard?.runOn,
+    loadedCard?.targetId,
+    loadedCard?.projectId,
+    loadedCard?.harness,
+    loadedCard?.modelKey,
+    loadedCard?.routeId,
+    cloudOn,
+    targets,
+  ]);
 
   const selectedProject = React.useMemo(
     () => (projectId === NO_PROJECT ? undefined : projects.find((p) => p.id === projectId)),
@@ -156,21 +174,19 @@ export function ConnectorDetailDrawer({
     Boolean(!placeProblem && cloudOn && runtime === IN_CLOUD),
   );
 
-  const agentDirty = Boolean(
-    agent &&
-      (runtime !== initialRuntime ||
-        projectId !== (agent.card?.projectId || NO_PROJECT) ||
-        harness !== (agent.harness ?? "claude-code") ||
-        modelKey !== (agent.modelKey ?? "") ||
-        routeId !== (agent.card?.routeId ?? "")),
+  const pendingPatch = React.useMemo(
+    () =>
+      loadedCard
+        ? diffConnectorAgentPatch(loadedCard, { runtime, projectId, harness, modelKey, routeId })
+        : null,
+    [loadedCard, runtime, projectId, harness, modelKey, routeId],
   );
-
+  const runtimeChanged = Boolean(
+    pendingPatch && (pendingPatch.runOn !== undefined || pendingPatch.targetId !== undefined),
+  );
+  const runtimeValid = !runtimeChanged || isConnectorRuntimeReady(runtime, cloudOn, selectedTarget);
   const canSaveAgent = Boolean(
-    agent &&
-      agentDirty &&
-      !placeProblem &&
-      (runtime === IN_CLOUD ? cloudOn : Boolean(selectedTarget)) &&
-      !updateAgent.isPending,
+    loadedCard && pendingPatch && !placeProblem && runtimeValid && !updateAgent.isPending,
   );
 
   const handleRebind = (nextBotId: string) => {
@@ -188,19 +204,9 @@ export function ConnectorDetailDrawer({
   };
 
   const handleSaveAgent = () => {
-    if (!agent || !canSaveAgent) return;
+    if (!loadedCard || !pendingPatch || !canSaveAgent) return;
     updateAgent.mutate(
-      {
-        id: agent.id,
-        patch: {
-          runOn: runtime === IN_CLOUD ? "cloud" : "target",
-          targetId: runtime === IN_CLOUD ? "" : selectedTarget?.id,
-          projectId: projectId === NO_PROJECT ? "" : projectId,
-          harness,
-          modelKey: modelKey || undefined,
-          routeId: routeId || undefined,
-        },
-      },
+      { id: loadedCard.id, patch: pendingPatch },
       {
         onSuccess: () => toast.success("Managed agent updated"),
         onError: (err) => toast.error(err.message),
@@ -259,7 +265,7 @@ export function ConnectorDetailDrawer({
           </SettingsDrawerHeader>
         }
         footer={
-          agentDirty && canManage ? (
+          pendingPatch && canManage ? (
             <SettingsDrawerFooter slot="connector-agent-footer">
               <Button
                 type="button"
@@ -274,7 +280,6 @@ export function ConnectorDetailDrawer({
           ) : undefined
         }
       >
-        {/* 1. Bound Managed Agent */}
         <SettingsGroup label="Managed agent">
           <div className="flex items-center gap-3 px-4 py-3">
             {agent ? (
@@ -349,7 +354,29 @@ export function ConnectorDetailDrawer({
             </FactRow>
           )}
 
-          {agent && canManage && (
+          {agent && canManage && !loadedCard && (
+            agentsError ? (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 text-caption text-muted-foreground-2">
+                <span>Couldn’t load agent settings.</span>
+                {onRetryAgents && (
+                  <Button type="button" variant="outline" size="xs" onClick={onRetryAgents}>
+                    Retry
+                  </Button>
+                )}
+              </div>
+            ) : agentsLoading ? (
+              <div aria-hidden="true" className="flex flex-col gap-2 px-4 py-3">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="flex h-8 items-center justify-between">
+                    <Skeleton className="h-3 w-16" />
+                    <Skeleton className="h-3.5 w-28" />
+                  </div>
+                ))}
+              </div>
+            ) : null
+          )}
+
+          {loadedCard && canManage && (
             <>
               <div className="flex flex-col">
                 <FactRow label="Runtime">
@@ -446,7 +473,6 @@ export function ConnectorDetailDrawer({
           )}
         </SettingsGroup>
 
-        {/* 2. Connection status & actions */}
         <SettingsGroup label="Connection">
           <FactRow label="Enabled">
             <Switch
@@ -527,14 +553,12 @@ export function ConnectorDetailDrawer({
           </div>
         </SettingsGroup>
 
-        {/* 3. Lark access policy */}
         {c.kind === "lark" && (
           <SettingsGroup label="Access">
             <LarkAccessSection connector={c} />
           </SettingsGroup>
         )}
 
-        {/* 4. Disconnect */}
         {canManage && (
           <SettingsGroup label="Danger zone">
             <div className="flex items-center justify-between gap-4 px-4 py-3">

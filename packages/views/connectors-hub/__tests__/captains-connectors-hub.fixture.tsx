@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { CoreProvider, createDefaultQueryClient, queryKeys } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, useWorkspaceStore } from "@ton618/core";
 import { Toaster, TooltipProvider } from "@ton618/ui";
 import { CaptainDialogHost } from "../../captains/captain-dialog";
 import { CaptainSettingsHost } from "../../captains/captain-settings";
@@ -19,6 +19,8 @@ const platform = {
 
 const initialPath = new URLSearchParams(location.search).get("path") || "/captains";
 
+useWorkspaceStore.getState().setLastUserId("user-1");
+useWorkspaceStore.getState().setActiveWorkspaceId("ws-1");
 queryClient.setQueryData(queryKeys.auth.me(), {
   userId: "user-1",
   name: "Alex Kim",
