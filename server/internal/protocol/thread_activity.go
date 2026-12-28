@@ -9,7 +9,7 @@ type ThreadActivity struct {
 	Status   ThreadStatus `json:"status"`
 	// LiveActive is true while this server runs a turn for the thread.
 	LiveActive bool `json:"liveActive"`
-	// NeedsYou is true while the thread waits on the owner (approval, question, plan) or errored.
+	// NeedsYou is true while the thread waits on the owner (approval, question, plan).
 	NeedsYou bool `json:"needsYou,omitempty"`
 	// Role is bot, crew or standalone.
 	Role        string    `json:"role"`

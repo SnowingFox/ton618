@@ -222,3 +222,197 @@ func TestCaptainsCRUDFleetSummaryUsageAndBootstrap(t *testing.T) {
 			len(boot.Captains), boot.Jobs, boot.GatewayStatus)
 	}
 }
+
+func TestThreadNeedsAttentionExcludesError(t *testing.T) {
+	cases := []struct {
+		status protocol.ThreadStatus
+		want   bool
+	}{
+		{protocol.ThreadStatusAwaitingApproval, true},
+		{protocol.ThreadStatusAwaitingQuestion, true},
+		{protocol.ThreadStatusAwaitingPlan, true},
+		{protocol.ThreadStatusError, false},
+		{protocol.ThreadStatusRunning, false},
+		{protocol.ThreadStatusIdle, false},
+		{protocol.ThreadStatusArchived, false},
+	}
+	for _, tc := range cases {
+		if got := threadNeedsAttention(tc.status); got != tc.want {
+			t.Errorf("threadNeedsAttention(%q) = %v, want %v", tc.status, got, tc.want)
+		}
+	}
+	if got := integrationStatus(protocol.ExternalConversation{}, protocol.ThreadStatusError, false); got == protocol.IntegrationStatusNeedsYou {
+		t.Fatalf("errored integration thread must not produce status %q", got)
+	}
+}
+
+func TestErroredThreadsDoNotCountAsNeedsYou(t *testing.T) {
+	store := openAPITestDB(t)
+	srv := NewServer(Dependencies{
+		Config: config.Load(),
+		DB:     store,
+	})
+	router := srv.Router()
+	ctx := context.Background()
+
+	// 1. Captain itself in error status with no crew: must not report NeedsYou.
+	errCap, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Errored Captain",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusError,
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread errCap: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), errCap.ID) })
+
+	// 2. Idle captain with an errored crew thread: must not report NeedsYou.
+	idleCap, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Captain With Errored Crew",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread idleCap: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), idleCap.ID) })
+
+	errCrew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Old Failed Crew",
+		Harness:     protocol.HarnessCodex,
+		Status:      protocol.ThreadStatusError,
+		CaptainID:   idleCap.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread errCrew: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), errCrew.ID) })
+
+	// 3. Workstream in error status: must not report NeedsYou.
+	errWS, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Errored Workstream",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusError,
+		IsCaptain:   true,
+		CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread errWS: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), errWS.ID) })
+
+	// 4. Idle captain with an actively awaiting_question crew thread: MUST report NeedsYou.
+	waitingCap, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Captain With Waiting Crew",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread waitingCap: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), waitingCap.ID) })
+
+	waitingCrew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Question Crew",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusAwaitingQuestion,
+		CaptainID:   waitingCap.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread waitingCrew: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), waitingCrew.ID) })
+
+	// Verify GET /api/fleet/summary
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/fleet/summary", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/fleet/summary: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var summary protocol.FleetSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatalf("unmarshal fleet summary: %v", err)
+	}
+	if summary.NeedsAttentionCount != 1 || summary.WaitingCount != 1 {
+		t.Fatalf("expected NeedsAttentionCount=1 WaitingCount=1, got %+v", summary)
+	}
+
+	threadByID := make(map[string]protocol.FleetThreadStatus, len(summary.Threads))
+	for _, th := range summary.Threads {
+		threadByID[th.ThreadID] = th
+	}
+	if threadByID[errCap.ID].NeedsAttention {
+		t.Fatalf("errored captain should not have NeedsAttention=true")
+	}
+	if threadByID[errCrew.ID].NeedsAttention {
+		t.Fatalf("errored crew thread should not have NeedsAttention=true")
+	}
+	if threadByID[errWS.ID].NeedsAttention {
+		t.Fatalf("errored workstream should not have NeedsAttention=true")
+	}
+	if !threadByID[waitingCrew.ID].NeedsAttention {
+		t.Fatalf("awaiting_question crew thread should have NeedsAttention=true")
+	}
+
+	capByID := make(map[string]protocol.CaptainCard, len(summary.Captains))
+	for _, c := range summary.Captains {
+		capByID[c.ID] = c
+	}
+	if capByID[errCap.ID].NeedsYou {
+		t.Fatalf("errored captain card should have NeedsYou=false")
+	}
+	if capByID[idleCap.ID].NeedsYou {
+		t.Fatalf("captain with only errored crew should have NeedsYou=false")
+	}
+	if capByID[errWS.ID].NeedsYou {
+		t.Fatalf("errored workstream card should have NeedsYou=false")
+	}
+	if !capByID[waitingCap.ID].NeedsYou {
+		t.Fatalf("captain with awaiting_question crew should have NeedsYou=true")
+	}
+
+	// Verify GET /api/threads/{id}/activity does not mark errored thread as NeedsYou.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/threads/"+errCrew.ID+"/activity", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/threads/{id}/activity: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var act protocol.ThreadActivity
+	if err := json.Unmarshal(rec.Body.Bytes(), &act); err != nil {
+		t.Fatalf("unmarshal activity: %v", err)
+	}
+	if act.NeedsYou {
+		t.Fatalf("errored thread activity should have NeedsYou=false, got %+v", act)
+	}
+
+	// Verify GET /api/threads/{id}/related does not mark errored crew as NeedsYou.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/threads/"+idleCap.ID+"/related", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/threads/{id}/related: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var rel protocol.RelatedThreads
+	if err := json.Unmarshal(rec.Body.Bytes(), &rel); err != nil {
+		t.Fatalf("unmarshal related: %v", err)
+	}
+	for _, item := range rel.Items {
+		if item.ThreadID == errCrew.ID && item.NeedsYou {
+			t.Fatalf("errored related thread should have NeedsYou=false, got %+v", item)
+		}
+	}
+}
