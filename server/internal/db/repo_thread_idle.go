@@ -26,10 +26,22 @@ const idleThread = `NOT t.is_captain AND COALESCE(t.captain_id, '') = '' AND t.i
 // cloud sandbox, copy of a sandbox's files, or changes that never went back to the person's computer. Nobody marked it unread to
 // come back to it, and it is on no step of a flow and has no open issue. A private thread takes its closed issues along too, so it
 // stays with any.
+// One that was a captain before keeps what it had as one, and gets it back when it is made a captain again: files, memory, plans,
+// goals, automations, issues, chats and its home. With any of that it stays. TestWhatADeletedThreadTakesAlong lists every table
+// that points to a thread, and fails for a new one until somebody has decided about it.
 // updated_at counts too: to archive a thread, or to take it out of the archive, is no activity in it, but somebody has just
 // decided about it.
 const quietThread = `GREATEST(t.last_activity_at, t.updated_at) < $1 AND NOT t.pinned AND t.status IN ('idle', 'error', 'archived')
-	AND NOT EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id OR c.integration_bot_id = t.id)
+	AND t.bot_home = '' AND t.bot_home_snapshot IS NULL
+	AND NOT EXISTS (SELECT 1 FROM drive_entries x WHERE x.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM captain_memories x WHERE x.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM flows x WHERE x.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM outcomes x WHERE x.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM automations x WHERE x.captain_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM issues x WHERE x.captain_id = t.id OR x.workstream_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM connectors x WHERE x.bot_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM external_conversations x WHERE x.archived_bot_id = t.id OR x.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = t.id AND n.read_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM thread_reads r WHERE r.thread_id = t.id AND r.marked_unread)

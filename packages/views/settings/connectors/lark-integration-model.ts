@@ -130,15 +130,6 @@ export function larkScanStatus(session: Pick<LarkRegistrationSession, "status" |
   return session?.status === "pending" && session.appId ? "authorizing" : "waiting";
 }
 
-/** What the captain picker says about a captain's Lark state. */
-export function captainLarkSummary(connectors: readonly Connector[], botId: string): string {
-  const mine = botLarkConnectors(connectors, botId);
-  if (mine.length === 0) return "Not connected";
-  if (mine.length > 1) return `${mine.length} bots connected`;
-  const c = mine[0]!;
-  return `${larkConnectionView(larkConnectionPhase(c)).label} · ${c.lark?.botName || c.name}`;
-}
-
 export type IntegrationTone = "ok" | "off" | "error" | "busy";
 
 /** Aggregate status pill of the Lark integration page. */

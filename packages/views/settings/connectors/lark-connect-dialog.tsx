@@ -1,15 +1,13 @@
 import * as React from "react";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import {
   useConnectorAgents,
-  useConnectors,
   useCreateConnector,
-  type CaptainCard,
-  type Connector,
   type LarkDomain,
 } from "@ton618/core";
 import {
-  Pressable, Button,
+  Pressable,
+  Button,
   cn,
   Dialog,
   DialogContent,
@@ -20,7 +18,6 @@ import {
   Input,
   Kbd,
   Label,
-  OptionCard,
   SegmentedControl,
   SegmentedControlItem,
   Select,
@@ -28,12 +25,8 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  SelectionIndicator,
-  Skeleton,
   toast,
 } from "@ton618/ui";
-import { CaptainAvatar } from "../../captains/captain-avatar";
-import { openNewCaptainDialog } from "../../captains/captain-dialog-store";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
 import {
   draftToCreateInput,
@@ -45,7 +38,6 @@ import { ChatLink, ConnectedMoment } from "./lark-connected-moment";
 import {
   LARK_MESSAGE_EVENT,
   LARK_REQUIRED_SCOPES,
-  captainLarkSummary,
   larkConsoleAppsUrl,
   larkRegionLabel,
 } from "./lark-integration-model";
@@ -56,39 +48,29 @@ export { ChatLink, ConnectedMoment };
 type Step = "pick" | "scan" | "done" | "manual";
 
 /**
- * Connect a captain to Feishu/Lark, in one dialog:
- *   1. pick the captain that answers (preselected when there is one) and the region;
- *   2. scan the QR (Feishu creates a bot the user owns, bound to that captain);
- *   then a short success moment whose "Done" lands on the captain's Lark pane.
+ * Connect a connector agent to another Feishu/Lark bot, in one dialog:
+ *   1. pick the region;
+ *   2. scan the QR (Feishu creates a bot the user owns, bound to that agent);
+ *   then a short success moment whose "Done" lands on the agent's Lark pane.
  * Expired / cancelled / failed codes stay on step 2 with one line and "Try again". "Use an
  * existing app" keeps the manual App ID / App Secret path.
  */
 export function LarkConnectDialog({
   onClose,
-  botId: fixedBotId,
+  botId,
   startManual = false,
 }: {
   onClose: () => void;
-  /** A captain-specific setup keeps that captain in both connection flows. */
-  botId?: string;
+  /** The connector agent that answers. A new one is made in AddConnectorDialog. */
+  botId: string;
   /** Open straight on the manual (existing app) form. */
   startManual?: boolean;
 }): React.JSX.Element {
-  const captainsQuery = useConnectorAgents(); // the server takes no captain of the sidebar
-  const bots = React.useMemo(() => (captainsQuery.data ?? []).filter((b) => !b.archived), [captainsQuery.data]);
-  const connectorsQuery = useConnectors();
-  const connectors = connectorsQuery.data ?? [];
+  const agentsQuery = useConnectorAgents(); // the server takes no captain of the sidebar
   const [region, setRegion] = React.useState<LarkDomain>("feishu");
-  const [botId, setBotId] = React.useState(fixedBotId ?? "");
   const [step, setStep] = React.useState<Step>(startManual ? "manual" : "pick");
   const setup = useLarkQrSetup();
   const session = setup.session;
-
-  // With a single captain there is nothing to choose: preselect it.
-  const onlyBotId = bots.length === 1 ? bots[0]?.id : undefined;
-  React.useEffect(() => {
-    if (onlyBotId) setBotId((b) => b || onlyBotId);
-  }, [onlyBotId]);
 
   // Completion moves on to the result at once (the hook sees it on the next poll or push).
   React.useEffect(() => {
@@ -100,8 +82,8 @@ export function LarkConnectDialog({
     setStep("scan");
     setup.start({ region, botId });
   };
-  const selectedBot = bots.find((b) => b.id === botId);
-  const captainName = selectedBot?.title ?? "your captain";
+  const selectedBot = agentsQuery.data?.find((b) => b.id === botId);
+  const captainName = selectedBot?.title ?? "your agent";
   const cloud = larkRegionLabel(session?.region ?? region);
 
   const finish = () => {
@@ -121,9 +103,7 @@ export function LarkConnectDialog({
             region={region}
             onRegion={setRegion}
             botId={botId}
-            onBot={fixedBotId ? undefined : setBotId}
-            bots={bots}
-            loadingBots={captainsQuery.isLoading}
+            botName={selectedBot?.title ?? "Your agent"}
             onDone={onClose}
             onBack={startManual ? undefined : () => setStep("pick")}
           />
@@ -162,9 +142,9 @@ export function LarkConnectDialog({
           <DialogHeader className="gap-2.5">
             <StepIndicator current={step === "pick" ? 1 : 2} total={2} />
             <div className="flex flex-col gap-1">
-              <DialogTitle>{step === "pick" ? (fixedBotId ? "Connect Lark / Feishu" : "Connect a bot") : `Scan with ${cloud}`}</DialogTitle>
+              <DialogTitle>{step === "pick" ? "Connect Lark / Feishu" : `Scan with ${cloud}`}</DialogTitle>
               <DialogDescription className="text-caption text-muted-foreground-2">
-                {step === "pick" ? (fixedBotId ? `Choose the region for ${captainName}.` : "Choose the captain that answers.") : `It creates a bot for ${captainName}.`}
+                {step === "pick" ? `Choose the region for ${captainName}.` : `It creates a bot for ${captainName}.`}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -172,19 +152,6 @@ export function LarkConnectDialog({
 
         {step === "pick" && (
           <div className="flex flex-col gap-4">
-            {!fixedBotId && (
-              <CaptainPicker
-                bots={bots}
-                loading={captainsQuery.isLoading}
-                value={botId}
-                onChange={setBotId}
-                connectors={connectors}
-                onCreate={() => {
-                  onClose();
-                  openNewCaptainDialog();
-                }}
-              />
-            )}
             <div className="flex items-center justify-between gap-3">
               <span id="lark-region-label" className="text-caption text-muted-foreground-1">
                 Region
@@ -335,104 +302,6 @@ function radioArrowKeys(e: React.KeyboardEvent<HTMLElement>): void {
   next.click();
 }
 
-/** Captain list with avatars and each captain's current Lark state; "New captain" inline. */
-export function CaptainPicker({
-  bots,
-  loading,
-  value,
-  onChange,
-  connectors,
-  onCreate,
-}: {
-  bots: readonly CaptainCard[];
-  loading: boolean;
-  value: string;
-  onChange: (id: string) => void;
-  connectors: readonly Connector[];
-  onCreate?: () => void;
-}): React.JSX.Element {
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-1.5" aria-hidden="true">
-        {[0, 1].map((i) => (
-          <Skeleton key={i} className="h-[52px] w-full rounded-[var(--radius-card)]" />
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-1.5">
-      {bots.length > 0 && (
-        <div role="radiogroup" aria-label="Captain" onKeyDown={radioArrowKeys} className="flex max-h-[264px] flex-col gap-1.5 overflow-y-auto p-px">
-          {bots.map((b, i) => {
-            const active = value === b.id;
-            return (
-              <OptionCard
-                key={b.id}
-                selected={active}
-                tabIndex={active || (!value && i === 0) ? 0 : -1}
-                onClick={() => onChange(b.id)}
-                className="flex items-center gap-3 px-3 py-2.5"
-              >
-                <CaptainAvatar avatar={b.captainAvatar} name={b.title} seed={b.id} size={30} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-label font-medium text-foreground">{b.title}</span>
-                  <span className="truncate text-micro text-muted-foreground-2">{captainLarkSummary(connectors, b.id)}</span>
-                </span>
-                <SelectionIndicator checked={active} />
-              </OptionCard>
-            );
-          })}
-        </div>
-      )}
-      {onCreate && (
-        <Pressable
-          type="button"
-          onClick={onCreate}
-          className="flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2 text-left text-muted-foreground-1 transition-colors outline-none hover:bg-secondary/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
-        >
-          <span className="grid size-[30px] place-items-center rounded-md border-[0.5px] border-dashed border-border-3">
-            <Plus className="size-3.5" />
-          </span>
-          <span className="text-label font-medium">New captain</span>
-        </Pressable>
-      )}
-    </div>
-  );
-}
-
-function BotSelect({
-  id,
-  botId,
-  onBot,
-  bots,
-  loading,
-  selectedTitle,
-}: {
-  id: string;
-  botId: string;
-  onBot: (id: string) => void;
-  bots: readonly { id: string; title: string }[];
-  loading: boolean;
-  selectedTitle?: string;
-}): React.JSX.Element {
-  if (loading) return <Skeleton className="h-[var(--button-height-default)] w-full" />;
-  return (
-    <Select value={botId || null} onValueChange={(v) => v && onBot(String(v))}>
-      <SelectTrigger id={id} className="w-full">
-        <SelectValue>{selectedTitle ?? (bots.length === 0 ? "No captains yet" : "Pick a captain")}</SelectValue>
-      </SelectTrigger>
-      <SelectContent className="flat-overlay">
-        {bots.map((b) => (
-          <SelectItem key={b.id} value={b.id}>
-            {b.title}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 function ChecklistItem({ n, children }: { n: number; children: React.ReactNode }): React.JSX.Element {
   return (
     <li className="flex min-w-0 gap-2.5">
@@ -450,18 +319,14 @@ function ManualStep({
   region,
   onRegion,
   botId,
-  onBot,
-  bots,
-  loadingBots,
+  botName,
   onDone,
   onBack,
 }: {
   region: LarkDomain;
   onRegion: (r: LarkDomain) => void;
   botId: string;
-  onBot?: (id: string) => void;
-  bots: readonly { id: string; title: string }[];
-  loadingBots: boolean;
+  botName: string;
   onDone: () => void;
   /** Back to the QR flow (absent when the dialog opened straight on this form). */
   onBack?: () => void;
@@ -472,7 +337,6 @@ function ManualStep({
   React.useEffect(() => setDraft((d) => ({ ...d, larkDomain: region })), [region]);
   React.useEffect(() => setDraft((d) => ({ ...d, botId })), [botId]);
   const cloud = larkRegionLabel(region);
-  const selectedBot = bots.find((b) => b.id === botId);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -529,12 +393,8 @@ function ManualStep({
             </Select>
           </div>
           <div className="flex min-w-0 flex-col gap-1.5">
-            <Label htmlFor="manual-bot">Captain</Label>
-            {onBot ? (
-              <BotSelect id="manual-bot" botId={botId} onBot={onBot} bots={bots} loading={loadingBots} selectedTitle={selectedBot?.title} />
-            ) : (
-              <Input id="manual-bot" readOnly value={selectedBot?.title ?? "Your captain"} />
-            )}
+            <Label htmlFor="manual-bot">Agent</Label>
+            <Input id="manual-bot" readOnly value={botName} />
           </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
