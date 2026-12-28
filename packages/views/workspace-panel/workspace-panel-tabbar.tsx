@@ -158,7 +158,7 @@ export function WorkspacePanelTabBar({
           aria-label="Back to thread"
           className="size-7 rounded-md text-muted-foreground-1 hover:text-foreground"
         >
-          <ChevronLeft className="size-4" strokeWidth={1.6} />
+          <ChevronLeft className="size-4" strokeWidth={1.75} />
         </Button>
       )}
 
@@ -202,7 +202,7 @@ export function WorkspacePanelTabBar({
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
             const iconClass = cn(
-              "size-3.5 shrink-0 stroke-[1.6] transition-colors",
+              "size-3.5 shrink-0 stroke-[1.75] transition-colors",
               selected ? "text-foreground/80" : "text-muted-foreground-2",
             );
 
@@ -232,7 +232,7 @@ export function WorkspacePanelTabBar({
                   tabIndex={tab === rovingTab ? 0 : -1}
                   onClick={() => onSelectTab(tab)}
                   onKeyDown={handleTabArrowKey}
-                  className="h-full gap-1.5 rounded-none border-0 bg-transparent px-0 text-[12.5px] font-inherit text-inherit hover:bg-transparent hover:text-inherit active:brightness-100 [&_svg:not([data-slot=dot-grid-loader])]:stroke-[1.6] [&_svg:not([data-slot=dot-grid-loader]):not([class*='size-'])]:size-3.5"
+                  className="h-full gap-1.5 rounded-none border-0 bg-transparent px-0 text-[12.5px] font-inherit text-inherit hover:bg-transparent hover:text-inherit active:brightness-100 [&_svg:not([data-slot=dot-grid-loader])]:stroke-[1.75] [&_svg:not([data-slot=dot-grid-loader]):not([class*='size-'])]:size-3.5"
                 >
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={onIssueTabResolved} />
@@ -324,7 +324,7 @@ export function WorkspacePanelTabBar({
           className="size-7 shrink-0 rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
           onClick={onNewTab}
         >
-          <Plus className="size-3.5" strokeWidth={1.6} />
+          <Plus className="size-3.5" strokeWidth={1.75} />
         </Button>
       </div>
 
@@ -344,9 +344,9 @@ export function WorkspacePanelTabBar({
             }
           >
             {desktopExpanded ? (
-              <Minimize2 className="size-3.5" strokeWidth={1.6} />
+              <Minimize2 className="size-3.5" strokeWidth={1.75} />
             ) : (
-              <Maximize2 className="size-3.5" strokeWidth={1.6} />
+              <Maximize2 className="size-3.5" strokeWidth={1.75} />
             )}
           </TooltipTrigger>
           <TooltipContent side="bottom">
@@ -370,7 +370,7 @@ export function WorkspacePanelTabBar({
             />
           }
         >
-          <PanelRightClose className="size-[15px]" strokeWidth={1.6} />
+          <PanelRightClose className="size-[15px]" strokeWidth={1.75} />
         </TooltipTrigger>
         <TooltipContent side="bottom">Hide panel</TooltipContent>
       </Tooltip>

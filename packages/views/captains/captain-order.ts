@@ -1,10 +1,10 @@
 import type { CaptainCard, Thread } from "@ton618/core";
 
-/** The rows of the sidebar's Captains section, in its order. Workstreams have a section of their own (TON-228). */
+/** The rows of the sidebar's Captains section, in its order. Workstreams and managed connector agents stay out (TON-228, TON-606). */
 export function sidebarCaptains(captains: readonly CaptainCard[], threads: readonly Thread[]): CaptainCard[] {
   const liveById = new Map(threads.map((t) => [t.id, t]));
   return captains
-    .filter((c) => !c.archived && c.captainKind !== "workstream")
+    .filter((c) => !c.archived && !c.captainKind)
     .map((c) => {
       const live = liveById.get(c.id); // updated by the socket
       return live

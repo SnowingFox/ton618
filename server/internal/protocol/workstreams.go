@@ -10,9 +10,18 @@ import "strings"
 // CaptainKindWorkstream marks a team captain.
 const CaptainKindWorkstream = "workstream"
 
+// CaptainKindConnector marks a managed connector agent (TON-605): dedicated to handling external
+// chat connectors (Lark/Feishu, etc.) and excluded from the regular sidebar Captains list.
+const CaptainKindConnector = "connector"
+
 // IsWorkstream reports whether th is a workstream (a team captain).
 func IsWorkstream(th Thread) bool {
 	return th.IsCaptain && strings.TrimSpace(th.CaptainKind) == CaptainKindWorkstream
+}
+
+// IsConnectorAgent reports whether th is a managed connector agent (TON-605).
+func IsConnectorAgent(th Thread) bool {
+	return th.IsCaptain && strings.TrimSpace(th.CaptainKind) == CaptainKindConnector
 }
 
 // IsOwnerlessPrivateWorkstream identifies rooms whose editor list can outlive a deleted owner.

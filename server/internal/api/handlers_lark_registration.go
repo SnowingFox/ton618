@@ -110,6 +110,10 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", errWorkstreamUsesWorkspaceLarkBot.Error())
 			return
 		}
+		if !protocol.IsConnectorAgent(bot) {
+			writeBotValidationError(w, errNotConnectorAgent{threadID: botID})
+			return
+		}
 		namePreset = connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title))
 	}
 
@@ -209,7 +213,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		if !s.userCanManageBot(ctx, workspaceID, userID, botID) {
 			return "", errors.New("you don't have permission to manage connectors for this captain")
 		}
-		if err := s.checkBotConnectorNotWorkstreamLark(ctx, botID); err != nil {
+		if err := s.validateConnectorAgent(ctx, workspaceID, botID); err != nil {
 			return "", err
 		}
 	}
@@ -233,8 +237,13 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 			return "", errors.New("this Lark app is already connected with a different scope; disconnect it first")
 		}
 		prevBotID := c.BotID
-		if scope == protocol.ConnectorScopeBot && prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
-			return "", errors.New("this Lark app is already connected to another captain you don't manage")
+		if scope == protocol.ConnectorScopeBot && prevBotID != botID {
+			if !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
+				return "", errors.New("this Lark app is already connected to another captain you don't manage")
+			}
+			if err := s.checkConnectorRebindAudience(ctx, workspaceID, c.ID, prevBotID, botID); err != nil {
+				return "", err
+			}
 		}
 		c.BotID = botID
 		c.Enabled = true

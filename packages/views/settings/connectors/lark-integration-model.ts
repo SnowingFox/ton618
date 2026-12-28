@@ -35,21 +35,17 @@ export function larkScopeGrantUrl(
 }
 
 /**
- * Only captains (bots) can be connected to Lark: one Feishu/Lark bot binds to one captain, the
- * way an external chat bot binds to one agent. Plain threads, crew threads and subagents never
- * show the Messaging card, and the server refuses to bind them (422 not_a_captain).
- *
- * `thread` is the page's thread (may be a crew thread opened on a bot route), `isCaptainCard`
- * is whether the captains list has this id. Returns "loading" while neither is known, so the
- * Setup tab can keep the card's footprint instead of popping it in.
+ * Only managed connector agents (`captainKind === "connector"`) show the Messaging card in Setup.
+ * Regular sidebar captains, workstreams, plain threads, crew threads, and subagents stay clean
+ * without connector UI (TON-606).
  */
 export function larkMessagingCardState(
-  thread: { isCaptain?: boolean; captainId?: string } | undefined,
-  isCaptainCard: boolean,
+  thread: { isCaptain?: boolean; captainId?: string; captainKind?: string } | undefined,
+  isConnectorCard: boolean,
   captainsLoading: boolean,
 ): "show" | "hide" | "loading" {
-  if (thread) return thread.isCaptain ? "show" : "hide";
-  if (isCaptainCard) return "show";
+  if (thread) return thread.isCaptain && thread.captainKind === "connector" ? "show" : "hide";
+  if (isConnectorCard) return "show";
   return captainsLoading ? "loading" : "hide";
 }
 

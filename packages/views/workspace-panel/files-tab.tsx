@@ -381,7 +381,7 @@ export function FilesTab({
     [targetsQuery.data, targetId],
   );
   const root = folder.cwd?.split(/[\\/]/).filter(Boolean).pop();
-  const iconClass = "size-[15px] shrink-0 stroke-[1.6] text-muted-foreground-2";
+  const iconClass = "size-[15px] shrink-0 stroke-[1.75] text-muted-foreground-2";
   const repoBadge = target ? (
     <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
       {thread?.worktreePath && (
@@ -406,24 +406,24 @@ export function FilesTab({
     <div data-slot="workspace-files-tab" className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)}>
       <div className={cn("min-h-0 flex-1 flex-col", validPreview || botPath ? "hidden" : "flex")}>
         <div className="flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border-1 px-3">
-          <Search strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-2" />
+          <Search strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" />
           <Input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }}
             aria-label="Search files" placeholder="Search files"
             className="h-7 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-[13px] font-normal text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:ring-0 focus-visible:shadow-none max-sm:text-base" />
           {search ? (
-            <Button variant="ghost" size="icon-xs" aria-label="Clear search" className="text-muted-foreground-2 hover:text-foreground" onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X strokeWidth={1.6} /></Button>
+            <Button variant="ghost" size="icon-xs" aria-label="Clear search" className="text-muted-foreground-2 hover:text-foreground" onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X strokeWidth={1.75} /></Button>
           ) : (
             <Kbd className="max-sm:hidden">⌘P</Kbd>
           )}
-          <Button variant="ghost" size="icon-xs" aria-label="Refresh files" className="text-muted-foreground-2 hover:text-foreground" onClick={refresh}><RefreshCw strokeWidth={1.6} /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="Refresh files" className="text-muted-foreground-2 hover:text-foreground" onClick={refresh}><RefreshCw strokeWidth={1.75} /></Button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
           {captainId && !driveDenied && <ContextFileTree title={`${isBot ? thread?.title || "Captain" : "Captain"} · Drive`}
-            icon={<HardDrive strokeWidth={1.6} className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
+            icon={<HardDrive strokeWidth={1.75} className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
             loading={drive.isLoading || pending} notice={drive.error && <LoadError retry={() => void drive.refetch()} />}
             onOpen={(path) => setPreview({ source: "drive", owner: captainId, path })} />}
-          {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 strokeWidth={1.6} className={iconClass} />}
+          {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 strokeWidth={1.75} className={iconClass} />}
             trailing={repoBadge}
             query={query} entries={files} git={status} capped={(repo.filesQuery.data?.length ?? 0) >= LIST_LIMIT}
             loading={repo.isLoading || pending}
@@ -432,10 +432,10 @@ export function FilesTab({
             )}
             actions={(status.size > 0 || changedOnly) && (
               <Button size="icon-xs" variant="ghost" aria-label="Changed files only" title="Changed files only" aria-pressed={changedOnly}
-                className="text-muted-foreground-2 hover:text-foreground aria-pressed:bg-row-active aria-pressed:text-foreground" onClick={() => setChangedOnly(!changedOnly)}><ListFilter strokeWidth={1.6} /></Button>
+                className="text-muted-foreground-2 hover:text-foreground aria-pressed:bg-row-active aria-pressed:text-foreground" onClick={() => setChangedOnly(!changedOnly)}><ListFilter strokeWidth={1.75} /></Button>
             )}
             onOpen={(path) => onOpenWorkspaceFile ? onOpenWorkspaceFile(path) : setPreview({ source: "repo", owner: repoKey, path })} />}
-          {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen strokeWidth={1.6} className={iconClass} />} entries={homeFiles}
+          {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen strokeWidth={1.75} className={iconClass} />} entries={homeFiles}
             query={query} loading={home.isLoading || pending} onOpen={onFocusBotFile}
             notice={home.error && <LoadError retry={() => void home.refetch()} />} />}
           {!isBot && !hasRepo && (!captainId || driveDenied) && <NoFolderState size="sm" folder={folder} />}

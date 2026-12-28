@@ -75,6 +75,18 @@ export type ComposerTextSegment =
       attachmentId?: string;
       start: number;
       end: number;
+    }
+  /** An inline large-paste clipboard token (TON-609). */
+  | {
+      kind: "paste";
+      text: string;
+      pasteId: string;
+      number: number;
+      label: string;
+      lost?: boolean;
+      lostOnReload?: boolean;
+      start: number;
+      end: number;
     };
 
 export const SLASH_COMMANDS: readonly SlashCommandItem[] = [

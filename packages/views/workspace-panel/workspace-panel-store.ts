@@ -5,6 +5,7 @@ import { createStore } from "zustand/vanilla";
 import {
   BOT_ONLY_WORKSPACE_PANEL_TABS,
   DEFAULT_CAPTAIN_PANEL_TABS,
+  DEFAULT_CONNECTOR_PANEL_TABS,
   DEFAULT_WORKSTREAM_PANEL_TABS,
   WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS,
   WORKSPACE_PANEL_TABS,
@@ -36,6 +37,7 @@ import {
 export {
   BOT_ONLY_WORKSPACE_PANEL_TABS,
   DEFAULT_CAPTAIN_PANEL_TABS,
+  DEFAULT_CONNECTOR_PANEL_TABS,
   DEFAULT_WORKSTREAM_PANEL_TABS,
   WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS,
   WORKSPACE_PANEL_PERSIST_KEY,
@@ -115,11 +117,24 @@ export type WorkspacePanelTabId =
   | DesktopTabId
   | PreviewTabId;
 
-export interface WorkspacePanelDefaults {
-  isBot?: boolean;
-  hasProject?: boolean;
-  isWorkstream?: boolean;
-}
+import {
+  DEFAULT_WORKSPACE_PANEL_CAPTAIN,
+  DEFAULT_WORKSPACE_PANEL_CONNECTOR,
+  DEFAULT_WORKSPACE_PANEL_MINIMAL,
+  DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
+  DEFAULT_WORKSPACE_PANEL_WORKSTREAM,
+  defaultWorkspacePanelState,
+  type WorkspacePanelDefaults,
+} from "./workspace-panel-defaults";
+export {
+  DEFAULT_WORKSPACE_PANEL_CAPTAIN,
+  DEFAULT_WORKSPACE_PANEL_CONNECTOR,
+  DEFAULT_WORKSPACE_PANEL_MINIMAL,
+  DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
+  DEFAULT_WORKSPACE_PANEL_WORKSTREAM,
+  defaultWorkspacePanelState,
+  type WorkspacePanelDefaults,
+};
 
 export interface WorkspacePanelThreadState {
   activeTab: WorkspacePanelTabId;
@@ -135,45 +150,6 @@ export interface WorkspacePanelThreadState {
   linkedTabs?: readonly SideTabId[];
   /** Thread tabs that came back from a reload and were not opened again since. Never saved. */
   restoredTabs?: readonly SideTabId[];
-}
-
-function makeDefaultPanelState(
-  openTabs: readonly WorkspacePanelTabId[],
-): WorkspacePanelThreadState {
-  return {
-    activeTab: "overview",
-    openTabs: [...openTabs],
-    activeSubagentTaskId: null,
-    focusedIssueId: null,
-    focusedBotFilePath: null,
-    focusedWorkspaceDir: null,
-  };
-}
-
-export const DEFAULT_WORKSPACE_PANEL_CAPTAIN: WorkspacePanelThreadState =
-  makeDefaultPanelState(DEFAULT_CAPTAIN_PANEL_TABS);
-
-export const DEFAULT_WORKSPACE_PANEL_WORKSTREAM: WorkspacePanelThreadState =
-  makeDefaultPanelState(DEFAULT_WORKSTREAM_PANEL_TABS);
-
-export const DEFAULT_WORKSPACE_PANEL_WITH_ISSUES: WorkspacePanelThreadState =
-  makeDefaultPanelState(["overview", "issues"]);
-
-export const DEFAULT_WORKSPACE_PANEL_MINIMAL: WorkspacePanelThreadState =
-  makeDefaultPanelState(["overview"]);
-
-export function defaultWorkspacePanelState(
-  defaults?: WorkspacePanelDefaults,
-): WorkspacePanelThreadState {
-  if (defaults?.isBot) {
-    return defaults.isWorkstream
-      ? DEFAULT_WORKSPACE_PANEL_WORKSTREAM
-      : DEFAULT_WORKSPACE_PANEL_CAPTAIN;
-  }
-  if (defaults?.hasProject) {
-    return DEFAULT_WORKSPACE_PANEL_WITH_ISSUES;
-  }
-  return DEFAULT_WORKSPACE_PANEL_MINIMAL;
 }
 
 export function getThreadWorkspacePanelState(
@@ -216,6 +192,7 @@ export function closeWorkspacePanelTabState(
         prev.openTabs,
         defaults.isBot ?? Boolean(prev.isBot),
         Boolean(defaults.isWorkstream),
+        Boolean(defaults.isConnector),
       )
     : prev.openTabs;
   const idx = sourceTabs.indexOf(tab);
@@ -886,7 +863,8 @@ export function useThreadWorkspacePanelState(
   const isBot = defaults?.isBot;
   const hasProject = defaults?.hasProject;
   const isWorkstream = defaults?.isWorkstream;
+  const isConnector = defaults?.isConnector;
   return useWorkspacePanelStore((store) =>
-    getThreadWorkspacePanelState(store.byThread, threadId, { isBot, hasProject, isWorkstream }),
+    getThreadWorkspacePanelState(store.byThread, threadId, { isBot, hasProject, isWorkstream, isConnector }),
   );
 }

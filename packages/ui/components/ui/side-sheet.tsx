@@ -179,6 +179,7 @@ export function SideSheet({
       aria-label={label}
       role={docked ? undefined : "dialog"}
       aria-modal={fullscreen || isModal ? true : undefined}
+      tabIndex={isModal ? -1 : undefined}
       style={docked ? { width, ...style } : style}
       className={cn(
         !exiting && "glass-side-sheet-enter",

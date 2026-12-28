@@ -408,10 +408,17 @@ func (d *DB) ListWorkstreamIDsForMember(ctx context.Context, workspaceID, userID
 
 // normalizeCaptainKind keeps a known captain kind on a captain thread and drops it elsewhere.
 func normalizeCaptainKind(isCaptain bool, kind string) string {
-	if isCaptain && strings.TrimSpace(kind) == protocol.CaptainKindWorkstream {
-		return protocol.CaptainKindWorkstream
+	if !isCaptain {
+		return ""
 	}
-	return ""
+	switch strings.TrimSpace(kind) {
+	case protocol.CaptainKindWorkstream:
+		return protocol.CaptainKindWorkstream
+	case protocol.CaptainKindConnector:
+		return protocol.CaptainKindConnector
+	default:
+		return ""
+	}
 }
 
 // SetWorkstreamGoal stores a workstream's goal (bot_config.workstream.goal) and its list

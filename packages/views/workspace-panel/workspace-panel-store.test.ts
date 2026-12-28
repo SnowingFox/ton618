@@ -232,7 +232,6 @@ describe("workspace-panel-store external store", () => {
       "issue:TON-7",
       "drive",
       "memory",
-      "integrations",
       "files",
     ]);
     expect(botState.isBot).toBe(true);
@@ -385,7 +384,6 @@ describe("workspace-panel-store issue tabs", () => {
       "issue:uuid-3",
       "drive",
       "memory",
-      "integrations",
     ]);
     expect(state.activeTab).toBe("issue:uuid-3");
     getWorkspacePanelStore().resetAll();
@@ -409,7 +407,6 @@ describe("workspace-panel-store issue tabs", () => {
       "issue:TON-3",
       "drive",
       "memory",
-      "integrations",
     ]);
 
     getWorkspacePanelStore().closeIssueTab("bot-7", "TON-3", { isBot: true });
@@ -619,7 +616,13 @@ describe("workspace-panel-store persistence", () => {
     // visiblePanelTabs pins only overview first and never re-injects closed tabs.
     expect(visiblePanelTabs(["overview", "files"], true)).toEqual(["overview", "files"]);
     expect(visiblePanelTabs(["files", "issues"], true)).toEqual(["overview", "files", "issues"]);
+    // Regular captains drop Integrations; managed connector agents keep it (TON-606).
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true)).toEqual([
+      "overview",
+      "issues",
+      "issue:TON-3",
+    ]);
+    expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true, false, true)).toEqual([
       "overview",
       "issues",
       "issue:TON-3",
@@ -628,7 +631,7 @@ describe("workspace-panel-store persistence", () => {
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("Flows, Outcomes, Issues, Drive, Memory, and Integrations default open on captains and stay closed once closed (TON-320)", () => {
+  test("Flows, Outcomes, Issues, Drive, and Memory default open on regular captains; Integrations only on connector agents (TON-320, TON-606)", () => {
     let state = defaultWorkspacePanelState({ isBot: true });
     expect(visiblePanelTabs(state.openTabs, true)).toEqual([
       "overview",
@@ -637,10 +640,19 @@ describe("workspace-panel-store persistence", () => {
       "issues",
       "drive",
       "memory",
-      "integrations",
     ]);
 
-    for (const tab of ["flows", "outcomes", "issues", "drive", "memory", "integrations"] as const) {
+    const connectorState = defaultWorkspacePanelState({ isBot: true, isConnector: true });
+    expect(visiblePanelTabs(connectorState.openTabs, true, false, true)).toEqual([
+      "overview",
+      "integrations",
+      "flows",
+      "issues",
+      "drive",
+      "memory",
+    ]);
+
+    for (const tab of ["flows", "outcomes", "issues", "drive", "memory"] as const) {
       state = closeWorkspacePanelTabState(state, tab);
       expect(state.openTabs).not.toContain(tab);
       expect(visiblePanelTabs(state.openTabs, true)).not.toContain(tab);
@@ -725,7 +737,6 @@ describe("workspace-panel-store persistence", () => {
         "issues",
         "drive",
         "memory",
-        "integrations",
         "issue:TON-3",
         "files",
       ],
@@ -756,7 +767,6 @@ describe("workspace-panel-store persistence", () => {
       "issues",
       "drive",
       "memory",
-      "integrations",
       "automations",
     ]);
     expect(isBotOnlyWorkspacePanelTab("automations")).toBe(true);
@@ -766,11 +776,11 @@ describe("workspace-panel-store persistence", () => {
     expect(restored["bot-1"]?.openTabs).toContain("automations");
     const closed = closeWorkspacePanelTabState(opened, "automations");
     expect(closed.openTabs).not.toContain("automations");
-    expect(closed.activeTab).toBe("integrations");
+    expect(closed.activeTab).toBe("memory");
   });
 
   test("Subagent preserves open order and is closable on both captains and plain threads", () => {
-    expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true)).toEqual([
+    expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true, false, true)).toEqual([
       "overview",
       "issues",
       "integrations",

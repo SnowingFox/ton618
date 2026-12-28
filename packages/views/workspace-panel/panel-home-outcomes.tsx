@@ -1,13 +1,13 @@
 import * as React from "react";
 import { ArrowUpRight, Target } from "lucide-react";
 import type { Outcome } from "@ton618/core";
-import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { Button, Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger } from "@ton618/ui";
 import { formatMetricValue, outcomeNeedsYou, outcomeStatusMeta } from "../outcomes/outcome-model";
 import { useCaptainOutcomes } from "./outcomes-tab";
 import { overviewMetric, overviewTrend, planProgress } from "./panel-home-outcome-model";
-import { PANEL_HOME_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
+import { PanelHomeSection } from "./panel-home-section";
 
-const ROW = "flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-secondary/60 focus-visible:ring-inset";
+const ROW = "flex h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left transition-colors duration-100 hover:bg-secondary focus-visible:ring-inset";
 const ICON = "mb-[18px] size-4 shrink-0 text-muted-foreground-2";
 const META = "truncate text-caption text-muted-foreground-2 tabular-nums";
 
@@ -38,9 +38,9 @@ function GoalRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }) 
         <TooltipTrigger
           render={<Pressable type="button" data-outcome={outcome.code} onClick={onOpen} className={ROW} />}
         >
-          <Target aria-hidden className={ICON} />
+          <Target aria-hidden strokeWidth={1.75} className={ICON} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-label text-foreground">{title}</span>
+            <span className="truncate text-[13px] font-normal text-foreground">{title}</span>
             <span className={META}>
               <span className="text-muted-foreground-1">{overviewMetric(outcome)}</span> · {status}
               {plan && <span data-slot="outcome-plan-progress"> · {plan.done}/{plan.total} plan</span>}
@@ -93,6 +93,7 @@ function GoalRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }) 
 export function PanelHomeOutcomes({ captainId, onOpen }: { captainId: string; onOpen: (ref?: string) => void }) {
   const { query, open } = useCaptainOutcomes(captainId, true, false);
   if (query.error && !query.data) return null;
+  if (!query.isLoading && open.length === 0) return null;
   return <PanelHomeOutcomeList outcomes={open} isLoading={query.isLoading} onOpen={onOpen} />;
 }
 
@@ -101,24 +102,31 @@ export function PanelHomeOutcomeList({ outcomes, isLoading = false, onOpen }: {
   isLoading?: boolean;
   onOpen: (ref?: string) => void;
 }) {
+  if (!isLoading && outcomes.length === 0) return null;
   return (
-    <section data-slot="panel-home-outcomes" className="flex min-w-0 flex-col gap-0.5">
-      <Pressable
-        type="button"
-        data-slot="panel-section-header"
-        title="Open all outcomes"
-        onClick={() => onOpen()}
-        className={cn(PANEL_HOME_BAR, "w-full text-left text-caption font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
-      >
-        <span>Outcomes</span>
-        {isLoading ? <Skeleton className="h-3 w-4" /> : (
-          <span className="font-normal text-muted-foreground-2 tabular-nums">{outcomes.length}</span>
-        )}
-        <ArrowUpRight aria-hidden className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
-      </Pressable>
+    <PanelHomeSection
+      data-slot="panel-home-outcomes"
+      label="Outcomes"
+      count={isLoading ? null : outcomes.length}
+      empty={false}
+      actions={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-page="outcomes"
+          aria-label="Open all outcomes"
+          title="Open all outcomes"
+          onClick={() => onOpen()}
+          className="size-6 text-muted-foreground-2 hover:text-foreground"
+        >
+          <ArrowUpRight aria-hidden strokeWidth={1.75} className="size-3.5" />
+        </Button>
+      }
+    >
       {isLoading ? <LoadingRow /> : outcomes.map((outcome) => (
         <GoalRow key={outcome.id} outcome={outcome} onOpen={() => onOpen(outcome.code || outcome.id)} />
       ))}
-    </section>
+    </PanelHomeSection>
   );
 }

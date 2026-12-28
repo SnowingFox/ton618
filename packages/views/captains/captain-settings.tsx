@@ -13,9 +13,12 @@ import {
   UserRound,
 } from "lucide-react";
 import {
+  isConnectorAgent,
   isWorkstream,
+  useBotCard,
   useBootstrap,
   useCaptains,
+  useConnectorAgents,
   useThreadAccess,
   useUpdateCaptain,
   useUpdateThread,
@@ -103,24 +106,63 @@ export function CaptainSettingsHost(): React.JSX.Element {
   );
 }
 
+/** Integrations settings live on managed connector agents and workstreams, not regular captains (TON-606). */
+export function captainHasIntegrationsPane(
+  captain: { isCaptain?: boolean; captainKind?: string } | undefined,
+): boolean {
+  if (!captain) return false;
+  return (
+    isWorkstream(captain) ||
+    isConnectorAgent(captain) ||
+    captain.captainKind === "workstream" ||
+    captain.captainKind === "connector"
+  );
+}
+
+export function captainSettingsNavItems(
+  captain: { captainKind?: string } | undefined,
+): readonly SettingsNavItem<CaptainSettingsPane>[] {
+  return captainHasIntegrationsPane(captain)
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== "integrations");
+}
+
+export function resolveCaptainSettingsPane(
+  captain: { captainKind?: string } | undefined,
+  pane: CaptainSettingsPane,
+): CaptainSettingsPane {
+  return !captainHasIntegrationsPane(captain) && pane === "integrations" ? "general" : pane;
+}
+
 function CaptainSettings({ captainId, pane }: { captainId: string; pane: CaptainSettingsPane }): React.JSX.Element {
   const captainsQuery = useCaptains();
-  const captain = (captainsQuery.data ?? []).find((c) => c.id === captainId);
+  const connectorAgentsQuery = useConnectorAgents();
+  const listed =
+    (captainsQuery.data ?? []).find((c) => c.id === captainId) ??
+    (connectorAgentsQuery.data ?? []).find((c) => c.id === captainId);
+  const missingFromLists =
+    !listed && !captainsQuery.isLoading && !connectorAgentsQuery.isLoading;
+  const cardQuery = useBotCard(missingFromLists ? captainId : null);
+  const captain = listed ?? cardQuery.data;
+  const loadingCaptain =
+    captainsQuery.isLoading || connectorAgentsQuery.isLoading || (missingFromLists && cardQuery.isLoading);
   const bootstrap = useBootstrap();
   const access = useThreadAccess(captain);
   const name = captain?.title || "Captain";
   const workspaceName = bootstrap.data?.workspace?.name;
   const isPrivate = captain?.visibility === "private";
+  const navItems = React.useMemo(() => captainSettingsNavItems(captain), [captain]);
+  const activePane = resolveCaptainSettingsPane(captain, pane);
 
   return (
     <>
       <SettingsDialogNav
         label="Captain settings"
-        items={NAV_ITEMS}
-        active={pane}
+        items={navItems}
+        active={activePane}
         onSelect={(id) => setCaptainSettingsPane(id)}
       />
-      <SettingsDialogPane paneKey={pane}>
+      <SettingsDialogPane paneKey={activePane}>
         {captain ? (
           <SettingsDialogHeader
             avatar={<HeaderAvatar captain={captain} canEdit={access.canEdit} />}
@@ -136,24 +178,24 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
           <HeaderSkeleton />
         )}
         {!captain ? (
-          captainsQuery.isLoading ? (
+          loadingCaptain ? (
             <PaneSkeleton />
           ) : (
             <p className="text-label text-muted-foreground-2">This captain no longer exists.</p>
           )
-        ) : pane === "general" ? (
+        ) : activePane === "general" ? (
           <GeneralPane captain={captain} canEdit={access.canEdit} canDelete={access.canDelete} canArchive={access.canArchive} />
-        ) : pane === "instructions" ? (
+        ) : activePane === "instructions" ? (
           <PaneSection label="Files">
             <InstructionsMemoryCard botId={captainId} />
           </PaneSection>
-        ) : pane === "sharing" ? (
+        ) : activePane === "sharing" ? (
           <PaneSection label="People">
             <SettingsCard>
               <ThreadSharePanel thread={captain} />
             </SettingsCard>
           </PaneSection>
-        ) : pane === "integrations" ? (
+        ) : activePane === "integrations" ? (
           <div data-slot="captain-integrations-pane">
             {isWorkstream(captain) ? (
               <WorkstreamLarkSettingsPane
@@ -165,7 +207,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
               <CaptainLarkPane captainId={captainId} captainName={name} />
             )}
           </div>
-        ) : pane === "automations" ? (
+        ) : activePane === "automations" ? (
           <CaptainAutomationsPane captainId={captainId} canEdit={access.canEdit} />
         ) : (
           <SetupTab botId={captainId} only="runtime" className="px-0 py-0" />

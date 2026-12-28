@@ -31,7 +31,14 @@ import { effectiveLarkAccess, larkRegionLabel, parseLarkGroupIds } from "./lark-
  * The server checks every message against this, after the sender's account link and workspace
  * membership. People who can't manage the connection see it read-only.
  */
-export function LarkAccessSection({ connector: c }: { connector: Connector }): React.JSX.Element {
+export function LarkAccessSection({
+  connector: c,
+  compact = false,
+}: {
+  connector: Connector;
+  /** Flush layout for flat borderless drawers (no outer card padding). */
+  compact?: boolean;
+}): React.JSX.Element {
   const update = useUpdateConnector();
   const access = effectiveLarkAccess(c);
   const canManage = c.canManage !== false;
@@ -46,15 +53,21 @@ export function LarkAccessSection({ connector: c }: { connector: Connector }): R
       },
     );
 
+  const rowClass = compact
+    ? "flex items-center justify-between gap-3 py-1.5"
+    : "flex items-center justify-between gap-4 px-4 py-3";
+
   return (
-    <div data-slot="lark-access" className="flex flex-col">
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
+    <div data-slot="lark-access" className={cn("flex flex-col", compact && "gap-1")}>
+      <div className={rowClass}>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-label font-medium text-foreground">Who can use it</span>
+          <span className={cn("font-medium text-foreground", compact ? "text-[12.5px]" : "text-label")}>
+            Who can use it
+          </span>
           <span className="text-caption text-muted-foreground-2">
             {access.mode === "members"
-              ? "Anyone in this workspace, after linking their account once."
-              : "Only the people and groups below."}
+              ? "Linked workspace members."
+              : "Only listed people and groups."}
           </span>
         </div>
         <SegmentedControl aria-label="Who can use it">
@@ -78,12 +91,16 @@ export function LarkAccessSection({ connector: c }: { connector: Connector }): R
       </div>
 
       {access.mode === "allowlist" && (
-        <AllowList access={access} canManage={canManage} pending={update.isPending} cloud={cloud} onSave={save} />
+        <div className={compact ? "-mx-4" : undefined}>
+          <AllowList access={access} canManage={canManage} pending={update.isPending} cloud={cloud} onSave={save} />
+        </div>
       )}
 
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
+      <div className={rowClass}>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-label font-medium text-foreground">Group chats</span>
+          <span className={cn("font-medium text-foreground", compact ? "text-[12.5px]" : "text-label")}>
+            Group chats
+          </span>
           <span className="text-caption text-muted-foreground-2">
             {access.groupChats ? "Answers when @-mentioned in a group." : "Direct messages only."}
           </span>
@@ -97,7 +114,7 @@ export function LarkAccessSection({ connector: c }: { connector: Connector }): R
       </div>
 
       {!canManage && (
-        <p className="px-4 pb-3 text-caption text-muted-foreground-3">
+        <p className={cn("text-caption text-muted-foreground-3", compact ? "pt-1" : "px-4 pb-3")}>
           Workspace owners and admins, or this captain’s owner, can change this.
         </p>
       )}

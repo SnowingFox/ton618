@@ -1,10 +1,28 @@
 import * as React from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FileCode2, FileImage, FileText, Folder, FolderOpen } from "lucide-react";
 import type { TargetFileEntry } from "@ton618/core";
-import { FileTypeIcon, FolderTypeIcon, Pressable, Skeleton, cn } from "@ton618/ui";
+import { Pressable, Skeleton, cn, fileTypeForName } from "@ton618/ui";
 import { buildFileTree, flattenVisibleTree, pickInitialExpandedDirs } from "../thread/file-tree-model";
 import { gitStatusMeta } from "../thread/workspace-files-availability";
 import { FileName } from "../common/file-name";
+
+const IMAGE_FILE_TYPES = new Set(["image", "svg"]);
+const TEXT_FILE_TYPES = new Set(["markdown", "readme", "text", "pdf", "license", "log", "table"]);
+const CODE_FILE_TYPES = new Set([
+  "typescript", "tsx", "javascript", "jsx", "json", "go", "python", "rust", "css", "sass",
+  "html", "yaml", "toml", "shell", "docker", "makefile", "database", "config", "c", "cpp",
+  "header", "java", "kotlin", "ruby", "swift", "php", "vue", "svelte", "graphql", "xml",
+  "diff", "git", "env",
+]);
+
+function TreeFileIcon({ name }: { name: string }) {
+  const type = fileTypeForName(name);
+  const cls = "size-3.5 shrink-0 text-muted-foreground-2";
+  if (IMAGE_FILE_TYPES.has(type)) return <FileImage strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  if (TEXT_FILE_TYPES.has(type)) return <FileText strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  if (CODE_FILE_TYPES.has(type)) return <FileCode2 strokeWidth={1.75} className={cls} aria-hidden="true" />;
+  return <File strokeWidth={1.75} className={cls} aria-hidden="true" />;
+}
 
 const TREE_SKELETON_ROWS = [
   { indent: 0, width: "38%" },
@@ -81,9 +99,9 @@ export function ContextFileTree({
           className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover focus-visible:ring-1 focus-visible:ring-ring"
         >
           {collapsed ? (
-            <ChevronRight strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
+            <ChevronRight strokeWidth={1.75} className="size-3 shrink-0 text-muted-foreground-3" />
           ) : (
-            <ChevronDown strokeWidth={1.6} className="size-3 shrink-0 text-muted-foreground-3" />
+            <ChevronDown strokeWidth={1.75} className="size-3 shrink-0 text-muted-foreground-3" />
           )}
           {icon}
           <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -175,9 +193,13 @@ export function ContextFileTree({
                       }}
                     />
                     {node.isDir ? (
-                      <FolderTypeIcon open={isExpanded} className="size-3.5 shrink-0" />
+                      isExpanded ? (
+                        <FolderOpen strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                      ) : (
+                        <Folder strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                      )
                     ) : (
-                      <FileTypeIcon name={node.name} className="size-3.5 shrink-0" />
+                      <TreeFileIcon name={node.name} />
                     )}
                     <FileName name={node.name} />
                     {status && (

@@ -238,13 +238,6 @@ func defaultConnectorName(c protocol.Connector) string {
 	return string(c.Kind)
 }
 
-// connectorView masks a connector for the caller and says whether they may manage it.
-func (s *Server) connectorView(r *http.Request, c protocol.Connector) protocol.Connector {
-	out := c.Masked()
-	out.CanManage = s.canManageConnector(r.Context(), auth.FromContext(r.Context()), c.BotID)
-	return out
-}
-
 // disableBotConnectors pauses every connector bound to botID, used when a captain is demoted to
 // a plain thread: chat apps only ever talk to captains.
 func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID string) {
@@ -280,48 +273,13 @@ func (s *Server) reloadConnector(id string) {
 }
 
 func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	p := auth.FromContext(ctx)
-	list, err := s.db.ListConnectors(ctx, s.callerWorkspaceID(r))
+	wsID := s.callerWorkspaceID(r)
+	list, err := s.db.ListConnectors(r.Context(), wsID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	type botEntry struct {
-		bot protocol.Thread
-		ok  bool
-	}
-	bots := map[string]botEntry{}
-	out := make([]protocol.Connector, 0, len(list))
-	for _, c := range list {
-		if c.IsWorkstreamsScope() {
-			if !s.canAccessConnector(ctx, p, c) {
-				continue
-			}
-			v := c.Masked()
-			v.CanManage = s.canManageConnector(ctx, p, "")
-			out = append(out, v)
-			continue
-		}
-		botID := strings.TrimSpace(c.BotID)
-		if botID == "" {
-			continue
-		}
-		be, seen := bots[botID]
-		if !seen {
-			if bot, bErr := s.db.GetThread(ctx, botID); bErr == nil && bot.WorkspaceID == c.WorkspaceID {
-				be = botEntry{bot: bot, ok: s.canAccessThread(p, bot)}
-			}
-			bots[botID] = be
-		}
-		if !be.ok {
-			continue
-		}
-		v := c.Masked()
-		v.CanManage = s.canManageConnectorThread(p, be.bot)
-		out = append(out, v)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.buildConnectorListViews(r, wsID, list))
 }
 
 func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
@@ -370,15 +328,9 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		if !s.requireConnectorManager(w, r, c.BotID) {
 			return
 		}
-		if c.Kind == protocol.ConnectorKindLark {
-			if err := s.checkBotConnectorNotWorkstreamLark(r.Context(), c.BotID); err != nil {
-				if errors.Is(err, errWorkstreamUsesWorkspaceLarkBot) {
-					writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", err.Error())
-					return
-				}
-				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-				return
-			}
+		if err := s.validateConnectorAgentForCaller(r.Context(), auth.FromContext(r.Context()), c.WorkspaceID, c.BotID); err != nil {
+			writeBotValidationError(w, err)
+			return
 		}
 	}
 	created, err := s.db.CreateConnector(r.Context(), c)
@@ -416,6 +368,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "a connector's scope cannot change")
 		return
 	}
+	prevBotID := cur.BotID
 	in.Kind = cur.Kind
 	in.Scope = nil
 	if err := applyConnectorInput(&cur, in); err != nil {
@@ -430,15 +383,17 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		if !s.requireConnectorManager(w, r, cur.BotID) {
 			return
 		}
-		if cur.Kind == protocol.ConnectorKindLark {
-			if err := s.checkBotConnectorNotWorkstreamLark(r.Context(), cur.BotID); err != nil {
-				if errors.Is(err, errWorkstreamUsesWorkspaceLarkBot) {
-					writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", err.Error())
-					return
-				}
-				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		if err := s.validateConnectorAgentForCaller(r.Context(), auth.FromContext(r.Context()), cur.WorkspaceID, cur.BotID); err != nil {
+			writeBotValidationError(w, err)
+			return
+		}
+		if err := s.checkConnectorRebindAudience(r.Context(), cur.WorkspaceID, cur.ID, prevBotID, cur.BotID); err != nil {
+			if errors.Is(err, errRebindWidensHistory) {
+				writeError(w, http.StatusConflict, "visibility_mismatch", err.Error())
 				return
 			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
 		}
 	}
 	updated, err := s.db.UpdateConnector(r.Context(), cur)

@@ -26,7 +26,7 @@ import {
   workstreamRoutePath,
 } from "./navigation";
 import { WebNavigationProvider } from "./navigation/web";
-import { CaptainsCanvas } from "./outcomes/captains-page";
+import { CaptainsScopedList } from "./outcomes/captains-scoped-list";
 import { Ton618Routes } from "./routes";
 import { botIdFromPathname as shellBotIdFromPathname } from "./shell/app-shell";
 import { SIDEBAR_PRIMARY_NAV } from "./shell/sidebar-primary-nav";
@@ -371,7 +371,7 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
     expect(wsHtml).not.toContain("/bots/");
   });
 
-  test("WorkstreamsPage, FleetPage, CaptainsCanvas, and ThreadsListPage emit zero /bots/ links", () => {
+  test("WorkstreamsPage, FleetPage, CaptainsScopedList, and ThreadsListPage emit zero /bots/ links", () => {
     const wsPageHtml = renderAt("/workstreams", <WorkstreamsPage />, [
       [queryKeys.auth.me(), { kind: "user", workspaceId: "w", userId: "u-me", signedIn: true }],
       [queryKeys.workstreams.all, [ws]],
@@ -434,13 +434,13 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
     expect(fleetHeader).toContain('aria-label="New Captain"');
     expect(fleetHeader).not.toMatch(/>\s*New Captain\s*</);
 
-    const canvasHtml = renderAt("/captains", <CaptainsCanvas />, [
+    const scopedHtml = renderAt("/captains", <CaptainsScopedList />, [
+      [queryKeys.captains.all, [cap, ws]],
       [queryKeys.fleet.summary(), summary],
-      [queryKeys.outcomes.list({ status: "open" }), []],
     ]);
-    expect(canvasHtml).toContain('href="/captains/cap-1"');
-    expect(canvasHtml).toContain('href="/workstreams/ws-1"');
-    expect(canvasHtml).not.toContain("/bots/");
+    expect(scopedHtml).toContain(cap.title);
+    expect(scopedHtml).not.toContain(ws.title);
+    expect(scopedHtml).not.toContain("/bots/");
 
     const threadsHtml = renderAt("/threads?view=all", <ThreadsListPage />, [
       [queryKeys.auth.me(), { kind: "user", workspaceId: "w", userId: "u-me", signedIn: true }],
