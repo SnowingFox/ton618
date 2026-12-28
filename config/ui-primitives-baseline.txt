@@ -51,12 +51,10 @@ packages/views/outcomes/outcome-detail.tsx 1
 packages/views/projects/branch-combobox.tsx 1
 packages/views/projects/cloud-snapshots-list.tsx 1
 packages/views/projects/combobox.tsx 1
-packages/views/projects/composer-project-picker.tsx 2
 packages/views/projects/path-combobox.tsx 2
 packages/views/projects/project-environment-tab.tsx 1
 packages/views/projects/project-folders-card.tsx 3
 packages/views/projects/project-hover-card.tsx 3
-packages/views/projects/project-picker.tsx 1
 packages/views/settings/api-keys-settings.tsx 1
 packages/views/settings/connectors/captain-lark-pane.tsx 3
 packages/views/settings/connectors/lark-connect-dialog.tsx 1

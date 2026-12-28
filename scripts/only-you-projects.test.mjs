@@ -336,7 +336,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const t = await open("edit-captain");
     await t.page.waitForFunction(() => document.querySelector('[aria-label="Captain name"]')?.value === "Review");
     const save = t.page.getByRole("button", { name: "Save", exact: true });
-    await pick(t.page, "Project", "Notes");
+    await pickNotes(t.page);
     // The crew section opens by itself, with the stored choice still shown.
     await t.page.locator('[data-slot="crew-environment-section"]').getByText(`${STAYS}.`).waitFor();
     const crew = t.page.getByRole("combobox", { name: "Crew runtime", exact: true });
@@ -403,14 +403,82 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.close();
   }, 30_000);
 
-  test("a project whose device was removed starts no workstream, and says why", async () => {
+  test("a project whose device was removed is disabled in the workstream picker with an info tooltip explaining why", async () => {
     const t = await open("workstream", { orphan: true });
     await t.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
-    await pickNotes(t.page);
-    await t.page.locator('[data-slot="new-workstream-footer"]').getByText(`${REMOVED}.`).waitFor();
-    expect(await t.page.getByRole("button", { name: "Create workstream" }).isDisabled()).toBe(true);
+    await t.page.getByRole("combobox", { name: "Project" }).click();
+    const row = t.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "Notes" });
+    await row.waitFor();
+    const option = row.getByRole("option");
+    expect(await option.getAttribute("aria-disabled")).toBe("true");
+    expect(await row.getByText("Personal").isVisible()).toBe(true);
+    // Clicking the disabled option does not select it.
+    await option.click({ force: true });
+    expect(await t.page.getByRole("combobox", { name: "Project" }).innerText()).toContain("No project");
+    // Clicking the sibling info button explains why it cannot be selected (works on touch too).
+    await row.locator('[data-slot="project-unavailable-info"]').click();
+    await t.page.locator('[data-slot="project-unavailable-tooltip"]').getByText(`${REMOVED}.`).waitFor();
     await t.close();
   }, 30_000);
+
+  test("New Captain never auto-selects an unusable project and explains why via info tooltip instead of a red form warning (TON-594)", async () => {
+    const t = await open("remembered-captain", { orphan: true });
+    // Remembered broken project falls back to No project with no red PlaceProblem banner.
+    const trigger = t.page.getByRole("combobox", { name: "Project" });
+    await trigger.getByText("No project").waitFor();
+    expect(await t.page.locator('[data-slot="place-problem"]').count()).toBe(0);
+    // Opening the Project picker shows Notes disabled with Personal badge and info tooltip.
+    await trigger.click();
+    const row = t.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "Notes" });
+    await row.waitFor();
+    expect(await row.getByRole("option").getAttribute("aria-disabled")).toBe("true");
+    expect(await row.getByText("Personal").isVisible()).toBe(true);
+    await row.locator('[data-slot="project-unavailable-info"]').hover();
+    await t.page.locator('[data-slot="project-unavailable-tooltip"]').getByText(`${REMOVED}.`).waitFor();
+    await t.close();
+  }, 30_000);
+
+  test("ProjectPicker keeps Workspace scope for legacy shared folders, supports short-list keyboard pick, retains selection after search reopen, and shows scope on 390px (TON-594)", async () => {
+    const sharedFolder = { id: "shared", name: "SharedNotes", targetId: "mac", cwd: "/w/shared", localFolder: true, runsOn: { anyDevice: false, devices: ["mac"], cloud: false, machines: false } };
+    const extra = Array.from({ length: 6 }, (_, i) => ({ id: `p-${i}`, name: i === 5 ? "Foxtrot" : `Alpha-${i}`, targetId: "mac", cwd: `/w/a-${i}`, repoUrl: `https://github.com/acme/a-${i}.git`, runsOn: { anyDevice: true, cloud: true, machines: true } }));
+    const broken = { id: "lost", name: "Lost", targetId: "", cwd: "/w/lost", onlyUserId: "u", localFolder: true, runsOn: { anyDevice: false, cloud: false, machines: false, why: REMOVED } };
+
+    // 1. Legacy shared folder (localFolder without onlyUserId) reads Workspace on Home.
+    const h = await open("home", { projects: { list: [sharedFolder] } });
+    const hTrigger = h.page.locator('[data-slot="project-select"]');
+    await hTrigger.click();
+    const sRow = h.page.locator('[data-slot="project-picker-row"]').filter({ hasText: "SharedNotes" });
+    await sRow.getByText("Workspace").waitFor();
+    expect(await sRow.innerText()).not.toContain("Personal");
+    await sRow.getByRole("option").click();
+    expect(await hTrigger.innerText()).toContain("Workspace");
+    await h.close();
+
+    // 2. Short-list keyboard nav skips disabled row and picks next enabled row on Captain; scope badge stays visible at 390px.
+    const c = await open("captain", { projects: { list: [broken, sharedFolder] } });
+    await c.page.setViewportSize({ width: 390, height: 844 });
+    const cTrigger = c.page.getByRole("combobox", { name: "Project" });
+    await cTrigger.click();
+    await c.page.locator('[data-slot="project-picker-row"]').first().waitFor();
+    await c.page.keyboard.press("ArrowDown");
+    await c.page.keyboard.press("Enter");
+    expect(await cTrigger.innerText()).toContain("SharedNotes");
+    expect(await cTrigger.locator('[data-slot="project-scope-badge"]').isVisible()).toBe(true);
+    await c.close();
+
+    // 3. Reopening after search keeps the selected project highlighted on Enter.
+    const s = await open("captain", { projects: { list: extra } });
+    const sTrigger = s.page.getByRole("combobox", { name: "Project" });
+    await sTrigger.click();
+    await s.page.getByRole("textbox", { name: "Search projects" }).fill("Fox");
+    await s.page.keyboard.press("Enter");
+    expect(await sTrigger.innerText()).toContain("Foxtrot");
+    await sTrigger.click();
+    await s.page.getByRole("textbox", { name: "Search projects" }).waitFor();
+    await s.page.keyboard.press("Enter");
+    expect(await sTrigger.innerText()).toContain("Foxtrot");
+    await s.close();
+  }, 45_000);
 
   test("the captain settings card marks a crew computer that doesn't fit, and saves the changed one", async () => {
     const t = await open("captain-card");

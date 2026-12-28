@@ -12,10 +12,12 @@ export function CrewRowSpend({
   member,
   usage,
   running,
+  leadingDot = true,
 }: {
   member: Thread;
   usage: ThreadUsageSummary | undefined;
   running: boolean;
+  leadingDot?: boolean;
 }) {
   const ticking = running && Boolean(usage?.runningSince);
   const now = useNow(1000, ticking);
@@ -26,7 +28,7 @@ export function CrewRowSpend({
     spend.costUsd !== undefined ? `${estimated ? "≈" : ""}${formatCompactCost(spend.costUsd)}` : undefined;
   return (
     <>
-      <span aria-hidden="true" className="text-muted-foreground-3">·</span>
+      {leadingDot && <span aria-hidden="true" className="text-muted-foreground-3">·</span>}
       <span
         data-slot="crew-spend"
         title={[
