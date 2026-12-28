@@ -276,9 +276,9 @@ export function ProjectDetailPage(): React.JSX.Element {
                     <span>
                       {projectPlaceProblem(project, "cloud")
                         ? "Its device was removed"
-                        : cloudEnabled === false
-                          ? "Devices"
-                          : "Devices and the cloud"}
+                        : cloudEnabled === true
+                          ? "Devices and the cloud"
+                          : "Devices"}
                     </span>
                   </span>
                 ) : null}

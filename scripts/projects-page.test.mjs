@@ -330,12 +330,91 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       expect(await box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe("Workspace");
       expect(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (width < 640) {
-        await box.locator('[data-slot="source-disabled-info"]').first().tap();
-        await t.page.getByText("Personal only — folder projects run only on your own device").waitFor();
+        const infos = box.locator('[data-slot="source-disabled-info"]');
+        const tip = t.page.locator('[data-slot="tooltip-content"][data-open]', { hasText: "Personal only — folder projects run only on your own device" });
+        for (let i = 0; i < 2; i++) {
+          await infos.nth(i).tap();
+          await tip.waitFor();
+          await t.page.waitForTimeout(400); // stays open through reading, never flashes closed
+          expect(await tip.isVisible()).toBe(true);
+        }
+        await infos.nth(1).tap();
+        await tip.waitFor({ state: "detached" });
       }
       await t.close();
     }, 30_000);
   }
+
+  test("a late or changed workspace policy never silently widens Personal to Workspace (TON-593 H1)", async () => {
+    const data = { ...answers(), "/api/integrations/github": GITHUB };
+    const t = await open({ data });
+    const box = t.page.locator('[data-slot="new-project-dialog"]');
+    await t.page.getByRole("button", { name: "New project" }).click();
+    await box.getByRole("option", { name: /^Personal/ }).click();
+    await box.getByRole("option", { name: /GitHub repository/ }).click();
+    await box.getByRole("textbox", { name: "Search repositories" }).fill("https://github.com/acme/secret");
+    await box.getByRole("option", { name: /acme\/secret/ }).click();
+    const name = box.getByRole("textbox", { name: "Project name" });
+    await name.fill("Private draft");
+    // Workspace disables private threads while Create sheet is open
+    data["/api/bootstrap"].workspace.allowPrivateThreads = false;
+    const ready = t.page.waitForResponse((r) => r.url().endsWith("/api/bootstrap"));
+    await t.page.evaluate(() => window.refetchProjects());
+    await ready;
+    await box.locator('[data-slot="scope-invalid-notice"]').waitFor();
+    expect(await box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe("Personal");
+    await name.press("Enter");
+    await t.page.waitForTimeout(250);
+    expect(t.sent.filter((s) => s.path === "/api/projects/scoped")).toEqual([]);
+    expect(await name.inputValue()).toBe("Private draft");
+    // Explicit choice lets it proceed as Workspace
+    await box.getByRole("button", { name: "Switch to Workspace" }).click();
+    expect(await box.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe("Workspace");
+    await box.getByRole("button", { name: "Create Private draft" }).last().click();
+    await box.waitFor({ state: "detached" });
+    expect(t.sent.filter((s) => s.path === "/api/projects/scoped").map((s) => [s.body.name, s.body.scope])).toEqual([["Private draft", "workspace"]]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("Step 1 policy edges: Enter on disabled info button stays on Step 1, no code provider disables Workspace, Branch keeps pill", async () => {
+    // 1. allowPrivateThreads: false -> Enter on Personal info button never selects Workspace
+    const restricted = answers();
+    restricted["/api/bootstrap"].workspace.allowPrivateThreads = false;
+    const t1 = await open({ data: restricted });
+    const box1 = t1.page.locator('[data-slot="new-project-dialog"]');
+    await t1.page.getByRole("button", { name: "New project" }).click();
+    const info = box1.locator('[data-slot="scope-disabled-info"]');
+    await info.waitFor();
+    await box1.getByRole("listbox").focus();
+    await t1.page.keyboard.press("Tab");
+    await t1.page.keyboard.press("Enter");
+    await t1.page.waitForTimeout(150);
+    expect(await box1.getByText("Who is this project for?").count()).toBe(1);
+    await t1.close();
+
+    // 2. codeProvider: null -> Workspace is disabled in Step 1
+    const noHost = answers();
+    noHost["/api/bootstrap"].codeProvider = null;
+    const t2 = await open({ data: noHost });
+    const box2 = t2.page.locator('[data-slot="new-project-dialog"]');
+    await t2.page.getByRole("button", { name: "New project" }).click();
+    expect(await box2.getByRole("option", { name: /^Workspace/ }).getAttribute("aria-disabled")).toBe("true");
+    await t2.close();
+
+    // 3. Branch step keeps the scope pill
+    const t3 = await open({ data: { ...answers(), "/api/integrations/github": GITHUB } });
+    const box3 = t3.page.locator('[data-slot="new-project-dialog"]');
+    await t3.page.getByRole("button", { name: "New project" }).click();
+    await box3.getByRole("option", { name: /^Workspace/ }).click();
+    await box3.getByRole("option", { name: /GitHub repository/ }).click();
+    await box3.getByRole("textbox", { name: "Search repositories" }).fill("https://github.com/acme/web");
+    await box3.getByRole("option", { name: /acme\/web/ }).click();
+    await box3.getByRole("button", { name: /^Branch/ }).click();
+    await box3.getByRole("textbox", { name: "Default branch" }).waitFor();
+    expect(await box3.locator('[data-slot="new-project-scope-badge"]').innerText()).toBe("Workspace");
+    await t3.close();
+  }, 40_000);
 
   test("a project that is deleted, or not theirs to see any more, leaves its own page", async () => {
     let gone = false;
@@ -725,9 +804,12 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     const ready = GITHUB;
     const at = (path, github, onRequest) => open({ path, data: { ...answers(), "/api/integrations/github": github }, onRequest });
     const box = (t) => t.page.locator('[data-slot="new-project-dialog"]');
+    const pickPersonal = (t) => box(t).getByRole("option", { name: /^Personal/ }).click();
 
-    test("one that is ready opens at its step, Escape leads to the list and Step 1, and the next dialog starts at Step 1", async () => {
+    test("one that is ready asks scope first, advances to its step, and Escape leads back through list and Step 1", async () => {
       const t = await at("/projects?new=github", ready);
+      await box(t).getByText("Who is this project for?").waitFor();
+      await pickPersonal(t);
       await box(t).getByRole("textbox", { name: "Search repositories" }).waitFor();
       await t.page.keyboard.press("Escape");
       await box(t).getByRole("option", { name: /Empty project/ }).waitFor();
@@ -743,6 +825,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
 
     test("one that opens a common step", async () => {
       const t = await at("/projects?new=folder", ready);
+      await pickPersonal(t);
       await box(t).getByRole("option", { name: /MacBook/ }).waitFor();
       await t.close();
     }, 30_000);
@@ -751,6 +834,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       let answer;
       const wait = new Promise((resolve) => (answer = resolve));
       const t = await at("/projects?new=github", {}, async ({ path }) => (path === "/api/integrations/github" ? (await wait, { json: { appConfigured: true, account: null, installations: [] } }) : undefined));
+      await pickPersonal(t);
       await t.page.locator('[data-slot="new-project-placeholder"]').waitFor();
       expect(await box(t).getByRole("option").count()).toBe(0);
       answer();
@@ -761,12 +845,14 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
 
     test("the rest of the address stays, and the same answer of GitHub counts again when it comes again", async () => {
       const t = await at("/projects?new=folder&keep=1#place", ready);
+      await pickPersonal(t);
       await box(t).getByRole("option", { name: /MacBook/ }).waitFor();
       expect(await t.page.evaluate(() => window.address)).toBe("/projects?keep=1#place");
       await t.page.mouse.click(5, 5); // an open dialog keeps what it shows
       await box(t).waitFor({ state: "detached" });
       for (let i = 0; i < 2; i++) {
         await t.page.evaluate(() => window.goTo("/projects?new=github&connected=1#place"));
+        await pickPersonal(t);
         await box(t).getByRole("textbox", { name: "Search repositories" }).waitFor();
         expect(await t.page.evaluate(() => window.address)).toBe("/projects#place");
         await t.page.mouse.click(5, 5);
@@ -777,12 +863,13 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
 
     test("an unknown source shows the list", async () => {
       const t = await at("/projects?new=nobody", ready);
+      await pickPersonal(t);
       await box(t).getByRole("option", { name: /Empty project/ }).waitFor();
       expect(await box(t).getByRole("option").count()).toBe(3);
       await t.close();
     }, 30_000);
 
-    test("connecting GitHub from the dialog leads back to its repositories", async () => {
+    test("connecting GitHub from the dialog leads back to scope then its repositories", async () => {
       const asked = [];
       const t = await at("/projects", { appConfigured: true, account: null, installations: [] }, ({ path, body }) => {
         if (path !== "/api/integrations/github/connect") return undefined;
@@ -790,7 +877,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         return { status: 503, json: { code: "x", message: "not in this test" } };
       });
       await t.page.getByRole("button", { name: "New project" }).click();
-      await box(t).getByRole("option", { name: /^Personal/ }).click();
+      await pickPersonal(t);
       await box(t).getByRole("option", { name: /GitHub repository/ }).click();
       await t.page.getByRole("button", { name: "Connect GitHub" }).click();
       await t.page.getByText("not in this test").waitFor();
@@ -798,6 +885,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.close();
       const back = await at("/projects?new=github&connected=1", ready);
       await back.page.getByText("GitHub connected").waitFor();
+      await pickPersonal(back);
       await box(back).getByRole("textbox", { name: "Search repositories" }).waitFor();
       expect(back.errors).toEqual([]);
       await back.close();
@@ -806,6 +894,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     describe("a source that creates the project itself", () => {
       const forge = async () => {
         const t = await at("/projects?new=forge", ready);
+        await pickPersonal(t);
         const button = (name) => box(t).getByRole("button", { name, exact: true });
         await box(t).getByText("Forge on MacBook Pro of MacBook Pro, Studio server, Mac mini as personal", { exact: true }).waitFor();
         return { ...t, box: box(t), button, question: box(t).getByText("Leave the forge?") };

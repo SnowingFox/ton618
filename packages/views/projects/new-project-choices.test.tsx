@@ -137,6 +137,10 @@ test("a repository picked before /api/cloud responds can still be created immedi
   const answer = Promise.withResolvers<void>();
   [cloudOn, targets, slow, sent] = [false, [noas], answer.promise, []];
   const { flow, end } = await opened(false);
+  for (let i = 0; i < 100 && !flow().policyKnown; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    flushSync(() => undefined);
+  }
   flushSync(() => flow().pickScope("personal"));
   flushSync(() => pickRepo(flow()));
   expect([flow().step.kind, flow().draft.targetId]).toEqual(["create", undefined]);

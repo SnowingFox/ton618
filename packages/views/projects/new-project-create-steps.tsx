@@ -100,11 +100,13 @@ export function CloneToStep({
 export function BranchStep({
   draft,
   target,
+  scopeBadge,
   onPick,
   onBack,
 }: {
   draft: NewProjectDraft;
   target: ExecutionTarget | undefined;
+  scopeBadge?: React.ReactNode;
   onPick: (branch: string) => void;
   onBack: () => void;
 }): React.JSX.Element {
@@ -121,6 +123,7 @@ export function BranchStep({
     <>
       <PaletteInput
         icon={<GitBranch className="size-4 shrink-0 text-muted-foreground-2" />}
+        trailing={scopeBadge}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>

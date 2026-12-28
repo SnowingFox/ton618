@@ -1,44 +1,91 @@
 import * as React from "react";
 import { ChevronRight, Info, Lock, Users } from "lucide-react";
 import type { ProjectScope } from "@ton618/core";
-import { Pressable, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { PaletteFooter, ROW, SectionLabel } from "./new-project-palette";
 
 /** Tooltip for machine-only sources when Workspace is chosen in Step 1 (TON-593). */
 export const PERSONAL_ONLY_FOLDER_TOOLTIP = "Personal only — folder projects run only on your own device";
 
 /**
- * Quiet info icon + tooltip on a disabled option row. Works on hover, keyboard focus, and touch tap
- * without selecting the row beneath it.
+ * Quiet info button + tooltip on a disabled option row. Works on desktop hover, keyboard Tab/Enter,
+ * and touch tap (staying open through reading until tapped again, blurred, Escape, or tap outside)
+ * without selecting or triggering the row beside it.
  */
 export function DisabledInfoIcon({ text, slot = "source-disabled-info" }: { text: string; slot?: string }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const touched = React.useRef(false);
   const wasOpen = React.useRef(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    if (!open || !touched.current) return;
+    const onOutside = (event: PointerEvent) => {
+      if (triggerRef.current && !triggerRef.current.contains(event.target as Node)) {
+        touched.current = false;
+        setOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        touched.current = false;
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
   return (
     <Tooltip
       open={open}
       onOpenChange={(next) => {
-        if (!touched.current) setOpen(next);
-        else if (!next) setOpen(false);
+        // On touch, hover/pointer-leave fires right after tap and would flash the tooltip closed.
+        if (touched.current) return;
+        setOpen(next);
       }}
     >
       <TooltipTrigger
         closeOnClick={false}
         render={
-          <span
-            tabIndex={0}
-            role="button"
+          <Pressable
+            ref={triggerRef}
+            type="button"
             aria-label={text}
+            aria-expanded={open}
             data-slot={slot}
             onPointerDown={(event) => {
               touched.current = event.pointerType === "touch";
               wasOpen.current = open;
+              event.stopPropagation();
             }}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              if (touched.current) setOpen(!wasOpen.current);
+              if (touched.current) {
+                const next = !wasOpen.current;
+                if (!next) touched.current = false;
+                setOpen(next);
+              } else {
+                setOpen((v) => !v);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                touched.current = false;
+                setOpen((v) => !v);
+              } else if (event.key === "Escape" && open) {
+                event.preventDefault();
+                event.stopPropagation();
+                touched.current = false;
+                setOpen(false);
+              }
             }}
             onBlur={() => {
               touched.current = false;
@@ -75,20 +122,25 @@ interface ScopeOption {
   description: string;
   icon: React.ReactNode;
   disabledReason?: string;
+  loading?: boolean;
 }
 
 /**
  * Step 1 of New project (TON-593): choose Personal or Workspace inside the main dialog box before
- * moving to the source list.
+ * moving to the source list. Waits for the workspace policy before enabling Personal.
  */
 export function ScopeStep({
   value,
+  policyLoading,
   personalOff,
+  workspaceOff,
   onPick,
   onClose,
 }: {
   value: ProjectScope;
+  policyLoading?: boolean;
   personalOff?: string;
+  workspaceOff?: string;
   onPick: (scope: ProjectScope) => void;
   onClose: () => void;
 }): React.JSX.Element {
@@ -99,18 +151,21 @@ export function ScopeStep({
       description: "Only you can see and open it. Admins see its name.",
       icon: <Lock className="size-4 shrink-0 text-muted-foreground-1" />,
       disabledReason: personalOff,
+      loading: policyLoading,
     },
     {
       id: "workspace",
       label: "Workspace",
       description: "Everyone in the workspace can see and open it.",
       icon: <Users className="size-4 shrink-0 text-muted-foreground-1" />,
+      disabledReason: workspaceOff,
     },
   ];
+  const isBlocked = (o: ScopeOption | undefined) => !o || Boolean(o.disabledReason) || Boolean(o.loading);
   const initialIndex = (() => {
-    const preferred = options.findIndex((o) => o.id === value && !o.disabledReason);
+    const preferred = options.findIndex((o) => o.id === value && !isBlocked(o));
     if (preferred >= 0) return preferred;
-    return Math.max(0, options.findIndex((o) => !o.disabledReason));
+    return Math.max(0, options.findIndex((o) => !isBlocked(o)));
   })();
   const [active, setActive] = React.useState(initialIndex);
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -120,17 +175,19 @@ export function ScopeStep({
   }, []);
 
   React.useEffect(() => {
-    if (options[active]?.disabledReason) {
-      const next = options.findIndex((o) => !o.disabledReason);
+    if (isBlocked(options[active])) {
+      const next = options.findIndex((o) => !isBlocked(o));
       if (next >= 0) setActive(next);
+    } else if (!policyLoading && value === "personal" && !personalOff && active !== 0) {
+      setActive(0);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when personalOff disables the active row
-  }, [personalOff]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keep cursor on an enabled option as policy resolves
+  }, [policyLoading, personalOff, workspaceOff]);
 
   const move = (delta: number) => {
     for (let step = 1; step <= options.length; step++) {
       const candidate = (active + delta * step + options.length) % options.length;
-      if (!options[candidate]?.disabledReason) {
+      if (!isBlocked(options[candidate])) {
         setActive(candidate);
         return;
       }
@@ -138,8 +195,8 @@ export function ScopeStep({
   };
 
   const pick = (opt: ScopeOption | undefined) => {
-    if (!opt || opt.disabledReason) return;
-    onPick(opt.id);
+    if (isBlocked(opt)) return;
+    onPick(opt!.id);
   };
 
   return (
@@ -153,6 +210,8 @@ export function ScopeStep({
         tabIndex={0}
         aria-label="Who is this project for?"
         onKeyDown={(e) => {
+          // Ignore keystrokes from child controls (such as an info button).
+          if (e.target !== e.currentTarget || policyLoading) return;
           if (e.key === "ArrowDown") {
             e.preventDefault();
             move(1);
@@ -167,10 +226,22 @@ export function ScopeStep({
         className="flex flex-col gap-0.5 p-1.5 outline-none"
       >
         <SectionLabel>Who is this project for?</SectionLabel>
-        {options.map((opt, i) => {
-          const disabled = Boolean(opt.disabledReason);
-          const selected = !disabled && active === i;
-          if (disabled) {
+        {policyLoading ? (
+          <div aria-hidden="true" data-slot="scope-loading" className="flex flex-col gap-0.5">
+            {[0, 1].map((i) => (
+              <div key={i} className={cn(ROW, "min-h-14 cursor-default py-2.5")}>
+                <Skeleton className="size-4 shrink-0 rounded-sm" />
+                <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-3 w-56" />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : options.map((opt, i) => {
+          const blocked = isBlocked(opt);
+          const selected = !blocked && active === i;
+          if (blocked) {
             return (
               <div
                 key={opt.id}

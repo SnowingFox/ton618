@@ -51,7 +51,6 @@ export interface LocateFolderTarget {
 }
 
 export interface UseNewProjectFlowParams {
-  source?: string;
   defaultTargetId?: string | null;
   addLocationFor: Project | null;
   onAddLocation?: (input: {
@@ -68,7 +67,6 @@ export interface UseNewProjectFlowParams {
 }
 
 function initialStack(
-  source: string | undefined,
   addLocationFor: Project | null | undefined,
   addFoldersFor?: Project | null,
   folderTargetId?: string,
@@ -82,7 +80,6 @@ function initialStack(
       : [{ kind: "machine", purpose: "folder" }];
   }
   if (addLocationFor) return [{ kind: "machine", purpose: "add-location" }];
-  if (source) return [{ kind: "scope" }, { kind: "source" }];
   return [{ kind: "scope" }];
 }
 
@@ -91,7 +88,6 @@ const pathsOf = (d: NewProjectDraft): string[] =>
   (d.folders?.length ? d.folders : [d.path ?? ""]).map((p) => p.trim()).filter(Boolean);
 
 export function useNewProjectFlow({
-  source,
   defaultTargetId,
   addLocationFor,
   onAddLocation,
@@ -125,7 +121,7 @@ export function useNewProjectFlow({
     own.computers.find((t) => t.status === "online"); // the default one stands first
 
   const [stack, setStack] = React.useState<NewProjectStep[]>(() =>
-    initialStack(source, addLocationFor, addFoldersFor, folderTargetId, locateFolder),
+    initialStack(addLocationFor, addFoldersFor, folderTargetId, locateFolder),
   );
   const [direction, setDirection] = React.useState<"forward" | "back">(
     "forward",
@@ -134,11 +130,17 @@ export function useNewProjectFlow({
   const step = stack[stack.length - 1]!;
   const { pending, error, clearError, start } = useStepWork(stepKey(step));
 
-  const workspace = useBootstrap().data?.workspace;
-  const personalOff = workspace?.allowPrivateThreads === false ? "This workspace doesn't allow private threads" : undefined;
-  // Who it is for (TON-408, TON-593): chosen in Step 1 before picking a source.
-  const [picked, setScope] = React.useState<ProjectScope>("personal");
-  const scope: ProjectScope = personalOff ? "workspace" : picked;
+  const bootstrap = useBootstrap();
+  const policyKnown = Boolean(bootstrap.data);
+  const personalOff =
+    policyKnown && bootstrap.data!.workspace.allowPrivateThreads === false
+      ? "This workspace doesn't allow private threads"
+      : undefined;
+  // Who it is for (TON-408, TON-593): kept strictly as the person's explicit choice — a late or
+  // changed workspace policy never silently widens Personal to Workspace.
+  const [scope, setScope] = React.useState<ProjectScope>("personal");
+  const scopeInvalid = scope === "personal" && Boolean(personalOff);
+  const scopeBlocked = scope === "personal" && (!policyKnown || Boolean(personalOff));
 
   // Said before a folder is added: where it runs, and why (TON-369).
   const checksFolder = step.kind === "create" && draftKind(draft) === "folder" && Boolean(draft.targetId);
@@ -201,7 +203,7 @@ export function useNewProjectFlow({
   const create = async (d: NewProjectDraft = draft) => {
     const name = d.name.trim();
     const kind = draftKind(d);
-    if (!name || (kind !== "repo" && !d.targetId) || pending || access?.canCreate === false) return;
+    if (!name || (kind !== "repo" && !d.targetId) || pending || scopeBlocked || access?.canCreate === false) return;
     const work = start();
     try {
       let created: Project;
@@ -313,7 +315,7 @@ export function useNewProjectFlow({
   };
 
   const pickScope = (next: ProjectScope) => {
-    if (next === "personal" && personalOff) return;
+    if (next === "personal" && (!policyKnown || personalOff)) return;
     setScope(next);
     go({ kind: "source" });
   };
@@ -424,7 +426,10 @@ export function useNewProjectFlow({
   return {
     scope,
     setScope,
+    policyKnown,
     personalOff,
+    scopeInvalid,
+    scopeBlocked,
     machines,
     own,
     defaultMachine,

@@ -1,7 +1,8 @@
 import * as React from "react";
-import { useWorkspaceStore, type Project } from "@ton618/core";
+import { useCodeProvider, useWorkspaceStore, type Project } from "@ton618/core";
 import {
   AutoHeight,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -213,11 +214,16 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
     ref,
   ) {
     const nav = useNavigation();
+    const codeProvider = useCodeProvider();
     // Kept while the dialog is open: each source brings a hook.
     const [sources] = React.useState(projectSources.all);
     const [startAt, setStartAt] = React.useState(source);
+    const hasCustomWorkspaceSource = sources.some((s) => !s.personalOnly && s.id !== "github");
+    const workspaceOff =
+      !hasCustomWorkspaceSource && !codeProvider.loading && !codeProvider.failed && codeProvider.provider?.id !== "github"
+        ? "This server has no Git host configured for workspace projects"
+        : undefined;
     const f = useNewProjectFlow({
-      source,
       defaultTargetId,
       addLocationFor,
       onAddLocation,
@@ -247,7 +253,9 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
         body = (
           <ScopeStep
             value={f.scope}
+            policyLoading={!f.policyKnown}
             personalOff={f.personalOff}
+            workspaceOff={workspaceOff}
             onPick={f.pickScope}
             onClose={onClose}
           />
@@ -281,7 +289,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
             Step={Step}
             leaveRef={sourceLeave}
             draft={f.draft}
-            pending={f.pending}
+            pending={f.pending || f.scopeBlocked}
             scope={scopeChoice}
             machines={f.machines}
             machinesLoading={f.machinesLoading}
@@ -408,6 +416,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
             key={f.draft.source}
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
+            scopeBadge={scopeBadge}
             onPick={f.pickBranch}
             onBack={f.back}
           />
@@ -421,9 +430,18 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
             target={machineFor(f.draft.targetId)}
             pending={f.pending}
             scopeBadge={scopeBadge}
-            canCreate={f.access ? f.access.canCreate : Boolean(f.draft.repo || f.draft.targetId)}
+            canCreate={!f.scopeBlocked && (f.access ? f.access.canCreate : Boolean(f.draft.repo || f.draft.targetId))}
             access={
-              f.access ? (
+              f.scopeInvalid ? (
+                <div role="alert" data-slot="scope-invalid-notice" className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-caption text-destructive">
+                  <span>{f.personalOff}.</span>
+                  {f.draft.repo && (
+                    <Button type="button" variant="outline" size="xs" onClick={() => f.setScope("workspace")}>
+                      Switch to Workspace
+                    </Button>
+                  )}
+                </div>
+              ) : f.access ? (
                 <NewProjectAccessRows
                   view={f.access}
                   address={f.folderCheck.data?.detected}
