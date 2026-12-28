@@ -3,20 +3,18 @@ import { ChevronRight, Plus, Target } from "lucide-react";
 import {
   isOpenOutcome,
   useAuthMe,
-  useFleetSummary,
   useOutcome,
   useOutcomes,
-  type CaptainCard,
-  type FleetThreadStatus,
+  useWorkspaceStore,
   type Outcome,
 } from "@ton618/core";
-import { Pressable, Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@ton618/ui";
-import { formatRelativeTime } from "../common/format";
-import { AppLink, captainRoutePath, useNavigation } from "../navigation";
+import { Pressable, Button, Skeleton, ViewTabs, cn } from "@ton618/ui";
+import { HeaderSearch } from "../common/scoped-list";
+import { captainRoutePath, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
-import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
-import { FleetStatusGlyph, plainPreview } from "../captains/fleet-shared";
+import { ConnectorsTab } from "../connectors-hub/connectors-tab";
+import { CaptainsScopedList } from "./captains-scoped-list";
 import { OutcomeCard, OutcomeCardSkeleton } from "./outcome-card";
 import { OutcomeDetailSkeleton, OutcomeDetailView, OutcomeHeaderActions } from "./outcome-detail";
 import { useOutcomeActionHandler } from "./outcome-actions";
@@ -25,42 +23,57 @@ import { NewAutomationDialog } from "../automations/new-automation-dialog";
 import { useOutcomeRange } from "./use-outcome-range";
 import {
   OUTCOME_STAGES,
-  formatMetricValue,
   outcomeStage,
   sortOutcomes,
   type OutcomeRange,
   type OutcomeStage,
 } from "./outcome-model";
 
-export type CaptainsTab = "captains" | "outcomes" | "automations";
+export type CaptainsTab = "captains" | "connectors" | "outcomes" | "automations";
 
 const TABS: readonly { id: CaptainsTab; label: string; to: string }[] = [
   { id: "captains", label: "Captains", to: "/captains" },
+  { id: "connectors", label: "Connectors", to: "/captains/connectors" },
   { id: "outcomes", label: "Outcomes", to: "/captains/outcomes" },
   { id: "automations", label: "Automations", to: "/captains/automations" },
 ];
 
 /**
- * `/captains`: every captain at a glance (canvas cards), their outcomes as a board, and the
- * automations that wake them. The Automations tab mounts TON-168's board when it is there.
- * Top bar: a breadcrumb on the left, small flat actions on the right.
+ * `/captains`: scoped list of regular captains, dedicated Connectors hub for managed connector
+ * agents, outcomes board, and automations. Top bar: breadcrumb on the left, search + `+` on the right.
  */
-export function CaptainsPage({
+export function CaptainsPage(props: {
+  tab: CaptainsTab;
+  /** `/captains/outcomes/:ref`: the detail view. */
+  outcomeRef?: string;
+  /** TON-168's automations list, mounted in the fourth tab. */
+  automationsBoard?: React.ReactNode;
+}): React.JSX.Element {
+  // Reset page, search, drawers and open creation drafts whenever the signed-in reader or workspace changes.
+  const scopeRevision = useWorkspaceStore((s) => s.scopeRevision);
+  return <ReaderCaptainsPage key={scopeRevision} {...props} />;
+}
+
+function ReaderCaptainsPage({
   tab,
   outcomeRef,
   automationsBoard,
 }: {
   tab: CaptainsTab;
-  /** `/captains/outcomes/:ref`: the detail view. */
   outcomeRef?: string;
-  /** TON-168's automations list, mounted in the third tab. */
   automationsBoard?: React.ReactNode;
 }): React.JSX.Element {
   const nav = useNavigation();
   const [creating, setCreating] = React.useState(false);
   const [creatingAutomation, setCreatingAutomation] = React.useState(false);
+  const [addingConnector, setAddingConnector] = React.useState(false);
+  const [search, setSearch] = React.useState<string | null>(null);
   const detail = useOutcome(outcomeRef ?? null);
   const actions = useOutcomeActionHandler(detail.data?.outcome);
+
+  React.useEffect(() => {
+    setSearch(null);
+  }, [tab]);
 
   const crumbs: Crumb[] = outcomeRef
     ? [
@@ -71,7 +84,7 @@ export function CaptainsPage({
     : [{ label: "Captains" }];
 
   return (
-    <div data-slot="captains-page" className="flex h-full min-h-0 flex-col">
+    <div data-slot="captains-page" className="flex h-full min-h-0 min-w-0 w-full flex-col bg-panel">
       <TopBar
         title={<Breadcrumb crumbs={crumbs} />}
         actions={
@@ -84,9 +97,19 @@ export function CaptainsPage({
               <Plus />
             </HeaderIconButton>
           ) : tab === "captains" ? (
-            <HeaderIconButton label="New captain" onClick={openNewCaptainDialog}>
-              <Plus />
-            </HeaderIconButton>
+            <>
+              <HeaderSearch label="Search captains" value={search} onChange={setSearch} slashOpens />
+              <HeaderIconButton label="New captain" onClick={openNewCaptainDialog} data-slot="new-captain">
+                <Plus />
+              </HeaderIconButton>
+            </>
+          ) : tab === "connectors" ? (
+            <>
+              <HeaderSearch label="Search connectors" value={search} onChange={setSearch} slashOpens />
+              <HeaderIconButton label="Add connector" onClick={() => setAddingConnector(true)} data-slot="add-connector">
+                <Plus />
+              </HeaderIconButton>
+            </>
           ) : automationsBoard ? (
             <HeaderIconButton label="New automation" onClick={() => setCreatingAutomation(true)} data-slot="new-automation">
               <Plus />
@@ -94,18 +117,45 @@ export function CaptainsPage({
           ) : null
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
           {!outcomeRef && (
-            <ViewTabs
-              label="Captains"
-              items={TABS.map((t) => ({ id: t.id, label: t.label }))}
-              value={tab}
-              onValueChange={(t) => nav.push(TABS.find((x) => x.id === t)!.to)}
-              className="py-0"
+            <div
+              role="tablist"
+              aria-label="Captains"
+              data-slot="view-tabs"
+              className="no-scrollbar scroll-fade-x flex min-w-0 items-center gap-1 overflow-x-auto py-0.5 [--scroll-fade-ramp:24px]"
+            >
+              {TABS.map((t) => {
+                const selected = t.id === tab;
+                return (
+                  <Pressable
+                    key={t.id}
+                    role="tab"
+                    aria-selected={selected}
+                    data-tab={t.id}
+                    onClick={() => nav.push(t.to)}
+                    className={cn(
+                      "inline-flex h-7 shrink-0 items-center rounded-[6px] px-2.5 text-label font-medium whitespace-nowrap transition-[color,background-color] duration-150",
+                      selected
+                        ? "bg-secondary text-foreground"
+                        : "text-muted-foreground-1 hover:bg-secondary/55 hover:text-foreground",
+                    )}
+                  >
+                    {t.label}
+                  </Pressable>
+                );
+              })}
+            </div>
+          )}
+          {tab === "captains" && <CaptainsScopedList search={search ?? ""} />}
+          {tab === "connectors" && (
+            <ConnectorsTab
+              search={search ?? ""}
+              addOpen={addingConnector}
+              onAddOpenChange={setAddingConnector}
             />
           )}
-          {tab === "captains" && <CaptainsCanvas />}
           {tab === "outcomes" &&
             (outcomeRef ? (
               <OutcomeDetailRoute refId={outcomeRef} detail={detail} actions={actions} />
@@ -399,187 +449,3 @@ function OutcomeDetailRoute({
     </div>
   );
 }
-
-/* -------------------------------------------------------------------------- */
-/* Captains canvas                                                             */
-/* -------------------------------------------------------------------------- */
-
-const CANVAS_CREW = 5;
-
-export function CaptainsCanvas(): React.JSX.Element {
-  const fleet = useFleetSummary();
-  const outcomes = useOutcomes({ status: "open" });
-  const captains = fleet.data?.captains ?? [];
-
-  const crewByCaptain = React.useMemo(() => {
-    const map = new Map<string, FleetThreadStatus[]>();
-    for (const t of fleet.data?.threads ?? []) {
-      if (!t.captainId) continue;
-      const list = map.get(t.captainId) ?? [];
-      list.push(t);
-      map.set(t.captainId, list);
-    }
-    for (const list of map.values()) {
-      list.sort((a, b) => {
-        const rank = (t: FleetThreadStatus) => (t.needsAttention ? 0 : t.status === "running" ? 1 : 2);
-        const r = rank(a) - rank(b);
-        return r !== 0 ? r : Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt);
-      });
-    }
-    return map;
-  }, [fleet.data]);
-
-  const outcomesByCaptain = React.useMemo(() => {
-    const map = new Map<string, Outcome[]>();
-    for (const o of sortOutcomes(outcomes.data ?? [])) {
-      if (!isOpenOutcome(o.status) || o.status === "proposed") continue;
-      const list = map.get(o.captainId) ?? [];
-      list.push(o);
-      map.set(o.captainId, list);
-    }
-    return map;
-  }, [outcomes.data]);
-
-  if (fleet.isLoading) {
-    return (
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-[196px] rounded-[var(--radius-card)]" />
-        ))}
-      </div>
-    );
-  }
-  if (captains.length === 0) {
-    return (
-      <Pressable
-        type="button"
-        onClick={openNewCaptainDialog}
-        className="flex cursor-pointer flex-col items-center gap-2 rounded-[var(--radius-panel)] border-[0.5px] border-dashed border-border-3 bg-popover px-8 py-12 text-center transition-colors hover:bg-card-hover"
-      >
-        <span className="text-label font-medium text-foreground">Create a captain</span>
-        <span className="text-caption text-muted-foreground-2">It keeps its own memory and hands work to crew.</span>
-      </Pressable>
-    );
-  }
-  return (
-    <div data-slot="captains-canvas" className="grid grid-cols-1 gap-3 md:grid-cols-2">
-      {captains.map((c) => (
-        <CaptainCanvasCard
-          key={c.id}
-          captain={c}
-          crew={crewByCaptain.get(c.id) ?? []}
-          outcomes={outcomesByCaptain.get(c.id) ?? []}
-        />
-      ))}
-    </div>
-  );
-}
-
-function CaptainCanvasCard({
-  captain,
-  crew,
-  outcomes,
-}: {
-  captain: CaptainCard;
-  crew: readonly FleetThreadStatus[];
-  outcomes: readonly Outcome[];
-}): React.JSX.Element {
-  const working = captain.status === "running";
-  const shown = crew.slice(0, CANVAS_CREW);
-  const more = crew.length - shown.length;
-  return (
-    <div
-      data-slot="captain-canvas-card"
-      className="flex min-w-0 flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
-    >
-      <AppLink
-        to={captainRoutePath(captain)}
-        className="flex min-w-0 items-start gap-3 rounded-t-[var(--radius-card)] px-4 pt-3.5 pb-3 transition-colors hover:bg-card-hover"
-      >
-        <span className="relative shrink-0">
-          <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={32} />
-          {captain.needsYou && (
-            <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-card" />
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate text-label font-medium text-foreground">{captain.title || "Captain"}</span>
-            {working && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
-            <span className="ml-auto shrink-0 text-micro text-muted-foreground-3 tabular-nums">
-              {formatRelativeTime(captain.lastActivityAt)}
-            </span>
-          </span>
-          <span className="line-clamp-1 text-caption text-muted-foreground-1">
-            {plainPreview(captain.preview) || captain.captainDescription || "Nothing yet"}
-          </span>
-        </span>
-      </AppLink>
-
-      {outcomes.length > 0 && (
-        <div className="mx-3 mb-2 flex flex-col gap-1">
-          {outcomes.map((outcome) => (
-            <AppLink
-              key={outcome.id}
-              to={`/captains/outcomes/${encodeURIComponent(outcome.code || outcome.id)}`}
-              data-slot="captain-canvas-outcome"
-              className="flex min-w-0 items-center gap-2 rounded-md bg-secondary/55 px-2.5 py-1.5 text-caption transition-colors hover:bg-secondary"
-            >
-              <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <span className="min-w-0 truncate text-muted-foreground-1">{outcome.metric}</span>
-              <span className="ml-auto shrink-0 font-medium text-foreground tabular-nums">
-                {formatMetricValue(outcome.current, outcome.unit)}
-              </span>
-              {outcome.target != null && (
-                <span className="shrink-0 text-muted-foreground-3 tabular-nums">
-                  → {formatMetricValue(outcome.target, outcome.unit)}
-                </span>
-              )}
-            </AppLink>
-          ))}
-        </div>
-      )}
-
-      <div className="flex flex-col border-t-[0.5px] border-border-1 py-1">
-        {shown.length === 0 ? (
-          <span className="px-4 py-2 text-caption text-muted-foreground-3">No crew yet</span>
-        ) : (
-          shown.map((t) => (
-            <AppLink
-              key={t.threadId}
-              to={`/threads/${t.threadId}`}
-              className="flex min-w-0 items-center gap-2 px-4 py-1.5 transition-colors hover:bg-card-hover"
-            >
-              <FleetStatusGlyph status={t.status} size={10} />
-              {t.code && <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{t.code}</span>}
-              {t.status === "running" ? (
-                <TextShimmer tone="primary" className="min-w-0 truncate text-caption">
-                  {t.title || "Untitled thread"}
-                </TextShimmer>
-              ) : (
-                <span className="min-w-0 truncate text-caption text-foreground/90">{t.title || "Untitled thread"}</span>
-              )}
-              <span
-                className={cn(
-                  "ml-auto shrink-0 text-micro tabular-nums",
-                  t.needsAttention ? "font-medium text-foreground" : "text-muted-foreground-3",
-                )}
-              >
-                {t.needsAttention ? "Needs you" : t.status === "running" ? "Working" : formatRelativeTime(t.lastActivityAt)}
-              </span>
-            </AppLink>
-          ))
-        )}
-        {more > 0 && (
-          <AppLink
-            to={captainRoutePath(captain)}
-            className="px-4 py-1.5 text-caption text-muted-foreground-2 hover:text-foreground"
-          >
-            {more} more
-          </AppLink>
-        )}
-      </div>
-    </div>
-  );
-}
-

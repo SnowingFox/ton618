@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Pencil } from "lucide-react";
-import { useCaptains, type Thread } from "@ton618/core";
+import { isConnectorAgent, useCaptains, useConnectorAgents, type Thread } from "@ton618/core";
 import { Button, Skeleton, cn } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
@@ -38,10 +38,17 @@ export function SetupTab({
   only,
 }: SetupTabProps): React.JSX.Element {
   const captainsQuery = useCaptains();
+  const connectorAgentsQuery = useConnectorAgents();
 
-  const card = (captainsQuery.data ?? []).find((c) => c.id === botId);
+  const card =
+    (captainsQuery.data ?? []).find((c) => c.id === botId) ??
+    (connectorAgentsQuery.data ?? []).find((c) => c.id === botId);
   const bot = thread ?? card;
-  const messagingState = larkMessagingCardState(thread, Boolean(card), captainsQuery.isLoading);
+  const messagingState = larkMessagingCardState(
+    thread,
+    Boolean(card && (isConnectorAgent(card) || card.captainKind === "connector")),
+    captainsQuery.isLoading || connectorAgentsQuery.isLoading,
+  );
 
   const name = card?.title || thread?.title || "Captain";
   const avatar = card?.captainAvatar ?? thread?.captainAvatar;

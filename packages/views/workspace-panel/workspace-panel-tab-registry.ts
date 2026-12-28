@@ -34,7 +34,7 @@ export const WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTa
   "integrations",
 ];
 
-/** Initial open tabs for a personal captain panel (only Overview is pinned; the rest are closable). */
+/** Initial open tabs for a regular captain panel (only Overview is pinned; Integrations moved to Connectors hub). */
 export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
   "flows",
@@ -42,7 +42,16 @@ export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "issues",
   "drive",
   "memory",
+];
+
+/** Initial open tabs for a managed connector agent (`captainKind === "connector"`). */
+export const DEFAULT_CONNECTOR_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "overview",
   "integrations",
+  "flows",
+  "issues",
+  "drive",
+  "memory",
 ];
 
 /** Initial open tabs for a workstream panel (only Overview is pinned; the rest are closable). */
@@ -65,18 +74,21 @@ export function isWorkstreamExcludedWorkspacePanelTab(tab: string): boolean {
 /**
  * Visible panel tabs for the strip: only Overview is pinned first. Every other tab reflects
  * `tabs` (the thread's open tabs) without re-injecting tabs the user closed (TON-320).
- * Non-bot threads drop bot-only tabs; workstreams drop Outcomes and Integrations.
+ * Non-bot threads drop bot-only tabs; workstreams drop Outcomes and Integrations;
+ * Integrations is shown only on managed connector agents (`isConnector = true`, TON-606).
  */
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
   isBot: boolean,
   isWorkstream = false,
+  isConnector = false,
 ): WorkspacePanelTabId[] {
   const out: WorkspacePanelTabId[] = ["overview"];
   for (const tab of tabs) {
     if (tab === "overview" || out.includes(tab)) continue;
     if (!isBot && isBotOnlyWorkspacePanelTab(tab)) continue;
     if (isBot && isWorkstream && isWorkstreamExcludedWorkspacePanelTab(tab)) continue;
+    if (tab === "integrations" && (!isBot || !isConnector)) continue;
     out.push(tab);
   }
   return out;

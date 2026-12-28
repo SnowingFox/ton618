@@ -186,7 +186,7 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     const search = home.getByRole("combobox");
     await openHome(page);
     await home.locator('[data-page="files"]').waitFor();
-    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations", "new"]);
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "new"]);
     // Capy 0.13.1 unified vertical list: no stacked Outcomes/More grey bars (TON-607).
     expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(0);
     expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([34, 15]);
@@ -258,7 +258,7 @@ describe.skipIf(!hasChromium())("the Overview (TON-464)", () => {
   test("a captain's panel opens on it, with its tabs, the goals and what is empty", () => run({ path: "/captains/cap", goals: [outcome.outcome] }, async ({ page, tabs }) => {
     const overview = page.locator('[data-slot="bot-overview"]');
     await overview.getByText("No crew threads yet. Spawn one or recruit an existing thread.").waitFor();
-    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory"]);
     expect(await bars(overview)).toEqual([["In progress0", "true"], ["Threads0", "true"], ["Pull requests0", "true"]]);
     expect(await overview.locator('[data-slot="outcomes-overview"]').innerText()).toContain("Checkout time");
     for (const text of ["Nothing in progress.", "No recent pull requests", "No saved memories yet."]) expect(await overview.getByText(text).count()).toBe(1);

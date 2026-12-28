@@ -17,7 +17,7 @@ export async function buildApp() {
 
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const base = { workspaceId: "ws", targetId: "mac", harness: "claude-code", modelKey: "claude-opus-5-5", routeId: "r", effort: "high", cwd: "/Users/lee/dev/storefront", createdByUserId: "u", permissionMode: "default", visibility: "workspace", status: "idle", createdAt: ago(9000), updatedAt: ago(5) };
-export const captain = (id, title, minutes, more) => ({ ...base, id, code: `TH-${id.length + minutes}`, title, isCaptain: true, captainKind: "captain", pinned: false, archived: false, unread: false, crewCount: 0, openCrewCount: 0, needsYou: false, lastActivityAt: ago(minutes), ...more });
+export const captain = (id, title, minutes, more) => ({ ...base, id, code: `TH-${id.length + minutes}`, title, isCaptain: true, captainKind: "", pinned: false, archived: false, unread: false, crewCount: 0, openCrewCount: 0, needsYou: false, lastActivityAt: ago(minutes), ...more });
 export const crew = (id, captainId, status) => ({ ...base, id, title: `Crew ${id}`, captainId, crewOfCaptain: true, status, archived: false, lastActivityAt: ago(3) });
 
 export const CAPTAINS = [

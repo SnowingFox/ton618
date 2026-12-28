@@ -127,10 +127,10 @@ describe("WorkspacePanel tab strip accessibility", () => {
     getWorkspacePanelStore().resetAll();
   });
 
-  test("captain strip order: Overview pinned, every other tab closable with × (TON-320)", () => {
+  test("captain strip order: Overview pinned, every other tab closable with ×, Integrations only on connector agents (TON-320, TON-606)", () => {
     const strip = tablist(renderPanel("th-order-bot", true));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
+    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory"]);
     // Only Overview omits the close button; every other tab renders one.
     expect(tabChunk(strip, "overview")).not.toContain("Close ");
     for (const [tab, label] of [
@@ -139,10 +139,16 @@ describe("WorkspacePanel tab strip accessibility", () => {
       ["issues", "Issues"],
       ["drive", "Drive"],
       ["memory", "Memory"],
-      ["integrations", "Integrations"],
     ] as const) {
       expect(tabChunk(strip, tab)).toContain(`aria-label="Close ${label} tab"`);
     }
+    // Managed connector agents keep Integrations in their strip.
+    const connectorStrip = tablist(
+      renderPanel("th-conn-bot", true, { id: "th-conn-bot", isCaptain: true, captainKind: "connector" } as Thread),
+    );
+    const connectorOrder = [...connectorStrip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+    expect(connectorOrder).toContain("integrations");
+    expect(tabChunk(connectorStrip, "integrations")).toContain('aria-label="Close Integrations tab"');
     // The strip scrolls sideways with the edge fade on narrow widths, never collapses Integrations
     // to icon-only, and renders consistent icon + truncated title anatomy on every tab.
     expect(strip).toContain("scroll-fade-x");
