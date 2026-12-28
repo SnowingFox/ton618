@@ -16,7 +16,7 @@ import { FEATURES, FEATURE_PAGES, docs } from "@/lib/site"
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Threads and plan mode, subagents, Captains and crew, the Fleet board, native issues, stacked PRs, cloud and SSH machines, an embedded browser, models, connectors, the ton CLI, and the desktop and phone apps.",
+    "Threads and plan mode, subagents, captains and crew, the Fleet board, native issues, stacked PRs, your own computers and Cloud sandboxes, an embedded browser, models, connectors, the ton CLI, and the desktop and phone apps.",
 }
 
 export default function FeaturesPage() {
@@ -37,8 +37,8 @@ export default function FeaturesPage() {
               <p className="max-w-[44ch] text-[18px] leading-[30px] text-pretty lg:col-span-4 lg:col-start-9 lg:pt-3">
                 <span className="font-medium text-foreground">Twelve parts that work together.</span>{" "}
                 <span className="text-muted-foreground">
-                  Plan and steer a thread, hand a goal to a Captain, run it on
-                  any machine, and ship it as a stacked PR.
+                  Plan and steer a thread, hand a goal to a captain, run it on
+                  your computer or in Cloud, and ship it as a stacked PR.
                 </span>
               </p>
             </div>
@@ -92,7 +92,7 @@ export default function FeaturesPage() {
               id="steer-title"
               eyebrow="Steer from anywhere"
               title="Reach the fleet from wherever you are."
-              lead="A message to a Captain reaches the same thread whether it came from the app, a chat, an issue or a shell."
+              lead="Send a message from the app, a Lark chat, your phone or a shell."
             />
             <SteerGrid className="mt-10" />
           </Container>

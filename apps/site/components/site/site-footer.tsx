@@ -7,7 +7,7 @@ import {
   CHANGELOG_URL,
   DOCS_URL,
   FEATURE_PAGES,
-  GITHUB_URL,
+  REPO_URL,
   ISSUES_URL,
   LATEST_RELEASE_URL,
   LICENSE_URL,
@@ -48,7 +48,7 @@ const COLUMNS: { heading: string; links: FooterLink[] }[] = [
   {
     heading: "Project",
     links: [
-      { label: "GitHub", href: GITHUB_URL },
+      { label: "GitHub", href: REPO_URL },
       { label: "Releases", href: RELEASES_URL },
       { label: "Changelog", href: CHANGELOG_URL },
       { label: "Report an issue", href: ISSUES_URL },
@@ -83,7 +83,7 @@ export function SiteFooter() {
         <div className="flex flex-col gap-3 border-b border-border py-5 text-[14px] leading-6 sm:flex-row sm:items-baseline sm:justify-between sm:gap-8">
           <p className="min-w-0 text-pretty">
             <span className="font-medium">Scripting the fleet?</span>{" "}
-            <span className="text-muted-foreground">Everything in the app is in the ton CLI.</span>
+            <span className="text-muted-foreground">Threads, captains, issues and pull requests are in the ton CLI.</span>
           </p>
           <div className="flex shrink-0 items-center gap-x-6">
             <TextLink href={docs("cli")}>CLI</TextLink>

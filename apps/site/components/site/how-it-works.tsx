@@ -6,7 +6,7 @@ const STEPS = [
   {
     n: "01",
     title: "Start a thread",
-    body: "Pick an agent, a model and a machine. Ask for a plan with /plan and approve it before a file changes. Messages you send mid-turn steer it.",
+    body: "Pick an agent, a model and where it runs. Ask for a plan with /plan and approve it before a file changes. Messages you send mid-turn steer it.",
     ui: <MiniPlan />,
   },
   {

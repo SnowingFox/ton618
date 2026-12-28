@@ -14,10 +14,12 @@ ton618 runs the coding agents you already use, Claude Code, Codex or OpenCode, i
 Start the server with Docker Compose, which brings PostgreSQL and serves the app on port 8618:
 
 ```bash
-git clone https://github.com/SnowingFox/ton618.git && cd ton618
+git clone https://github.com/universeio/ton618.git && cd ton618
 docker compose up --build -d
 open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"   # sign in once
 ```
+
+The Docker image has no agent CLIs in it. Agents run on the computers that you connect in the next step, or in Cloud if the server has it.
 
 Prefer running from source or the desktop app? See [Install](/docs/get-started/install).
 
@@ -26,37 +28,37 @@ Prefer running from source or the desktop app? See [Install](/docs/get-started/i
 
 ### Connect an agent
 
-In **Settings**, select your [workspace](/docs/account/teams#workspace-settings) and open **Models & Connections**. For Cloud, use the [Official gateway](/docs/get-started/models#official-gateway) or your own API key. On a device you can also [sign in to a subscription](/docs/get-started/models#sign-in-per-provider) or use a CLI that is already signed in.
+To run on your computer, [add it as a device](/docs/workspace/devices). It needs at least one of the [agent CLIs](/docs/get-started/install#agent-clis).
 
-To run on your computer, [add it as a device](/docs/workspace/devices). You can add a GitHub repository before pairing a device.
+Then open **Settings → Models & Connections**. A Claude Code or Codex login on your device appears under **Your models** as **Found**: select **Connect** to use it. Or add an API key with **+**. For Cloud, use the [Official gateway](/docs/get-started/models#official-gateway) or an API key.
 
 </Step>
 <Step>
 
 ### Set up the project
 
-Open **Projects → New project**. Choose **GitHub repository** and select one, or choose **Folder on a machine** for a Git repository folder on your computer. See [Projects](/docs/workspace/projects).
+Open **Projects** and select **+**. Choose who the project is for: **Personal** or **Workspace**. Then choose **GitHub repository** and pick one, or, for a personal project, **Folder on a machine** for a Git repository folder on your computer. See [Projects](/docs/workspace/projects).
 
 </Step>
 <Step>
 
 ### Start a thread
 
-Pick the project on the home screen. Choose Cloud or a device, select the harness, model and effort, and describe one task. Turn on a worktree in the branch menu so the agent works on its own branch.
+Pick the project on the home screen. Choose Cloud or a device, select the harness, model and effort, and describe one task. On a device, choose a new worktree in the branch menu so the agent works on its own branch.
 
 </Step>
 <Step>
 
 ### Follow the thread
 
-The transcript streams the agent's text, commands and file changes as they happen. Send a message any time to steer it without stopping it. The **Changes** tab shows the diff as it grows. If the agent needs you, the thread moves to **Needs you** on the Fleet board.
+The transcript streams the agent's text, commands and file changes as they happen. Send a message any time to steer it without stopping it. The **Changes** tab shows the diff as it grows. If the agent needs an answer from you, the thread moves to **Waiting** on the Fleet board.
 
 </Step>
 <Step>
 
 ### Review the pull request
 
-For a GitHub project, ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
+For a GitHub project, ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks. When a check fails or somebody leaves a review, the server tells the thread.
 
 </Step>
 <Step>
@@ -72,7 +74,7 @@ Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves t
 
 ## Good to know
 
-- ton618 never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
+- ton618 never charges for tokens on your own subscriptions or API keys. Cloud and Official models use your plan's minutes and credits. On hosted ton618 everybody also has a small [free allowance](/docs/get-started/models#free-allowance) of Official models. See [Billing](/docs/account/billing).
 - Turns run on the server and the target, not in your browser. Close the tab and the thread keeps going.
 - A message sent while the agent works is a steer: it reaches the agent at its next step. **Stop turn** interrupts. See [Steering](/docs/agent/threads#send-and-steer-messages).
 - Ask your [Captain](/docs/agent/bots) to coordinate several PRs, or create a [Workstream](/docs/agent/workstreams) for a goal with its own tracking Issue and room.

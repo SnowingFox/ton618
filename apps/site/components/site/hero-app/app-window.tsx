@@ -5,27 +5,28 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronsUpDown,
-  CircleDashed,
   Cloud,
+  Compass,
   Ellipsis,
   GitMerge,
   GitPullRequest,
   Layers,
   ListTodo,
-  MessagesSquare,
   PanelLeft,
   PanelRight,
   Plus,
   Radar,
   Search,
-  Settings,
+  Server,
   SquarePen,
+  Workflow,
 } from "lucide-react"
 import { cn } from "cn"
 import { AnthropicLogo, ClaudeCodeLogo, CodexLogo } from "@ton618/ui/icons/logos"
 import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
 
 import { LiveText, useClockFrame, useStory } from "./clock"
+import { Badge, SidebarFooter } from "./sidebar-footer"
 import {
   DoneCheck,
   IssueChip,
@@ -46,6 +47,7 @@ import {
   REQUEST,
   STACK,
   T,
+  askingAt,
   countUp,
   crewStatus,
   crewStep,
@@ -55,6 +57,7 @@ import {
   layerBase,
   layerRestacking,
   layerStatus,
+  needsAt,
   tokensAt,
   typedChars,
   type Crew,
@@ -115,8 +118,8 @@ const CAPTAINS: ReadonlyArray<{
   { name: "Security", face: "bolt", tone: "lagoon" },
 ]
 
-const issuesBadge = (t: number) => (t >= T.reply && t < T.landed ? 1 : 0)
-const prsBadge = (t: number) => (t >= STACK[0]!.open && t < T.landed ? 3 : 0)
+/** Fleet counts the threads that are working: this crew and one elsewhere. */
+const workingAt = (t: number) => 1 + CREW.filter((c) => crewStatus(c, t) === "running").length
 const crewCountAt = (t: number) => CREW.filter((c) => crewStatus(c, t) !== "hidden").length
 const sentAt = (t: number) => t >= T.send
 
@@ -135,14 +138,6 @@ function NavRow({
       <span className="flex-1">{label}</span>
       {badge ? <Story select={badge}>{(n) => (n ? <Badge n={n} /> : null)}</Story> : null}
     </div>
-  )
-}
-
-function Badge({ n }: { n: number }) {
-  return (
-    <span className="grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[var(--ha-fg)] px-1 text-[10.5px] font-semibold text-[var(--ha-bg)] tabular-nums">
-      {n}
-    </span>
   )
 }
 
@@ -212,7 +207,9 @@ const Sidebar = React.memo(function Sidebar() {
     <aside className="ha-side flex w-[248px] shrink-0 flex-col">
       <div className="flex h-[48px] items-center gap-2 px-4">
         <Ton618Mark size={18} className="text-[var(--ha-fg)]" />
-        <span className="flex-1 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">ton618</span>
+        <span className="text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">Acme</span>
+        <ChevronsUpDown className="size-[12px] text-[var(--ha-muted-2)]" strokeWidth={1.8} />
+        <span className="flex-1" />
         <Search className="size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
         <PanelLeft className="ml-2 size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
       </div>
@@ -222,10 +219,10 @@ const Sidebar = React.memo(function Sidebar() {
           <span className="flex-1">New thread</span>
           <span className="text-[11px] text-[var(--ha-muted-3)]">⌘N</span>
         </div>
-        <NavRow icon={MessagesSquare} label="Threads" />
-        <NavRow icon={CircleDashed} label="Issues" badge={issuesBadge} />
-        <NavRow icon={GitPullRequest} label="Pull requests" badge={prsBadge} />
-        <NavRow icon={Radar} label="Fleet" badge={() => 3} />
+        <NavRow icon={Server} label="Devices" />
+        <NavRow icon={Radar} label="Fleet" badge={workingAt} />
+        <NavRow icon={Compass} label="Captains" />
+        <NavRow icon={Workflow} label="Workstreams" />
       </div>
       <div className="mx-4 my-3 h-px bg-[var(--ha-border)]" />
       <div className="flex h-[26px] items-center px-4 text-[12px] text-[var(--ha-muted-2)]">
@@ -249,18 +246,7 @@ const Sidebar = React.memo(function Sidebar() {
           </div>
         ))}
       </div>
-      <div className="flex h-[56px] items-center gap-2.5 border-t border-[var(--ha-border)] px-4">
-        <span className="relative grid size-[28px] place-items-center rounded-full bg-[var(--ha-fg)] text-[10.5px] font-semibold text-[var(--ha-bg)]">
-          AK
-          <span className="absolute -right-px -bottom-px size-[9px] rounded-full border-2 border-[var(--ha-side)] bg-[var(--ha-success)]" />
-        </span>
-        <span className="flex-1 leading-[16px]">
-          <span className="block text-[12.5px] text-[var(--ha-fg)]">Ada Kim</span>
-          <span className="block text-[11px] text-[var(--ha-muted-2)]">Acme</span>
-        </span>
-        <ChevronsUpDown className="size-[13px] text-[var(--ha-muted-2)]" strokeWidth={1.8} />
-        <Settings className="ml-2 size-[14px] text-[var(--ha-muted-2)]" strokeWidth={1.8} />
-      </div>
+      <SidebarFooter />
     </aside>
   )
 })
@@ -436,6 +422,12 @@ const Composer = React.memo(function Composer() {
         <span className="text-[var(--ha-muted-3)]">· acme/web</span>
         <span className="ml-0.5 size-[6px] rounded-full bg-[var(--ha-success)]" />
         <ChevronDown className="size-[11px]" strokeWidth={2} />
+        <span className="flex-1" />
+        <LiveText className="w-[48px] text-right tabular-nums" text={(t) => formatTokens(tokensAt(t))} />
+        <LiveText
+          className="w-[36px] text-right text-[var(--ha-muted-2)] tabular-nums"
+          text={(t) => formatCost(tokensAt(t))}
+        />
       </div>
     </div>
   )
@@ -457,14 +449,6 @@ const CenterPane = React.memo(function CenterPane() {
           {crew || 4} crew
         </span>
         <span className="flex-1" />
-        <LiveText
-          className="w-[52px] text-right text-[12.5px] text-[var(--ha-fg)] tabular-nums"
-          text={(t) => formatTokens(tokensAt(t))}
-        />
-        <LiveText
-          className="w-[38px] text-right text-[12.5px] text-[var(--ha-muted-2)] tabular-nums"
-          text={(t) => formatCost(tokensAt(t))}
-        />
         <Ellipsis className="ml-1.5 size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
         <PanelRight className="ml-1 size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
       </header>
@@ -576,7 +560,7 @@ const ApproveCard = React.memo(function ApproveCard() {
     <div className="mx-0.5 my-1.5 rounded-[12px] border border-[var(--ha-border-2)] bg-[var(--ha-card)] p-3 shadow-[0_1px_2px_oklch(0_0_0/0.04),0_8px_20px_-12px_oklch(0_0_0/0.18)]">
       <div className="flex items-center gap-2">
         <IssueRing state={merged ? "done" : "needs_you"} />
-        <span className="flex-1 text-[12.5px] font-medium text-[var(--ha-fg)]">Merge #357 (stack of 3)</span>
+        <span className="flex-1 text-[12.5px] font-medium text-[var(--ha-fg)]">Merge #357 (stack of 3)?</span>
         <span className="font-mono text-[10.5px] text-[var(--ha-muted-2)]">TON-128</span>
       </div>
       <p className="mt-1 pl-[22px] text-[11.5px] leading-[17px] text-[var(--ha-muted-1)]">
@@ -604,7 +588,7 @@ const ApproveCard = React.memo(function ApproveCard() {
                 <PixelLoader /> Landing <span className="tabular-nums">{phase.slice(-1)}/3</span>
               </>
             ) : (
-              "Approve"
+              "Merge"
             )}
           </span>
           <ApprovePointer />
@@ -615,7 +599,7 @@ const ApproveCard = React.memo(function ApproveCard() {
             pressed ? "opacity-0" : "opacity-100"
           )}
         >
-          Reply
+          Not yet
         </span>
       </div>
     </div>
@@ -685,14 +669,11 @@ const StackRow = React.memo(function StackRow({ i }: { i: number }) {
 })
 
 const showParentAt = (t: number) => t >= T.reply && t < T.landed + 900
-const askingAt = (t: number) => t >= T.askAt && t < T.answerAt
 const showCardAt = (t: number) => t >= T.card
-const needsAt = (t: number) => (askingAt(t) ? 1 : 0) + (t >= T.card && t < T.landed ? 1 : 0)
 // A crew issue stays in the group a beat after it finishes, then moves out.
 const crewVisible = (c: Crew, t: number) => t >= c.spawn && t < c.done + 1400
 const inProgressAt = (t: number) => CREW.filter((c) => crewVisible(c, t)).length + (showParentAt(t) ? 1 : 0)
 const openPrsAt = (t: number) => STACK.filter((l) => layerStatus(l, t) === "open").length
-const issueCountAt = (t: number) => (t >= T.fanout ? 9 : t >= T.reply ? 5 : 4)
 
 const CrewIssueRow = React.memo(function CrewIssueRow({ c }: { c: Crew }) {
   const st = useStory((t) => crewStatus(c, t))
@@ -736,12 +717,11 @@ const Overview = React.memo(function Overview() {
         <span className="flex h-[28px] items-center gap-1.5 rounded-[8px] bg-[var(--ha-soft)] px-2.5 text-[12.5px] font-medium text-[var(--ha-fg)]">
           <ListTodo className="size-[13px]" strokeWidth={1.9} /> Overview
         </span>
-        <span className="flex h-[28px] items-center gap-1.5 px-2.5 text-[12.5px] text-[var(--ha-muted-1)]">
-          Issues{" "}
-          <span className="text-[11.5px] text-[var(--ha-muted-2)] tabular-nums">
-            <Story select={issueCountAt}>{(n) => n}</Story>
+        {["Flows", "Issues", "Drive"].map((tab) => (
+          <span key={tab} className="flex h-[28px] items-center px-2 text-[12.5px] text-[var(--ha-muted-1)]">
+            {tab}
           </span>
-        </span>
+        ))}
         <Plus className="size-[14px] text-[var(--ha-muted-2)]" strokeWidth={1.8} />
         <span className="flex-1" />
         <PanelRight className="size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />

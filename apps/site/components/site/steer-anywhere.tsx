@@ -20,19 +20,19 @@ export const STEER_CARDS: SteerCard[] = [
   {
     id: "lark",
     title: "From Lark",
-    body: "Message a Captain in a direct chat or @-mention it in a group. It answers in the same chat.",
+    body: "Add a bot under Captains → Connectors. Message it in a direct chat or @-mention it in a group, and it answers there.",
     href: docs("integrations/lark"),
   },
   {
     id: "github",
     title: "From GitHub",
-    body: "Mention @ton618 on an issue or a pull request and the work lands in a Captain's thread.",
+    body: "On a server you run for yourself, mention @ton618 on an issue or a pull request and an agent picks it up.",
     href: docs("integrations/github"),
   },
   {
     id: "phone",
     title: "From your phone",
-    body: "The web app fits a phone. Check the fleet, answer a question or approve a plan away from your desk.",
+    body: "The web app fits a phone. Read a thread, answer a question or approve a plan away from your desk.",
     href: docs("get-started/install"),
   },
   {
@@ -56,10 +56,10 @@ function Stage({ id }: { id: SteerCard["id"] }) {
         <MiniTerminal
           className="w-full max-w-[400px]"
           lines={[
-            { cmd: "ton threads steer TH-41 \"skip the UI tests\"" },
-            { out: "steered TH-41 (turn 3, running)", dim: true },
-            { cmd: "ton fleet --attention" },
-            { out: "needs you  TON-31  Pick A or B" },
+            { cmd: "ton threads steer TH-41 \"skip e2e\"" },
+            { out: "Steered active turn on thread 3f2a91c7.", dim: true },
+            { cmd: "ton issues list --status needs_you" },
+            { out: "TON-31  needs_you  high  Pick A or B" },
           ]}
         />
       )

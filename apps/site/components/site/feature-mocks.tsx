@@ -42,16 +42,16 @@ export function Stage({
 }
 
 const CREW = [
-  { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12 · ton/ton-12", state: "done" as const, harness: "claude" as const },
-  { title: "Backfill billing events", meta: "GPT-5.4 · TON-13 · ton/ton-13", state: "working" as const, harness: "codex" as const },
-  { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14 · ton/ton-14", state: "working" as const, harness: "claude" as const },
-  { title: "Docs for the new plans", meta: "Sonnet 5.5 · TON-15", state: "waiting" as const, harness: "opencode" as const },
+  { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12 · ton618/ton-12", state: "done" as const, harness: "claude" as const },
+  { title: "Backfill billing events", meta: "GPT-6.2 Sol · TON-13 · ton618/ton-13", state: "working" as const, harness: "codex" as const },
+  { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14 · ton618/ton-14", state: "working" as const, harness: "claude" as const },
+  { title: "Docs for the new plans", meta: "Sonnet 5.5 · TON-15", state: "idle" as const, harness: "opencode" as const },
 ]
 
 const MACHINES = [
-  { name: "MacBook Pro", kind: "local" as const, detail: "This device · 3 repos", state: "busy" as const },
-  { name: "devbox-cn-2", kind: "ssh" as const, detail: "SSH · ControlMaster · Kerberos", state: "online" as const },
-  { name: "api (large)", kind: "cloud" as const, detail: "Docker · checkpoint 4m ago", state: "sleeping" as const },
+  { name: "MacBook Pro", kind: "local" as const, detail: "This computer", state: "busy" as const },
+  { name: "build-box", kind: "ssh" as const, detail: "SSH · dev@build.example.com", state: "online" as const },
+  { name: "Cloud sandbox", kind: "cloud" as const, detail: "Large · TH-12", state: "sleeping" as const },
 ]
 
 /** The mock UI for each section on /features, keyed by FEATURES id. */
@@ -63,7 +63,7 @@ export function FeatureMock({ id }: { id: string }) {
           <MiniPlan />
           <div className="flex flex-col items-end gap-3">
             <MiniBubble>Skip the UI tests for now</MiniBubble>
-            <MiniComposer className="w-full" placeholder="Send without interrupting" />
+            <MiniComposer className="w-full" placeholder="Steer without interrupting" />
           </div>
         </div>
       )
@@ -115,10 +115,10 @@ export function FeatureMock({ id }: { id: string }) {
           className="w-full max-w-[520px]"
           lines={[
             { cmd: "ton bots crew" },
-            { out: "TH-41  working  Backfill billing events   ton/ton-13" },
-            { out: "TH-42  waiting  Docs for the new plans    ton/ton-15" },
-            { cmd: "ton prs restack --push" },
-            { out: "restacked 2 layers onto main, pushed", dim: true },
+            { out: "3f2a91c7  running  Backfill events" },
+            { out: "8d044b5e  idle     Docs for the new plans" },
+            { cmd: "ton prs restack" },
+            { out: "Restacked 2 of 2 layers", dim: true },
           ]}
         />
       )
@@ -127,7 +127,7 @@ export function FeatureMock({ id }: { id: string }) {
         <div className="flex w-full max-w-[640px] items-end justify-center gap-6">
           <MiniComposer
             className="mb-10 hidden w-full max-w-[340px] sm:block"
-            placeholder="Ask, plan or steer…"
+            placeholder="Ask anything, / for commands & skills, @ for files…"
           />
           <MiniPhone className="-mb-20" />
         </div>

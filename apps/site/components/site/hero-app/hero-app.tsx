@@ -197,7 +197,7 @@ export function HeroApp({ className }: { className?: string }) {
         A ton618 window. You ask the Web captain to fix a sign-up form that wipes everything when the email
         is taken. The captain files issue TON-128 and splits it into four crew threads that run in parallel;
         they finish one by one, a stack of three pull requests (#355 to #357) opens and is restacked as each
-        layer lands, and the only thing left for you is one approval: merge #357.
+        layer lands, and the only thing left for you is one question: merge #357?
       </figcaption>
       {/* Footprint and scale come from CSS (see .ha-stage in globals.css), so the box never jumps. */}
       <div ref={root} aria-hidden className="ha-stage relative w-full">

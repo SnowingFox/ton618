@@ -47,6 +47,20 @@ ton grants list
 
 Approvals, plans and questions can only be decided by a human principal; turn tokens are refused. See [Approvals](/docs/agent/approvals#gates-need-a-human).
 
+### Only in the app
+
+Some decisions work only for a person in the web or the desktop app. Agents, API keys and the `ton` CLI are refused with `people_only`, and the message has the address of the page where you can do it:
+
+- approve the goal, the budget or a new proof of an [Outcome](/docs/agent/outcomes), resume or delete it, or unlink work from it;
+- approve or switch on an [Automation](/docs/agent/automations);
+- delete a captain, a project or a thread with a Cloud sandbox;
+- end a sandbox whose work can't be saved first;
+- raise a captain's crew limit, or turn a captain back into a thread;
+- move a folder project to another computer;
+- change what happens when the credits are used up.
+
+Who can open a [preview](/docs/workspace/machines#sandbox-preview) is changed in the app too.
+
 ## Audit and observability
 
 Admins can review the audit log, gateway requests, run traces and lifecycle failures:

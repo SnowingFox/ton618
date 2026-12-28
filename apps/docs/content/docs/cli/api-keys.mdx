@@ -39,7 +39,7 @@ Aliases: `api-key`, `keys`.
 
 ```bash
 # A 30-day key for CI.
-ton api-keys create ci --scope gateway,threads --expires-days 30
+ton api-keys create ci --scope gateway,threads,read --expires-days 30
 
 # Capture only the secret.
 ton api-keys create ci --json | jq -r .secret

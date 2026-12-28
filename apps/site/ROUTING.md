@@ -32,7 +32,8 @@ client-side. It isn't rewritten as Next pages.
 The app's own paths are unchanged:
 
 - `/new`, `/threads`, `/threads/:id`, `/captains[/:id]`, `/workstreams[/:id]` (legacy `/bots[/:id]` redirects)
-- `/fleet`, `/issues`, `/projects[/:id]`, `/machines[/:id]`, `/devboxes`
+- `/captains/connectors`, `/captains/outcomes[/:ref]`, `/captains/automations`, `/automations[/:id]`
+- `/fleet`, `/issues`, `/projects[/:id]`, `/devices` (legacy `/machines[/:id]` and `/devboxes` redirect)
 - `/settings/*`, `/admin/*`
 - `/signin`, `/cli-auth`, `/invitations`, `/onboarding`
 

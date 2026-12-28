@@ -7,27 +7,26 @@ import { cn } from "cn"
 import { copyText } from "@ton618/ui/lib/clipboard"
 
 import { Inset, Section, SectionHeader } from "@/components/site/primitives"
-import { GITHUB_URL, docs } from "@/lib/site"
+import { REPO_URL, docs } from "@/lib/site"
 
 const INSTALLS = [
   {
     value: "docker",
     label: "Docker",
-    note: "PostgreSQL, the Go server and the web UI in one compose file. Sign in with the link it prints.",
+    note: "PostgreSQL, the Go server and the web UI in one compose file. The last line signs your browser in.",
     lines: [
-      `git clone ${GITHUB_URL} && cd ton618`,
+      `git clone ${REPO_URL} && cd ton618`,
       "docker compose up --build -d",
-      "docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'",
+      `open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"`,
     ],
   },
   {
     value: "device",
-    label: "Pair a device",
-    note: "Connect your own computer (its repos, SSH config and agent CLIs) to a server running anywhere.",
+    label: "Add a computer",
+    note: "Connect your own computer, with its folders and agent CLIs. Devices → Add a device shows this command with your key.",
     lines: [
-      "cd server && go run ./cmd/ton618-daemon pair \\",
-      "  --server https://ton.example.com",
-      "ton devices approve <code>",
+      "curl -fsSL https://ton.example.com/install.sh | sh -s -- \\",
+      "  --server https://ton.example.com --key ton_dk_…",
     ],
   },
   {
@@ -49,11 +48,11 @@ const POINTS = [
   },
   {
     title: "One Go server, one database",
-    body: "State lives in your PostgreSQL. Local mode needs no sign-in; team mode adds email, GitHub and Google.",
+    body: "State lives in your PostgreSQL. Local mode needs no sign-in; team mode adds email, GitHub, Google and SSO.",
   },
   {
-    title: "Credentials stay on the control plane",
-    body: "Cloud machines never hold provider keys or GitHub tokens. Turns get short-lived, scoped ones.",
+    title: "API keys stay on the server",
+    body: "They are stored encrypted. Agents in Cloud get short-lived tokens for their turn and their repository instead.",
   },
 ] as const
 
@@ -67,7 +66,7 @@ export function OpenSource() {
             eyebrow="Open source"
             title="Yours to run."
             muted="On your hardware, under your rules."
-            link={{ href: docs("get-started/install"), label: "Install guide" }}
+            link={{ href: docs("get-started/self-host"), label: "Self-hosting guide" }}
           />
           <ul className="mt-10 flex flex-col divide-y divide-border border-y border-border">
             {POINTS.map((p) => (

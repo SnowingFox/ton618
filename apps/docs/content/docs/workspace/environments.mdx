@@ -1,23 +1,23 @@
 ---
 title: Environments
-description: The project's machine environment, kept in .ton618/setup.json, with versions, startup tasks, commands and prebuilt snapshots.
+description: How a project's Cloud sandboxes get ready to work, with setup scripts, startup tasks, variables, versions and snapshots.
 icon: Hexagon
 ---
 
-An **environment** tells Cloud sandboxes how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Its variables also reach agents on [your own computers](#variables-on-your-own-computers). Edit it in the project's **Dev environment** tab, or keep it in the repository as `.ton618/setup.json`.
+An **environment** tells Cloud sandboxes how to get a project ready to work: which scripts set up the repository, what to start with the sandbox, and what size to use. Its variables also reach agents on [your own computers](#variables-on-your-own-computers). Edit it in the project's **Dev environment** tab, or keep it in the repository as `.ton618/setup.json`. Only workspace admins can change it.
 
 ## The Dev environment tab
 
-<Screenshot src="project-env.webp" alt="A project's Dev environment tab: Cloud size, repositories, startup tasks, commands and environment variables" />
+<Screenshot src="project-env.webp" alt="A project's Dev environment tab: Cloud size and base image, repositories, startup tasks, commands and environment variables" />
 
 | Section | What it holds |
 | --- | --- |
-| **Cloud** | The size new sandboxes and the project snapshot use (workspace default: Large). Running sandboxes keep theirs. **Base image** appears when the server has a [custom provider](/docs/workspace/machines#custom-providers) that can start images: your own image with system packages, internal tools and certificates. |
-| **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
-| **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
-| **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |
+| **Cloud** | The size new sandboxes and the project snapshot use (workspace default: Large). Running sandboxes keep theirs. **Base image** appears when the server has a [custom provider](/docs/workspace/machines#custom-providers) that can start images: your own image with system packages, internal tools and certificates. If the provider can't start it, the sandbox starts from the default image and the thread's **Start sandbox** step says why. |
+| **Repositories** | The setup of the project's repository, in two scripts. `initialize` runs on a fresh clone. `refresh` runs in a sandbox that starts from a [snapshot](#snapshots-prebuilds) when the setup or a lockfile has changed since; without a `refresh` script, `initialize` runs again. A Cloud sandbox clones only the project's own repository, also when more are listed. |
+| **Startup tasks** | Started in order, in the background, when a sandbox starts, and again when a sleep has ended them. The agent doesn't wait until they are ready. Their output is in `/workspace/.ton618/logs/<name>.log`. |
+| **Commands** | A list of named commands, such as test or typecheck, kept with the project. They never run on their own. |
 | **Environment variables** | Non-secret `KEY=value` lines for setup scripts, startup tasks and the agent, in Cloud and on [your own computers](#variables-on-your-own-computers). `TON618_*` keys are reserved. |
-| **Snapshots** | Prebuild a machine image so new machines boot ready (below). |
+| **Cloud snapshots** | Prepared copies of the project, so new sandboxes start faster ([below](#snapshots-prebuilds)). |
 
 Saving creates a new **version** with an optional note.
 
@@ -33,7 +33,7 @@ When ton618 can't read a project's variables, the turn stops before the agent st
 
 ## setup.json
 
-The repository file covers the scripts, timeouts, startup tasks and commands. Size, repositories, environment variables and snapshot settings stay in the app.
+The repository file covers the scripts, timeouts, startup tasks and commands. Size, base image, repositories, environment variables and snapshot settings stay in the app, and you can change them there also when the repository has this file.
 
 ```json title=".ton618/setup.json"
 {
@@ -58,7 +58,7 @@ The repository file covers the scripts, timeouts, startup tasks and commands. Si
 | --- | --- |
 | `format_version` | Required, `1`. |
 | `scripts.initialize` | Bash, run from the repository directory with passwordless sudo, on fresh clones and prebuilds. |
-| `scripts.refresh` | Run on restored checkouts whose `HEAD` moved. |
+| `scripts.refresh` | Run in a sandbox that starts from a snapshot when the setup or a lockfile has changed since. |
 | `timeouts.initialize`, `timeouts.refresh` | Seconds, 60–3600. Defaults 900 and 300. |
 | `startup[]` | `name`, `command`, optional `cwd`, `port` and `timeout` (1–3600 s, default 300). Run in order on every boot. |
 | `commands[]` | `name`, `command`, optional `cwd`, `port` and `icon`. Run on demand. |
@@ -70,25 +70,33 @@ ton618 reads the file from the project's branch when a cloud thread starts a tur
 ## Versions and sync
 
 ```bash
-ton env show                                      # repos, scripts, startup, commands, prebuild state
-ton env export --out .ton618/setup.json           # write the current spec into the repo
-ton env edit --file .ton618/setup.json --note "add redis"   # validate and save a new version
+ton env show                                      # repositories, scripts, startup tasks, commands
+ton env export --out environment.json             # write the whole environment to a file
+ton env edit --file environment.json --note "add redis"     # check it and save a new version
 ton env versions                                  # history (* = current)
 ton env rollback 3                                # make version 3 current again
 ton env sync                                      # re-read setup.json from the default branch
 ```
 
+`ton env export` writes the whole environment, with its size, repositories and variables. That isn't the format of `.ton618/setup.json`, which has only the fields above.
+
 ## Snapshots (prebuilds)
 
-With **Snapshot this environment** on, ton618 builds a machine image ahead of time: a temporary build machine clones the repositories, runs `initialize`, is scrubbed of secrets, and is snapshotted. New machines then boot from the snapshot instead of starting cold.
+A **Cloud snapshot** is a copy of a sandbox in which the repository is cloned and `initialize` has run. New sandboxes start from it instead of setting up from scratch. With **Use cloud snapshots** on, ton618 makes and renews them by itself. It is on for a new project.
 
-A build is keyed by the base image, repository commits, environment version, disk tier and provider, so identical inputs never rebuild. An hourly check (`TON618_PREBUILD_CHECK_EVERY`) rebuilds when commits, setup or size change; enabling snapshots does not build right away. **Also snapshot smaller machine sizes** builds one image per disk tier. A failed build leaves the previous snapshot serving, and build history keeps each phase's log.
+- **When one is built.** The first Cloud thread of a project starts from scratch, and a snapshot of the default branch is built in the background. It is built again when a Cloud thread starts and the setup, the size, the base image or a lockfile has changed since. New commits alone don't start a build.
+- **Other branches.** A branch gets a snapshot of its own only when its lockfiles or its setup file differ from those of the default branch. Otherwise it uses that one.
+- **What a new sandbox does.** It starts from the snapshot of its branch, or else of the default branch. Then it fetches the newest commits, switches to the thread's branch and gets the project's variables. `refresh` runs only when the setup or a lockfile has changed.
+- **What isn't in it.** Project variables and sign-ins are removed before the snapshot is taken. If ton618 can't confirm that, there is no snapshot.
+- **How long it stays.** There is one snapshot for each branch, and a new build replaces it. One that no sandbox used for 7 days is deleted. Projects of a workspace with the same repository share their snapshots.
+
+**Cloud snapshots** in the **Dev environment** tab lists them, with the commit, the size, when each was last used and when it expires. **View log** shows the steps and the output of the last build. Admins can choose **Build now** or **Rebuild**. When a build fails, the earlier snapshot stays in use.
+
+Not every provider can make snapshots. The tab says so then, and each sandbox sets up from scratch.
 
 ```bash
-ton env prebuild --wait          # build now and wait
-ton env prebuild --test --wait   # a test build that never becomes current
-ton env prebuilds
-ton env prebuild-log <id>
+ton cloud snapshot my-app                          # each branch: status, commit, last used, build log
+ton cloud snapshot rebuild my-app --branch main    # build it again now; not for agents
 ```
 
-Full reference: [`ton env`](/docs/cli/env).
+Full references: [`ton env`](/docs/cli/env), [`ton cloud`](/docs/cli/cloud). The `prebuild` commands of `ton env` are for the retired cloud machines.

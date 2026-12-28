@@ -8,18 +8,26 @@ A **thread** is a conversation with one coding agent. It has a harness (Claude C
 
 <Screenshot src="thread.webp" alt="A crew thread: the agent's summary, a card with the changed file, and the composer with the model and the worktree branch" />
 
-Threads keep their session across turns, so the agent remembers the conversation. They survive server restarts: after a planned one, or a restart of the computer that the server runs on, a thread whose agent was working goes on by itself. When a crew thread does not go on, its captain hears of it. A thread on a [cloud machine](/docs/workspace/machines) wakes the machine when you send it a message.
+Threads keep their session across turns, so the agent remembers the conversation. They survive server restarts: after a planned one, or a restart of the computer that the server runs on, a thread whose agent was working goes on by itself. When a crew thread does not go on, its captain hears of it. A thread in [Cloud](/docs/workspace/machines#cloud-sandboxes) wakes its sandbox when you send it a message.
 
 ## Start a thread
 
-From the home screen, pick a project (or a folder on any target), choose the harness, model and effort in the composer, and send. Turn on **Start in Plan Mode** to have the agent plan first. The thread gets a title after the first message, at most six words in the language you wrote in; rename it any time and it stops changing.
+On the home screen:
+
+1. Pick a project, or **No project**.
+2. Choose where it runs: **Cloud** or one of your computers. On a computer, choose the branch and whether the thread gets a worktree of its own.
+3. Choose the harness, model and effort in the message box, write your message and send it.
+
+For Cloud, the same menu has **Latest** with the branch name, or **With local changes** when the project has a folder on your computer. That one takes your unpushed commits and changed files along ([what comes along](/docs/workspace/machines#bring-local-work)).
+
+**Team** and **Private** say who can see the thread. **Start in Plan Mode** has the agent plan first. The thread gets a title after the first message, at most six words in the language you wrote in; rename it any time and it stops changing.
 
 ```bash
 ton threads create --project my-app --harness codex --effort high \
   --message "Add rate limiting to the public API"
 ```
 
-Useful `create` flags: `--branch` / `--base` / `--worktree` for an isolated checkout, `--machine` to run on a cloud machine, `--plan-mode`, and `--crew` to hand it to the current [captain](/docs/agent/crew).
+Useful `create` flags: `--branch` / `--base` / `--worktree` for an isolated checkout, `--target` for the computer it runs on, `--plan-mode`, and `--crew` to hand it to the current [captain](/docs/agent/crew).
 
 ## Send and steer messages
 
@@ -31,19 +39,21 @@ Sending while the agent works never cancels the turn. The message is a **steer**
 | **Cmd/Ctrl+Enter** | Always sends. |
 | **Shift+Enter** | New line. |
 
-If the running turn can't take a message, the message is never refused: it stands at the end of the conversation, marked *waiting*, and starts its own turn, in order, as soon as the running one ends. Point at it and click **×** to withdraw it.
+If the running turn can't take a message, the message is never refused: it stands at the end of the conversation, marked *waiting*, and starts its own turn, in order, as soon as the running one ends. Point at it and click **×** to withdraw it. A message with `/plan` always waits like this, because a plan is a turn of its own.
 
 A steer waits above the composer until the harness picks it up. Until then you can **Edit queued message**, **Send now** or **Remove queued message**.
 
 When the server crashes, or stops without knowing that the agent has ended, something of that run may still work in the folder. Messages from people and other agents that waited behind it then don't start by themselves. The thread says **Check what the last run did, then send**: **Send** starts them, and **Remove** takes yours away. Anyone who can write in the thread can send them, agents can't. A message you send now starts at once, and its agent is told to look at what still runs. Timers and automations go on as well, and in a captain's or workstream's thread everything does.
 
+When a turn failed, the thread says why in one line. **Retry** runs it again in its place, with its files, with every message you added while it ran, and with the model that is chosen now.
+
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
 
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
-A paste goes into the input as text. Only a very long one (40 lines or more, or 4,000 characters or more) becomes a **Clipboard** card. **Put into the text** on the card turns it back into text; click the card to preview it. Either way, the whole text is sent at the place where you pasted it; what you type right there goes in front of it. A paste over selected text stays text. To paste straight into the input, press **Cmd/Ctrl+Shift+V** (**Cmd+Option+Shift+V** in the Mac app).
+A paste goes into the input as text. Only a very long one (40 lines or more, or 4,000 characters or more) becomes a small **Clipboard** mark in your text, at the place where you pasted it. Click it to read the paste, and choose **Expand into text** or **Remove** there. The agent always gets the whole text. When a paste is too large to be kept over a reload, the mark says **Lost on reload**. To paste a long text without the mark, press **Cmd/Ctrl+Shift+V** (**Cmd+Option+Shift+V** in the Mac app).
 
-<Screenshot src="paste-card.webp" alt="The composer with a question and a Clipboard card that holds a long pasted log" />
+<Screenshot src="paste-card.webp" alt="The composer with a question and, in the same line, a Clipboard mark that holds 48 pasted lines" />
 
 ```bash
 ton threads steer abe88bb5 "Skip the UI tests for now"
@@ -71,17 +81,27 @@ ton618 sets the status from what the agent is doing:
 
 In the sidebar, a branch without activity for 3 days moves below the others, and a project shows five branches until you click **Show more**.
 
+<Screenshot src="sidebar-show-more.webp" alt="A project in the sidebar with five branches, their threads and the line Show 3 more" narrow />
+
 A thread without activity for **30 days** is deleted with its messages and side threads, also when it is archived. This can't be undone. The branch and the files on your computer stay. **To keep a thread, pin it.**
 
-The 30 days start again when you rename, archive or unarchive a thread. ton618 never deletes these by itself: pinned threads, captains and their crew, chat threads, and threads with a running or waiting turn, an unread message, a wake-up, an automation, a cloud sandbox or cloud work that you haven't taken over yet.
+The 30 days start again when you rename, archive or unarchive a thread. ton618 never deletes these by itself:
+
+- pinned threads, and threads that somebody marked as unread
+- captains and their crew, and chat threads
+- threads with a running or waiting turn, an unread message, a wake-up or an automation
+- threads with an open issue or a step in a flow
+- threads with a published page, a cloud sandbox, or cloud work that you haven't taken over yet
+
+What a deleted thread used stays in the numbers on the **Usage** page.
 
 ### Needs you
 
-The three `awaiting_*` states and `error` are what the [Fleet](/docs/agent/fleet) board collects under **Needs you**. The gate appears in a tray above the composer: approvals first, then questions, then plans. Separately, a crew thread blocked on something outside ton618, a key, access, a decision, sets its [issue](/docs/agent/issues) to `needs_you` and says what it needs.
+A thread in one of the three `awaiting_*` states needs you. The [Fleet](/docs/agent/fleet) board lists it under **Waiting**. A thread with an `error` doesn't count: nothing waits for your answer there. The gate appears in a tray above the composer: approvals first, then questions, then plans. Separately, a crew thread blocked on something outside ton618, a key, access, a decision, sets its [issue](/docs/agent/issues) to `needs_you` and says what it needs.
 
 ## Ask on the side
 
-A **side thread** lets you ask about a thread, or have the agent look into something, without interrupting the running turn or adding to the main conversation. Type `/side <question>` (or `/btw <question>`) in the composer, or pick **New side thread** from the workspace panel's **+** menu. The side thread opens as its own tab in the workspace panel, and your question is its first message.
+A **side thread** lets you ask about a thread, or have the agent look into something, without interrupting the running turn or adding to the main conversation. Type `/side <question>` (or `/btw <question>`) in the composer, or open **+** in the workspace panel and choose **Thread**. The side thread opens as its own tab in the workspace panel, and your question is its first message.
 
 <Screenshot src="side-thread.webp" alt="A crew thread with a side thread open in the workspace panel: its own transcript and a composer whose harness reads Read-only" />
 
@@ -101,6 +121,10 @@ On a thread, captain or Workstream page, click a link to another thread: it open
 
 <Screenshot src="thread-tab.webp" alt="A crew thread open as a tab beside the captain's chat, with its own message box" />
 
+## The workspace panel
+
+The panel beside a thread always has **Overview**: its captain and issue, its pull requests and its subagents. **+** opens a **New tab** page. Search there for a thread, a pull request or a tab, or choose **Browser**, **Terminal**, **Files** or **Thread**. **More** lists the other pages, and **Everything else** at its end lists every tab this thread can have. **Files** shows the files of the thread's checkout, and for a captain and its crew also the captain's [Drive](/docs/workspace/drive).
+
 ## Watch the context window
 
 The ring next to the model in the composer shows how full the context window is. Open it for a breakdown by category. On Claude Code the numbers come from the harness itself; on Codex and OpenCode they are an estimate from the last turn's usage, marked *Estimated*.
@@ -113,9 +137,9 @@ ton threads compact abe88bb5
 
 ## Branches and worktrees
 
-Each thread can run on its own branch in its own linked git worktree, so parallel agents never collide. Choose a branch and *worktree* when you create the thread, or move it later from the branch menu in the composer footer. Moving a thread takes effect from its next turn.
+Each thread can run on its own branch in its own linked git worktree, so parallel agents never collide. Choose a branch and *worktree* when you create the thread. To move it later, ask the agent, or use `ton worktree switch <branch> --thread <id>`. Moving a thread takes effect from its next turn.
 
-ton618 watches git and picks up changes made outside it, by an agent running `git` or by you in a terminal. The **Changes** tab reviews uncommitted diffs file by file, unified or split.
+ton618 watches git and picks up changes made outside it, by an agent running `git` or by you in a terminal. The **Changes** tab reviews uncommitted diffs file by file, unified or split. Open it with **⋯ → Review changes**.
 
 <Screenshot src="diff-dark.webp" alt="Dark mode: the Changes tab reviewing an uncommitted diff on a feature branch" caption="The Changes tab, in dark mode." />
 
@@ -131,9 +155,9 @@ Worktrees live under `~/.ton618/worktrees` by default (`TON618_WORKTREE_ROOT`). 
 
 ## Organize threads
 
-The **⋯** menu on a thread has: **Move to a device** (moves the thread to another of your devices or SSH hosts; not while a turn runs), Pin / Unpin, **Mark as unread** (`U`), Copy link, then Rename, Review changes, Browse files, Compact context, Open *project*, Promote to Captain (turns the thread into a [captain](/docs/agent/bots)), Copy thread ID, Archive / Unarchive (`A`) and Delete thread. While the menu is open, `U` and `A` work as shortcuts. A thread you marked unread stays bold in the sidebar until you open it again.
+The **⋯** menu on a thread has: **Move to a device** (moves the thread to another of your devices or SSH hosts; not while a turn runs), Pin / Unpin, **Mark as unread** (`U`), **Share** (who can see and edit it), Copy link, then Rename, Review changes, Browse files, Compact context, Open *project*, Promote to Captain (turns the thread into a [captain](/docs/agent/bots)), Copy thread ID, Archive / Unarchive (`A`) and Delete thread. While the menu is open, `U` and `A` work as shortcuts. A thread you marked unread stays bold in the sidebar until you open it again.
 
-Threads in a team workspace are visible to the workspace by default; mark one **private** to keep it to yourself.
+Threads in a team workspace are visible to the workspace by default; mark one **private** to keep it to yourself. Threads of a [personal project](/docs/workspace/projects#personal-projects) are always private.
 
 ## From the CLI
 

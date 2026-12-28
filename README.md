@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Coordinate coding agents on your own or with a team.</b><br />
-  Run Claude Code, Codex and OpenCode on your devices or in Cloud.
+  Run Claude Code, Codex and OpenCode on your computers or in Cloud sandboxes.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-111?style=flat" alt="License: MIT" /></a>
-  <a href="https://github.com/SnowingFox/ton618/releases/latest"><img src="https://img.shields.io/github/v/release/SnowingFox/ton618?style=flat&color=111" alt="Latest release" /></a>
+  <a href="https://github.com/universeio/ton618/releases/latest"><img src="https://img.shields.io/github/v/release/universeio/ton618?style=flat&color=111" alt="Latest release" /></a>
   <a href="https://www.npmjs.com/package/@ton618io/cli"><img src="https://img.shields.io/npm/v/@ton618io/cli?style=flat&color=111&label=ton%20cli" alt="ton CLI on npm" /></a>
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat&logo=go&logoColor=white" alt="Go 1.25" />
   <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat&logo=postgresql&logoColor=white" alt="PostgreSQL 17" />
@@ -26,230 +26,163 @@
   <img src="docs/images/captain.webp" alt="A captain's chat: its plan, one message when three pull requests are ready, a scheduled PR sweep and the Needs you button, with the Overview beside it showing the flow, open questions, issues and crew threads" width="960" />
 </p>
 
-ton618 is an open-source workspace for coding agents. Start a thread for a single task, or let a captain coordinate a larger effort.
+ton618 is an open-source workspace for coding agents. You give an agent a task in a **thread**, or you give a larger goal to a **captain**, an agent that splits the work, starts other agents and reports back to you. Use it in the browser or the desktop app, hosted by us or on your own server.
 
-- **[Captains](https://docs-ton618.ai-skills.sh/docs/agent/bots) are personal, persistent AI agents.** Your Captain turns requests into Issues, starts crew threads in separate Git worktrees and brings back pull requests and screenshots. It keeps your files in Drive, remembers preferences in Memory and runs Automations and Outcomes.
-- **[Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) are issue-backed team captains.** Give a feature, migration or long-running initiative its own room. Work solo or invite teammates to reply, react and follow execution live. Each Workstream has the full capabilities of a personal Captain and runs independently with its own crew, Drive and Memory. You can bind one Lark or Feishu group to the room.
+It doesn't replace your agents. It runs the real `claude`, `codex` and `opencode` programs, so their tools, skills and settings keep working.
 
-Creating a Workstream also creates a native **[Issue](https://docs-ton618.ai-skills.sh/docs/agent/issues)** labeled `workstream` to track its status. **[Flows](https://docs-ton618.ai-skills.sh/docs/cli/flows)** organize the steps, dependencies and crew. **[Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes)** measure progress toward a target within a budget you approve. Bring CI time below five minutes once, or keep checking daily for regressions.
+## What you can do
 
-## Features
+- **Run one agent on one task.** Ask for a plan first, send messages while it works, review the diff, open a pull request.
+- **Hand over a goal.** A captain files issues, starts crew threads in separate Git worktrees and asks you when a decision is yours.
+- **Work as a team.** A workstream is a captain with a room that several people chat in.
+- **Choose where agents run.** Your own computer, an SSH host, or a Cloud sandbox that needs nothing installed.
+- **Let work repeat.** Automations run on a schedule. Outcomes measure a number against a target, within a budget you approve.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/captains.webp" alt="The Captains page: one card per captain with its latest line, open outcome and crew threads" />
-<h3>Captains · personal agents</h3>
-Keep one conversation across requests. Your Captain writes when work is done, not for every step. The <strong>Needs you</strong> button collects the questions of its whole crew. <a href="https://docs-ton618.ai-skills.sh/docs/agent/bots">Captains →</a>
+<img src="docs/images/thread.webp" alt="A crew thread: the agent's summary, a card with the changed file, and the composer with the model and the worktree branch" />
+<h3>Threads</h3>
+A thread is a conversation with one agent. <code>/plan</code> shows a plan before a file changes, <code>/side</code> asks a question without interrupting, and you can rewind to an earlier message. <a href="https://docs-ton618.ai-skills.sh/docs/agent/threads">Threads →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with messages from three people, one of them written in Lark, crew threads and Drive files" />
-<h3>Workstreams · issue-backed team captains</h3>
-Follow the tracking Issue from the Workstreams list, then open the room for decisions, live crew progress and PRs. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
+<img src="docs/images/captains.webp" alt="The Captains page: five captains with their computer, model and number of crew threads" />
+<h3>Captains and crew</h3>
+A captain keeps one conversation, its own memory and a file store across requests. The <strong>Needs you</strong> button collects the open questions of its whole crew. <a href="https://docs-ton618.ai-skills.sh/docs/agent/bots">Captains →</a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/issues.webp" alt="The Issues page grouped into Needs you, In progress and In review" />
-<h3>Native Issues</h3>
-Track work and sub-issues, link PRs, or import from GitHub. Answering a <strong>Needs you</strong> question can wake the captain or crew thread that asked it. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
+<img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with messages from three people, one of them written in Lark, crew threads and Drive files" />
+<h3>Workstreams</h3>
+Give a feature or a migration its own room. Invite teammates, follow the work live, and connect one Lark or Feishu group. An issue tracks the status. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
 </td>
+<td width="50%" valign="top">
+<img src="docs/images/issues.webp" alt="The Issues page grouped into Needs you, In progress and In review" />
+<h3>Issues</h3>
+A tracker that people and agents both update, with sub-issues, linked pull requests and import from GitHub. When you answer a question, the agent that asked goes on. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 <img src="docs/images/flows.webp" alt="A flow in the captain's panel: Checkout hardening for 2.4 with its steps and the crew thread on each" />
 <h3>Flows</h3>
-See which steps can run in parallel, what each step depends on and which Issue and crew thread cover it. <a href="https://docs-ton618.ai-skills.sh/docs/cli/flows">Flows →</a>
+The captain's plan as steps: what waits for what, what runs in parallel, and which crew thread works on each step. <a href="https://docs-ton618.ai-skills.sh/docs/cli/flows">Flows →</a>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/prs.webp" alt="A stack of three pull requests with checks in the captain's panel" />
+<h3>Pull requests</h3>
+Agents open pull requests with your GitHub account and link them to issues. Dependent work can be stacked, and <code>ton prs restack</code> rebases the whole stack. <a href="https://docs-ton618.ai-skills.sh/docs/agent/pull-requests">Pull requests →</a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/outcomes.webp" alt="The Outcomes board: one card per goal with a chart against the target, the budget and the status" />
-<h3>One-time and ongoing Outcomes</h3>
-Track progress against a baseline and target, and see how much budget remains. Review proof when a one-time goal is met or keep monitoring an ongoing goal. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
+<h3>Outcomes</h3>
+Set a goal you can measure, such as CI under five minutes. You approve the target and the budget once. Then the captain works towards it and records each reading. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/automations.webp" alt="The Automations page with outcome checks and scheduled automations, and templates below" />
-<h3>Automations and wake-ups</h3>
-Prompts that run on a schedule (cron in your timezone) or on demand, with run history and skipped runs shown. Agents set their own reminders with <code>ton wake in 2h</code> and end the turn instead of waiting. <a href="https://docs-ton618.ai-skills.sh/docs/agent/automations">Automations →</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/prs.webp" alt="A stack of three pull requests with checks in the captain's panel" />
-<h3>Stacked pull requests</h3>
-Crew open PRs from their thread and link them to issues. Dependent work runs in parallel as stacked branches, and ton618 restacks the whole chain when the bottom moves. <a href="https://docs-ton618.ai-skills.sh/docs/agent/pull-requests">Pull requests →</a>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/thread.webp" alt="A crew thread: the agent's summary, a card with the changed file, and the composer with the model and the worktree branch" />
-<h3>Real harnesses, streamed live</h3>
-ton618 drives the real <code>claude</code>, <code>codex</code> and <code>opencode</code> CLIs over their native protocols, so their tools, skills, MCP servers and subscriptions keep working. Steer a running turn, rewind any message, review the diff. <a href="https://docs-ton618.ai-skills.sh/docs/agent/threads">Threads →</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/side-thread.webp" alt="A side thread open in the panel next to a crew thread, with its composer marked Read-only" />
-<h3>Side threads</h3>
-Ask about a running thread with <code>/side</code> without interrupting it. A side thread starts with the thread's context, has the full composer, and is read-only, enforced on the server. <a href="https://docs-ton618.ai-skills.sh/docs/agent/threads#ask-on-the-side">Side threads →</a>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/fleet.webp" alt="The Fleet board: threads grouped into Needs you, Working, Waiting and Idle, with captains and background tasks" />
-<h3>The fleet at a glance</h3>
-Every thread grouped by what it needs: working, waiting, idle, and the ones that need you, with captains and background tasks such as subagents and shells. <a href="https://docs-ton618.ai-skills.sh/docs/agent/fleet">Fleet →</a>
+<h3>Automations</h3>
+Prompts that run on a schedule or when you press Run now, with a history of every run. Agents can also set a reminder for themselves with <code>ton wake</code>. <a href="https://docs-ton618.ai-skills.sh/docs/agent/automations">Automations →</a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/machines.webp" alt="The Devices page with this computer, a shared SSH host and the Cloud row" />
-<h3>Your devices, or Cloud</h3>
-Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. Each person connects their own GitHub account, and agents push as them. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
+<h3>Devices and Cloud</h3>
+Add your computer with the desktop app or one command, or an SSH host with its key. A Cloud thread gets its own sandbox, which pauses when idle and wakes with the next message. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/drive-fl20-light.webp" alt="The Drive tab of a Workstream beside its chat, with four files" />
-<h3>Captain Drive</h3>
-Versioned, content-addressed files survive Cloud sandbox reclaim. Owner pastes are saved automatically, and the <code>ton drive</code> CLI handles uploads, history and restore while <code>/workspace/.drive</code> syncs in Cloud. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/outcomes-fl20-light.webp" alt="An Outcome approval card in a captain's chat with the goal, three budgets and a custom one, the machine, the models and the proof" />
-<h3>Approve an Outcome</h3>
-Review the proposed target, budget tiers, runtime, models and proof on one card before the crew starts work. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/storage-fl20-light.webp" alt="The Admin Overview showing healthy local object storage and storage metrics" />
-<h3>Self-host storage</h3>
-Attachments, checkpoints and Drive share one provider. Local files are the default. Configure R2, S3 or another compatible endpoint with <code>TON618_STORAGE_*</code>. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/storage">Storage →</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<h3>Git projects</h3>
-Add a GitHub repository before choosing a device, or select an existing Git repository folder on your own computer. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/projects">Projects →</a>
-</td>
-<td width="50%" valign="top">
-<h3>Workspace settings</h3>
-In Settings, use the arrow beside the workspace name to choose Personal or a team. Each workspace has its own integrations, models, harnesses, members and billing. Account preferences follow you across workspaces. <a href="https://docs-ton618.ai-skills.sh/docs/account/teams#workspace-settings">Settings →</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<h3>Shell and Desktop</h3>
-Open <strong>Shell</strong> on supported devices and Cloud sandboxes. Cloud providers with <strong>Desktop</strong> support also offer an interactive XFCE desktop with Chrome. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs">Runtime tools →</a>
-</td>
-<td width="50%" valign="top">
-<h3>Sandbox Preview</h3>
-Ask an agent to run <code>ton preview expose</code> for a live Cloud port or an HTML snapshot. Open the preview from the thread. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/machines#sandbox-preview">Previews →</a>
+<h3>Drive</h3>
+Briefs, screenshots and reports that a captain shares with its crew. Files have versions and stay when a sandbox is gone. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Drive →</a>
 </td>
 </tr>
 </table>
 
-You can also reach agents through Lark (Feishu) and GitHub `@ton618` mentions, review plans and approvals, or let agents drive the desktop browser with `ton browser`. See the [docs](https://docs-ton618.ai-skills.sh).
+Also there:
+
+- **Lark and Feishu.** Under [**Captains → Connectors**](docs/images/captains-connectors.webp) you add a bot by scanning a QR code. It gets an agent of its own that answers direct messages and @mentions. [Lark →](https://docs-ton618.ai-skills.sh/docs/integrations/lark)
+- **Models.** Use the subscription you are signed in to on your own computer, your own API keys, endpoints shared by the workspace, or the Official models. On the hosted service everyone gets a small amount of Official models free each month. [Models →](https://docs-ton618.ai-skills.sh/docs/get-started/models)
+- **A project's own setup.** `.ton618/setup.json` in the repository says how a Cloud sandbox gets ready. [Environments →](https://docs-ton618.ai-skills.sh/docs/workspace/environments)
+- **Fleet.** One page with every thread, grouped into working, waiting and idle. [Fleet →](https://docs-ton618.ai-skills.sh/docs/agent/fleet)
+- **Shell, desktop and previews.** Open a terminal on a device or in a sandbox, or a preview of an app that runs in one. Some Cloud services also offer a remote desktop. [Runtime tools →](https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs)
+
+Threads that nobody uses for 30 days are deleted unless you pin them; [the docs](https://docs-ton618.ai-skills.sh/docs/agent/threads#threads-nobody-uses) list what else is kept.
 
 ## Quick start
 
-### Use it
+### Use the hosted service
 
-1. **Sign in** at [ton618.ai-skills.sh](https://ton618.ai-skills.sh), or run your own server (below).
-2. **Add a project** from a GitHub repository and choose Cloud when you run a thread. To use a local Git checkout or CLI, add your computer first. Download the desktop app for macOS or Linux from the [latest release](https://github.com/SnowingFox/ton618/releases/latest), sign in, and choose **Add this Mac**. For a computer without a desktop, install the daemon and pair it with the command from `ton devices setup-key`:
+1. Sign in at [ton618.ai-skills.sh](https://ton618.ai-skills.sh).
+2. Create a project from a GitHub repository.
+3. Start a thread. In **Cloud** it runs with an Official model or your own API key, and you install nothing.
 
-   ```bash
-   curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
-   ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
-   ```
+To use your own checkout, or a Claude or ChatGPT subscription, add your computer:
 
-3. **Choose your workspace in Settings** and connect a model. Use the Official gateway or an API key in Cloud. On a device you can also use a signed-in CLI or subscription.
-4. **Start a thread**, ask your Captain to coordinate the work, or create a Workstream and invite collaborators.
+- **macOS and Linux:** download the desktop app from the [latest release](https://github.com/universeio/ton618/releases/latest), sign in, and choose **Add this Mac** (on Linux, **Add this computer**). The app isn't notarized yet, so the first time on a Mac, right-click **TON 618** in Applications and choose **Open**. There is no Windows build; use the web app.
+- **A computer without a desktop:** choose **Devices → Add a device → Command line** and run the command it shows. It installs `ton618-daemon`, pairs the computer and keeps it connected in the background:
 
-The desktop app isn't notarized yet: the first time, right-click **TON 618** in Applications and choose **Open**. The Linux builds (`.AppImage`, `.deb`) are less tested than macOS. There is no Windows build; use the web app.
+  ```bash
+  curl -fsSL https://ton618.ai-skills.sh/install.sh | sh -s -- \
+    --server https://ton618.ai-skills.sh --key ton_dk_…
+  ```
 
-### The `ton` CLI
-
-```bash
-npm install -g @ton618io/cli    # Node 20.19+; or `make link-cli` from a checkout
-ton login --server https://ton618.ai-skills.sh
-ton status
-```
-
-On the same computer as a local server, `ton` reads `~/.ton618/local-secret` to sign in. Every thread ton618 starts already has `ton` on its `PATH`. To use commands from the current checkout between npm releases, run `make link-cli`.
+A project can also be a folder on one computer, without a Git host. One computer can be paired with several ton618 servers.
 
 ### Run your own server
 
 With Docker:
 
 ```bash
-git clone https://github.com/SnowingFox/ton618.git && cd ton618
+git clone https://github.com/universeio/ton618.git && cd ton618
 docker compose up --build -d
-# Sign the browser in once with a link built from the local secret:
+# Sign the browser in once, with a link built from the server's local secret:
 open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"
 ```
 
-Agents in the container can't reach your computer's repositories and CLIs. Add your computer from **Devices → Add a device**, or pair it from a checkout with `cd server && go run ./cmd/ton618-daemon pair --server http://127.0.0.1:8618` and approve the printed code.
+The container has no agent programs and can't see your folders, so add your computer next: **Devices → Add a device**.
 
-From source (Bun, Go 1.25, Docker for PostgreSQL):
+From source, with Bun, Go 1.25 and Docker for PostgreSQL:
 
 ```bash
 make install        # bun install + go mod tidy
 make db-up          # PostgreSQL 17 on :5438
-make server         # ton618-server on :8618, with the embedded local node
-make dev-web        # web app on :5178
-make dev-desktop    # or the Electron app (with the built-in browser)
-make link-cli       # build `ton` and link it to ~/.local/bin/ton
+make server         # ton618-server on :8618; agents run on this computer
+make dev-web        # the web app on :5178
+make dev-desktop    # or the desktop app
 ```
 
-`make help` lists every target. `make dev-auth` runs the server with multi-user sign-in ([auth setup](docs/auth-and-product-setup.md)). The [self-hosting guide](https://docs-ton618.ai-skills.sh/docs/get-started/self-host) covers production.
+`make help` lists every target. By default the server has one owner and no sign-in. What to read next:
 
-For [generic OIDC or OAuth2 SSO](https://docs-ton618.ai-skills.sh/docs/get-started/self-host#generic-sso), set the server’s `TON618_SSO_*` environment variables. The provider can sync avatars at sign-in. Set `TON618_SSO_ALLOWLIST` to limit SSO sign-in to verified addresses or email domains.
+| Topic | Where |
+|---|---|
+| Requirements, every setting, production | [Self-hosting guide](https://docs-ton618.ai-skills.sh/docs/get-started/self-host) |
+| Sign-in for a team: email, GitHub, Google, SSO | [Sign-in and auth](https://docs-ton618.ai-skills.sh/docs/get-started/self-host#sign-in--auth), [local setup](docs/auth-and-product-setup.md) |
+| Files on S3, R2 or another compatible service | [Storage](https://docs-ton618.ai-skills.sh/docs/workspace/storage) |
+| Git host: GitHub, or none (`TON618_CODE_PROVIDER`) | [Self-hosting guide](https://docs-ton618.ai-skills.sh/docs/get-started/self-host#core) |
+| Who counts as the owner on your computer | [Local owner and the local secret](https://docs-ton618.ai-skills.sh/docs/account/security#local-owner-and-the-local-secret) |
 
-### Self-host storage
+### Cloud sandboxes on your own infrastructure
 
-Attachments, checkpoints and Captain Drive use one content-addressed storage provider. Local files are the default. To use an S3-compatible endpoint, configure the server with `TON618_STORAGE_*` variables in a `0600` environment file:
-
-```bash
-TON618_STORAGE_DRIVER=s3
-TON618_STORAGE_S3_ENDPOINT=https://s3.example.test
-TON618_STORAGE_S3_REGION=auto
-TON618_STORAGE_S3_BUCKET=ton618-blobs
-TON618_STORAGE_S3_PREFIX=prod/
-TON618_STORAGE_S3_ACCESS_KEY_ID=...
-TON618_STORAGE_S3_SECRET_ACCESS_KEY=...
-```
-
-Cloudflare R2 uses the same S3 fields, with `TON618_R2_ACCOUNT_ID` available to derive its endpoint. The older `TON618_BLOB_*`, `TON618_S3_*` and `TON618_R2_*` names remain compatibility fallbacks. Check or migrate the provider with `ton618-server storage health` and `ton618-server storage migrate`. See the [Storage providers guide](https://docs-ton618.ai-skills.sh/docs/workspace/storage) for all options and caching guidance.
+A self-hosted server starts Cloud sandboxes on an E2B-compatible service, or on anything that answers a small [HTTP protocol](docs/cloud/PROVIDER-PROTOCOL.md): create, pause, resume, delete, run a command. [`sandbox/docker-provider`](sandbox/docker-provider/README.md) implements it for one Docker host, and [`sandbox/bare-metal`](sandbox/bare-metal/README.md) runs microVMs with E2B's open-source runtime. You add the service under **Admin → Cloud providers**. If it can start other images, each project can bring its own base image.
 
 <a id="one-domain-for-the-site-the-app-and-the-api"></a>
 
 <details>
 <summary>One domain for the site, the app and the API</summary>
 
-In production one domain serves everything: `apps/site` hosts the landing pages and mounts the app, and the Go server answers `/api`, `/ws` and `/gateway`. One origin means one session cookie and one sign-in. The docs keep their own domain.
+In production one domain serves everything, so there is one session cookie and one sign-in. The docs have their own domain.
 
 | Path | Served by |
 |---|---|
-| `/`, `/features` | `apps/site` landing pages |
-| `/new`, `/threads/*`, `/captains/*`, `/workstreams`, `/workstreams/:threadId`, `/fleet`, `/issues`, `/devices`, `/settings/*`, `/signin` … | the app (`packages/views`), mounted client-side by `apps/site` |
-| `/api/*`, `/ws/*`, `/gateway/*` | `ton618-server` |
-| `/docs/*` | 308 redirect to the docs site (`apps/docs`) |
+| `/`, `/features/*`, `/privacy`, `/terms` | `apps/site`: the public pages |
+| `/api/*`, `/ws/*`, `/gateway/*`, `/sandbox-preview/*` | `ton618-server` |
+| `/docs/*` | a redirect to the docs site (`apps/docs`) |
+| everything else, such as `/new`, `/threads/*`, `/captains/*` | the app (`packages/views`), mounted by `apps/site` |
 
-Run it locally the same way:
-
-```bash
-make server                       # ton618-server on :8618
-cd apps/docs && bun run dev       # docs on :5191
-cd apps/site && bun run dev       # site + app on :5190; proxies /api, /ws, /gateway to :8618
-```
-
-[apps/site/ROUTING.md](apps/site/ROUTING.md) has the full route table, a `cloudflared` example and the environment variables.
-
-</details>
-
-<details>
-<summary>The local owner and the local secret</summary>
-
-In the default `local` auth mode, the person at this computer is the owner. Other local processes (containers, the desktop app's helpers, anything on the LAN through the dev proxy) can reach loopback, so loopback alone isn't trusted. The server writes a random secret to `~/.ton618/local-secret` (`0600`; override with `TON618_LOCAL_SECRET_FILE`), and only callers that present it are the owner:
-
-- the `ton` CLI, the desktop app (and its daemon) and the Vite dev proxy read the file and send `Authorization: Bearer ton_ls_…` on their own;
-- a browser on the single-port server signs in once with a login link built from that file (`http://127.0.0.1:8618/?ls=<secret>`), which sets an `HttpOnly`, `SameSite=Strict` cookie. The startup log shows the command; it never prints the secret.
-
-`TON618_LOCAL_TRUST=loopback` trusts any loopback caller with a local `Host` again; use it only on a computer where nothing else can reach loopback.
+[apps/site/ROUTING.md](apps/site/ROUTING.md) has the full table, a `cloudflared` example, the environment variables and how to run it locally.
 
 </details>
 
@@ -264,17 +197,17 @@ flowchart LR
   end
 
   subgraph CP[Control plane]
-    S["ton618-server (Go)<br/>REST · WebSocket · turns · captains · workstreams<br/>issues · flows · outcomes · automations<br/>devices · gateway · auth · billing"]
+    S["ton618-server (Go)"]
     P[(PostgreSQL)]
   end
 
   subgraph Nodes[Where agents run]
-    E["Embedded local node<br/>(the server's computer)"]
-    R["ton618-daemon<br/>(desktop, paired computer,<br/>cloud sandbox)"]
-    H["SSH host<br/>(the server's key)"]
+    E["The server's computer"]
+    R["ton618-daemon<br/>(paired computer,<br/>Cloud sandbox)"]
+    H["SSH host"]
   end
 
-  A["Harnesses<br/>Claude Code · Codex · OpenCode"]
+  A["Claude Code · Codex · OpenCode"]
 
   W & D & C --> S
   S <--> P
@@ -284,104 +217,73 @@ flowchart LR
   E & R & H --> A
 ```
 
-One Go server stores threads, turns, captains, Workstreams, issues, flows, outcomes, automations, devices, credentials and billing in PostgreSQL. The server coordinates turns and schedules Automations, wake-ups and Outcome checks. Drive files use the configured storage provider. Paired devices and Cloud sandboxes join through `ton618-daemon` over `/ws/nodes`. The server connects to SSH hosts directly with the key you add.
+One Go server keeps the state in PostgreSQL, runs the turns and starts scheduled work. Paired computers and Cloud sandboxes connect out to it through `ton618-daemon`, so they need no open port. The server reaches SSH hosts with the key you add for each.
 
-Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git uses the GitHub account of the person the turn works for, through a short-lived token for the project's repository only. Other Git hosts get no credentials: a repository there is used from a folder on your own computer. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
+API keys stay on the server, encrypted. An agent that uses one gets a token for its turn and calls the server's model gateway. In Cloud and on shared computers, Git uses the GitHub account of the person the turn works for, with a short-lived token for that one repository. More in [Security](https://docs-ton618.ai-skills.sh/docs/account/security) and [Architecture](https://docs-ton618.ai-skills.sh/docs/resources/architecture).
 
 ```text
 apps/
-  site/      ton618.ai-skills.sh: landing pages + the app on one domain (Next.js)
-  docs/      docs-ton618.ai-skills.sh (Fumadocs)
-  web/       Vite host for the same app (dev loop; ton618-server can serve its build)
-  desktop/   Electron app (built-in browser host, auto-update)
-  cli/       `ton`: command-line client for people and agents
+  site/      the public pages, and the app on the same domain (Next.js)
+  docs/      the docs site (Fumadocs)
+  web/       Vite host for the app, for development and self-hosting
+  desktop/   Electron app
+  cli/       the `ton` command
 packages/
-  core/      Protocol types, REST + WebSocket client, stores and query hooks
-  views/     Shared screens: threads, captains, workstreams, outcomes, automations, fleet, issues, devices, settings
-  ui/        Design system: primitives, tokens, the logo and the starfield
-deploy/
-  cloudflare/  Cloudflare Containers worker (frozen with the operator-only machines)
-  lighthouse/  Single-host production deploy
-docs/
-  images/      Shared screenshots used by this README, the docs and the site
+  core/      protocol types, API client, stores and queries
+  views/     the app's screens
+  ui/        design system
 server/
-  cmd/ton618-server    Control plane (chi, pgx, gorilla/websocket)
-  cmd/ton618-daemon    Edge node: `pair`, `run`, service install, `machine`, `credential`
-  cmd/ton618-gateway   Official model gateway
-  internal/
-    api/           REST and WebSocket handlers, auth middleware, outcomes and budgets
-    automations/   Scheduled runs, one-time runs, wake-ups and outcome checks
-    turn/          Turn coordinator, steering, plan mode, captains, crew and side threads
-    harness/       Claude Code, Codex and OpenCode runners
-    target/        Local, SSH and Docker targets, git and worktrees, skills
-    node/          Embedded and remote nodes, the `/ws/nodes` hub
-    sandbox/       Cloud sandboxes: provider interface, E2B and a local fake, lifecycle, snapshots
-    machines/      Retired cloud machines (frozen, operator-only; Cloudflare provider)
-    db/            PostgreSQL migrations and repositories
-    …              auth, billing, gateway, connectors, grants, telemetry and more
+  cmd/       ton618-server, ton618-daemon, ton618-gateway
+  internal/  API, turns, harnesses, sandboxes, connectors, billing, database
+sandbox/     Cloud sandbox providers and the Ubuntu template
+deploy/      production deploy scripts
+docs/        Cloud contract, provider protocol, design system, screenshots
 ```
-
-More in the [architecture docs](https://docs-ton618.ai-skills.sh/docs/resources/architecture).
 
 ## The `ton` CLI
 
-Every thread ton618 starts gets `TON618_API_URL`, `TON618_THREAD_ID` and related variables, so an agent can find out who and where it is and coordinate with its peers.
+```bash
+npm install -g @ton618io/cli    # Node 20.19 or later
+ton login                       # the hosted service; --server <url> for your own
+ton status
+```
+
+The npm package can be older than `main`: version 0.2.1 has no `drive`, `cloud`, `wake` or `issues ask` yet. From a checkout, `make link-cli` builds the current version and links it to `~/.local/bin/ton`. On the computer that runs a local server, `ton` signs in by itself.
+
+Agents use the same command. Every thread has `ton` on its `PATH` and knows who and where it is, so agents can start, message and check on each other.
 
 ```bash
-ton fleet --attention                                   # what needs a person right now
-ton bots crew <captainId>                               # a captain's crew threads
-ton threads create --crew --issue TON-12 --worktree \
-  --message "Fix the flaky checkout test"               # start a crew thread
-ton threads steer <threadId> "Skip the UI tests"        # redirect a running turn
-ton prs create --title "Add rate limit" --stack-on 42   # open a stacked PR
-ton outcomes list                                       # outcomes: value, change, budget left
-ton automations create --name "Daily PR sweep" \
-  --instructions "Sweep open PRs, nudge stale ones" --every weekday --at 09:00
+ton fleet --attention                                   # threads that wait for you
+ton threads create --message "Fix the flaky test"       # start a thread
+ton threads steer <threadId> "Skip the UI tests"        # message a running turn
+ton bots crew <captainId>                               # a captain's crew
+ton issues ask TON-12 --question "Which host?" --option "app.example.com" --option "auth.example.com"
+ton prs create --title "Add rate limit" --stack-on 42   # a stacked pull request
+ton drive put ./report.webp reports/report.webp         # share a file with the crew
+ton cloud show TH-12                                    # a thread's sandbox and its timeline
 ton wake in 2h --message "Check the deploy"             # wake this thread later
-ton browser open http://localhost:5178 && ton browser snapshot
 ```
 
-`--ai` gives plain, non-interactive output and `--json` gives structured output. Full reference: [CLI docs](https://docs-ton618.ai-skills.sh/docs/cli) or `ton help --tree`.
+`--ai` never asks a question, and `--json` prints structured output. A few decisions, such as approving a budget or switching an automation on, are for a person in the app. See the [CLI docs](https://docs-ton618.ai-skills.sh/docs/cli) or `ton help --tree`.
 
-Use the same CLI to share files, create a Workstream and propose an Outcome.
+## Not there yet
 
-```bash
-ton drive put ./report.webp reports/report.webp
-ton drive link reports/report.webp --markdown
-ton workstreams create --name "Release room" --goal "Ship the migration safely" --member teammate@example.test
-ton workstreams create --name "Triage room"                 # goal is optional
-ton workstreams bind-lark ws_123 oc_456
-ton issues ask TON-12 --question "Which host should production use?" \
-  --option "app.example.com" --option "auth.example.com"
-ton outcomes propose --metric "PR required-CI p90" --unit min --direction lower \
-  --baseline 7.9 --target 5 --kind ongoing --cadence daily \
-  --budget-tiers "20:Pilot,60:Full:suggested,150:Extended" \
-  --machine cloud:medium --proof "p90 over 14 days, n>=30"
-# Then approve the goal and its budget on the card, in the web or the desktop app.
-```
-
-See [Captain Drive](https://docs-ton618.ai-skills.sh/docs/workspace/drive), [Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) and [Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes) for the UI and lifecycle.
-
-## Roadmap
-
-ton618 is under active development. Not in `main` yet:
-
-- Webhook and GitHub-event triggers for automations.
-- More connectors: Slack, Discord, Linear.
-- A signed and notarized macOS app, and a Windows build.
+- Automations that start from a webhook or a GitHub event.
+- Chat connectors other than Lark and Feishu.
+- A notarized macOS app, and a Windows build.
 
 ## Contributing
 
-Issues and pull requests are welcome. Before you open a PR:
+Issues and pull requests are welcome. Before you open one:
 
 ```bash
-make test        # go test -race ./... on a throwaway ton618_test_* database, and the Bun tests
+make test        # Go tests, Bun tests and the repository checks
 make typecheck   # TypeScript across the workspace
 ```
 
-Go tests read only `TON618_TEST_DATABASE_URL` and never touch your `ton618` database; `make test` creates and drops a throwaway database for them (needs `make db-up`).
+The Go tests need `make db-up`. They create a throwaway database and drop it afterwards, and never touch your `ton618` database.
 
-Keep each change focused and follow [CLAUDE.md](CLAUDE.md); for example, UI that loads data shows a skeleton the same size as the final content, so nothing shifts. Screenshots live in [docs/images](docs/images/README.md).
+Keep a change focused, and follow [CLAUDE.md](CLAUDE.md) for conventions and [docs/design-system.md](docs/design-system.md) for UI. Screenshots are in [docs/images](docs/images/README.md).
 
 ## License
 

@@ -77,11 +77,11 @@ export function WorkstreamDiagram() {
   return (
     <Section id="workstreams" aria-labelledby="workstreams-title">
       <div className="relative">
-        <SectionHeader id="workstreams-title" eyebrow="Workstreams & crew" title="A Captain for the whole team." />
+        <SectionHeader id="workstreams-title" eyebrow="Workstreams & crew" title="A captain for the whole team." />
         <DiagramPlayback>
           <figcaption className="sr-only">
             Priya, Jon and Marcus share a Workstream for the Billing v2 migration.
-            Their Captain tracks the goal in one issue and assigns tasks to a crew
+            Their captain tracks the goal in one issue and assigns tasks to a crew
             with access to the same files, tools and decisions.
           </figcaption>
           <Teammates />

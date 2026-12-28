@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/sheet"
 import { HeaderCta, MobileCta } from "@/components/site/session-cta"
 import { ThemeToggle } from "@/components/site/theme-toggle"
-import { DOCS_URL, FEATURES, FEATURE_PAGES, GITHUB_URL } from "@/lib/site"
+import { DOCS_URL, FEATURES, FEATURE_PAGES, REPO_URL } from "@/lib/site"
 
 /** Nav items (TON-171): 13px muted ghost chips, 4px radius, colour-only hover at 100ms. */
 const triggerCls =
@@ -131,7 +131,7 @@ export function SiteHeader() {
             </NavigationMenu.Item>
             <NavigationMenu.Item>
               <NavigationMenu.Link
-                render={<a href={GITHUB_URL} />}
+                render={<a href={REPO_URL} />}
                 className={triggerCls}
               >
                 GitHub
@@ -155,7 +155,7 @@ export function SiteHeader() {
         <div className="flex items-center gap-1.5">
           <ThemeToggle />
           <a
-            href={GITHUB_URL}
+            href={REPO_URL}
             aria-label="TON 618 on GitHub"
             className="hidden size-8 place-items-center rounded-[4px] text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground sm:grid md:hidden"
           >
@@ -206,7 +206,7 @@ export function SiteHeader() {
                   { href: DOCS_URL, label: "Docs" },
                   { href: "/#plans", label: "Plans" },
                   { href: "/#open-source", label: "Self-host" },
-                  { href: GITHUB_URL, label: "GitHub" },
+                  { href: REPO_URL, label: "GitHub" },
                 ].map((link) =>
                   link.href.startsWith("/") ? (
                     <Link

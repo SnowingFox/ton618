@@ -6,8 +6,8 @@ icon: Database
 
 Attachments, portable checkpoints and Captain Drive share one content-addressed storage interface. The default provider is local files. Set `TON618_STORAGE_DRIVER=s3` for Cloudflare R2, AWS S3 or another S3-compatible service.
 
-<Screenshot src="storage-fl20-light.webp" alt="The Admin Overview showing healthy local object storage and storage metrics" caption="Admin Overview reports the active provider and its health." />
-<Screenshot src="storage-fl20-dark.webp" alt="The Admin Overview in dark mode showing healthy local object storage and storage metrics" caption="The same storage health view in dark mode." />
+<Screenshot src="storage-fl20-light.webp" alt="Settings, Diagnostics: Object Storage on the local filesystem is healthy" caption="The active provider and its health." />
+<Screenshot src="storage-fl20-dark.webp" alt="Settings, Diagnostics in dark mode, with healthy object storage" caption="The same page in dark mode." />
 
 ## Local storage
 
@@ -60,7 +60,7 @@ ton618-server storage migrate \
   --concurrency 4
 ```
 
-Use `--dry-run` to plan, `--prefix` to scope keys and `--delete-source` only after a verified transfer. The Admin Overview and Settings diagnostics show the provider and latest health result.
+Use `--dry-run` to plan, `--prefix` to scope keys and `--delete-source` only after a verified transfer. **Settings → Diagnostics** shows the provider and its latest health result under **Object Storage**.
 
 ## Cost and caching
 

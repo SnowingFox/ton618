@@ -8,27 +8,33 @@ A **project** groups threads, [Issues](/docs/agent/issues) and defaults for work
 
 ## Adding a project
 
-Open **Projects → New project** or use **+** beside a project group in the sidebar. Choose where the project lives: a **GitHub repository**, a **Folder on a machine**, or an **Empty project**. A self-hosted server that [works without GitHub](/docs/get-started/self-host#core) has no GitHub row.
+1. Open **Projects** and select **+**, or choose **New project** in the project menu of the home screen.
+2. Choose [who it is for](#personal-or-workspace): **Personal** or **Workspace**.
+3. Choose where it lives: a **GitHub repository**, a **Folder on a machine**, or an **Empty project**.
+4. Check the name and the branch, and select **Create**.
+
+A folder and an empty project can only be personal. A self-hosted server that [works without GitHub](/docs/get-started/self-host#core) has no GitHub row.
 
 <Screenshot src="projects.webp" alt="The Projects page as a workspace owner sees it: your projects, workspace projects, and that members have projects" />
 
 ### Personal or workspace
 
-Choose at the bottom of **New project** who the project is for:
+The first step of **New project** asks who the project is for:
 
-- **Personal** (the default): only you can open it. Workspace owners and admins see that you have it, as described below. With a [Git address](#git-address) that works it can run in Cloud and on all of your devices. A [folder](#folders) is always personal.
+- **Personal**: only you can open it. Workspace owners and admins see that you have it, as described below. With a [Git address](#git-address) that works it can run in Cloud and on all of your devices. A [folder](#folders) is always personal.
 - **Workspace**: everyone in the workspace sees it and can work in it.
 
-The Projects page shows them apart, as **Your projects** and **Workspace projects**. Select a project for its drawer, with where it runs, who sees it and the way to its settings. Its **⋯** has the same actions.
+The Projects page shows them apart, as **Your projects** and **Workspace projects**. Select a project for its drawer, with where it runs, who sees it and the way to its settings. Its **⋯** has **Open project**, **New thread**, **Pin**, **Add a machine**, **Dev environment** and **Settings**.
+
+Where you pick a project, for a thread, a captain or a Workstream, each one is marked **Personal** or **Workspace**. One that can't run there is greyed out, with an **i** that says why.
 
 Workspace owners and admins also see **Members' projects**: that a member has a personal project, with its name, person, source, device and when it was last used. They can't open or change it, and they don't see its threads, files, issues or variables.
 
 ### GitHub repository
 
-Choose **GitHub repository** to browse the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use: your own first, then the last pushed. Search by name, or paste the address of a repository, also of a public one that isn't in the list. Select it, check the suggested name, location and branch, and select **Create**. You don't need a device for it. Choose Cloud or a device when you start a thread.
+Choose **GitHub repository** to browse the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use: your own first, then the last pushed. Search by name, or paste the address of a repository, also of a public one that isn't in the list. Select it, check the suggested name and branch, and select **Create**. You don't need a device for it, and nothing is cloned yet. Choose Cloud or a device when you start a thread; the repository is cloned there then.
 
 - When the row says **Connect** or **Add repositories**, it opens the GitHub page of your settings. Connect your account there, or install the ton618 GitHub App and choose the repositories it may use.
-- On a server without Cloud, the repository is cloned on one of your own computers. If none of them is online, you choose the computer.
 
 <Screenshot src="project-github.webp" alt="New project from a GitHub repository: the repositories the connected account can use, newest push first" />
 
@@ -40,7 +46,7 @@ Choose one of your own computers and browse to an existing Git checkout. You can
 
 ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved.
 
-Before you create the project, the dialog shows where it can run. If the folder has no remote, or your account can't reach it, the project is a [folder on one computer](#folders): only you see it, and it runs only there. You can add one on a computer you own, not on one that somebody shares with you.
+Before you create the project, **Runs on** shows where it can run. If the folder has no remote, or your account can't reach it, the project is a [folder on one computer](#folders): only you see it, and it runs only there. You can add one on a computer you own, not on one that somebody shares with you.
 
 ### Empty project
 
@@ -74,7 +80,7 @@ One project can hold up to **10 folders**, for work that spans repositories (a w
 
 Every agent's brief also lists them with absolute paths, for example *This project has 3 folders: web (primary, cwd), api, docs*, and says which folders are not on the current machine. The extra folders are used in place, not in worktrees, so changes there are visible to other threads at once.
 
-**The Folders card.** The project page's **Folders** card lists each folder with its path, its git branch when it is a repository, and a *Primary* mark. Its **⋯** has **Make primary** and **Remove from project** (files stay). Each folder has its own Git address, so making another folder primary also changes the repository that Cloud clones. **+ Add folder** opens the folder browser with room for the folders the project has left; it is disabled at 10. On a project that lives on [several machines](#several-machines), each folder shows its path per machine, and a folder that isn't on a machine shows *Not on &lt;machine&gt;* with **Locate** to pick it there.
+**The Folders card.** The **Folders** card on the project page lists each folder with its path, its git branch when it is a repository, and a *Primary* mark. Its **⋯** has **Make primary** and **Remove from project** (files stay). Each folder has its own Git address, so making another folder primary also changes the repository that Cloud clones. **+ Add folder** opens the folder browser with room for the folders the project has left; it is disabled at 10. On a project that lives on [several machines](#several-machines), each folder shows its path per machine, and a folder that isn't on a machine shows *Not on &lt;machine&gt;* with **Locate** to pick it there.
 
 A single-folder project looks and works exactly as before; its Folders card has one row.
 
@@ -87,7 +93,7 @@ ton projects folders remove stack docs         # files stay
 
 ## Several machines
 
-A project with a [Git address](#git-address) can also live on more than one of your machines: **Projects → ▸ → Add a machine** records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
+A project with a [Git address](#git-address) can also live on more than one of your machines: **Add a machine**, in the project's drawer or its **⋯**, records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
 
 A thread with a project only starts in that project's folder. A [folder](#folders) runs only on its own computer. A thread also doesn't start when the folder is missing or isn't in a Git repository (a subfolder of a repository is fine). Threads without a project start in the device's default folder.
 
@@ -104,7 +110,7 @@ When ton618 clones a project's repository onto one of your own devices (a paired
 - `<owner>/<repo>` comes from the repository's remote (`github.com/acme/web` → `acme/web`). A remote without an owner uses the project name.
 - `~` means the home directory **on the device**, so on Windows (WSL) it is your Linux home.
 - A **Folder** project (a directory you picked) stays exactly where it is; ton618 never clones or moves it.
-- Cloud machines keep their checkouts in `/workspace/<name>`.
+- Cloud sandboxes keep their checkouts in `/workspace/<name>`.
 
 **Existing checkouts are kept.** If a device already has the project's repository at its older location (`~/<name>`), ton618 keeps using it there and records the path, rather than cloning again. Nothing is moved, and your branches, stashes and uncommitted work stay as they are. Only new clones go to the workbench. To move an old checkout yourself, move the folder and then the thread worktrees with `git worktree repair`.
 
@@ -123,13 +129,15 @@ In the cloud, when the Git host doesn't answer, the turn waits for up to five mi
 
 **Start without code** lets a cloud thread run although its repository can't be cloned. In a captain, a Workstream and their crew only the owner can choose it. The thread then shows **Get the code**: the next message checks access again and clones the repository. Files the agent made before stay where they are, and the thread says where. They aren't pushed until you move them into the repository.
 
+**Start without local work** does the same when a thread was to [bring work from your computer](/docs/workspace/machines#bring-local-work) and it didn't arrive.
+
 A new thread whose repository is still cloning shows the same line on its own until you send a message.
 
 The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. A private GitHub repository is cloned with a short-lived token of the person who starts the thread, for that repository only.
 
 ## Project page
 
-The project page has tabs for the **README**, the project's **Threads**, recent **Commits**, a **Files** browser and the **Dev environment**, plus uncommitted changes on the default branch. The gear opens settings.
+The project page has tabs for the **README**, the project's **Threads**, recent **Commits**, a **Files** browser, the **Dev environment** and **Settings**. A dot beside the branch means that its folder has uncommitted changes.
 
 ## Settings
 
@@ -151,7 +159,7 @@ An existing project is never changed on its own. When the folder has a remote th
 
 Only you can open a [personal project](#personal-or-workspace) and see its threads, issues and automations. Its threads are always private, so a workspace that doesn't allow private threads has no personal projects.
 
-**Share with the workspace**, in the project's drawer or under **Settings → Access**, makes it a workspace project. Everyone sees it then, and you can't make it personal again for now. The threads you already have in it stay private.
+**Share with the workspace**, in the project's drawer or in its **Settings**, makes it a workspace project. Everyone sees it then, and you can't make it personal again for now. The threads you already have in it stay private.
 
 You don't need to be an admin to share a personal project, to change its Git address or to delete it. If you leave the workspace, nobody there sees the project any more, and your folder stays on your computer. An Issue prefix it uses stays taken.
 
@@ -178,7 +186,7 @@ Folder projects that everyone in a workspace could see became personal, unless s
 
 ### Setup script
 
-An optional shell command run when a new worktree is initialized, for example `bun install`. For cloud machines, use the richer [environment](/docs/workspace/environments) instead.
+An optional shell command run when a new worktree is initialized, for example `bun install`. For Cloud, use the [environment](/docs/workspace/environments) instead.
 
 ### Deleting a project
 

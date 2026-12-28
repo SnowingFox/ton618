@@ -12,7 +12,7 @@ A thread that runs in the cloud gets its own sandbox: created on its first cloud
 Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended or paused when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project's snapshots
 
 ```bash
-ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot] [...args] [options]
+ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot|size] [...args] [options]
 ```
 
 Aliases: `sandbox`, `sandboxes`.
@@ -29,6 +29,7 @@ Aliases: `sandbox`, `sandboxes`.
 | `ton cloud logs <sbx_id\|req_id\|TH-n> [-f] [--level warn]` | The sandbox's logs; -f keeps printing until it ends |
 | `ton cloud snapshot [<project>] [--branch <b>]` | A project's snapshots per branch: status, commit, last used, expiry, build log tail |
 | `ton cloud snapshot rebuild [<project>] [--branch <b>]` | Rebuild a branch's snapshot (default: the default branch) |
+| `ton cloud size [--set <id>]` | The sizes and the workspace's default; owners and admins can change it |
 
 **Flags**
 

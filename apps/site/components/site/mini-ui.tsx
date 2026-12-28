@@ -156,10 +156,10 @@ export function MiniDiff({
 /** A "needs you" gate: what is blocked, on whom, and the two quick answers. */
 export function MiniNeedsYou({
   code = "TON-12",
-  title = "Merge the billing migration",
+  title = "Merge the billing migration?",
   detail = "Crew finished, checks green",
-  primary = "Approve",
-  secondary = "Reply",
+  primary = "Merge",
+  secondary = "Not yet",
   className,
 }: {
   code?: string
@@ -205,7 +205,7 @@ const HARNESS_LOGO = {
 
 /** A Captain's crew: thread rows with state, harness and branch. */
 export function MiniCrewList({
-  captain = "Release Bot",
+  captain = "Release",
   rows,
   className,
 }: {
@@ -264,7 +264,7 @@ export type MachineRow = {
 
 const MACHINE_ICON = { local: Laptop, ssh: Server, cloud: Cloud } as const
 
-/** The Machines list: where threads run and what each one is doing. */
+/** The Devices list: where threads run and what each one is doing. */
 export function MiniMachines({
   rows,
   className,
@@ -300,7 +300,7 @@ export function MiniMachines({
               ) : (
                 <span className="size-[6px] bg-faint/60" />
               )}
-              {m.state === "busy" ? "2 threads" : m.state === "online" ? "Online" : "Asleep"}
+              {m.state === "busy" ? "2 threads" : m.state === "online" ? "Online" : "Sleeping"}
             </span>
           </div>
         )
@@ -346,8 +346,8 @@ export function MiniPlan({ className }: { className?: string }) {
 /** Subagent cards as they appear in a transcript. */
 export function MiniSubagents({ className }: { className?: string }) {
   const cards = [
-    { type: "Explore", brief: "Map every caller of chargeCard", tokens: "41.2k", time: "1m 08s", state: "done" as const },
-    { type: "Explore", brief: "Find webhook retries in billing/", tokens: "18.9k", time: "0m 52s", state: "working" as const },
+    { type: "Explore", brief: "Map every caller of chargeCard", tokens: "41.2k", time: "1m 8s", state: "done" as const },
+    { type: "Explore", brief: "Find webhook retries in billing/", tokens: "18.9k", time: "52s", state: "working" as const },
   ]
   return (
     <div className={cn("flex flex-col gap-2", className)}>
@@ -379,13 +379,12 @@ export function MiniSubagents({ className }: { className?: string }) {
 /** The Fleet board's state counters. */
 export function MiniFleet({ className }: { className?: string }) {
   const counts = [
-    { label: "Needs you", n: 3, state: "needs" as const },
     { label: "Working", n: 7, state: "working" as const },
     { label: "Waiting", n: 2, state: "waiting" as const },
     { label: "Idle", n: 12, state: "idle" as const },
   ]
   return (
-    <Panel className={cn("grid grid-cols-2 gap-px overflow-hidden bg-border p-0", className)}>
+    <Panel className={cn("grid grid-cols-3 gap-px overflow-hidden bg-border p-0", className)}>
       {counts.map((c) => (
         <div key={c.label} className="bg-background px-3.5 py-3 dark:bg-card">
           <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
@@ -556,8 +555,8 @@ export function MiniBrowser({ className }: { className?: string }) {
 export function MiniModelPicker({ className }: { className?: string }) {
   const rows = [
     { name: "Claude Opus 5.5", src: "Claude subscription", quota: 0.62 },
-    { name: "GPT-5.4", src: "Codex subscription", quota: 0.28 },
-    { name: "Sonnet 5.5", src: "Your API key", quota: null },
+    { name: "GPT-6.2 Sol", src: "Codex subscription", quota: 0.28 },
+    { name: "DeepSeek V4.1 Flash 1214", src: "Official", quota: null },
   ]
   return (
     <Panel className={cn("p-1.5", className)}>
@@ -650,7 +649,7 @@ export function MiniGitHubComment({ className }: { className?: string }) {
         </p>
         <div className="flex items-center gap-2 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] text-muted-foreground">
           <Ton618Mark size={14} />
-          Picked up by <span className="font-medium text-foreground">Web Bot</span>
+          Picked up by <span className="font-medium text-foreground">Web</span>
           <span className="ml-auto font-mono text-[11px] text-faint">TON-52</span>
         </div>
       </div>
@@ -658,7 +657,7 @@ export function MiniGitHubComment({ className }: { className?: string }) {
   )
 }
 
-/** A phone frame around a tiny Fleet view. */
+/** A phone frame around a tiny Issues view. */
 export function MiniPhone({ className }: { className?: string }) {
   return (
     <div
@@ -670,12 +669,12 @@ export function MiniPhone({ className }: { className?: string }) {
       <div className="relative overflow-hidden rounded-[23px] bg-surface px-3 pt-7 pb-4">
         <span className="absolute top-2 left-1/2 h-4 w-16 -translate-x-1/2 rounded-full bg-foreground" />
         <p className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
-          <Ton618Mark size={12} /> Fleet
+          <Ton618Mark size={12} /> Issues
         </p>
         <MiniNeedsYou
           className="mt-2 px-2.5 py-2 text-[11px] [&_p]:text-[11.5px]"
           code="TON-31"
-          title="Pick A or B"
+          title="A or B?"
           detail="Onboarding copy"
           primary="A"
           secondary="B"

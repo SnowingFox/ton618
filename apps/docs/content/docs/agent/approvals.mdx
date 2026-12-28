@@ -4,7 +4,7 @@ description: How permissions work, what an approval or question gate looks like,
 icon: ShieldCheck
 ---
 
-ton618 runs agents with **Skip permissions** by default: commands and edits run without prompting, so a fleet of threads can work unattended. You stay in control through isolation (worktrees, cloud machines), [plan mode](/docs/agent/plan-mode), and three kinds of **gates** that pause a thread until a human decides.
+ton618 runs agents with **Skip permissions** by default: commands and edits run without prompting, so a fleet of threads can work unattended. You stay in control through isolation (worktrees, Cloud sandboxes), [plan mode](/docs/agent/plan-mode), and three kinds of **gates** that pause a thread until a human decides.
 
 ## Permission modes
 
@@ -18,6 +18,8 @@ Older per-tool modes (*Ask*, *Accept edits*, *Auto*) were folded into Skip permi
 ## Approvals
 
 An **approval** appears when a harness still asks for permission, for example in plan mode, or when a local Claude Code settings file downgrades the bypass. The thread moves to `awaiting_approval` and the tray above the composer shows the tool call with **Deny**, **Allow for session** and **Allow**. When the cause is a downgraded setting, the tray offers **Enable Skip Permissions** to fix it.
+
+When a computer doesn't allow it at all, the turn doesn't run and the thread says **Skip permissions is off on this computer**. **Turn on** changes the Claude settings there and sends your message again.
 
 <Screenshot src="approval.webp" alt="The approval tray for a Bash command with Deny, Allow for session, Allow and Enable Skip Permissions" />
 
@@ -41,4 +43,4 @@ ton threads answer abe88bb5 <questionId> --skip
 
 ## Gates need a human
 
-Approvals, questions and plans must be decided by a person (a signed-in user, the local owner or an API key), never by an agent: the server refuses those decisions from turn tokens with *approvals, plans and questions need a human*. A captain that sees its crew blocked escalates to you instead of answering for you; the blocked thread shows under **Needs you** on the [Fleet](/docs/agent/fleet) board and on its captain's card.
+Approvals, questions and plans must be decided by a person (a signed-in user, the local owner or an API key), never by an agent: the server refuses those decisions from turn tokens with *approvals, plans and questions need a human*. A captain that sees its crew blocked escalates to you instead of answering for you; the blocked thread shows under **Waiting** on the [Fleet](/docs/agent/fleet) board, and its captain shows **Needs you**.

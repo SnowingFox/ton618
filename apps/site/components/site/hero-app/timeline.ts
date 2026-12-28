@@ -123,6 +123,11 @@ export function crewStatus(c: Crew, t: number): CrewStatus {
   return "running"
 }
 
+/** TH-42 waits for the captain's answer. */
+export const askingAt = (t: number) => t >= T.askAt && t < T.answerAt
+/** How many questions wait for you: the crew's, then whether to merge. */
+export const needsAt = (t: number) => (askingAt(t) ? 1 : 0) + (t >= T.card && t < T.landed ? 1 : 0)
+
 export function crewStep(c: Crew, t: number): { index: number; label: string } {
   let index = 0
   c.steps.forEach(([at], i) => {

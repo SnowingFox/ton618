@@ -59,7 +59,7 @@ When a one-time outcome reaches its target, the captain writes an acceptance rep
 ton outcomes propose --metric 'PR required-CI p90' --unit min \
   --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily \
   --budget-tiers '20:Pilot,60:Full:suggested,150:Extended' \
-  --machine cloud:medium --proof 'p90 over 14 days, n>=30'
+  --machine cloud:large --proof 'p90 over 14 days, n>=30'
 # Approve it on the card, in the web or the desktop app. Then:
 ton outcomes set-tasks OC-1 --task 'cache:Cache dependencies:-1.5 min:30'
 ton outcomes measure OC-1 4.8 --note 'p90 over 14 days, 48 required runs'

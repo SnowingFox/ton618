@@ -9,7 +9,7 @@ icon: KeyRound
 A workspace **API key** (`ton_sk_…`) lets a script, a CI job or another tool use the ton618 API or the model gateway. Create them in **Settings → API keys** or with the CLI:
 
 ```bash
-ton api-keys create ci --scope gateway,threads --expires-days 30
+ton api-keys create ci --scope gateway,threads,read --expires-days 30
 ton api-keys create ci --json | jq -r .secret     # capture only the secret
 ton api-keys list
 ton api-keys revoke ci --yes
@@ -27,11 +27,13 @@ curl -H "Authorization: Bearer ton_sk_…" https://your-host/api/fleet/summary
 | Scope | Allows |
 | --- | --- |
 | `gateway` (default) | The official model gateway, `/gateway/official/v1/*` |
-| `threads` | Create, send to and read threads |
-| `machines` | Machine lifecycle |
-| `read` | Read-only API |
+| `threads` | Start threads and send messages; change captains, issues, plans, files in Drive and automations |
+| `machines` | Change devices and project environments |
+| `read` | Read everything the key's person can read. A key that has only `threads` can't list or read threads, so most scripts need both |
 | `admin` | The admin and observability API (`ton admin`) |
 | `*` | Everything |
+
+Some decisions need a person in the app and are refused to every key. See [Security](/docs/account/security#only-in-the-app).
 
 Only admins can create `admin` or `*` keys. A key belongs to the user who created it unless created with `--service`, which makes a service key not tied to a person. Keys can expire (`--expires-days`); the list shows each key's prefix, scopes, state, last use and expiry.
 

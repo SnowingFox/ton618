@@ -1,6 +1,12 @@
+/** The repository. Every link on the site uses this address. */
+export const REPO_URL = "https://github.com/universeio/ton618"
+/**
+ * The repository's earlier address, which GitHub redirects. Only lib/download-url.ts uses it: the server's
+ * release links (DefaultDesktopReleaseRepo) still carry it, and other addresses are refused there.
+ */
 export const GITHUB_URL = "https://github.com/SnowingFox/ton618"
-export const RELEASES_URL = `${GITHUB_URL}/releases`
-export const LATEST_RELEASE_URL = `${GITHUB_URL}/releases/latest`
+export const RELEASES_URL = `${REPO_URL}/releases`
+export const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`
 
 /**
  * The download buttons ask the server on this same origin (GET /api/desktop/download, TON-190)
@@ -10,10 +16,10 @@ export const LATEST_RELEASE_URL = `${GITHUB_URL}/releases/latest`
 export const DESKTOP_DOWNLOAD_API = "/api/desktop/download"
 
 export type MacArch = "arm64" | "x64"
-export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`
-export const ISSUES_URL = `${GITHUB_URL}/issues`
+export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`
+export const ISSUES_URL = `${REPO_URL}/issues`
 /** Placeholder until the site has its own changelog page. */
-export const CHANGELOG_URL = `${GITHUB_URL}/blob/main/CHANGELOG.md`
+export const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`
 
 /**
  * The docs site lives on its own domain (apps/docs, Fumadocs, served under /docs there).
@@ -54,11 +60,11 @@ export const FEATURES: readonly FeatureLink[] = [
   { id: "fleet", label: "Fleet", blurb: "Every thread, sorted by state" },
   { id: "issues", label: "Native issues", blurb: "A tracker agents can update" },
   { id: "pull-requests", label: "PRs & stacked diffs", blurb: "Review, open, restack" },
-  { id: "machines", label: "Machines", blurb: "Cloud, SSH and your devices" },
+  { id: "machines", label: "Devices & Cloud", blurb: "Your computers, SSH, sandboxes" },
   { id: "browser", label: "Embedded browser", blurb: "Agents click through your app" },
-  { id: "models", label: "Models & routes", blurb: "Subscriptions, keys, gateways" },
-  { id: "connectors", label: "Connectors", blurb: "GitHub, Lark and MCP" },
-  { id: "cli", label: "ton CLI", blurb: "Everything, scriptable" },
+  { id: "models", label: "Models & routes", blurb: "Subscriptions, keys, Official" },
+  { id: "connectors", label: "Connectors", blurb: "Lark, GitHub and MCP" },
+  { id: "cli", label: "ton CLI", blurb: "For scripts and for agents" },
   { id: "apps", label: "Desktop & phone", blurb: "Desktop, web and phone" },
 ] as const
 
@@ -66,7 +72,7 @@ export const FEATURES: readonly FeatureLink[] = [
 export const FEATURE_PAGES = [
   { slug: "threads", label: "Threads", blurb: "Plan, steer and review one agent's work" },
   { slug: "captains", label: "Captains & crew", blurb: "A lead agent runs the crew for you" },
-  { slug: "machines", label: "Machines", blurb: "Laptop, SSH devboxes and cloud" },
+  { slug: "machines", label: "Devices & Cloud", blurb: "Your computers, SSH hosts and sandboxes" },
 ] as const
 
 export type FeaturePageSlug = (typeof FEATURE_PAGES)[number]["slug"]

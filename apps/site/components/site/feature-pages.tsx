@@ -1,5 +1,4 @@
 import {
-  MiniBrowser,
   MiniBubble,
   MiniComposer,
   MiniCrewList,
@@ -43,7 +42,7 @@ export type FeaturePage = {
 
 const CREW = [
   { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12", state: "done" as const, harness: "claude" as const },
-  { title: "Backfill billing events", meta: "GPT-5.4 · TON-13", state: "working" as const, harness: "codex" as const },
+  { title: "Backfill billing events", meta: "GPT-6.2 Sol · TON-13", state: "working" as const, harness: "codex" as const },
   { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14", state: "working" as const, harness: "claude" as const },
 ]
 
@@ -94,7 +93,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
             mock: (
               <div className="flex w-full max-w-[360px] flex-col items-end gap-3">
                 <MiniBubble>Skip the UI tests for now</MiniBubble>
-                <MiniComposer className="w-full" placeholder="Send without interrupting" />
+                <MiniComposer className="w-full" placeholder="Steer without interrupting" />
               </div>
             ),
           },
@@ -142,8 +141,8 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
     eyebrow: "Captains & crew",
     title: "A lead agent runs the crew for you.",
     lede: {
-      strong: "Give a Captain a goal.",
-      rest: "It splits the work into crew threads on any agent or machine, checks what they hand back, and only brings you what needs you.",
+      strong: "Give a captain a goal.",
+      rest: "It splits the work into crew threads, checks what they hand back, and asks you when a decision is yours.",
     },
     description:
       "Captains in TON 618: a long-lived lead agent with its own soul and memory that runs crew threads, tracks issues and PRs, and escalates only what needs you.",
@@ -169,16 +168,16 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       {
         id: "needs-you",
         title: "Only what needs you",
-        body: "When the Captain is blocked on you, it sets the issue to needs_you and says exactly what it needs.",
+        body: "When the captain needs a decision, it asks a question on the issue and sets it to needs_you.",
         cards: [
           {
             title: "Needs you, not noise",
-            body: "Decisions, approvals and merges rise to the top. Everything else keeps moving.",
+            body: "The Needs you button above the message box collects the open questions of the whole crew.",
             mock: <MiniNeedsYou className="w-full max-w-[320px]" />,
           },
           {
             title: "The whole fleet on one board",
-            body: "Every thread grouped by what it needs: needs you, working, waiting and idle.",
+            body: "Every thread grouped by state: working, waiting and idle.",
             mock: <MiniFleet className="w-full max-w-[320px]" />,
           },
         ],
@@ -186,11 +185,11 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       {
         id: "anywhere",
         title: "Steer from anywhere",
-        body: "Message a Captain from the app, from Lark, from your phone's browser or from a shell.",
+        body: "Write from the app, from Lark, from your phone's browser or from a shell.",
         cards: [
           {
             title: "From Lark",
-            body: "A direct chat or a group @-mention reaches the Captain's thread, and it answers in the same chat.",
+            body: "Under Captains → Connectors, a bot gets an agent of its own. It answers direct messages and group @-mentions in the same chat.",
             mock: <MiniLarkChat className="w-full max-w-[360px]" />,
           },
           {
@@ -203,7 +202,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       {
         id: "lasting",
         title: "Built to last",
-        body: "A Captain keeps a home folder that every turn reads, so it remembers how you like to work.",
+        body: "A captain keeps a home folder and a memory, so it remembers how you like to work.",
         cards: [
           {
             title: "A home folder",
@@ -212,23 +211,23 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ls ~/.ton618/bots/release-bot-8ae5/" },
+                  { cmd: "ls ~/.ton618/bots/release-8ae5/" },
                   { out: "CREW.md  MEMORY.md  NOTES.md  SOUL.md" },
-                  { cmd: "ton bot crew-rules --set-file ./CREW.md" },
-                  { out: "updated crew rules", dim: true },
+                  { cmd: "ton bot crew-rules --set-file CREW.md" },
+                  { out: "Saved CREW.md (412 bytes)", dim: true },
                 ]}
               />
             ),
           },
           {
-            title: "Crew on any machine",
-            body: "Crew inherit the Captain's machine, model and project unless you pin them.",
+            title: "Choose where crew run",
+            body: "The captain's settings hold the place, the agent and the model for new crew.",
             mock: (
               <MiniMachines
                 className="w-full max-w-[380px]"
                 rows={[
-                  { name: "devbox-cn-2", kind: "ssh", detail: "3 crew threads", state: "busy" },
-                  { name: "api (large)", kind: "cloud", detail: "Docker · 1 crew thread", state: "online" },
+                  { name: "build-box", kind: "ssh", detail: "2 crew threads", state: "busy" },
+                  { name: "Cloud sandbox", kind: "cloud", detail: "Large · 1 crew thread", state: "online" },
                 ]}
               />
             ),
@@ -240,43 +239,43 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
 
   machines: {
     slug: "machines",
-    eyebrow: "Machines",
-    title: "Agents run where the code is.",
+    eyebrow: "Devices & Cloud",
+    title: "Agents run where you choose.",
     lede: {
-      strong: "Your laptop, an SSH devbox, a paired computer or a cloud machine.",
-      rest: "Every thread works the same on each, and cloud machines sleep when idle and wake on the next message.",
+      strong: "Your own computer, an SSH host or a Cloud sandbox.",
+      rest: "You pick the place for each thread. A sandbox pauses when it is idle and wakes with the next message.",
     },
     description:
-      "Machines in TON 618: your own computer, SSH devboxes, paired devices and cloud machines that sleep when idle, wake on the next message and keep checkpoints.",
+      "Where agents run in TON 618: your own computers, SSH hosts with their own key, and Cloud sandboxes that pause when idle and wake with the next message.",
     docs: "workspace/machines",
     sections: [
       {
         id: "where",
-        title: "Your hardware or ours",
-        body: "Pick the machine per thread, or let a Captain place all its crew on one.",
+        title: "Your computer or Cloud",
+        body: "Pick the place per thread, and tell a captain where its crew should run.",
         cards: [
           {
             title: "Your own computers",
-            body: "Pair any computer with ton618-daemon and an approval code. SSH hosts come from ~/.ssh/config.",
+            body: "Add a Mac or a Linux computer with the desktop app or one command. An SSH host needs its address and a key, and the server connects to it.",
             mock: (
               <MiniMachines
                 className="w-full max-w-[380px]"
                 rows={[
-                  { name: "MacBook Pro", kind: "local", detail: "This device · 3 repos", state: "busy" },
-                  { name: "devbox-cn-2", kind: "ssh", detail: "SSH · ControlMaster · Kerberos", state: "online" },
+                  { name: "MacBook Pro", kind: "local", detail: "This computer", state: "busy" },
+                  { name: "build-box", kind: "ssh", detail: "SSH · dev@build.example.com", state: "online" },
                 ]}
               />
             ),
           },
           {
-            title: "Cloud machines",
-            body: "Linux containers on Docker or Cloudflare, set up from the project's environment and prebuilt snapshots.",
+            title: "Cloud sandboxes",
+            body: "A Cloud thread gets a Linux sandbox with your repository. The project's .ton618/setup.json says how it gets ready.",
             mock: (
               <MiniMachines
                 className="w-full max-w-[380px]"
                 rows={[
-                  { name: "api (large)", kind: "cloud", detail: "Docker · snapshot v12", state: "online" },
-                  { name: "web (medium)", kind: "cloud", detail: "Cloudflare · checkpoint 4m ago", state: "sleeping" },
+                  { name: "Rate-limit the public API", kind: "cloud", detail: "Large · 4 vCPU · 8 GB", state: "online" },
+                  { name: "Retry failed webhooks", kind: "cloud", detail: "Large · 4 vCPU · 8 GB", state: "sleeping" },
                 ]}
               />
             ),
@@ -285,35 +284,35 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       },
       {
         id: "sleep",
-        title: "Asleep costs nothing",
-        body: "Cloud machines checkpoint and stop when idle, then wake automatically when a thread gets a message.",
+        title: "Paused when idle",
+        body: "A sandbox pauses when nothing runs in it. Paused time costs nothing.",
         cards: [
           {
             title: "Wake on the next message",
-            body: "Send to a thread on a sleeping machine and the turn starts once it's ready. Or hold it awake for a few hours.",
+            body: "Send a message to the thread and its sandbox wakes. You can also keep it up for longer.",
             mock: (
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ton machines wake api --wait" },
-                  { out: "api  waking… ready in 9s" },
-                  { cmd: "ton machines keep-awake api --hours 2" },
-                  { out: "held awake until 18:40", dim: true },
+                  { cmd: "ton cloud wake TH-12" },
+                  { out: "Sandbox sbx_7f2 is awake." },
+                  { cmd: "ton cloud extend TH-12 --minutes 90" },
+                  { out: "Sandbox sbx_7f2 stays up for 90m.", dim: true },
                 ]}
               />
             ),
           },
           {
-            title: "Portable checkpoints",
-            body: "The branch, unpushed commits, diffs, untracked files and session history, taken before every sleep.",
+            title: "Work goes to your branch",
+            body: "Before a pause, uncommitted work is committed to the thread's branch and pushed. Files that look like secrets are left out and named.",
             mock: (
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ton machines checkpoint api" },
-                  { out: "ckpt_7f2  branch ton/ton-12  +2 commits  38 MB" },
-                  { cmd: "ton machines restore api ckpt_7f2" },
-                  { out: "restoring on a fresh instance…", dim: true },
+                  { cmd: "ton cloud show TH-12" },
+                  { out: "Sandbox sbx_7f2 (thread TH-12)" },
+                  { out: "  state:  paused" },
+                  { out: "  size:   large  4 vCPU, 8 GiB, 40 GiB" },
                 ]}
               />
             ),
@@ -321,19 +320,28 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
         ],
       },
       {
-        id: "safe",
-        title: "Keys stay home",
-        body: "Machines never hold provider keys or GitHub tokens. Model calls route through the gateway on the control plane.",
+        id: "control",
+        title: "Under your control",
+        body: "API keys stay on the server. If you run your own server, you also choose where the sandboxes run.",
         cards: [
           {
-            title: "Your models, anywhere",
-            body: "Subscriptions, your own API keys or the official gateway, the same picker on every machine.",
+            title: "Models in each place",
+            body: "Your subscriptions work on your own computer. API keys and Official models also work in Cloud, where the agent gets a token for its turn instead of the key.",
             mock: <MiniModelPicker className="w-full max-w-[360px]" />,
           },
           {
-            title: "A browser it can drive",
-            body: "Threads on any machine can drive the desktop app's embedded Chromium with ton browser.",
-            mock: <MiniBrowser className="w-full max-w-[340px]" />,
+            title: "Your own infrastructure",
+            body: "Your server can use an E2B-compatible service, or any service that answers our open HTTP protocol. The repository has a provider for Docker.",
+            mock: (
+              <MiniTerminal
+                className="w-full max-w-[380px]"
+                lines={[
+                  { cmd: "cd sandbox/docker-provider" },
+                  { cmd: "go build -o docker-provider ." },
+                  { cmd: "./docker-provider" },
+                ]}
+              />
+            ),
           },
         ],
       },
