@@ -496,3 +496,52 @@ func TestPairReResolvesAfterApprovalUnderRegistryLock(t *testing.T) {
 		t.Fatalf("desktop pairing was overwritten: %+v, err=%v", deskCfg, err)
 	}
 }
+
+func TestInstallRefusesOverwriteOfDifferentDesktopServerOnPinnedConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TON618_DAEMON_CONFIG", "")
+	t.Setenv("TON618_SERVICE_LABEL", "")
+
+	managers := map[string]*fakeMgr{}
+	oldOpen, oldBin := openServiceManager, resolveDaemonBinary
+	openServiceManager = func(label string) (serviceManager, error) {
+		if managers[label] == nil {
+			managers[label] = &fakeMgr{label: label}
+		}
+		return managers[label], nil
+	}
+	resolveDaemonBinary = func() (string, error) { return "/fake/ton618-daemon", nil }
+	t.Cleanup(func() { openServiceManager, resolveDaemonBinary = oldOpen, oldBin })
+
+	t.Setenv("TON618_NODE_TOKEN", "tok-alpha-1")
+	if rc, _ := captureStdout(t, func() int {
+		return runInstall([]string{"--server", "https://alpha.example", "--node-id", "alpha", "--managed-by", "desktop", "--wait", "0"})
+	}); rc != 0 {
+		t.Fatalf("install alpha: %d", rc)
+	}
+	alphaPath := legacyDefaultConfigPath()
+	// Pinning Alpha's config while installing Beta must fail without touching Alpha or restarting Alpha.
+	t.Setenv("TON618_DAEMON_CONFIG", alphaPath)
+	t.Setenv("TON618_NODE_TOKEN", "tok-beta-1")
+	if rc, _ := captureStdout(t, func() int {
+		return runInstall([]string{"--server", "https://beta.example", "--node-id", "beta", "--managed-by", "desktop", "--wait", "0"})
+	}); rc == 0 {
+		t.Fatalf("expected non-zero exit when pinned config belongs to another desktop server")
+	}
+	cfg, err := loadSavedConfig(alphaPath)
+	if err != nil || cfg.Server != "https://alpha.example" || cfg.NodeID != "alpha" || managers[defaultServiceLabel].restarts != 0 {
+		t.Fatalf("alpha was modified or restarted: cfg=%+v err=%v restarts=%d", cfg, err, managers[defaultServiceLabel].restarts)
+	}
+	// Same-server renewal on the pinned config still succeeds.
+	t.Setenv("TON618_NODE_TOKEN", "tok-alpha-2")
+	if rc, _ := captureStdout(t, func() int {
+		return runInstall([]string{"--server", "https://alpha.example", "--node-id", "alpha", "--managed-by", "desktop", "--wait", "0"})
+	}); rc != 0 {
+		t.Fatalf("expected same-server renewal to succeed, got %d", rc)
+	}
+	cfg, _ = loadSavedConfig(alphaPath)
+	if cfg.Token != "tok-alpha-2" {
+		t.Fatalf("expected renewed token, got %q", cfg.Token)
+	}
+}

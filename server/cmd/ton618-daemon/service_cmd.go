@@ -575,6 +575,10 @@ func runInstall(args []string) int {
 	cfgPath := target.ConfigPath
 	label := target.Label
 	existing, loadErr := loadSavedConfig(cfgPath)
+	mgr, err := openServiceManager(label)
+	if err != nil {
+		return fatalf("install: %v", err)
+	}
 	if token != "" {
 		srv := strings.TrimRight(strings.TrimSpace(*f.server), "/")
 		// Never replace a pairing someone made with the CLI (another server on an explicit config,
@@ -582,6 +586,13 @@ func runInstall(args []string) int {
 		if loadErr == nil && existing.ManagedBy != "desktop" && (!sameServer(existing.Server, srv) || existing.NodeID != strings.TrimSpace(*nodeID)) {
 			fmt.Fprintf(os.Stderr, "ton618-daemon: this computer is already paired with %s as %s\n", existing.Server, existing.NodeID)
 			return 4
+		}
+		// Never overwrite another server's saved pairing on a pinned config path (even Desktop-owned).
+		if loadErr == nil && !sameServer(existing.Server, srv) {
+			return fatalf("install: config %s is paired with %s, not %s", cfgPath, existing.Server, srv)
+		}
+		if err := verifyServiceOwnership(mgr, daemonTarget{ConfigPath: cfgPath, Label: label, Server: srv}); err != nil {
+			return fatalf("install: %v", err)
 		}
 		saved := savedConfig{Server: srv, NodeID: strings.TrimSpace(*nodeID), Token: token, Kind: "device",
 			Name: strings.TrimSpace(*name), PairedAt: time.Now().UTC().Format(time.RFC3339), ManagedBy: strings.TrimSpace(*managedBy)}
@@ -593,10 +604,6 @@ func runInstall(args []string) int {
 		}
 	} else if loadErr != nil {
 		return fatalf("install: %v", loadErr)
-	}
-	mgr, err := openServiceManager(label)
-	if err != nil {
-		return fatalf("install: %v", err)
 	}
 	if _, code := ensureService(mgr, label, cfgPath, os.Stderr); code != 0 {
 		return code
