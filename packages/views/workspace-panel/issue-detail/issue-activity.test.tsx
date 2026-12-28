@@ -69,7 +69,7 @@ function makeEvent(id: string, overrides: Partial<IssueEvent> = {}): IssueEvent 
 }
 
 describe("Issue activity feed components", () => {
-  test("ActorAvatar and ThreadChip use the canonical square MessageSquare glyph", () => {
+  test("ActorAvatar and ThreadChip use the canonical MessageCircle glyph", () => {
     const avatarHtml = renderToStaticMarkup(
       React.createElement(ActorAvatar, {
         kind: "thread",
@@ -79,16 +79,16 @@ describe("Issue activity feed components", () => {
       }),
     );
     expect(avatarHtml).toContain('data-slot="actor-thread-glyph"');
-    expect(avatarHtml).toContain("lucide-message-square");
-    expect(avatarHtml).not.toContain("lucide-message-circle");
+    expect(avatarHtml).toContain("lucide-message-circle");
+    expect(avatarHtml).not.toContain("lucide-message-square");
     expect(avatarHtml).toContain("width:16px;height:16px");
     expect(avatarHtml).toContain("width:12px;height:12px");
 
     const chipHtml = renderToStaticMarkup(
       React.createElement(ThreadChip, { code: "TH-379", title: "Publish CLI", size: 14 }),
     );
-    expect(chipHtml).toContain("lucide-message-square");
-    expect(chipHtml).not.toContain("lucide-message-circle");
+    expect(chipHtml).toContain("lucide-message-circle");
+    expect(chipHtml).not.toContain("lucide-message-square");
   });
 
   test("single EventsRow renders one truncated caption line with clickable neutral thread chips", () => {
@@ -184,7 +184,7 @@ describe("Issue activity feed components", () => {
     );
     expect(html).toContain('data-slot="activity-comment-card"');
     expect(html).toContain('data-slot="actor-thread-glyph"');
-    expect(html).toContain("lucide-message-square");
+    expect(html).toContain("lucide-message-circle");
     expect(html).toContain('data-slot="thread-entity-chip"');
     expect(html).toContain('href="/threads/th-1"');
     expect(html).toContain("text-caption");

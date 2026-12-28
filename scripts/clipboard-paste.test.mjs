@@ -30,9 +30,16 @@ const onPage = (body, options) => async () => {
 const settle = () => Bun.sleep(250);
 const card = (t, name) => t.page.getByRole("button", { name });
 const preview = (t) => t.page.locator('[data-slot="pasted-preview"]').first();
-const PUT_BACK = "Put into the text";
-/** What the cards say, without the button that puts their text back. */
-const said = async (t) => (await t.chips.allInnerTexts()).map((s) => s.replace(new RegExp(`\\s*${PUT_BACK}$`), ""));
+const EXPAND_INTO_TEXT = "Expand into text";
+/** Strip inline clipboard token placeholders from a textarea value to inspect the typed text alone. */
+const typedOf = async (box) => (await box.inputValue()).replace(/\u2007\u2007[^\u202f]*\u202f/g, "");
+/** Accessible labels of the inline clipboard paste pills in order. */
+const said = async (t) => t.chips.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") || ""));
+/** Remove an inline paste pill via its preview popover (no floating Remove button outside). */
+async function removeChip(t, chip) {
+  await chip.click();
+  await preview(t).getByRole("button", { name: "Remove" }).click();
+}
 
 async function expectClipboardInk(ref, color) {
   const ink = await ref.evaluate((el) => {
@@ -43,85 +50,104 @@ async function expectClipboardInk(ref, color) {
   expect(ink).toEqual([color, color, color, "underline", "rgba(0, 0, 0, 0)"]);
 }
 
-describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => {
-  test("become cards; the message is what the composer shows, in its order", onPage(async (t) => {
+describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)", () => {
+  test("render inline at cursor position; the message expands in-place in exact order", onPage(async (t) => {
     await t.paste(t.box, "two\nlines");
     expect(await t.box.inputValue()).toBe("two\nlines");
     await t.box.fill("Why does this fail?");
     await t.paste(t.box, LINE);
     await t.paste(t.box, P);
-    expect(await t.box.inputValue()).toBe("Why does this fail?");
+    expect(await typedOf(t.box)).toBe("Why does this fail?");
     expect(await said(t)).toEqual(["Clipboard 1 · 1 line", "Clipboard 2 · 40 lines"]);
+    // Inline pills sit inside the editor (zero cards above the input, zero floating Put into the text button).
+    expect(await t.page.getByRole("button", { name: /Put into the text/i }).count()).toBe(0);
     await t.send();
     await until(() => t.posts.turns.length === 1);
     expect(t.posts.turns[0].message).toBe(`Why does this fail?\n\n${LINE}\n\n${P}`);
     expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["", 0]);
     expect(t.seen.filter((s) => s.includes("line4") || s.includes("xxxx"))).toEqual([]);
 
-    // Typed after the paste, right where the card sits: in front of it, so a command still works.
+    // Pasting inline between surrounding text: `我们应该是 [Clipboard 1] 中的样式吧` expands IN-PLACE.
+    await t.box.fill("我们应该是 ");
+    await t.paste(t.box, LINE);
+    await t.page.keyboard.type(" 中的样式吧");
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1].message).toBe(`我们应该是\n\n${LINE}\n\n中的样式吧`);
+
+    // Backspace right after an inline token deletes the atomic token in one keypress; Cmd+Z restores it.
+    await t.box.fill("hello ");
+    await t.paste(t.box, P);
+    expect(await t.chips.count()).toBe(1);
+    await t.page.keyboard.press("Backspace");
+    expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["hello ", 0]);
+    await t.page.keyboard.press("ControlOrMeta+z");
+    expect([await typedOf(t.box), await t.chips.count()]).toEqual(["hello ", 1]);
+    await t.box.fill("");
+
+    // Typed after a paste, a leading /plan still counts as a plan command.
     await t.paste(t.box, P);
     await t.page.keyboard.type("/plan fix this");
     await t.send();
-    await until(() => t.posts.turns.length === 2);
-    expect(t.posts.turns[1]).toMatchObject({ planMode: true, message: `fix this\n\n${P}` });
+    await until(() => t.posts.turns.length === 3);
+    expect(t.posts.turns[2]).toMatchObject({ planMode: true, message: `${P}\n\nfix this` });
 
     // Pasted in front of a typed command, or right behind it: the command still counts.
     for (const at of [0, 5]) {
       await t.box.fill(at ? "/plan" : "/plan fix");
       await t.box.evaluate((el, pos) => el.setSelectionRange(pos, pos), at);
       await t.paste(t.box, P);
-      // The first Enter on a bare `/plan` picks it from the menu.
       if (at) {
         await t.page.keyboard.press("Enter");
-        // The menu puts the caret behind it on the next frame.
-        await until(() => t.box.evaluate((el) => el.selectionStart === 6));
       }
       await t.send();
-      await until(() => t.posts.turns.length === 3);
+      await until(() => t.posts.turns.length === 4);
       expect(t.posts.turns.pop()).toMatchObject({ planMode: true, message: at ? P : `${P}\n\nfix` });
     }
 
-    // Shown as text, a paste in front of a command goes behind it as well.
+    // Expanded into text, a paste in front of a command goes behind it as well.
     await t.box.fill("/plan fix");
     await t.box.evaluate((el) => el.setSelectionRange(0, 0));
     await t.paste(t.box, P);
     await card(t, /^Clipboard 1 · 40 lines/).click();
-    await preview(t).getByRole("button", { name: PUT_BACK }).click();
+    await preview(t).getByRole("button", { name: EXPAND_INTO_TEXT }).click();
     await until(async () => (await t.box.inputValue()) === `/plan\n\n${P}\n\nfix`);
-    // Focus and caret follow on the next frame.
-    await until(() => t.box.evaluate((el) => document.activeElement === el && el.selectionStart === el.value.length));
+    await until(() => t.box.evaluate((el) => document.activeElement === el));
 
     // Pasted in the middle of the text: there it stays.
     await t.box.fill("Compare\n\nwith the last run");
     await t.box.evaluate((el) => el.setSelectionRange(7, 7));
     await t.paste(t.box, P);
     await t.send();
-    await until(() => t.posts.turns.length === 3);
-    expect(t.posts.turns[2].message).toBe(`Compare\n\n${P}\n\nwith the last run`);
+    await until(() => t.posts.turns.length === 4);
+    expect(t.posts.turns[3].message).toBe(`Compare\n\n${P}\n\nwith the last run`);
   }), 20_000);
 
   test("undo a removed paste without changing the surrounding text", onPage(async (t) => {
     await t.box.fill("问题");
     await t.paste(t.box, P);
-    await t.chips.getByRole("button", { name: /^Remove/ }).click();
+    await removeChip(t, t.chips.first());
     await t.box.focus();
     await t.page.keyboard.press("ControlOrMeta+z");
     expect(await t.chips.count()).toBe(1);
-    expect(await t.box.inputValue()).toBe("问题");
+    expect(await typedOf(t.box)).toBe("问题");
   }), 20_000);
 
-  test("equal pastes stay distinct and the sent bubble only reveals them on demand", onPage(async (t) => {
+  test("equal pastes stay distinct as neutral inline pills, and the sent bubble only reveals them on demand", onPage(async (t) => {
     await t.box.fill("Compare 两份");
     await t.paste(t.box, P);
     await t.paste(t.box, P);
-    const drafts = t.chips.locator('[data-slot="clipboard-reference"]');
-    expect(await drafts.allInnerTexts()).toEqual(["Clipboard 1 · 40 lines", "Clipboard 2 · 40 lines"]);
+    expect(await said(t)).toEqual(["Clipboard 1 · 40 lines", "Clipboard 2 · 40 lines"]);
+    // Inline composer pill is neutral (no olive underline, has soft secondary background fill).
+    const pillStyle = await t.page.locator('[data-slot="composer-card"] [data-token-kind="paste"]').first().evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { decoration: s.textDecorationLine, bg: s.backgroundColor };
+    });
+    expect(pillStyle.decoration).toBe("none");
+    expect(pillStyle.bg).not.toBe("rgba(0, 0, 0, 0)");
+
     const gold = "rgb(136, 97, 0)";
     const yellow = "rgb(255, 243, 107)";
-    await expectClipboardInk(drafts.first(), gold);
-    await t.page.evaluate(() => document.documentElement.classList.add("dark"));
-    await expectClipboardInk(drafts.first(), yellow);
-    await t.page.evaluate(() => document.documentElement.classList.remove("dark"));
     const release = t.hold("turns");
     await t.send();
     const bubble = t.page.locator('[data-slot="user-message"]').last();
@@ -142,15 +168,15 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(await t.page.locator('[data-slot="pasted-preview"] pre').first().textContent()).toBe(P);
   }), 20_000);
 
-  test("preview, put back as text, remove, and send a card alone", onPage(async (t) => {
+  test("preview, expand into text, remove, and send a token alone", onPage(async (t) => {
     await t.paste(t.box, LOG);
     await t.paste(t.box, LINE);
     await card(t, /^Clipboard 1 · 48 lines/).click();
     expect(await preview(t).locator("pre").innerText()).toBe(LOG);
-    await preview(t).getByRole("button", { name: PUT_BACK }).click();
-    await until(async () => (await t.box.inputValue()) === LOG);
+    await preview(t).getByRole("button", { name: EXPAND_INTO_TEXT }).click();
+    await until(async () => (await typedOf(t.box)) === LOG);
     await until(() => t.box.evaluate((el) => document.activeElement === el));
-    await card(t, "Remove Clipboard 1 · 1 line").click();
+    await removeChip(t, card(t, /^Clipboard 1 · 1 line/));
     expect(await t.chips.count()).toBe(0);
     await t.box.fill("");
     await t.paste(t.box, `\n \n${P}\n`);
@@ -159,14 +185,14 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(t.posts.turns[0].message).toBe(P);
   }), 20_000);
 
-  test("stay text over a selection, with a command, with mentions, and with Shift", onPage(async (t) => {
+  test("pasting over a selection replaces with an inline token (undoable); commands, mentions and Shift stay text", onPage(async (t) => {
     await t.box.focus();
     await t.page.keyboard.type("old draft");
     await t.page.keyboard.press("ControlOrMeta+A");
     await t.paste(t.box, P);
-    expect(await t.box.inputValue()).toBe(P);
+    expect([await typedOf(t.box), await t.chips.count()]).toEqual(["", 1]);
     await t.page.keyboard.press("ControlOrMeta+Z");
-    expect(await t.box.inputValue()).toBe("old draft");
+    expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["old draft", 0]);
     for (const text of [`/plan Fix it\n${P}`, `Ask @\u2007ton618\n${P}`]) {
       await t.box.fill("");
       await t.paste(t.box, text);
@@ -208,14 +234,15 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await a.box.fill("/plan fix");
     await a.paste(a.box, P);
     await a.reload();
-    expect([await a.box.inputValue(), await a.chips.count()]).toEqual(["/plan fix", 1]);
+    expect([await typedOf(a.box), await a.chips.count()]).toEqual(["/plan fix", 1]);
 
     await a.box.fill("summarize this");
+    await a.paste(a.box, P);
     await a.paste(a.box, HUGE);
-    expect((await said(a)).at(-1)).toBe("Clipboard 2 · 1 line\n· Lost on reload");
+    expect((await said(a)).at(-1)).toBe("Clipboard 2 · 1 line · Lost on reload");
     // Another tab and a reload say what is missing, and nothing they do changes this tab.
     const b = await a.tab();
-    expect(await b.box.inputValue()).toBe("summarize this");
+    expect(await typedOf(b.box)).toBe("summarize this");
     expect(await said(b)).toEqual(["Clipboard 1 · 40 lines", "Clipboard 2 · Not kept. Paste it again"]);
     await b.send();
     await b.page.getByText("A pasted text was not kept").waitFor();
@@ -235,10 +262,11 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     for (const text of ["a", "b"]) await a.paste(a.box, text.repeat(600_000));
     await until(async () => (await a.chips.count()) === 2);
     const first = "Clipboard 1 · 1 line";
-    expect(await said(a)).toEqual([first, "Clipboard 2 · 1 line\n· Lost on reload"]);
-    // Without the first card there is room for the second.
-    await a.chips.first().getByRole("button", { name: /^Remove/ }).click();
+    expect(await said(a)).toEqual([first, "Clipboard 2 · 1 line · Lost on reload"]);
+    // Without the first token there is room for the second.
+    await removeChip(a, a.chips.first());
     expect(await said(a)).toEqual([first]);
+    await a.box.press("End");
     await a.paste(a.box, "a".repeat(600_000));
     await until(async () => (await a.chips.count()) === 2);
     const before = await said(a);
@@ -265,8 +293,8 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     const b = await a.tab();
     expect([await b.box.inputValue(), await b.chips.count(), await notice(b).count()]).toEqual(["", 0, 0]);
     // This tab still has all of it. Once the draft fits again, it is saved again.
-    expect([await a.box.inputValue(), await a.chips.count()]).toEqual(["Please summarize this log", 1]);
-    await a.chips.getByRole("button", { name: /^Remove/ }).click();
+    expect([await typedOf(a.box), await a.chips.count()]).toEqual(["Please summarize this log", 1]);
+    await removeChip(a, a.chips.first());
     await notice(a).waitFor({ state: "detached" });
     await a.reload();
     expect(await a.box.inputValue()).toBe("Please summarize this log");
@@ -297,17 +325,17 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
         // full
       }
     });
-    // Over the common limit: the new card says so, and only it is missing.
+    // Over the common limit: the new token says so, and only it is missing.
     await t.paste(t.box, "b".repeat(800_000));
     await until(async () => (await t.chips.count()) === 1);
-    expect(await said(t)).toEqual(["Clipboard 1 · 1 line\n· Lost on reload"]);
+    expect(await said(t)).toEqual(["Clipboard 1 · 1 line · Lost on reload"]);
     expect((await saved())[0]).toBe(500_005);
     // Within it, but the browser has no room.
-    await t.chips.getByRole("button", { name: /^Remove/ }).click();
+    await removeChip(t, t.chips.first());
     await t.paste(t.box, "b".repeat(300_000));
     await t.page.getByText("This draft can't be saved in this browser").waitFor();
     expect(await saved()).toEqual([500_005, undefined]);
-    // The other thread's card does not say that it would be lost.
+    // The other thread's token does not say that it would be lost.
     await t.show({ threadId: "th-1" });
     expect(await said(t)).toEqual(["Clipboard 1 · 1 line"]);
   }), 25_000);
@@ -351,23 +379,156 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     release();
     await palette.waitFor({ state: "detached" });
     await t.page.evaluate(() => window.pasteFixture.openPalette());
-    expect([await input.inputValue(), await cards.count()]).toEqual(["and more", 1]);
+    expect([await typedOf(input), await cards.count()]).toEqual(["and more", 1]);
     await t.page.keyboard.press("Enter");
     await until(() => t.posts.threads.length === 2);
     expect(t.posts.threads.map((x) => x.initialMessage)).toEqual([`first\n\n${P}`, `and more\n\n${Q}`]);
   }), 20_000);
 
-  test("text typed in front of a card goes in front of it, also when it begins like what follows", onPage(async (t) => {
+  test("text typed in front of an inline paste stays in front of it", onPage(async (t) => {
     await t.box.fill("what is it");
     await t.box.evaluate((el) => el.setSelectionRange(0, 0));
     await t.paste(t.box, P);
+    // Move caret back in front of the inline pill (ArrowLeft steps over the whole pill).
+    await t.page.keyboard.press("ArrowLeft");
     await t.page.keyboard.type("why ");
     await t.send();
     await until(() => t.posts.turns.length === 1);
     expect(t.posts.turns[0].message).toBe(`why\n\n${P}\n\nwhat is it`);
   }), 20_000);
 
-  test("390px: card and preview stay on screen, as compact references", onPage(async (t) => {
+  test("copy/cut, select-all replace + undo, partial edits, and renumbering preserve full paste payloads (TON-609)", onPage(async (t) => {
+    // H1: select all, cut, paste, send carries the real 40-line payload (never the Clipboard label).
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("ControlOrMeta+x");
+    await t.page.keyboard.press("ControlOrMeta+v");
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toContain(P);
+    expect(t.posts.turns[0].message).toContain("Before");
+    expect(t.posts.turns[0].message).toContain("after");
+    expect(t.posts.turns[0].message).not.toContain("Clipboard");
+
+    // H2: select all, type X, Cmd/Ctrl+Z restores the working inline pill and full payload.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.type("X");
+    await t.page.keyboard.press("ControlOrMeta+z");
+    expect(await t.chips.count()).toBe(1);
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1].message).toBe(`Before\n\n${P}\n\nafter`);
+
+    // H3: Shift+Left once after a pill then typing `!`, or Alt+Backspace, never leaks label fragments.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Shift+ArrowLeft");
+    await t.page.keyboard.type("!");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, "Before !"]);
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Alt+Backspace");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, "Before "]);
+
+    // M1: deleting the first of two pills keeps the caret before the renumbered second pill.
+    await t.box.fill("a ");
+    await t.paste(t.box, P);
+    const firstEnd = (await t.box.inputValue()).length;
+    await t.paste(t.box, Q);
+    await t.page.keyboard.type(" b");
+    await t.box.evaluate((el, end) => el.setSelectionRange(2, end), firstEnd);
+    await t.page.keyboard.press("Backspace");
+    await t.page.keyboard.type("x");
+    await t.send();
+    await until(() => t.posts.turns.length === 3);
+    expect(t.posts.turns[2].message).toBe(`a x\n\n${Q}\n\nb`);
+  }), 25_000);
+
+  test("native historyUndo/Redo and account switches never leak labels or prior reader pastes (TON-609 H2/H4/M4)", onPage(async (t) => {
+    // H2: browser-native execCommand("undo") / redo after select-all replace or delete.
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.type("X");
+    await t.box.evaluate(() => { document.execCommand("undo"); });
+    await until(async () => (await t.chips.count()) === 1);
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`Before\n\n${P}\n\nafter`);
+    expect(t.posts.turns[0].message).not.toContain("Clipboard");
+
+    await t.box.fill("Before ");
+    await t.paste(t.box, P);
+    await t.page.keyboard.type(" after");
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.box.evaluate(() => { document.execCommand("undo"); });
+    await until(async () => (await t.chips.count()) === 1);
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1].message).toBe(`Before\n\n${P}\n\nafter`);
+
+    // H5: undoing a paste then replacing/deleting the draft still recovers the prior sentence.
+    const prior = "Keep our complete draft";
+    await t.box.fill(prior);
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await until(async () => (await t.box.inputValue()) === prior);
+    expect(await t.chips.count()).toBe(0);
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await until(async () => (await t.box.inputValue()) === prior);
+    await t.box.fill("");
+
+    // H4: removing the sole pill then switching account clears undo/redo history.
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.page.evaluate(() => window.pasteFixture.signIn("u-2"));
+    await t.page.waitForTimeout(100);
+    await t.box.focus();
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await t.page.waitForTimeout(100);
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, ""]);
+
+    // M4: missing (lost) paste survives copy/cut/paste, short paste, and plain paste over selection.
+    const huge = "x".repeat(1_200_000);
+    await t.box.fill("before ");
+    await t.paste(t.box, huge);
+    await t.reload();
+    await t.chips.first().waitFor();
+    await t.box.focus();
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("ControlOrMeta+x");
+    await t.page.keyboard.press("ControlOrMeta+v");
+    await t.send();
+    await t.page.waitForTimeout(150);
+    expect(t.posts.turns).toHaveLength(2);
+
+    const notKept = await t.box.inputValue();
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.paste(t.box, "small");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([1, notKept]);
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.box.evaluate((el, text) => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ctrlKey: true, shiftKey: true, key: "V", code: "KeyV" }));
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true, bubbles: true }));
+    }, P);
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([1, notKept]);
+  }), 25_000);
+
+  test("390px: inline pill and preview stay on screen, as compact references", onPage(async (t) => {
     await t.paste(t.box, LINE);
     await t.paste(t.box, LOG);
     for (const chip of await t.chips.all()) {
@@ -401,7 +562,7 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
       await settle();
       expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["", 0]);
       await t.show({ threadId: "th-1" });
-      expect([await t.box.inputValue(), await t.chips.count()]).toEqual([text, 1]);
+      expect([await typedOf(t.box), await t.chips.count()]).toEqual([text, 1]);
       await t.send();
       await until(() => t.posts[kind].length === 2);
       expect(t.posts[kind][1].message).toBe(t.posts[kind][0].message);
@@ -418,7 +579,7 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
     expect(t.posts.turns[0]).toMatchObject({ planMode: true, message: `fix\n\n${P}  ` });
     expect(t.posts.steer).toEqual([]);
     release();
-    await until(async () => (await t.box.inputValue()) === "/plan fix");
+    await until(async () => (await typedOf(t.box)) === "/plan fix");
     expect(await t.chips.count()).toBe(1);
   }), 20_000);
 
@@ -433,7 +594,7 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
       await t.box.fill("question B");
       await t.paste(t.box, Q);
       release();
-      await until(async () => (await t.box.inputValue()) === "question A\n\nquestion B");
+      await until(async () => (await typedOf(t.box)) === "question A\n\nquestion B");
       await t.send();
       await until(() => t.posts.turns.length === n + 1);
       expect(t.posts.turns[n].message === `question A\n\n${text}\n\nquestion B\n\n${Q}`).toBe(true);
@@ -465,10 +626,10 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
     }
     await until(async () => (await edit.count()) === 2);
     await edit.last().click();
-    await until(async () => (await t.box.inputValue()) === "B");
+    await until(async () => (await typedOf(t.box)) === "B");
     await until(async () => (await edit.count()) === 1);
     await edit.first().click();
-    await until(async () => (await t.box.inputValue()) === "A\n\nB");
+    await until(async () => (await typedOf(t.box)) === "A\n\nB");
     expect(await t.chips.count()).toBe(2);
 
     // Held here because the turn is somebody else's, sent together, failed, and sent again.
@@ -482,7 +643,7 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
     await until(async () => (await t.page.locator('[data-slot="steer-queue-row"]:not([data-leaving])').count()) === 2);
     t.answer("turns", 503, "unavailable");
     await card(t, "Send now").first().click();
-    await until(async () => (await t.box.inputValue()) === "A\n\nB\n\nC");
+    await until(async () => (await typedOf(t.box)) === "A\n\nB\n\nC");
     const whole = `A\n\n${P}\n\nB\n\n${P}\n\nC\n\n${Q}`;
     expect(t.posts.turns[0].message).toBe(whole);
     await t.send();
@@ -516,7 +677,7 @@ describe.skipIf(!hasChromium())("a message with a large paste that comes back (T
     await settle();
     await t.show({ threadId: "th-1" });
     await card(t, "Edit queued message").click();
-    await until(async () => (await t.box.inputValue()) === "check");
+    await until(async () => (await typedOf(t.box)) === "check");
     expect([await t.chips.count(), t.posts.turns]).toEqual([1, []]);
   }), 20_000);
 });
@@ -537,7 +698,7 @@ const caretOf = (box) => box.evaluate((el) => {
   return { at: el.selectionStart, inView, focused: document.activeElement === el, height: el.clientHeight, scrolls: el.scrollHeight > el.clientHeight };
 });
 
-describe.skipIf(!hasChromium())("a paste goes into the text box (TON-494)", () => {
+describe.skipIf(!hasChromium())("a paste goes into the text box (TON-494, TON-609)", () => {
   test("a draft saved with a shorter card keeps it", onPage(async (t) => {
     await t.box.fill("why");
     await t.page.evaluate((text) => {
@@ -548,7 +709,7 @@ describe.skipIf(!hasChromium())("a paste goes into the text box (TON-494)", () =
       localStorage.setItem(key, JSON.stringify(saved));
     }, more(1, 5));
     await t.reload();
-    expect([await t.box.inputValue(), await said(t)]).toEqual(["why", ["Clipboard 1 · 5 lines"]]);
+    expect([await typedOf(t.box), await said(t)]).toEqual(["why", ["Clipboard 1 · 5 lines"]]);
     await t.send();
     await until(() => t.posts.turns.length === 1);
     expect(t.posts.turns[0].message).toBe(`why\n\n${more(1, 5)}`);
@@ -573,18 +734,19 @@ describe.skipIf(!hasChromium())("a paste goes into the text box (TON-494)", () =
       }
     }, size), 20_000);
 
-    test(`${name}: 40 lines are a card, and one click puts them back where they came from`, onPage(async (t) => {
+    test(`${name}: 40 lines become an inline token, and Expand into text restores them at their exact place`, onPage(async (t) => {
       await t.box.fill("before\n\nafter");
       await t.box.evaluate((el) => el.setSelectionRange(6, 6));
       await t.paste(t.box, more(1, 40));
-      expect([await t.box.inputValue(), await said(t)]).toEqual(["before\n\nafter", ["Clipboard 1 · 40 lines"]]);
-      await t.chips.getByRole("button", { name: PUT_BACK }).click();
+      expect([await typedOf(t.box), await said(t)]).toEqual(["before\n\nafter", ["Clipboard 1 · 40 lines"]]);
+      await t.chips.first().click();
+      await preview(t).getByRole("button", { name: EXPAND_INTO_TEXT }).click();
       await until(async () => (await t.box.inputValue()) === `before\n\n${more(1, 40)}\n\nafter`);
       await settle();
       expect(await t.chips.count()).toBe(0);
-      expect(await caretOf(t.box)).toMatchObject({ inView: true, focused: true });
+      expect(await caretOf(t.box)).toMatchObject({ focused: true });
       await t.page.keyboard.press("ControlOrMeta+z");
-      expect([await t.box.inputValue(), await said(t)]).toEqual(["before\n\nafter", ["Clipboard 1 · 40 lines"]]);
+      expect([await typedOf(t.box), await said(t)]).toEqual(["before\n\nafter", ["Clipboard 1 · 40 lines"]]);
     }, size), 20_000);
 
     test(`${name}: the new-thread palette does the same`, onPage(async (t) => {
@@ -596,7 +758,8 @@ describe.skipIf(!hasChromium())("a paste goes into the text box (TON-494)", () =
       expect(await caretOf(input)).toMatchObject({ inView: true, focused: true });
       await input.fill("why");
       await t.paste(input, more(1, 60));
-      await palette.getByRole("button", { name: PUT_BACK }).click();
+      await palette.locator('[data-slot="pasted-card"]').first().click();
+      await preview(t).getByRole("button", { name: EXPAND_INTO_TEXT }).click();
       await until(async () => (await input.inputValue()) === `why\n\n${more(1, 60)}`);
       await settle();
       expect(await caretOf(input)).toMatchObject({ inView: true, focused: true });

@@ -79,7 +79,7 @@ describe("ThreadGlyph", () => {
     expect(working(running)).toBe(true);
     expect(running).toContain('data-working="true"');
     expect(working(idle)).toBe(false);
-    expect(idle).toContain("lucide-message-square");
+    expect(idle).toContain("lucide-message-circle");
     // Same footprint either way: nothing shifts when the thread starts or stops
     const box = /style="width:14px;height:14px"/;
     expect(running).toMatch(box);
@@ -95,7 +95,7 @@ describe("ThreadGlyph", () => {
     const rest = render(
       <ThreadGlyph status="idle" size={14} restIcon={<span data-slot="env-glyph" />} />,
     );
-    expect(rest).not.toContain("lucide-message-square");
+    expect(rest).not.toContain("lucide-message-circle");
     expect(rest).toContain('data-slot="env-glyph"');
     const running = render(
       <ThreadGlyph status="running" size={14} restIcon={<span data-slot="env-glyph" />} />,
@@ -123,7 +123,7 @@ describe("ThreadGlyph states (TON-170)", () => {
     expect(failed).toContain('data-state="failed"');
     expect(failed).toContain('aria-label="Failed"');
     const quietError = render(<ThreadGlyph status="error" size={14} />);
-    expect(quietError).toContain("lucide-message-square");
+    expect(quietError).toContain("lucide-message-circle");
   });
 });
 

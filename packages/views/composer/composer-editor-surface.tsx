@@ -2,19 +2,28 @@ import * as React from "react";
 import type { TurnAttachment } from "@ton618/core";
 import { AutoHeight, Textarea, cn } from "@ton618/ui";
 import type { ComposerTextSegment } from "./composer-logic";
+import { ComposerPasteChip, InlinePasteOverlay } from "./inline-paste-chip";
 import { ComposerMentionChip } from "./mention-chip";
 import { MentionHoverCard } from "./mention-hover-card";
+import type { InlinePasteToken } from "./paste-tokens";
 
 export interface ComposerEditorSurfaceProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Remounts the native textarea on scope/draft changes so native undo history never crosses readers. */
+  editorKey?: string | number;
   value: string;
   placeholder: string;
   autoFocus: boolean;
   attachments: readonly TurnAttachment[];
+  pasteTokens?: readonly InlinePasteToken[];
+  onExpandPaste?: (id: string) => void;
+  onRemovePaste?: (id: string) => void;
   segments: readonly ComposerTextSegment[];
   hasHighlightedTokens: boolean;
   menusOpen: boolean;
   onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  onCopy?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onCut?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
   onSelect: (el: HTMLTextAreaElement) => void;
   onKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement>;
@@ -22,14 +31,20 @@ export interface ComposerEditorSurfaceProps {
 
 export function ComposerEditorSurface({
   textareaRef,
+  editorKey,
   value,
   placeholder,
   autoFocus,
   attachments,
+  pasteTokens = [],
+  onExpandPaste,
+  onRemovePaste,
   segments,
   hasHighlightedTokens,
   menusOpen,
   onChange,
+  onCopy,
+  onCut,
   onPaste,
   onSelect,
   onKeyDown,
@@ -38,6 +53,7 @@ export function ComposerEditorSurface({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
   const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
+  const [hoveredPasteId, setHoveredPasteId] = React.useState<string | null>(null);
   const [mentionHover, setMentionHover] = React.useState<{
     att: TurnAttachment;
     rect: DOMRect;
@@ -59,12 +75,15 @@ export function ComposerEditorSurface({
       setScrollbarGutter(0);
       return;
     }
+    const prevScroll = el.scrollTop;
     el.style.height = "auto";
     const maxPx = 240;
     el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+    el.scrollTop = prevScroll;
+    setScrollTop(el.scrollTop);
     const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
     setScrollbarGutter((prev) => (prev === gutter ? prev : gutter));
-  }, [value, textareaRef]);
+  }, [value, textareaRef, editorKey]);
 
   React.useEffect(() => {
     if (!hasHighlightedTokens && hoveredTokenIndex !== null) {
@@ -161,7 +180,7 @@ export function ComposerEditorSurface({
 
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight. The box
           eases to the textarea's new height as lines are added or cleared (TON-161). */}
-      <AutoHeight innerClassName="relative">
+      <AutoHeight innerClassName="relative overflow-hidden">
         {hasHighlightedTokens && (
           <div
             ref={backdropRef}
@@ -181,6 +200,16 @@ export function ComposerEditorSurface({
                   : undefined;
               return seg.kind === "text" ? (
                 <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              ) : seg.kind === "paste" ? (
+                <ComposerPasteChip
+                  key={seg.pasteId}
+                  pasteId={seg.pasteId}
+                  text={seg.text}
+                  lost={seg.lost}
+                  lostOnReload={seg.lostOnReload}
+                  tokenIndex={idx}
+                  hovered={hoveredPasteId === seg.pasteId || hoveredTokenIndex === idx}
+                />
               ) : seg.kind === "mention" && chipAttachment ? (
                 <ComposerMentionChip
                   key={idx}
@@ -212,7 +241,19 @@ export function ComposerEditorSurface({
           </div>
         )}
 
+        {pasteTokens.length > 0 && onExpandPaste && onRemovePaste && (
+          <InlinePasteOverlay
+            backdropRef={backdropRef}
+            tokens={pasteTokens}
+            scrollTop={scrollTop}
+            onExpand={onExpandPaste}
+            onRemove={onRemovePaste}
+            onHoverId={setHoveredPasteId}
+          />
+        )}
+
         <Textarea
+          key={editorKey}
           ref={textareaRef}
           rows={1}
           value={value}
@@ -221,6 +262,8 @@ export function ComposerEditorSurface({
             setMentionHover(null);
             onChange(event);
           }}
+          onCopy={onCopy}
+          onCut={onCut}
           onPaste={onPaste}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onMouseMove={handleTextareaMouseMove}

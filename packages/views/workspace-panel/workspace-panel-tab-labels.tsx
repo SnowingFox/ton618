@@ -170,7 +170,7 @@ export function PreviewTabLabel({ previewId }: { previewId: string }): React.JSX
         delay={250}
         render={
           <span className="flex max-w-[160px] items-center gap-1.5">
-            <Icon strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+            <Icon strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
             <span
               data-slot="wtab-label"
               className={cn(

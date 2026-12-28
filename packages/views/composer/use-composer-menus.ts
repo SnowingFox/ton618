@@ -41,6 +41,7 @@ import {
   type MentionRow,
 } from "./mention-model";
 import { loadRecentMentions, rememberMention } from "./recent-mentions";
+import { splitPasteSegments, type InlinePasteToken } from "./paste-tokens";
 import type { SlashRow } from "./slash-menu";
 import { useMentionEntities } from "./use-mention-entities";
 
@@ -66,6 +67,8 @@ export interface UseComposerMenusParams {
   planMode: boolean;
   sideThread: boolean;
   attachments: readonly TurnAttachment[];
+  pasteTokens?: readonly InlinePasteToken[];
+  onRemovePaste?: (id: string) => void;
   onAddAttachment?: (attachment: TurnAttachment) => void;
   onRemoveAttachment?: (id: string) => void;
   applyModel: (entry: ModelCatalogEntry) => void;
@@ -97,6 +100,8 @@ export function useComposerMenus({
   planMode,
   sideThread,
   attachments,
+  pasteTokens = [],
+  onRemovePaste,
   onAddAttachment,
   onRemoveAttachment,
   applyModel,
@@ -165,11 +170,14 @@ export function useComposerMenus({
   );
   const segments = React.useMemo(
     () =>
-      splitMentionSegments(
-        tokenizeComposerText(value, knownSkillNames),
-        mentionTokens,
+      splitPasteSegments(
+        splitMentionSegments(
+          tokenizeComposerText(value, knownSkillNames),
+          mentionTokens,
+        ),
+        pasteTokens,
       ),
-    [value, knownSkillNames, mentionTokens],
+    [value, knownSkillNames, mentionTokens, pasteTokens],
   );
   const hasHighlightedTokens = React.useMemo(
     () => segments.some((seg) => seg.kind !== "text"),
@@ -417,12 +425,11 @@ export function useComposerMenus({
     }
   };
 
-  /** A mention chip the caret touches from the given side (Backspace: it ends at the caret). */
+  /** An atomic chip (mention or inline paste) the caret touches from the given side. */
   const chipAt = (pos: number, side: "before" | "after") =>
     segments.find(
-      (seg): seg is Extract<ComposerTextSegment, { kind: "mention" }> =>
-        seg.kind === "mention" &&
-        Boolean(seg.attachmentId) &&
+      (seg): seg is Extract<ComposerTextSegment, { kind: "mention" | "paste" }> =>
+        ((seg.kind === "mention" && Boolean(seg.attachmentId)) || seg.kind === "paste") &&
         (side === "before" ? seg.end === pos : seg.start === pos),
     );
 
@@ -440,6 +447,11 @@ export function useComposerMenus({
     );
     if (!seg) return false;
     event.preventDefault();
+    if (seg.kind === "paste") {
+      onRemovePaste?.(seg.pasteId);
+      focusInputAt(seg.start);
+      return true;
+    }
     const next = `${value.slice(0, seg.start)}${value.slice(seg.end)}`;
     pruneMentions(next, seg.attachmentId);
     onChange(next);
@@ -461,7 +473,9 @@ export function useComposerMenus({
     if (pos !== el.selectionEnd) return pos;
     const seg = segments.find(
       (s) =>
-        s.kind === "mention" && s.attachmentId && pos > s.start && pos < s.end,
+        ((s.kind === "mention" && Boolean(s.attachmentId)) || s.kind === "paste") &&
+        pos > s.start &&
+        pos < s.end,
     );
     if (!seg) return pos;
     const targetPos =

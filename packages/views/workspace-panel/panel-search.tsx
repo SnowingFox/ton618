@@ -75,7 +75,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
   return (
     <>
       <div className="relative flex h-9 items-center text-muted-foreground-2">
-        <Search aria-hidden strokeWidth={1.6} className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
+        <Search aria-hidden strokeWidth={1.75} className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
         <Input
           ref={input}
           role="combobox"
@@ -108,7 +108,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
         />
         {searching ? (
           <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={clear} className="absolute right-1.5 text-muted-foreground-2 hover:text-foreground">
-            <X className="size-3.5" strokeWidth={1.6} />
+            <X className="size-3.5" strokeWidth={1.75} />
           </Button>
         ) : (
           <kbd className="pointer-events-none absolute right-2.5 grid size-[18px] place-items-center rounded-[4px] bg-secondary text-[11px] font-medium text-muted-foreground-2">/</kbd>
@@ -133,7 +133,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
                 onPointerMove={() => cursor.setActive(i)}
                 onClick={() => choose(item)}
               >
-                <Icon aria-hidden strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
+                <Icon aria-hidden strokeWidth={1.75} className="size-[15px] shrink-0 text-muted-foreground-2" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
                 <span className="max-w-1/3 truncate text-micro text-muted-foreground-3">{item.detail}</span>
               </Pressable>

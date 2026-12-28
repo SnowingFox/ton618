@@ -46,13 +46,14 @@ import {
   type ComposerSubmitAction,
   type ComposerSubmitMeta,
 } from "./composer-logic";
+import { useComposerPasteWiring } from "./composer-paste-wiring";
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
-import { ComposerCardRow, PastedCards, UnsavedDraftNote } from "./pasted-card";
+import { ComposerCardRow, UnsavedDraftNote } from "./pasted-card";
 import { SlashMenu } from "./slash-menu";
 import { useComposerMenus } from "./use-composer-menus";
-import { inOrder, usePastedDraft } from "./use-pasted-draft";
+import { inOrder, useInputCaret, usePastedDraft } from "./use-pasted-draft";
 import { useStableCallback } from "./use-stable-callback";
 
 export interface ComposerCardProps {
@@ -197,26 +198,26 @@ export function ComposerCard({
     // Not the draft key: a new thread's changes once its workspace loads, mid-upload.
     scopeKey: resolvedThreadId ?? "__default__",
   });
-  const { draft, typed, cards, edit, setTyped, ...pasted } = usePastedDraft(draftKey, intake.cancelQueuedSend);
-  const value = valueProp ?? typed;
+  const { draft, typed, display, pasteTokens, scopeRevision, edit, setDisplay, ...pasted } = usePastedDraft(draftKey, intake.cancelQueuedSend);
+  const editorKey = `${scopeRevision}:${draftKey ?? ""}`;
+  const value = valueProp ?? display;
+  const activePasteTokens = valueProp === undefined ? pasteTokens : [];
   /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
   const ownValueRef = React.useRef<string | undefined>(undefined);
   const onChange = React.useCallback(
-    (next: string, caret?: number) => {
+    (next: string, caret?: number): number | undefined => {
       ownValueRef.current = next;
-      if (onChangeProp) onChangeProp(next);
-      else setTyped(next, caret);
+      if (onChangeProp) { onChangeProp(next); return undefined; }
+      return setDisplay(next, caret);
     },
-    [onChangeProp, setTyped],
+    [onChangeProp, setDisplay],
   );
   const lightboxItem = lightboxId ? intake.items.find((item) => item.id === lightboxId) ?? null : null;
   const canRemoveAttachments = Boolean(onRemoveAttachment || onAddAttachment);
   const effectiveCwd = cwd === null ? null : cwd || target?.defaultCwd;
 
   const hasUploadAttachments = React.useMemo(
-    () =>
-      attachments.some((att) => att.kind === "image" || att.kind === "file") ||
-      intake.hasProcessing,
+    () => attachments.some((att) => att.kind === "image" || att.kind === "file") || intake.hasProcessing,
     [attachments, intake.hasProcessing],
   );
 
@@ -284,15 +285,9 @@ export function ComposerCard({
     resolvedThreadId,
   ]);
 
-  const focusInputAt = React.useCallback((pos: number) => {
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(pos, pos);
-      setCaretPos(pos);
-    });
-  }, []);
+  const { focusAt: focusInputAt, clearPending: clearPendingCaret } = useInputCaret(textareaRef, value, {
+    onCaret: setCaretPos,
+  });
 
   // Keep external Plan Mode triggers (e.g., HomePage pill, Command Palette) in
   // sync with literal `/plan ` text in the composer without touching drafts on
@@ -341,6 +336,8 @@ export function ComposerCard({
     planMode,
     sideThread,
     attachments,
+    pasteTokens: activePasteTokens,
+    onRemovePaste: pasted.removeCard,
     onAddAttachment,
     onRemoveAttachment,
     applyModel,
@@ -353,7 +350,7 @@ export function ComposerCard({
     prevPlanModeRef,
   });
 
-  const hasPlanText = hasLeadingPlanToken(value);
+  const hasPlanText = hasLeadingPlanToken(valueProp ?? typed);
   const planActive = planMode || hasPlanText;
 
   // A draft put back in the composer from outside (a rewind, a failed send) holds the sent
@@ -370,22 +367,29 @@ export function ComposerCard({
     else edit((d) => mapTyped(d, (text) => toDisplayText(text, attachments)));
   }, [value, attachments, menus.mentionTokens, onChangeProp, edit]);
 
+  const pasteWiring = useComposerPasteWiring({
+    textareaRef,
+    pasted,
+    focusAt: focusInputAt,
+    clearPending: clearPendingCaret,
+    dismiss: () => menus.setMenuDismissed(true),
+    onPasteExtra: intake.onPaste,
+    editorKey,
+  });
+
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    clearPendingCaret();
+    if (pasteWiring.handleChange(event)) return;
     const next = event.target.value;
     if (intake.isWaitingToSend) intake.cancelQueuedSend();
     if (menus.mentionTokens.size > 0) menus.pruneMentions(next);
     const caret = event.target.selectionStart ?? next.length;
-    onChange(next, caret);
+    const restored = onChange(next, caret);
     menus.syncPlanModeFromText(next);
-    setCaretPos(caret);
+    if (restored !== undefined) focusInputAt(restored);
+    else setCaretPos(caret);
     menus.setMenuDismissed(false);
   };
-
-  const showAsText = useStableCallback((id: string) => {
-    pasted.showAsText(id);
-    menus.setMenuDismissed(true);
-    focusInputAt(message.text.length);
-  });
 
   /** What is sent: every pasted text at its place, and `@captain:ton618` for its chip (TON-186). */
   const message = React.useMemo(() => {
@@ -481,7 +485,8 @@ export function ComposerCard({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    pasted.onKeyDown(event);
+    const undoCaret = pasted.onKeyDown(event);
+    if (undoCaret !== undefined) focusInputAt(undoCaret);
     if (event.defaultPrevented) return;
     // IME composition guard
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -600,7 +605,7 @@ export function ComposerCard({
         />
       )}
 
-      {/* Attachments: image thumbnails, file cards and large pastes, in one row */}
+      {/* Attachments: image thumbnails and file cards above the input; large pastes live inline. */}
       <ComposerCardRow>
         <ComposerAttachmentStrip
           items={intake.items}
@@ -609,24 +614,26 @@ export function ComposerCard({
           onPreview={openLightbox}
           className="contents"
         />
-        <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
         {pasted.unsaved && <UnsavedDraftNote />}
       </ComposerCardRow>
 
       <ComposerEditorSurface
         textareaRef={textareaRef}
+        editorKey={editorKey}
         value={value}
         placeholder={effectivePlaceholder}
         autoFocus={autoFocus}
         attachments={attachments}
+        pasteTokens={activePasteTokens}
+        onExpandPaste={pasteWiring.showAsText}
+        onRemovePaste={pasteWiring.removePaste}
         segments={menus.segments}
         hasHighlightedTokens={menus.hasHighlightedTokens}
         menusOpen={menus.mentionOpen || menus.slashOpen}
         onChange={handleInputChange}
-        onPaste={(event) => {
-          pasted.onPaste(event);
-          intake.onPaste(event);
-        }}
+        onCopy={pasted.onCopy}
+        onCut={pasteWiring.handleCut}
+        onPaste={pasteWiring.handlePaste}
         onSelect={(el) => setCaretPos(menus.snapCaretOutOfChip(el))}
         onKeyDown={handleKeyDown}
       />

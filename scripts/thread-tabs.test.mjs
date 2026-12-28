@@ -187,10 +187,12 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     await openHome(page);
     await home.locator('[data-page="files"]').waitFor();
     expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "new"]);
-    // Capy 0.13.1 unified vertical list: no stacked Outcomes/More grey bars (TON-607).
-    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(0);
-    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([34, 15]);
-    expect(await home.locator('[data-page="threads"] svg').evaluate((el) => el.clientWidth)).toBe(15);
+    // Capy + New tab DOM (TON-609): horizontal ToolsRow + collapsible Outcomes (when populated) & More headers.
+    expect(await home.locator('[data-slot="panel-home-tools"]').getAttribute("role")).toBe("toolbar");
+    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(2);
+    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([32, 16]);
+    expect(await home.locator('[data-page="threads"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([32, 16]);
+    await home.locator('[data-slot="panel-home-outcomes"] [data-slot="outcome-trend"]').waitFor();
     await page.keyboard.press("/");
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
     await search.fill("#42");
@@ -226,9 +228,12 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     await list.waitFor();
   }), TIMEOUT);
 
-  test("an empty Outcomes row in + New tab opens the empty Outcomes list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
+  test("an empty Outcomes row in + New tab hides the empty Outcomes bar and opens Outcomes from More", () => run({ path: "/captains/cap" }, async ({ page }) => {
     await openHome(page);
-    const row = page.locator('[data-slot="panel-home"] [data-page="outcomes"]');
+    const home = page.locator('[data-slot="panel-home"]');
+    expect(await home.locator('[data-slot="panel-home-outcomes"]').count()).toBe(0);
+    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(1);
+    const row = home.locator('[data-page="outcomes"]');
     await row.press("Enter");
     await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
   }), TIMEOUT);

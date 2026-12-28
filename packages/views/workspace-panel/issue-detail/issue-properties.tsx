@@ -7,7 +7,7 @@ import {
   ChevronDown,
   GitPullRequest,
   ListPlus,
-  MessageSquare,
+  MessageCircle,
   Plus,
   Tag,
 } from "lucide-react";
@@ -209,7 +209,7 @@ export function IssueProperties({
             Link pull request
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setLinkMode("thread")} className="text-caption">
-            <MessageSquare className="size-3.5" />
+            <MessageCircle strokeWidth={1.75} className="size-3.5" />
             Link thread
           </DropdownMenuItem>
         </DropdownMenuContent>
