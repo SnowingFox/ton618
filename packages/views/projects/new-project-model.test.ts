@@ -32,31 +32,35 @@ const CLOUD = "__cloud_auto__";
 
 describe("step stack", () => {
   test("push, Esc back, Esc on the first step closes", () => {
-    let stack: NewProjectStep[] = [{ kind: "source" }];
+    let stack: NewProjectStep[] = [{ kind: "scope" }];
+    stack = pushStep(stack, { kind: "source" });
     stack = pushStep(stack, { kind: "machine", purpose: "folder" });
     stack = pushStep(stack, { kind: "folder", targetId: "tgt-a" });
-    expect(stack.map((s) => s.kind)).toEqual(["source", "machine", "folder"]);
+    expect(stack.map((s) => s.kind)).toEqual(["scope", "source", "machine", "folder"]);
     stack = popStep(stack)!;
-    expect(stack.map((s) => s.kind)).toEqual(["source", "machine"]);
+    expect(stack.map((s) => s.kind)).toEqual(["scope", "source", "machine"]);
+    stack = popStep(stack)!;
+    expect(stack.map((s) => s.kind)).toEqual(["scope", "source"]);
     stack = popStep(stack)!;
     expect(popStep(stack)).toBeNull();
   });
 
   test("re-opening a step already on the stack returns to it", () => {
-    let stack: NewProjectStep[] = [{ kind: "source" }, { kind: "from", source: "github" }, { kind: "create" }];
-    stack = pushStep(stack, { kind: "machine", purpose: "location" });
+    let stack: NewProjectStep[] = [{ kind: "scope" }, { kind: "source" }, { kind: "from", source: "github" }, { kind: "create" }];
+    stack = pushStep(stack, { kind: "branch" });
     stack = pushStep(stack, { kind: "create" });
-    expect(stack.map((s) => s.kind)).toEqual(["source", "from", "create"]);
+    expect(stack.map((s) => s.kind)).toEqual(["scope", "source", "from", "create"]);
   });
 
   test("popToCreate drops the steps opened from the Create sheet", () => {
     const stack: NewProjectStep[] = [
+      { kind: "scope" },
       { kind: "source" },
       { kind: "from", source: "github" },
       { kind: "create" },
-      { kind: "machine", purpose: "location" },
+      { kind: "branch" },
     ];
-    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["source", "from", "create"]);
+    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["scope", "source", "from", "create"]);
   });
 });
 

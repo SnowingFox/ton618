@@ -27,13 +27,12 @@ import {
   type NewProjectStep,
 } from "./new-project-model";
 import { useOwnComputers } from "./own-computers";
-import { ONLY_YOURS, folderAccessView } from "./project-access-model";
+import { folderAccessView } from "./project-access-model";
 import {
   MAX_PROJECT_FOLDERS,
   projectNameForPicks,
 } from "./project-folders-model";
 import {
-  CLOUD_PROJECT_TARGET,
   EMPTY_DRAFT,
   choose,
   defaultCloneDir,
@@ -42,7 +41,6 @@ import {
 } from "./new-project-palette";
 import type { ProjectSource } from "./project-sources";
 import { projectNotice } from "./project-notices";
-import { readyComputer, useRepositoryPlace } from "./repository-place";
 import { useStepWork } from "./use-step-work";
 
 export interface LocateFolderTarget {
@@ -53,6 +51,7 @@ export interface LocateFolderTarget {
 }
 
 export interface UseNewProjectFlowParams {
+  source?: string;
   defaultTargetId?: string | null;
   addLocationFor: Project | null;
   onAddLocation?: (input: {
@@ -69,6 +68,7 @@ export interface UseNewProjectFlowParams {
 }
 
 function initialStack(
+  source: string | undefined,
   addLocationFor: Project | null | undefined,
   addFoldersFor?: Project | null,
   folderTargetId?: string,
@@ -82,7 +82,8 @@ function initialStack(
       : [{ kind: "machine", purpose: "folder" }];
   }
   if (addLocationFor) return [{ kind: "machine", purpose: "add-location" }];
-  return [{ kind: "source" }];
+  if (source) return [{ kind: "scope" }, { kind: "source" }];
+  return [{ kind: "scope" }];
 }
 
 /** The folders of a draft, the primary first. */
@@ -90,6 +91,7 @@ const pathsOf = (d: NewProjectDraft): string[] =>
   (d.folders?.length ? d.folders : [d.path ?? ""]).map((p) => p.trim()).filter(Boolean);
 
 export function useNewProjectFlow({
+  source,
   defaultTargetId,
   addLocationFor,
   onAddLocation,
@@ -103,7 +105,6 @@ export function useNewProjectFlow({
   const cloud = useCloudConfig();
   const cloudEnabled = cloud.data?.enabled ?? false;
   const own = useOwnComputers();
-  const { place, retry: askPlace } = useRepositoryPlace(defaultTargetId);
   const createProject = useCreateProject();
   const addCreated = useAddCreatedProject();
   const updateProject = useUpdateProject();
@@ -124,7 +125,7 @@ export function useNewProjectFlow({
     own.computers.find((t) => t.status === "online"); // the default one stands first
 
   const [stack, setStack] = React.useState<NewProjectStep[]>(() =>
-    initialStack(addLocationFor, addFoldersFor, folderTargetId, locateFolder),
+    initialStack(source, addLocationFor, addFoldersFor, folderTargetId, locateFolder),
   );
   const [direction, setDirection] = React.useState<"forward" | "back">(
     "forward",
@@ -135,22 +136,16 @@ export function useNewProjectFlow({
 
   const workspace = useBootstrap().data?.workspace;
   const personalOff = workspace?.allowPrivateThreads === false ? "This workspace doesn't allow private threads" : undefined;
-  // Who it is for (TON-408): personal unless the person says otherwise, as for a device. It is what the
-  // switch shows and what Create sends, and only a click makes it the workspace's.
+  // Who it is for (TON-408, TON-593): chosen in Step 1 before picking a source.
   const [picked, setScope] = React.useState<ProjectScope>("personal");
-  // What is on a computer is its person's alone (TON-534), a new empty folder too.
-  const onComputer = step.kind === "create" && !draft.repo;
-  const scope: ProjectScope = onComputer ? "personal" : personalOff ? "workspace" : picked;
-  const scopeOff = { personal: personalOff, workspace: onComputer ? ONLY_YOURS : undefined };
-  /** They chose Workspace, and an empty project is personal. For a folder `access` says it. */
-  const scopeNote = onComputer && draftKind(draft) === "empty" && picked === "workspace" ? `${ONLY_YOURS}.` : undefined;
+  const scope: ProjectScope = personalOff ? "workspace" : picked;
 
   // Said before a folder is added: where it runs, and why (TON-369).
   const checksFolder = step.kind === "create" && draftKind(draft) === "folder" && Boolean(draft.targetId);
   const pickedFolders = pathsOf(draft);
   const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
   const access = checksFolder
-    ? folderAccessView({ wantedWorkspace: picked === "workspace", check: folderCheck.data, failed: folderCheck.isError, cloudEnabled: cloud.isPending ? undefined : cloudEnabled })
+    ? folderAccessView({ check: folderCheck.data, failed: folderCheck.isError, cloudEnabled: cloud.isPending ? undefined : cloudEnabled })
     : undefined;
 
   const go = (next: NewProjectStep) => {
@@ -205,17 +200,16 @@ export function useNewProjectFlow({
 
   const create = async (d: NewProjectDraft = draft) => {
     const name = d.name.trim();
-    if (!name || !d.targetId || pending || access?.canCreate === false) return;
+    const kind = draftKind(d);
+    if (!name || (kind !== "repo" && !d.targetId) || pending || access?.canCreate === false) return;
     const work = start();
     try {
-      const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
-      const kind = draftKind(d);
       let created: Project;
       if (kind === "folder") {
         const folders = pathsOf(d);
         created = await createProject.mutateAsync({
           name,
-          scope,
+          scope: "personal",
           cwd: folders[0]!,
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
@@ -225,7 +219,7 @@ export function useNewProjectFlow({
       } else if (kind === "empty") {
         created = await createProject.mutateAsync({
           name,
-          scope,
+          scope: "personal",
           cwd: (d.path ?? emptyProjectDir(name)).trim(),
           targetId: d.targetId!,
           empty: true,
@@ -234,11 +228,12 @@ export function useNewProjectFlow({
         const repoUrl = d.repo!.cloneUrl;
         const branch = d.branch?.trim();
         const knownBranch = d.repo?.defaultBranch;
+        // Repository projects bind no runtime at creation: threads run in Cloud or on any machine (TON-593).
         created = await createProject.mutateAsync({
           name,
           scope,
-          cwd: onCloud ? "" : (d.path ?? "").trim(),
-          targetId: onCloud ? CLOUD_PROJECT_TARGET : d.targetId!,
+          cwd: "",
+          targetId: "",
           repoUrl,
           clone: true,
           // A branch that doesn't exist on the remote yet is set after the clone.
@@ -317,17 +312,23 @@ export function useNewProjectFlow({
     }
   };
 
-  const pickSource = ({ id, opens }: ProjectSource) => {
-    setDraft({ ...EMPTY_DRAFT, source: id });
-    go(opens ?? { kind: "from", source: id });
+  const pickScope = (next: ProjectScope) => {
+    if (next === "personal" && personalOff) return;
+    setScope(next);
+    go({ kind: "source" });
+  };
+
+  const pickSource = (src: ProjectSource) => {
+    if (scope === "workspace" && src.personalOnly) return;
+    setDraft({ ...EMPTY_DRAFT, source: src.id });
+    go(src.opens ?? { kind: "from", source: src.id });
   };
 
   const pickMachine = (
-    target: ExecutionTarget | "cloud",
+    target: ExecutionTarget,
     purpose: MachinePurpose,
   ) => {
-    const targetId = target === "cloud" ? CLOUD_PROJECT_TARGET : target.id;
-    const t = target === "cloud" ? undefined : target;
+    const targetId = target.id;
     switch (purpose) {
       case "folder":
         // Picks of this machine stay. Those of another one never cross over (M6).
@@ -340,22 +341,8 @@ export function useNewProjectFlow({
         setDraft((d) => choose(d, { targetId }));
         go({ kind: "create" });
         return;
-      case "location": {
-        setDraft((d) => ({
-          ...d,
-          targetId,
-          path:
-            t && d.repo
-              ? defaultCloneDir(t, d.repo)
-              : d.path,
-        }));
-        if (!stack.some((s) => s.kind === "create")) return go({ kind: "create" }); // it had to be chosen first
-        setDirection("back");
-        setStack((s) => popToCreate(s));
-        return;
-      }
       case "add-location":
-        if (target === "cloud" || !addLocationFor) return;
+        if (!addLocationFor) return;
         if (addLocationFor.repoUrl?.trim() && !addLocationFor.needsComputer) {
           const name =
             repoNameFromUrl(addLocationFor.repoUrl) || addLocationFor.name;
@@ -370,31 +357,10 @@ export function useNewProjectFlow({
     }
   };
 
-  /** Where a repository goes by itself. Undefined: it isn't known yet, or the person has to choose. */
-  const placeOf = (repo: NonNullable<NewProjectDraft["repo"]>): Pick<NewProjectDraft, "targetId" | "path"> => {
-    const computer = readyComputer(place);
-    if (computer) return { targetId: computer.id, path: defaultCloneDir(computer, repo) };
-    return { targetId: place.kind === "cloud" ? CLOUD_PROJECT_TARGET : undefined, path: undefined };
-  };
-  const placeUnknown = place.kind === "loading";
   const pickRepo = (repo: NonNullable<NewProjectDraft["repo"]>) => {
-    const where = placeOf(repo);
-    setDraft((d) => choose(d, { repo, branch: repo.defaultBranch, ...where }, repo.name));
-    // Somebody else's computer is never taken by itself: its owner can read the clone (TON-537).
-    go(where.targetId || placeUnknown ? { kind: "create" } : { kind: "machine", purpose: "location" });
+    setDraft((d) => choose(d, { repo, branch: repo.defaultBranch }, repo.name));
+    go({ kind: "create" });
   };
-  // The Create sheet was open before the server said whether there is a cloud, and which computers.
-  const { repo } = draft;
-  const waitsForPlace = step.kind === "create" && Boolean(repo) && !draft.targetId;
-  React.useEffect(() => {
-    if (!repo || !waitsForPlace || placeUnknown) return;
-    const where = placeOf(repo);
-    if (where.targetId) return setDraft((d) => ({ ...d, ...where }));
-    // In its place: from there Escape leads to the repositories.
-    setDirection("forward");
-    setStack((s) => [...s.slice(0, -1), { kind: "machine", purpose: "location" }]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer is there
-  }, [waitsForPlace, placeUnknown]);
 
   /** The folder browser's pick: one folder, or several in order (the first is the primary). */
   const pickFolders = (targetId: string, paths: string[]) => {
@@ -444,11 +410,8 @@ export function useNewProjectFlow({
         const idx = s.findIndex((x) => x.kind === "folder");
         return idx >= 0 ? s.slice(0, idx + 1) : s;
       });
-    } else {
-      go({
-        kind: "machine",
-        purpose: draft.repo ? "location" : "empty",
-      });
+    } else if (draftKind(draft) === "empty") {
+      go({ kind: "machine", purpose: "empty" });
     }
   };
 
@@ -461,16 +424,13 @@ export function useNewProjectFlow({
   return {
     scope,
     setScope,
-    scopeOff,
+    personalOff,
     machines,
     own,
     defaultMachine,
     machinesLoading: targetsQuery.isPending || own.loading,
     cloudEnabled,
     cloudLoading: cloud.isPending,
-    scopeNote,
-    /** It couldn't be read where a repository can go: asks again. */
-    placeFailed: place.kind === "failed" ? askPlace : undefined,
     targetById,
     step,
     direction,
@@ -488,6 +448,7 @@ export function useNewProjectFlow({
     created,
     createdLate,
     addLocation,
+    pickScope,
     pickSource,
     pickMachine,
     pickRepo,

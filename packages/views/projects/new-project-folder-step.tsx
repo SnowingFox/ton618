@@ -63,6 +63,7 @@ export function FolderStep({
   gitOnly,
   subject,
   initialPicks,
+  scopeBadge,
   pending,
   onPick,
   onBack,
@@ -84,6 +85,7 @@ export function FolderStep({
   subject?: string;
   /** Folders picked earlier (back from the Create sheet keeps them). */
   initialPicks?: readonly string[];
+  scopeBadge?: React.ReactNode;
   pending: boolean;
   onPick: (paths: string[]) => void;
   onBack: () => void;
@@ -340,6 +342,7 @@ export function FolderStep({
     <>
       <PaletteInput
         icon={<Folder className="size-4 shrink-0 text-muted-foreground-2" />}
+        trailing={scopeBadge}
         value={input}
         onChange={(e) => {
           setInput(e.target.value);

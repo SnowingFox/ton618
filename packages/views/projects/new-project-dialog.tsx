@@ -33,7 +33,7 @@ import {
   CreateStep,
 } from "./new-project-create-steps";
 import { NewProjectAccessRows } from "./new-project-access-rows";
-import { NewProjectScope } from "./new-project-scope";
+import { ScopeBadge, ScopeStep } from "./new-project-scope";
 import { projectSources } from "./project-sources";
 import { SourceVisit } from "./new-project-source-visit";
 import type { Leave } from "./use-leave-question";
@@ -217,6 +217,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
     const [sources] = React.useState(projectSources.all);
     const [startAt, setStartAt] = React.useState(source);
     const f = useNewProjectFlow({
+      source,
       defaultTargetId,
       addLocationFor,
       onAddLocation,
@@ -232,10 +233,9 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
     const back = React.useCallback(() => leave(flowBack), [leave, flowBack]);
     React.useImperativeHandle(ref, () => ({ back, leave }), [back, leave]);
 
-    const scopeChoice = (frozen: boolean) => (
-      <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={frozen} />
-    );
-    const scope = scopeChoice(f.pending);
+    const creatingNew = !addLocationFor && !addFoldersFor && !locateFolder;
+    const scopeBadge = creatingNew ? <ScopeBadge scope={f.scope} /> : undefined;
+    const scopeChoice = () => scopeBadge;
     const stepClass =
       f.direction === "forward" ? "ton-step-forward" : "ton-step-back";
     const machineFor = (id?: string) =>
@@ -243,16 +243,28 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
 
     let body: React.ReactNode;
     switch (f.step.kind) {
+      case "scope":
+        body = (
+          <ScopeStep
+            value={f.scope}
+            personalOff={f.personalOff}
+            onPick={f.pickScope}
+            onClose={onClose}
+          />
+        );
+        break;
       case "source":
         body = (
           <SourceStep
             sources={sources}
             startAt={startAt}
             onStarted={() => setStartAt(undefined)}
-            scope={scope}
+            scope={f.scope}
+            scopeBadge={scopeBadge}
             machines={f.own.computers}
             machinesLoading={f.own.loading}
             onPick={f.pickSource}
+            onBack={f.back}
             onClose={onClose}
             onSetUp={(path) => {
               onClose();
@@ -287,28 +299,24 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
       }
       case "machine": {
         const { purpose } = f.step;
-        const ofRepository = purpose === "location";
         // A new folder or an empty project only on an own computer (TON-534). More for a project that is there on any.
         const onlyOwn = !addFoldersFor && (purpose === "folder" || purpose === "empty" || Boolean(addLocationFor?.needsComputer));
         // Without the devices nobody knows whose a computer is, so none is shown.
-        const failed = ofRepository || onlyOwn ? (f.own.failed ? f.own.retry : ofRepository ? f.placeFailed : undefined) : undefined;
+        const failed = onlyOwn && f.own.failed ? f.own.retry : undefined;
         body = (
           <MachineStep
             machines={onlyOwn ? f.own.computers : failed ? [] : f.machines}
-            shared={ofRepository ? f.machines.filter((m) => !f.own.computers.includes(m)) : undefined}
-            loading={(onlyOwn ? f.own.loading : f.machinesLoading) || (ofRepository && f.cloudLoading)}
+            loading={onlyOwn ? f.own.loading : f.machinesLoading}
             failed={failed}
             purpose={purpose}
-            cloud={ofRepository && f.cloudEnabled}
             selectedId={f.draft.targetId}
+            scopeBadge={scopeBadge}
             title={
               f.step.purpose === "add-location" && addLocationFor
                 ? `Add ${addLocationFor.name} to a machine`
                 : f.step.purpose === "folder"
                   ? "Which machine has the folders?"
-                  : f.step.purpose === "location"
-                    ? "Where does it run?"
-                    : "Create it on which machine?"
+                  : "Create it on which machine?"
             }
             exclude={
               f.step.purpose === "add-location" && addLocationFor
@@ -370,6 +378,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
                 ? f.draft.folders
                 : undefined
             }
+            scopeBadge={scopeBadge}
             pending={f.pending}
             onPick={(paths) => f.pickFolders(target.id, paths)}
             onBack={f.back}
@@ -411,8 +420,8 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
             pending={f.pending}
-            scope={scope}
-            canCreate={f.access ? f.access.canCreate : Boolean(f.draft.targetId)}
+            scopeBadge={scopeBadge}
+            canCreate={f.access ? f.access.canCreate : Boolean(f.draft.repo || f.draft.targetId)}
             access={
               f.access ? (
                 <NewProjectAccessRows
@@ -423,9 +432,7 @@ const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
                   onLeaveOut={f.leaveOut}
                   onLeave={onClose}
                 />
-              ) : (
-                f.scopeNote && <p role="status" className="pt-0.5 pr-3 pb-2 pl-10 text-caption text-muted-foreground-1">{f.scopeNote}</p>
-              )
+              ) : undefined
             }
             onNameChange={(name) => f.patch({ name, nameTouched: true })}
             onChangeLocation={f.changeLocation}

@@ -19,7 +19,7 @@ export interface SourceRowState {
 export interface SourceStepProps {
   draft: NewProjectDraft;
   pending: boolean;
-  /** Personal or Workspace, at the left end of the footer of a step that creates the project. */
+  /** Quiet indicator of the chosen scope (Personal or Workspace). */
   scope: React.ReactNode;
   patch: (draft: Partial<NewProjectDraft>) => void;
   /** Opens a step, also that of another source: `{ kind: "from", source: "github" }`. */
@@ -60,6 +60,8 @@ export interface SourceBranches {
 export type ProjectSource = ListEntry & {
   label: string;
   icon: React.ReactNode;
+  /** Only available for Personal projects (disabled with an info tooltip when Workspace is chosen). */
+  personalOnly?: boolean;
   /** A hook, called for each source while the list shows, with the person's own computers. null = this source isn't offered here. */
   useRow?: (input: { machines: readonly ExecutionTarget[]; machinesLoading?: boolean }) => SourceRowState | null;
   /** A hook: the branches of what was chosen. Left out, the Create sheet has no list of them. */
@@ -83,7 +85,7 @@ export const projectSources = extendableList<ProjectSource>([
     label: "GitHub repository",
     icon: <GitHubLogo size={15} />,
     useRow: useGitHubRow,
-    Step: ({ pickRepo, back }) => <GitHubStep onPick={pickRepo} onBack={back} />,
+    Step: ({ pickRepo, back, scope }) => <GitHubStep onPick={pickRepo} onBack={back} scopeBadge={scope} />,
     useBranches: (draft) => useGitHubBranches(draft.repo?.owner, draft.repo?.name, { enabled: Boolean(draft.repo), staleTime: 60_000 }),
   },
   {
@@ -91,6 +93,7 @@ export const projectSources = extendableList<ProjectSource>([
     order: 20,
     label: "Folder on a machine",
     icon: <Monitor className="size-4" />,
+    personalOnly: true,
     useRow: ({ machines, machinesLoading }) => (useNoFolders() ? null : { hint: machinesHint(machines), loading: machinesLoading }),
     opens: { kind: "machine", purpose: "folder" },
     useBranches: (draft, target) =>
@@ -101,6 +104,7 @@ export const projectSources = extendableList<ProjectSource>([
     order: 40,
     label: "Empty project",
     icon: <Inbox className="size-4" />,
+    personalOnly: true,
     useRow: () => (useNoFolders() ? null : { hint: "No repository yet" }),
     opens: { kind: "machine", purpose: "empty" },
   },

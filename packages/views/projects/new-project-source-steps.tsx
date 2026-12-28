@@ -1,11 +1,12 @@
 import * as React from "react";
-import { Check, Cloud, Plus, Search } from "lucide-react";
+import { Check, Plus, Search } from "lucide-react";
 import {
   useCodeProvider,
   useGitHubIntegration,
   useGitHubIntegrationRepos,
   type ExecutionTarget,
   type GitHubIntegrationRepo,
+  type ProjectScope,
 } from "@ton618/core";
 import { Button, GitHubLogo, Pressable, Skeleton, cn } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
@@ -18,9 +19,9 @@ import {
   gitHubSourceHint,
   type MachinePurpose,
 } from "./new-project-model";
+import { DisabledInfoIcon, PERSONAL_ONLY_FOLDER_TOOLTIP } from "./new-project-scope";
 import type { ProjectSource, SourceRowState } from "./project-sources";
 import {
-  CLOUD_PROJECT_TARGET,
   MobileBack,
   PaletteFooter,
   PaletteInput,
@@ -43,9 +44,11 @@ export function SourceStep({
   machines,
   machinesLoading,
   onPick,
+  onBack,
   onClose,
   onSetUp,
-  scope,
+  scope = "personal",
+  scopeBadge,
   startAt,
   onStarted,
 }: {
@@ -54,47 +57,75 @@ export function SourceStep({
   onStarted?: () => void;
   /** The same ones as long as this shows: each brings a hook. */
   sources: readonly ProjectSource[];
-  /** Personal or Workspace. */
-  scope?: React.ReactNode;
+  /** Scope picked in Step 1: Workspace disables personal-only machine sources. */
+  scope?: ProjectScope;
+  /** Quiet breadcrumb pill shown in the header bar. */
+  scopeBadge?: React.ReactNode;
   /** The person's own. */
   machines: readonly ExecutionTarget[];
   machinesLoading?: boolean;
   onPick: (source: ProjectSource) => void;
-  onClose: () => void;
+  onBack?: () => void;
+  onClose?: () => void;
   /** Opens the page on which a source is set up. */
   onSetUp: (path: string) => void;
 }): React.JSX.Element {
-  const offered: (SourceRowState & { source: ProjectSource; label: string })[] = [];
+  const offered: (SourceRowState & { source: ProjectSource; label: string; disabledReason?: string })[] = [];
   for (const source of sources) {
     const row = source.useRow ? source.useRow({ machines, machinesLoading }) : {};
-    if (row) offered.push({ ...row, source, label: source.label });
+    if (row) {
+      const disabledReason = scope === "workspace" && source.personalOnly ? PERSONAL_ONLY_FOLDER_TOOLTIP : undefined;
+      offered.push({ ...row, source, label: source.label, disabledReason });
+    }
   }
   const [query, setQuery] = React.useState("");
   const rows = filterByLabel(offered, query);
-  const cursor = useCursor(rows.length, query);
-  const pick = (row: (typeof rows)[number]) =>
-    row.setUpAt ? onSetUp(row.setUpAt) : onPick(row.source);
+  const cursor = useCursor(rows.length, `${query}\u0000${scope}`);
+  const firstEnabled = rows.findIndex((r) => !r.disabledReason);
+  React.useEffect(() => {
+    if (firstEnabled >= 0 && rows[cursor.active]?.disabledReason) {
+      cursor.setActive(firstEnabled);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keep cursor off disabled rows when list changes
+  }, [firstEnabled, query, scope]);
+  const move = (delta: number) => {
+    if (rows.length === 0) return;
+    for (let step = 1; step <= rows.length; step++) {
+      const candidate = (cursor.active + delta * step + rows.length) % rows.length;
+      if (!rows[candidate]?.disabledReason) {
+        cursor.setActive(candidate);
+        return;
+      }
+    }
+  };
+  const pick = (row: (typeof rows)[number] | undefined) => {
+    if (!row || row.disabledReason) return;
+    if (row.setUpAt) onSetUp(row.setUpAt);
+    else onPick(row.source);
+  };
 
   const start = startAt === undefined ? undefined : offered.find((row) => row.source.id === startAt);
   const waits = Boolean(start?.loading);
   React.useEffect(() => {
     if (startAt === undefined || waits) return;
     onStarted?.();
-    if (start && !start.setUpAt) onPick(start.source);
-    else if (start) cursor.setActive(offered.indexOf(start));
+    if (start && !start.setUpAt && !start.disabledReason) onPick(start.source);
+    else if (start && !start.disabledReason) cursor.setActive(offered.indexOf(start));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer is there
   }, [startAt, waits]);
   if (startAt !== undefined) return <StepPlaceholder />;
 
+  const leave = onBack ?? onClose;
   return (
     <>
       <PaletteInput
         icon={<Search className="size-4 shrink-0 text-muted-foreground-2" />}
+        trailing={scopeBadge}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>
-          listKeys(e, cursor, {
-            enter: () => rows[cursor.active] && pick(rows[cursor.active]!),
+          listKeys(e, { move }, {
+            enter: () => pick(rows[cursor.active]),
           })
         }
         placeholder="Search sources"
@@ -106,31 +137,63 @@ export function SourceStep({
         className="flex flex-col p-1.5"
       >
         <SectionLabel>Where does this project live?</SectionLabel>
-        {rows.map((row, i) => (
-          <div
-            key={row.source.id}
-            role="option"
-            aria-selected={cursor.active === i}
-            data-index={i}
-            onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
-            onClick={() => pick(row)}
-            className={cn(ROW, cursor.active === i && "bg-popover-hover")}
-          >
-            <span className="grid size-4 shrink-0 place-items-center text-muted-foreground-1">
-              {row.source.icon}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-foreground">
-              {row.label}
-            </span>
-            {row.loading ? (
-              <Skeleton className="h-3 w-24" />
-            ) : (
-              <span className="shrink-0 truncate text-caption text-muted-foreground-2 tabular-nums">
-                {row.hint}
+        {rows.map((row, i) => {
+          const disabled = Boolean(row.disabledReason);
+          const selected = !disabled && cursor.active === i;
+          if (disabled) {
+            return (
+              <div
+                key={row.source.id}
+                className={cn(ROW, "cursor-not-allowed")}
+              >
+                <div
+                  role="option"
+                  aria-selected={false}
+                  aria-disabled="true"
+                  data-index={i}
+                  onClick={() => pick(row)}
+                  className="flex min-w-0 flex-1 items-center gap-3 opacity-55"
+                >
+                  <span className="grid size-4 shrink-0 place-items-center text-muted-foreground-1">
+                    {row.source.icon}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">
+                    {row.label}
+                  </span>
+                  <span className="shrink-0 text-caption text-muted-foreground-2">
+                    Personal only
+                  </span>
+                </div>
+                <DisabledInfoIcon text={row.disabledReason!} />
+              </div>
+            );
+          }
+          return (
+            <div
+              key={row.source.id}
+              role="option"
+              aria-selected={selected}
+              data-index={i}
+              onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
+              onClick={() => pick(row)}
+              className={cn(ROW, selected && "bg-popover-hover")}
+            >
+              <span className="grid size-4 shrink-0 place-items-center text-muted-foreground-1">
+                {row.source.icon}
               </span>
-            )}
-          </div>
-        ))}
+              <span className="min-w-0 flex-1 truncate text-foreground">
+                {row.label}
+              </span>
+              {row.loading ? (
+                <Skeleton className="h-3 w-24" />
+              ) : (
+                <span className="shrink-0 truncate text-caption text-muted-foreground-2 tabular-nums">
+                  {row.hint}
+                </span>
+              )}
+            </div>
+          );
+        })}
         {rows.length === 0 && (
           <div className="px-3 py-4 text-caption text-muted-foreground-2">
             No source matches.
@@ -138,20 +201,11 @@ export function SourceStep({
         )}
       </div>
       <PaletteFooter
-        start={scope}
         hints={[
           { keys: "↵", label: "Open" },
-          { keys: "Esc", label: "Close" },
+          { keys: "Esc", label: onBack ? "Back" : "Close" },
         ]}
-        action={
-          <Pressable
-            type="button"
-            onClick={onClose}
-            className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center"
-          >
-            Close
-          </Pressable>
-        }
+        action={leave ? <MobileBack onBack={leave} /> : undefined}
       />
     </>
   );
@@ -217,9 +271,11 @@ function toRepo(
 export function GitHubStep({
   onPick,
   onBack,
+  scopeBadge,
 }: {
   onPick: (repo: NonNullable<NewProjectDraft["repo"]>) => void;
   onBack: () => void;
+  scopeBadge?: React.ReactNode;
 }): React.JSX.Element {
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
   const login = integration.data?.account?.login;
@@ -271,6 +327,7 @@ export function GitHubStep({
     <>
       <PaletteInput
         icon={<GitHubLogo size={15} className="shrink-0 text-muted-foreground-1" />}
+        trailing={scopeBadge}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>
@@ -349,11 +406,10 @@ export function MachineStep({
   shared,
   loading,
   failed,
-  purpose,
-  cloud,
   selectedId,
   title,
   exclude,
+  scopeBadge,
   onPick,
   onBack,
   onAddDevice,
@@ -365,11 +421,11 @@ export function MachineStep({
   /** They couldn't be loaded: asks again. */
   failed?: () => void;
   purpose: MachinePurpose;
-  cloud: boolean;
   selectedId?: string;
   title: string;
   exclude?: ReadonlySet<string>;
-  onPick: (target: ExecutionTarget | "cloud") => void;
+  scopeBadge?: React.ReactNode;
+  onPick: (target: ExecutionTarget) => void;
   onBack: () => void;
   onAddDevice: () => void;
 }): React.JSX.Element {
@@ -392,26 +448,18 @@ export function MachineStep({
       );
   }, [machines, query, exclude]);
   // Nothing can be picked, also not with the keys, before it stands there with whose it is.
-  const items: (ExecutionTarget | "cloud")[] = loading
-    ? []
-    : [...(cloud ? (["cloud"] as const) : []), ...list];
-  const selectable = (it: ExecutionTarget | "cloud") =>
-    it === "cloud" || it.status === "online";
+  const items: ExecutionTarget[] = loading ? [] : list;
+  const selectable = (it: ExecutionTarget) => it.status === "online";
   const firstSelectable = Math.max(
     0,
-    items.findIndex(
-      (it) =>
-        (it === "cloud"
-          ? selectedId === CLOUD_PROJECT_TARGET
-          : it.id === selectedId) && selectable(it),
-    ),
+    items.findIndex((it) => it.id === selectedId && selectable(it)),
   );
   const cursor = useCursor(items.length, query);
   React.useEffect(() => {
     cursor.setActive(firstSelectable);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the list is there
   }, [loading]);
-  const pick = (it: ExecutionTarget | "cloud" | undefined) => {
+  const pick = (it: ExecutionTarget | undefined) => {
     if (it && selectable(it)) onPick(it);
   };
 
@@ -419,6 +467,7 @@ export function MachineStep({
     <>
       <PaletteInput
         icon={<Search className="size-4 shrink-0 text-muted-foreground-2" />}
+        trailing={scopeBadge}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>
@@ -437,14 +486,11 @@ export function MachineStep({
           <SkeletonRows count={2} />
         ) : (
           items.map((it, i) => {
-            const isCloud = it === "cloud";
-            const online = isCloud || it.status === "online";
-            const selected = isCloud
-              ? selectedId === CLOUD_PROJECT_TARGET
-              : it.id === selectedId;
+            const online = it.status === "online";
+            const selected = it.id === selectedId;
             return (
               <div
-                key={isCloud ? "cloud" : it.id}
+                key={it.id}
                 role="option"
                 aria-selected={cursor.active === i}
                 aria-disabled={!online || undefined}
@@ -457,28 +503,20 @@ export function MachineStep({
                   !online && "cursor-default opacity-50",
                 )}
               >
-                {isCloud ? (
-                  <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
-                ) : (
-                  <DevboxKindIcon
-                    kind={getDevboxKind(it)}
-                    className="size-4 shrink-0 text-muted-foreground-1"
-                  />
-                )}
+                <DevboxKindIcon
+                  kind={getDevboxKind(it)}
+                  className="size-4 shrink-0 text-muted-foreground-1"
+                />
                 <span className="min-w-0 flex-1 truncate">
-                  <span className="text-foreground">
-                    {isCloud ? "Cloud" : it.name}
-                  </span>
+                  <span className="text-foreground">{it.name}</span>
                   <span className="ml-2 text-caption text-muted-foreground-3">
-                    {isCloud ? "A sandbox per thread" : shared?.includes(it) ? "Shared" : getDevboxSubtitle(it)}
+                    {shared?.includes(it) ? "Shared" : getDevboxSubtitle(it)}
                   </span>
                 </span>
-                {!isCloud && (
-                  <span className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2">
-                    <StatusDot online={online} />
-                    {online ? "Online" : "Offline"}
-                  </span>
-                )}
+                <span className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+                  <StatusDot online={online} />
+                  {online ? "Online" : "Offline"}
+                </span>
                 <Check
                   className={cn(
                     "size-3.5 shrink-0 text-foreground",
@@ -497,7 +535,7 @@ export function MachineStep({
             {failed && <Button variant="outline" size="xs" onClick={failed}>Try again</Button>}
           </div>
         )}
-        {!loading && !failed && (purpose !== "location" || items.length === 0) && (
+        {!loading && !failed && (
           <Pressable
             type="button"
             onClick={onAddDevice}
