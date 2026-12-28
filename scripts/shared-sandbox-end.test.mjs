@@ -43,7 +43,7 @@ async function open(path, sharing) {
       return json(disk);
     }
     asked.push(p);
-    if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
+    if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", operator: true, workspaceKind: "team", name: "Me" });
     if (p === "/api/cloud") return json(CONFIG);
     if (p === "/api/cloud/memory") {
       if (server.memoryDown) return json({ code: "internal_error", error: "The database is away" }, 503);
