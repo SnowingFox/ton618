@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Check, ChevronRight, Copy } from "lucide-react"
+import { AlertCircle, Check, ChevronRight, Copy, Info } from "lucide-react"
 
 import { Collapse } from "../../lib/layout-motion"
 import { copyText } from "../../lib/clipboard"
@@ -11,9 +11,9 @@ import { Hint } from "./hint"
 import { Pressable, type PressableProps } from "./pressable"
 
 /**
- * The quiet line for Cloud and its sandboxes (TON-425): one sentence that says what happened and
- * what to do, and at most one action. No card, no border, no red text. Errors of model calls keep
- * their card (docs/design-system.md, "Errors").
+ * Restrained flat notice strip/callout for Cloud, sandboxes, offline devices and non-model errors
+ * (TON-425, TON-603). Uses a flat `bg-section` well with a subtle status icon and compact outline
+ * `NoticeAction` controls. Failed model calls keep their own error card (`llm-error-notice.tsx`).
  *
  * - `line`: in the transcript and in lists.
  * - `block`: instead of a panel that couldn't load.
@@ -70,14 +70,15 @@ export function Notice({
   const block = form === "block"
   const more = details.length > 0
   const sentence = hint ? <Hint text={hint}>{children}</Hint> : children
+  const StatusIcon = tone === "error" ? AlertCircle : Info
   const glyph = (
-    <span
+    <StatusIcon
       aria-hidden="true"
       data-slot="notice-glyph"
       className={cn(
-        "size-1.5 shrink-0 rounded-full",
-        tone === "error" ? "bg-destructive/60" : "bg-muted-foreground-3",
-        block && "mr-2 inline-block align-middle"
+        block ? "size-4" : "size-3.5",
+        "shrink-0",
+        tone === "error" ? "text-destructive/80" : "text-muted-foreground-2",
       )}
     />
   )
@@ -88,21 +89,24 @@ export function Notice({
       aria-expanded={open}
       aria-controls={panelId}
       onClick={() => setOpen(!open)}
-      className={cn(TOUCH, "inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground-2 transition-colors hover:text-foreground")}
+      className={cn(
+        TOUCH,
+        "inline-flex h-[var(--button-height-xs)] shrink-0 items-center gap-0.5 rounded-[var(--radius-button)] px-1.5 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/80 hover:text-foreground",
+      )}
     >
       Details
       <ChevronRight
         aria-hidden="true"
         className={cn(
           "size-3 transition-transform duration-150 motion-reduce:transition-none",
-          open && "rotate-90"
+          open && "rotate-90",
         )}
       />
     </Pressable>
   )
   const panel = more && (
     <Collapse id={panelId} open={open} className="w-full min-w-0">
-      <NoticeDetails details={details} />
+      <NoticeDetails details={details} form={form} />
     </Collapse>
   )
 
@@ -114,39 +118,45 @@ export function Notice({
         data-tone={tone}
         role={live ? (tone === "error" ? "alert" : "status") : undefined}
         className={cn(
-          "min-w-0 text-label text-foreground/85",
+          "min-w-0 text-foreground/85",
           block
-            ? "mx-auto flex w-full max-w-[380px] flex-col items-center gap-3 px-6 text-center"
-            : "flex flex-col",
-          className
+            ? "mx-auto flex w-full max-w-[380px] flex-col items-center gap-2.5 px-6 text-center text-label"
+            : "flex flex-col rounded-[var(--radius-card)] bg-section px-3 py-1.5 text-[12.5px] leading-[18px]",
+          className,
         )}
         {...props}
       >
         {block ? (
           <>
-            <p className="max-w-full text-balance break-words">
+            <span className="flex size-8 items-center justify-center rounded-full bg-section">
               {glyph}
+            </span>
+            <p className="max-w-full text-balance break-words">
               {sentence}
             </p>
-            {action}
-            {toggle}
+            {(action || toggle) && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                {action}
+                {toggle}
+              </div>
+            )}
             {panel}
           </>
         ) : (
           <>
-            <div className="flex min-w-0 gap-2">
-              <span className="flex h-[1lh] shrink-0 items-center">{glyph}</span>
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="min-w-0 break-words">{sentence}</span>
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className="flex h-[var(--button-height-xs)] shrink-0 items-center">{glyph}</span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                <span className="min-w-0 max-w-prose py-[3px] break-words">{sentence}</span>
                 {(action || toggle) && (
-                  <span className="inline-flex items-baseline gap-3 whitespace-nowrap">
+                  <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5">
                     {action}
                     {toggle}
                   </span>
                 )}
               </div>
             </div>
-            {more && <div className="pl-3.5">{panel}</div>}
+            {panel}
           </>
         )}
       </div>
@@ -154,13 +164,35 @@ export function Notice({
   )
 }
 
-/** The small text links are easier to hit with a finger than they look. */
-const TOUCH = "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-3"
+/** The small controls stay easy to hit on touch screens. */
+const TOUCH = "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-inset-y-2"
 
-/** The notice's one action: a quiet text link, or the outline button of a block. */
+/** The notice's action: a compact flat outline button inside a notice, or a quiet inline action outside one. */
 export function NoticeAction({ className, ...props }: PressableProps): React.JSX.Element {
-  if (React.useContext(NoticeFormContext) === "block") {
-    return <Button type="button" variant="outline" size="sm" data-slot="notice-action" {...props} />
+  const form = React.useContext(NoticeFormContext)
+  if (form === "block") {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-slot="notice-action"
+        className={cn("bg-card hover:border-border-3 hover:bg-card-hover", className)}
+        {...props}
+      />
+    )
+  }
+  if (form === "line") {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-slot="notice-action"
+        className={cn("bg-card hover:border-border-3 hover:bg-card-hover", className)}
+        {...props}
+      />
+    )
   }
   return (
     <Pressable
@@ -168,15 +200,21 @@ export function NoticeAction({ className, ...props }: PressableProps): React.JSX
       data-slot="notice-action"
       className={cn(
         TOUCH,
-        "shrink-0 rounded-sm font-medium text-muted-foreground-1 transition-colors hover:text-foreground",
-        className
+        "inline-flex shrink-0 items-center rounded-[var(--radius-button)] px-1.5 py-0.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground",
+        className,
       )}
       {...props}
     />
   )
 }
 
-function NoticeDetails({ details }: { details: readonly NoticeDetail[] }): React.JSX.Element {
+function NoticeDetails({
+  details,
+  form,
+}: {
+  details: readonly NoticeDetail[]
+  form: NoticeForm
+}): React.JSX.Element {
   const [copied, setCopied] = React.useState(false)
   React.useEffect(() => {
     if (!copied) return
@@ -187,13 +225,18 @@ function NoticeDetails({ details }: { details: readonly NoticeDetail[] }): React
   return (
     <div
       data-slot="notice-details"
-      className="mt-1.5 flex min-w-0 flex-col gap-1.5 border-l-[0.5px] border-border-2 pl-3 text-left text-caption"
+      className={cn(
+        "mt-2 flex min-w-0 flex-col gap-1.5 text-left text-caption",
+        form === "block"
+          ? "rounded-[var(--radius-card)] bg-section px-3 py-2"
+          : "border-t-[0.5px] border-border-1 pt-2",
+      )}
     >
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
         {details.map((d) => (
           <React.Fragment key={d.label}>
             <dt className="text-muted-foreground-2">{d.label}</dt>
-            <dd className="max-h-40 min-w-0 overflow-y-auto break-words whitespace-pre-wrap text-muted-foreground-1">
+            <dd className="max-h-40 min-w-0 overflow-y-auto font-mono text-[11.5px] break-words whitespace-pre-wrap text-muted-foreground-1">
               {d.value}
             </dd>
           </React.Fragment>
@@ -205,7 +248,10 @@ function NoticeDetails({ details }: { details: readonly NoticeDetail[] }): React
         onClick={async () => {
           if (await copyText(details.map((d) => `${d.label}: ${d.value}`).join("\n"))) setCopied(true)
         }}
-        className={cn(TOUCH, "inline-flex w-fit items-center gap-1 rounded-sm text-muted-foreground-2 transition-colors hover:text-foreground")}
+        className={cn(
+          TOUCH,
+          "-ml-1.5 inline-flex h-[var(--button-height-xs)] w-fit items-center gap-1 rounded-[var(--radius-button)] px-1.5 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/80 hover:text-foreground",
+        )}
       >
         <Icon aria-hidden="true" className="size-3" />
         {copied ? "Copied" : "Copy"}
