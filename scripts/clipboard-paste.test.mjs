@@ -475,6 +475,20 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)
     await until(() => t.posts.turns.length === 2);
     expect(t.posts.turns[1].message).toBe(`Before\n\n${P}\n\nafter`);
 
+    // H5: undoing a paste then replacing/deleting the draft still recovers the prior sentence.
+    const prior = "Keep our complete draft";
+    await t.box.fill(prior);
+    await t.paste(t.box, P);
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await until(async () => (await t.box.inputValue()) === prior);
+    expect(await t.chips.count()).toBe(0);
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.page.keyboard.press("Backspace");
+    expect(await t.box.inputValue()).toBe("");
+    await t.page.keyboard.press("ControlOrMeta+z");
+    await until(async () => (await t.box.inputValue()) === prior);
+    await t.box.fill("");
+
     // H4: removing the sole pill then switching account clears undo/redo history.
     await t.paste(t.box, P);
     await t.page.keyboard.press("Backspace");
@@ -486,7 +500,7 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)
     await t.page.waitForTimeout(100);
     expect([await t.chips.count(), await t.box.inputValue()]).toEqual([0, ""]);
 
-    // M4: missing (lost) paste survives Ctrl+A, Ctrl+X, Ctrl+V and still blocks Send.
+    // M4: missing (lost) paste survives copy/cut/paste, short paste, and plain paste over selection.
     const huge = "x".repeat(1_200_000);
     await t.box.fill("before ");
     await t.paste(t.box, huge);
@@ -499,6 +513,19 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220, TON-609)
     await t.send();
     await t.page.waitForTimeout(150);
     expect(t.posts.turns).toHaveLength(2);
+
+    const notKept = await t.box.inputValue();
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.paste(t.box, "small");
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([1, notKept]);
+    await t.page.keyboard.press("ControlOrMeta+a");
+    await t.box.evaluate((el, text) => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ctrlKey: true, shiftKey: true, key: "V", code: "KeyV" }));
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true, bubbles: true }));
+    }, P);
+    expect([await t.chips.count(), await t.box.inputValue()]).toEqual([1, notKept]);
   }), 25_000);
 
   test("390px: inline pill and preview stay on screen, as compact references", onPage(async (t) => {

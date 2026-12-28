@@ -198,7 +198,8 @@ export function ComposerCard({
     // Not the draft key: a new thread's changes once its workspace loads, mid-upload.
     scopeKey: resolvedThreadId ?? "__default__",
   });
-  const { draft, typed, display, pasteTokens, edit, setDisplay, ...pasted } = usePastedDraft(draftKey, intake.cancelQueuedSend);
+  const { draft, typed, display, pasteTokens, scopeRevision, edit, setDisplay, ...pasted } = usePastedDraft(draftKey, intake.cancelQueuedSend);
+  const editorKey = `${scopeRevision}:${draftKey ?? ""}`;
   const value = valueProp ?? display;
   const activePasteTokens = valueProp === undefined ? pasteTokens : [];
   /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
@@ -373,6 +374,7 @@ export function ComposerCard({
     clearPending: clearPendingCaret,
     dismiss: () => menus.setMenuDismissed(true),
     onPasteExtra: intake.onPaste,
+    editorKey,
   });
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -617,6 +619,7 @@ export function ComposerCard({
 
       <ComposerEditorSurface
         textareaRef={textareaRef}
+        editorKey={editorKey}
         value={value}
         placeholder={effectivePlaceholder}
         autoFocus={autoFocus}

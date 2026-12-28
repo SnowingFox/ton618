@@ -186,7 +186,7 @@ export function usePastedDraft(
       const involvesTokens =
         before.pasted.length > 0 ||
         after.pasted.length > 0 ||
-        Boolean(existing && existing.undo.length > 0);
+        Boolean(existing && (existing.undo.length > 0 || existing.redo.length > 0));
       if (!involvesTokens) return;
       const cleanBefore = normalizeDraft(before);
       const cleanAfter = normalizeDraft(after);
@@ -285,6 +285,8 @@ export function usePastedDraft(
     draft,
     typed,
     cards,
+    /** Current scope revision (reader/workspace), used to key the native textarea instance. */
+    scopeRevision,
     /** Textarea value with inline clipboard paste tokens embedded at their exact positions. */
     display,
     /** Exact inline paste token spans inside `display`. */
@@ -430,15 +432,16 @@ export function usePastedDraft(
       const plain = plainPasteRef.current;
       plainPasteRef.current = false;
       const { selectionStart, selectionEnd } = event.currentTarget;
-      if (plain || !draftKey) return undefined;
-      const large = largePasteText(event.clipboardData);
-      if (large === undefined) return undefined;
+      if (!draftKey) return undefined;
       const { display: prevDisplay, pasteTokens: prevTokens } = latestRef.current;
       if (selectionIncludesMissing(prevTokens, selectionStart, selectionEnd)) {
         event.preventDefault();
         toast.error("A pasted text was not kept. Paste it again to restore it, or remove its token.");
         return undefined;
       }
+      if (plain) return undefined;
+      const large = largePasteText(event.clipboardData);
+      if (large === undefined) return undefined;
       event.preventDefault();
       let caretAfter = selectionStart;
       onEditRef.current?.();
@@ -468,6 +471,7 @@ export function usePastedDraft(
 export function useHistoryInputGuard(
   inputRef: React.RefObject<HTMLTextAreaElement | null>,
   handler: (kind: "undo" | "redo", el: HTMLTextAreaElement) => boolean,
+  resetKey?: string | number,
 ): void {
   const handlerRef = React.useRef(handler);
   handlerRef.current = handler;
@@ -487,7 +491,7 @@ export function useHistoryInputGuard(
     };
     el.addEventListener("beforeinput", onBeforeInput);
     return () => el.removeEventListener("beforeinput", onBeforeInput);
-  }, [inputRef]);
+  }, [inputRef, resetKey]);
 }
 
 /** Takes a leftover `/plan` out of a composer. The rest of its draft stays. */

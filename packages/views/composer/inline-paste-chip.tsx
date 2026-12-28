@@ -285,6 +285,7 @@ export function InlinePasteOverlay({
  */
 export function InlinePasteTextarea({
   inputRef,
+  editorKey,
   value,
   pasteTokens,
   placeholder,
@@ -303,6 +304,8 @@ export function InlinePasteTextarea({
   onNativeHistory,
 }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Changes on scope/draft switch so the native textarea (and its undo stack) remounts. */
+  editorKey?: string | number;
   value: string;
   pasteTokens: readonly InlinePasteToken[];
   placeholder?: string;
@@ -409,6 +412,7 @@ export function InlinePasteTextarea({
       )}
 
       <Textarea
+        key={editorKey}
         ref={inputRef}
         autoFocus={autoFocus}
         value={value}

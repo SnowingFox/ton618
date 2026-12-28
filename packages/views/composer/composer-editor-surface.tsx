@@ -9,6 +9,8 @@ import type { InlinePasteToken } from "./paste-tokens";
 
 export interface ComposerEditorSurfaceProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Remounts the native textarea on scope/draft changes so native undo history never crosses readers. */
+  editorKey?: string | number;
   value: string;
   placeholder: string;
   autoFocus: boolean;
@@ -29,6 +31,7 @@ export interface ComposerEditorSurfaceProps {
 
 export function ComposerEditorSurface({
   textareaRef,
+  editorKey,
   value,
   placeholder,
   autoFocus,
@@ -80,7 +83,7 @@ export function ComposerEditorSurface({
     setScrollTop(el.scrollTop);
     const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
     setScrollbarGutter((prev) => (prev === gutter ? prev : gutter));
-  }, [value, textareaRef]);
+  }, [value, textareaRef, editorKey]);
 
   React.useEffect(() => {
     if (!hasHighlightedTokens && hoveredTokenIndex !== null) {
@@ -250,6 +253,7 @@ export function ComposerEditorSurface({
         )}
 
         <Textarea
+          key={editorKey}
           ref={textareaRef}
           rows={1}
           value={value}

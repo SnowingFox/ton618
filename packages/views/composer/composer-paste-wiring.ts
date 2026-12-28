@@ -30,6 +30,7 @@ export function useComposerPasteWiring({
   clearPending,
   dismiss,
   onPasteExtra,
+  editorKey,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   pasted: PastedHistoryApi;
@@ -37,6 +38,8 @@ export function useComposerPasteWiring({
   clearPending?: () => void;
   dismiss?: () => void;
   onPasteExtra?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  /** Changes when the native textarea is remounted (scopeRevision or draft change). */
+  editorKey?: string | number;
 }) {
   const { handleNativeHistory, onCut, onPaste, showAsText: showPastedAsText, removeCard } = pasted;
   const applyNativeHistory = React.useCallback(
@@ -48,7 +51,7 @@ export function useComposerPasteWiring({
     },
     [clearPending, handleNativeHistory, focusAt],
   );
-  useHistoryInputGuard(textareaRef, applyNativeHistory);
+  useHistoryInputGuard(textareaRef, applyNativeHistory, editorKey);
 
   /** Returns true when the native change event was browser Undo/Redo and handled by our stack. */
   const handleChange = React.useCallback(

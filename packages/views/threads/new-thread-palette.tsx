@@ -125,7 +125,8 @@ function NewThreadPaletteBody({
 
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
-  const { draft, display, pasteTokens, edit, setDisplay, ...pasted } = usePastedDraft(draftKey);
+  const { draft, display, pasteTokens, scopeRevision, edit, setDisplay, ...pasted } = usePastedDraft(draftKey);
+  const editorKey = `${scopeRevision}:${draftKey ?? ""}`;
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   const { focusAt, clearPending } = useInputCaret(inputRef, display);
   const pasteWiring = useComposerPasteWiring({
@@ -133,6 +134,7 @@ function NewThreadPaletteBody({
     pasted,
     focusAt,
     clearPending,
+    editorKey,
   });
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -284,6 +286,7 @@ function NewThreadPaletteBody({
 
       <InlinePasteTextarea
         inputRef={inputRef}
+        editorKey={editorKey}
         autoFocus
         value={display}
         pasteTokens={pasteTokens}
