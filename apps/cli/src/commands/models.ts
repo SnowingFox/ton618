@@ -249,7 +249,7 @@ export const registerTelemetryCommands = (
     .command('models', 'List available models across routes and harnesses')
     .alias('model')
     .option('--harness <id>', 'Filter by harness (claude-code|codex|opencode)')
-    .option('--route <kind>', 'Filter by routeKind (subscription|magpie|byok|builtin)')
+    .option('--route <kind>', 'Filter by routeKind (subscription|magpie|byok|builtin|official)')
     .action(async (options: ModelsCommandOptions) => {
       const client = runtime.createClient(options);
       let models = await client.listModels();

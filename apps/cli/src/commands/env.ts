@@ -151,7 +151,7 @@ const checkTasks = (
 };
 
 /**
- * Validate a `.ton618/setup.json` document (format_version 1) and return it as an
+ * Validate an environment file (format_version 1, as `ton env export` writes it) and return it as an
  * {@link EnvironmentSpec}. Accepts a bare spec, or an `Environment`/`{spec}` wrapper as
  * printed by `ton env show --json`. Throws a SilentError listing every problem.
  */
@@ -166,7 +166,7 @@ export const parseSetupJson = (text: string, source: string): EnvironmentSpec =>
   }
   const doc = isObject(parsed) && isObject(parsed.spec) ? parsed.spec : parsed;
   if (!isObject(doc)) {
-    throw new SilentError(`${source} must contain a JSON object (the setup.json spec).`);
+    throw new SilentError(`${source} must contain a JSON object (an environment, as ton env export writes it).`);
   }
 
   const errors: string[] = [];
@@ -229,7 +229,7 @@ export const parseSetupJson = (text: string, source: string): EnvironmentSpec =>
 
   if (errors.length > 0) {
     throw new SilentError(
-      `${source} is not a valid setup.json:\n${errors.map((e) => `  - ${e}`).join('\n')}`
+      `${source} is not a valid environment file:\n${errors.map((e) => `  - ${e}`).join('\n')}`
     );
   }
   return {
@@ -238,7 +238,7 @@ export const parseSetupJson = (text: string, source: string): EnvironmentSpec =>
   };
 };
 
-/** Serialise a spec in the `.ton618/setup.json` layout (2-space JSON, trailing newline). */
+/** Serialise a spec as `ton env edit` reads it (2-space JSON, trailing newline). */
 export const formatSetupJson = (spec: EnvironmentSpec): string =>
   `${JSON.stringify(spec, null, 2)}\n`;
 
@@ -315,7 +315,7 @@ export const formatEnvironmentText = (
     lines.push(`${bold(`Env vars (${envVars.length}):`)} ${envVars.join(', ')}`);
   }
   lines.push('');
-  lines.push(dim('Edit: ton env export --out .ton618/setup.json, change it, then ton env edit --file .ton618/setup.json'));
+  lines.push(dim('Edit: ton env export --out environment.json, change it, then ton env edit --file environment.json'));
   return lines.join('\n');
 };
 
@@ -479,7 +479,7 @@ export const runEnvCommand = async (
       case 'apply': {
         const file = optString(options.file) ?? ref;
         if (!file) {
-          throw new SilentError('Usage: ton env edit --file <setup.json> [--note <text>] [--project <id|name>]');
+          throw new SilentError('Usage: ton env edit --file <file> [--note <text>] [--project <id|name>]');
         }
         const { text } = readSetupFile(file, runtime);
         const spec = parseSetupJson(text, file);
@@ -634,9 +634,9 @@ export const registerEnvCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .alias('environments')
     .usage(USAGE)
     .option('--project <id>', 'Project ID or name (default: $TON618_PROJECT_ID or the only project)')
-    .option('--file <path>', 'setup.json to upload (edit)')
+    .option('--file <path>', 'Environment file to upload, from env export (edit)')
     .option('--note <text>', 'Version note (edit)')
-    .option('--out <path>', 'Write setup.json here instead of stdout (export)')
+    .option('--out <path>', 'Write the environment here instead of stdout (export)')
     .option('--test', 'Test build that never becomes current (prebuild)')
     .option('--wait', 'Block until the prebuild finishes (prebuild)')
     .option('--wait-timeout <sec>', 'Max seconds to wait (prebuild --wait, default 3600)')

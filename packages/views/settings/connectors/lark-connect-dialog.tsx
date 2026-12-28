@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowLeft, Plus } from "lucide-react";
 import {
-  useCaptains,
+  useConnectorAgents,
   useConnectors,
   useCreateConnector,
   type CaptainCard,
@@ -74,7 +74,7 @@ export function LarkConnectDialog({
   /** Open straight on the manual (existing app) form. */
   startManual?: boolean;
 }): React.JSX.Element {
-  const captainsQuery = useCaptains();
+  const captainsQuery = useConnectorAgents(); // the server takes no captain of the sidebar
   const bots = React.useMemo(() => (captainsQuery.data ?? []).filter((b) => !b.archived), [captainsQuery.data]);
   const connectorsQuery = useConnectors();
   const connectors = connectorsQuery.data ?? [];

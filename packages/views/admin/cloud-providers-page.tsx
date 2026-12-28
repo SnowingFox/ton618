@@ -43,7 +43,7 @@ export function AdminCloudProvidersPage(): React.JSX.Element {
     );
   }
 
-  const providers = overview.data?.providers ?? [];
+  const providers = (overview.data?.providers ?? []).filter((p) => p.services.length > 0);
   return (
     <div data-slot="admin-cloud-providers" className="flex min-w-0 flex-col gap-8">
       <AdminPageHeader

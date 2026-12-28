@@ -124,13 +124,13 @@ export const MACHINES_GROUP_COMMAND: HelpCommand = {
 
 export const ENV_GROUP_COMMAND: HelpCommand = {
   name: 'env',
-  description: "A project's machine environment (.ton618/setup.json): show, edit, version, sync, and prebuild",
+  description: "A project's environment for Cloud sandboxes: show, edit, version, sync, and prebuild",
   usageText:
     'ton env <show|edit|export|versions|rollback|sync|prebuild|prebuilds|prebuild-log> [...args] [--project <id|name>]',
   subcommands: [
     ['env show', 'Repositories, scripts, startup tasks, commands, prebuild state'],
-    ['env edit --file <setup.json> [--note]', 'Validate and save a new version'],
-    ['env export [--out <file>]', 'Print or write the current spec in setup.json format'],
+    ['env edit --file <file> [--note]', 'Validate and save a new version'],
+    ['env export [--out <file>]', 'Print or write the whole environment as JSON, for env edit'],
     ['env versions', 'Version history (* = current)'],
     ['env rollback <version>', 'Make an older version current again (as a new version)'],
     ['env sync', 'Re-read .ton618/setup.json from the repo default branch'],
@@ -140,7 +140,7 @@ export const ENV_GROUP_COMMAND: HelpCommand = {
   ],
   options: [
     ['--project <id>', 'Project ID or name (default: $TON618_PROJECT_ID or the only project)'],
-    ['--file <path>', 'setup.json to upload (edit)'],
+    ['--file <path>', 'Environment file to upload, from env export (edit)'],
     ['--note <text>', 'Version note (edit)'],
     ['--out <path>', 'Write the spec to a file (export)'],
     ['--test', 'Non-activating test build (prebuild)'],
@@ -151,15 +151,15 @@ export const ENV_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Editing the environment',
       examples: [
-        ['ton env export --out .ton618/setup.json', 'Write the current spec into the repo.'],
-        ['ton env edit --file .ton618/setup.json --note "add redis"', 'Upload an edited spec as a new version.'],
+        ['ton env export --out environment.json', 'Write the whole environment to a file.'],
+        ['ton env edit --file environment.json --note "add redis"', 'Upload an edited spec as a new version.'],
         ['ton env prebuild --test --wait', 'Try a build without making it current.'],
       ],
     },
   ],
   notes: [
     'Aliases: "environment", "environments".',
-    'setup.json needs "format_version": 1 and a "repositories" array; edit validates before uploading.',
+    'The file needs "format_version": 1 and a "repositories" array; edit validates before uploading. A repository\'s own .ton618/setup.json is another format: only scripts, timeouts, startup tasks and commands.',
   ],
 };
 

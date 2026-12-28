@@ -26,7 +26,7 @@ export const SIDEBAR_PRIMARY_NAV: readonly SidebarPrimaryNavItem[] = [
     to: "/captains",
     label: "Captains",
     icon: Compass,
-    match: (p) => p === "/captains" || p.startsWith("/captains/outcomes") || p.startsWith("/captains/automations"),
+    match: (p) => p === "/captains" || p.startsWith("/captains/connectors") || p.startsWith("/captains/outcomes") || p.startsWith("/captains/automations"),
   },
   {
     to: "/workstreams",

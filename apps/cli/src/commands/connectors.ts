@@ -77,7 +77,7 @@ export const formatConnectorsText = (
   const lines: string[] = [];
 
   if (connectors.length === 0) {
-    lines.push(`${bold('Connectors (0):')}\n  (no connectors configured; add one in Settings → Connectors)`);
+    lines.push(`${bold('Connectors (0):')}\n  (no connectors configured; add one under Captains → Connectors)`);
   } else {
     lines.push(bold(`Connectors (${connectors.length}):`));
     lines.push(

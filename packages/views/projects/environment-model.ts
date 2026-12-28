@@ -26,6 +26,8 @@ export interface RepoDraft {
   refreshTimeout: string;
   lazy: boolean;
   prebuild: boolean;
+  /** Its scripts and timeouts come from the repository's setup file. They are sent back as they are. */
+  fromFile?: Pick<EnvironmentRepo, "scripts" | "timeouts">;
 }
 
 export interface TaskDraft {
@@ -34,6 +36,8 @@ export interface TaskDraft {
   cwd: string;
   port: string;
   timeout: string;
+  /** The entry of a repository's setup file, sent back as it is. */
+  fromFile?: StartupTask;
 }
 
 export interface CommandDraft {
@@ -41,6 +45,8 @@ export interface CommandDraft {
   command: string;
   cwd: string;
   port: string;
+  /** The entry of a repository's setup file, sent back as it is. */
+  fromFile?: NamedCommand;
 }
 
 export interface EnvironmentDraft {
@@ -137,6 +143,7 @@ export function specToDraft(spec: EnvironmentSpec): EnvironmentDraft {
       refreshTimeout: str(r.timeouts?.refresh),
       lazy: Boolean(r.lazy),
       prebuild: r.prebuild ?? true,
+      ...(r.source === "repo" ? { fromFile: { scripts: r.scripts, timeouts: r.timeouts } } : {}),
     })),
     startup: (spec.startup ?? []).map((t) => ({
       name: t.name,
@@ -144,12 +151,14 @@ export function specToDraft(spec: EnvironmentSpec): EnvironmentDraft {
       cwd: t.cwd ?? "",
       port: str(t.port),
       timeout: str(t.timeout),
+      ...(t.repo ? { fromFile: t } : {}),
     })),
     commands: (spec.commands ?? []).map((c) => ({
       name: c.name,
       command: c.command,
       cwd: c.cwd ?? "",
       port: str(c.port),
+      ...(c.repo ? { fromFile: c } : {}),
     })),
     env: formatEnvVars(spec.env),
     prebuildEnabled: Boolean(spec.prebuild?.enabled),
@@ -233,10 +242,11 @@ export function draftToSpec(
       url: r.url.trim(),
       ...(opt(r.branch) ? { branch: opt(r.branch) } : {}),
       ...(opt(r.path) ? { path: opt(r.path) } : {}),
-      ...(initialize || refresh
+      ...(r.fromFile ? { ...(r.fromFile.scripts ? { scripts: r.fromFile.scripts } : {}), ...(r.fromFile.timeouts ? { timeouts: r.fromFile.timeouts } : {}) } : {}),
+      ...(!r.fromFile && (initialize || refresh)
         ? { scripts: { ...(initialize ? { initialize } : {}), ...(refresh ? { refresh } : {}) } }
         : {}),
-      ...(initTimeout !== undefined || refreshTimeout !== undefined
+      ...(!r.fromFile && (initTimeout !== undefined || refreshTimeout !== undefined)
         ? {
             timeouts: {
               ...(initTimeout !== undefined ? { initialize: initTimeout } : {}),
@@ -248,14 +258,14 @@ export function draftToSpec(
       prebuild: r.prebuild && !r.lazy,
     };
   });
-  const startup: StartupTask[] = draft.startup.map((t) => ({
+  const startup: StartupTask[] = draft.startup.map((t) => t.fromFile ?? ({
     name: t.name.trim(),
     command: t.command.trim(),
     ...(opt(t.cwd) ? { cwd: opt(t.cwd) } : {}),
     ...(toInt(t.port) !== undefined ? { port: toInt(t.port) } : {}),
     ...(toInt(t.timeout) !== undefined ? { timeout: toInt(t.timeout) } : {}),
   }));
-  const commands: NamedCommand[] = draft.commands.map((c) => ({
+  const commands: NamedCommand[] = draft.commands.map((c) => c.fromFile ?? ({
     name: c.name.trim(),
     command: c.command.trim(),
     ...(opt(c.cwd) ? { cwd: opt(c.cwd) } : {}),

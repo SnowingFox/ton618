@@ -5,7 +5,7 @@ export const MODELS_HELP_COMMAND: HelpCommand = {
   description: 'Inspect available models, providers, rate-limit quotas, usage analytics, and MCP servers',
   usageText: 'ton <models|providers|quotas|usage|mcp> [...args] [options]',
   subcommands: [
-    ['models [--harness <id>] [--route <kind>]', 'List available models across subscription, Magpie, and BYOK routes'],
+    ['models [--harness <id>] [--route <kind>]', 'List available models across subscription, Magpie, BYOK and Official routes'],
     ['providers [list|discover]', 'List configured providers or run live discovery'],
     ['quotas [--probe] [--target <id>]', 'Show rate-limit quota windows (or re-probe live)'],
     ['usage [--range 24h|7d|30d|90d|all]', 'Show token and USD usage analytics by harness, model, and turn'],
@@ -13,7 +13,7 @@ export const MODELS_HELP_COMMAND: HelpCommand = {
   ],
   options: [
     ['--harness <id>', 'Filter models or usage by harness (claude-code|codex|opencode)'],
-    ['--route <kind>', 'Filter models by routeKind (subscription|magpie|byok|builtin)'],
+    ['--route <kind>', 'Filter models by routeKind (subscription|magpie|byok|builtin|official)'],
     ['--probe', 'Trigger a fresh quota probe before displaying (quotas)'],
     ['--target <id>', 'Target ID for quota probe (quotas)'],
     ['--range <range>', 'Usage window: 24h | 7d | 30d | 90d | all | custom (default 7d)'],
