@@ -74,7 +74,7 @@ type TargetGH struct {
 }
 
 // ErrNoHostGH: a multi-tenant server has no host `gh` for GitHub bot connectors.
-var ErrNoHostGH = errors.New("gh on a device is off on a multi-user server; use the GitHub App")
+var ErrNoHostGH = errors.New("GitHub triggers work only on a server for one person")
 
 // ErrNoGitHub: GitHub isn't this server's code provider (TON-534).
 var ErrNoGitHub = errors.New("this server doesn't work with GitHub")

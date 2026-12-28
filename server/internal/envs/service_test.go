@@ -332,6 +332,33 @@ func TestSyncRepoAppliesSetupFile(t *testing.T) {
 	}
 }
 
+// Two repositories with a setup file: other commits with the same files make no new version, and neither entry changes its place
+// (TON-611).
+func TestTwoSetupFilesKeepTheirPlaces(t *testing.T) {
+	h, ctx := newHarness(t), context.Background()
+	env := h.project(t, "p1", machines.EnvironmentSpec{FormatVersion: 1, Size: "small", Repositories: []machines.EnvironmentRepo{{URL: "https://github.com/acme/app.git"}, {URL: "https://github.com/acme/api.git"}}})
+	for _, name := range []string{"app", "api"} {
+		h.repos.files["github.com/acme/"+name] = `{"format_version":1,"startup":[{"name":"` + name + `","command":"run"}],"commands":[{"name":"` + name + `-test","command":"test"}]}`
+		h.repos.heads["github.com/acme/"+name] = name + "1"
+	}
+	first, err := h.svc.SyncRepo(ctx, env.ID)
+	if err != nil || !first.Changed || len(first.Environment.Spec.Startup) != 2 {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	h.repos.heads["github.com/acme/app"], h.repos.heads["github.com/acme/api"] = "app2", "api2"
+	if again, err := h.svc.SyncRepo(ctx, env.ID); err != nil || again.Changed || again.Environment.CurrentVersion != first.Environment.CurrentVersion {
+		t.Fatalf("the same files at other commits: %+v, %v", again, err)
+	}
+	h.repos.files["github.com/acme/app"] = `{"format_version":1,"startup":[{"name":"app","command":"run faster"}],"commands":[{"name":"app-test","command":"test"}]}`
+	changed, err := h.svc.SyncRepo(ctx, env.ID)
+	if err != nil || !changed.Changed {
+		t.Fatalf("a changed file: %+v, %v", changed, err)
+	}
+	if s := changed.Environment.Spec; s.Startup[0].Command != "run faster" || s.Startup[1].Name != "api" || s.Commands[0].Name != "app-test" || s.Commands[1].Name != "api-test" {
+		t.Fatalf("the entries changed places: %+v %+v", s.Startup, s.Commands)
+	}
+}
+
 func waitPrebuild(t *testing.T, h *harness, id string, want ...machines.PrebuildStatus) machines.Prebuild {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

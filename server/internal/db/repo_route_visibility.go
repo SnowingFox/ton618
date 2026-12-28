@@ -75,8 +75,8 @@ func (d *DB) PersonalRouteOwners(ctx context.Context, ids []string) protocol.Per
 // The same audience for totals, breakdowns and recent rows. A shared thread
 // can contain turns run on different people's private endpoints.
 func visibleUsageSQL(viewer string) string {
-	return `(` + viewer + ` = '' OR th.visibility = 'workspace' OR th.created_by_user_id = ` + viewer + ` OR ` + viewer + ` = ANY(th.editor_user_ids))
+	return `(` + viewer + ` = '' OR u.visibility = 'workspace' OR u.created_by_user_id = ` + viewer + ` OR ` + viewer + ` = ANY(u.editor_user_ids))
 		AND NOT EXISTS (SELECT 1 FROM model_route_owners pc
-			WHERE pc.id = COALESCE(NULLIF(tr.route_id, ''), th.route_id)
+			WHERE pc.id = u.route_id
 				AND pc.scope = 'personal' AND (pc.owner_user_id = '' OR pc.owner_user_id <> ` + viewer + `))`
 }

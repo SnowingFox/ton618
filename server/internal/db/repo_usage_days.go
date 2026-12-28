@@ -31,14 +31,12 @@ func (d *DB) usageByDay(ctx context.Context, workspaceID, viewerUserID string, f
 			COALESCE(SUM(u.cache_read_tokens + u.cache_write_tokens), 0) AS cache_tokens,
 			COALESCE(SUM(u.cost_usd), 0) AS cost_usd,
 			COUNT(DISTINCT u.turn_id) AS turns
-		FROM turn_usage u
-		INNER JOIN turns tr ON tr.id = u.turn_id
-		INNER JOIN threads th ON th.id = u.thread_id
-		WHERE th.workspace_id = $1
+		FROM `+everyUsage+` u
+		WHERE u.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
-			AND ($4 = '' OR tr.harness = $4)
+			AND ($4 = '' OR u.harness = $4)
 		GROUP BY day
 		ORDER BY day ASC
 	`, workspaceID, fromTime, toTime, harness, viewerUserID, loc.String())

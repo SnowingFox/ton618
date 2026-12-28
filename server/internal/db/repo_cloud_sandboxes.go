@@ -279,6 +279,12 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 	return d.transitionCloudSandbox(ctx, id, expectVersion, to, patch, ev, nil)
 }
 
+// TouchCreatingCloudSandbox says that somebody still waits for the answer to its create.
+func (d *DB) TouchCreatingCloudSandbox(ctx context.Context, id string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET updated_at = NOW() WHERE id = $1 AND state = 'creating'`, id)
+	return err
+}
+
 // transitionCloudSandbox also runs check on the locked row, before the change. Its error ends it all.
 func (d *DB) transitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch CloudSandboxPatch, ev *CloudEventRow, check func(context.Context, pgx.Tx) error) (CloudSandboxRow, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})

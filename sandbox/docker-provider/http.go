@@ -35,8 +35,12 @@ func (p *provider) route(r *http.Request) (int, any, error) {
 	defer cancel()
 	switch route := r.Method + " " + parts[1]; {
 	case route == "GET capabilities" && len(parts) == 2:
-		return http.StatusOK, map[string]any{"protocol": protocolVersion, "pause": true, "memoryPause": false, "keepsPaused": true, "snapshots": true,
-			"images": true, "files": true, "rootApart": p.cfg.rootApart, "isolation": p.isolation(), "defaultImage": p.cfg.image}, nil
+		caps := map[string]any{"protocol": protocolVersion, "pause": true, "memoryPause": false, "keepsPaused": true, "snapshots": true,
+			"images": len(p.cfg.images) > 0, "files": true, "rootApart": p.cfg.rootApart, "isolation": p.isolation(), "defaultImage": p.cfg.image}
+		if free, ok := freePercent(p.cfg.dataRoot); ok {
+			caps["diskFreePercent"] = free
+		}
+		return http.StatusOK, caps, nil
 	case parts[1] == "sandboxes":
 		return p.sandboxes(ctx, r, parts[2:])
 	case parts[1] == "snapshots":

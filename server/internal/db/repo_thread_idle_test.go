@@ -88,6 +88,40 @@ func TestIdleThreadsGoAndTheOthersStay(t *testing.T) {
 	keep["automation"] = add("automation", 40)
 	exec(`INSERT INTO automations (id, workspace_id, name, standing_thread_id) VALUES ('idle-auto', $1, 'a', $2)`, db.DefaultWorkspaceID, keep["automation"])
 	t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM automations WHERE id = 'idle-auto'`) })
+	mark := func(thread string, unread bool) {
+		t.Helper()
+		exec(`INSERT INTO thread_reads (user_id, thread_id, marked_unread) VALUES ('idle-user', $1, $2)`, thread, unread)
+	}
+	keep["marked unread"] = add("marked unread", 40)
+	mark(keep["marked unread"], true)
+	goes["read again"] = add("read again", 40)
+	mark(goes["read again"], false)
+	issue := func(thread, status string) {
+		t.Helper()
+		exec(`INSERT INTO issues (id, workspace_id, code, number, title, status, assigned_thread_id) VALUES ('idle-' || $1, $2, 'IDLE-' || $1, (SELECT COALESCE(MAX(number), 0) + 1 FROM issues), 'i', $3, $1)`,
+			thread, db.DefaultWorkspaceID, status)
+		t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM issues WHERE id = 'idle-' || $1`, thread) })
+	}
+	keep["open issue"] = add("open issue", 40)
+	issue(keep["open issue"], "in_review")
+	goes["closed issue"] = add("closed issue", 40)
+	issue(goes["closed issue"], "done")
+	keep["private with a closed issue"] = add("private with a closed issue", 40)
+	exec(`UPDATE threads SET visibility = 'private' WHERE id = $1`, keep["private with a closed issue"])
+	issue(keep["private with a closed issue"], "done")
+	keep["step of a flow"] = add("step of a flow", 40)
+	exec(`INSERT INTO flows (id, workspace_id, captain_id, code, number, title) VALUES ('idle-flow', $1, $2, 'IDLE-F', 61199, 'f')`, db.DefaultWorkspaceID, captain)
+	exec(`INSERT INTO flow_steps (id, flow_id, key, title, position, thread_id) VALUES ('idle-step', 'idle-flow', 'k', 's', 1, $1)`, keep["step of a flow"])
+	page := func(thread, kind string, revoked *time.Time) {
+		t.Helper()
+		exec(`INSERT INTO sandbox_previews (id, workspace_id, thread_id, kind, revoked_at) VALUES ('idle-' || $1, $2, $1, $3, $4)`, thread, db.DefaultWorkspaceID, kind, revoked)
+	}
+	keep["published page"] = add("published page", 40)
+	page(keep["published page"], "html", nil)
+	goes["page taken back"] = add("page taken back", 40)
+	page(goes["page taken back"], "html", &now)
+	goes["port of a sandbox that is gone"] = add("port of a sandbox that is gone", 40)
+	page(goes["port of a sandbox that is gone"], "port", nil)
 	keep["sandbox"] = add("sandbox", 40)
 	exec(`INSERT INTO cloud_sandboxes (id, request_id, workspace_id, thread_id, kind, state, service_id, provider_ref) VALUES ('sbx_idle', 'r', $1, $2, 'thread', 'paused', 'a', 'p-idle')`,
 		db.DefaultWorkspaceID, keep["sandbox"])

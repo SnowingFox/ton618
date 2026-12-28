@@ -277,6 +277,10 @@ type FreshStarter interface {
 	StartFresh(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (Conn, Info, CallResult, error)
 }
 
+// CapabilityLearner is implemented by drivers that hear from the provider what it can do. Until Learned, their Capabilities
+// say nothing about it.
+type CapabilityLearner interface{ Learned() bool }
+
 // Snapshotter is implemented by drivers with Capabilities.Snapshots.
 type Snapshotter interface {
 	CreateSnapshot(ctx context.Context, meta CallMeta, c Conn, spec SnapshotSpec) (SnapshotRef, CallResult, error)
@@ -323,6 +327,8 @@ var (
 	ErrAuth = errors.New("provider rejected the API key")
 	// ErrNoRoom: the provider works, but has no room for this sandbox (disk, memory, CPU or number).
 	ErrNoRoom = errors.New("no room at the provider")
+	// ErrImage: the provider works, but it can't start the image that was asked for.
+	ErrImage = errors.New("the provider can't start this image")
 	// ErrConflict: the sandbox is changing state (409); retry shortly.
 	ErrConflict = errors.New("sandbox is changing state")
 )

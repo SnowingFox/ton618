@@ -214,13 +214,20 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	if usedSnapshot {
 		spec.FromSnapshot = snap.SnapshotRef
 	}
-	if e.driver.Capabilities().Images {
+	if s.startsImages(e) {
 		spec.Image = req.image
 	}
 	bg := context.WithoutCancel(ctx)
 	call := func() (Conn, Info, CallResult, error) {
-		cctx, cancel := context.WithTimeout(bg, 3*time.Minute)
+		limit := 3 * time.Minute
+		if spec.Image != "" && spec.FromSnapshot == "" {
+			limit = imageCreateTime
+		}
+		cctx, cancel := context.WithTimeout(bg, limit)
 		defer cancel()
+		if limit > s.cfg.StuckAfter {
+			go s.keepCreateOpen(cctx, row.ID)
+		}
 		// Nobody waits any more: a few seconds for the answer, else the sweep finds out.
 		defer context.AfterFunc(ctx, func() { time.AfterFunc(createGrace, cancel) })()
 		return e.driver.Create(cctx, CallMeta{RequestID: row.RequestID}, spec)
@@ -258,6 +265,17 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 		snap, usedSnapshot = nil, false
 		conn, info, res, cerr = call()
 	}
+	imageError := ""
+	if cerr != nil && spec.Image != "" && spec.FromSnapshot == "" && refusesImage(cerr) {
+		// A sandbox with the default image is better than none, and the thread says so.
+		imageError = cerr.Error()
+		ev := attemptFailed(fmt.Errorf("the project's image: %w", cerr), map[string]any{"retryable": true, "image": spec.Image})
+		ev.SandboxID = row.ID
+		_ = s.db.AppendCloudSandboxEvent(bg, ev)
+		s.logSandbox(row, "%s can't start the project's image, so it gets the default one: %v", e.row.ID, cerr)
+		spec.Image, spec.Key = "", row.ID+"-3"
+		conn, info, res, cerr = call()
+	}
 	if cerr != nil {
 		s.recordCallFailure(bg, e, cerr)
 		maybe := unclear(cerr)
@@ -287,7 +305,7 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	if snapshotGone {
 		data["snapshot_unavailable"] = true
 	}
-	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone, Image: spec.Image, ImageLeftOut: req.image != spec.Image}
+	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone, Image: spec.Image, ImageLeftOut: req.image != spec.Image, ImageError: imageError}
 	out, err := store(protocol.CloudSandboxRunning, db.CloudSandboxPatch{Provider: strp(e.row.Provider), ProviderRef: strp(conn.Ref),
 		ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
 		StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),

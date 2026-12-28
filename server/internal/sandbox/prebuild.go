@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -486,6 +484,10 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		killBuild()
 		return fail(lastLine(herr.Error()), "couldn't hold build sandbox: "+herr.Error())
 	}
+	if st.ImageLeftOut && s.ImageHere("any") != "" { // no sandbox of this project would ever start from this snapshot
+		killBuild()
+		return fail("the project's base image didn't start", "the project's base image didn't start: "+firstNonEmpty(st.ImageError, "no free service can start images"))
+	}
 	sizeLabel := st.Row.Size
 	if sz, ok := s.cfg.SizeByID(st.Row.Size); ok {
 		sizeLabel = sz.Label
@@ -631,31 +633,6 @@ func shortHash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])[:12]
 }
-
-// InputsHash hashes setup inputs (env version, template, size, lockfile blob SHAs) stably.
-func InputsHash(envVersion int, template, size string, lockfiles map[string]string) string {
-	keys := make([]string, 0, len(lockfiles))
-	for k := range lockfiles {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	canon := struct {
-		Env   int        `json:"env"`
-		Tpl   string     `json:"tpl"`
-		Size  string     `json:"size"`
-		Locks [][]string `json:"locks"`
-	}{Env: envVersion, Tpl: template, Size: size}
-	for _, k := range keys {
-		canon.Locks = append(canon.Locks, []string{k, lockfiles[k]})
-	}
-	b, _ := json.Marshal(canon)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-// LockfileNames are the files whose content changes trigger a refresh / rebuild.
-var LockfileNames = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "go.sum",
-	"Cargo.lock", "poetry.lock", "uv.lock", "requirements.txt", "Gemfile.lock", ".ton618/setup.json"}
 
 // ProjectSnapshots lists the snapshots of a repo for a project page.
 func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo) (protocol.CloudProjectSnapshots, error) {

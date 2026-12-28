@@ -249,7 +249,11 @@ func (s *Service) sizeFor(e *svcEntry, id string) (Size, bool) {
 			}
 		}
 	}
-	return s.cfg.SizeByID(id)
+	size, ok := s.cfg.SizeByID(id)
+	if e != nil && e.row.Provider == string(ProviderOpen) {
+		size.Template = "" // the deployment's sizes name E2B templates, and here it would be taken for an image
+	}
+	return size, ok
 }
 
 // HealthCheckAll checks every enabled service once and records the result. A service opens its

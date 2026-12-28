@@ -39,6 +39,7 @@ type execRequest struct {
 type createRequest struct {
 	VCPU           int               `json:"vcpu"`
 	MemoryMB       int               `json:"memoryMb"`
+	DiskMB         int               `json:"diskMb"`
 	Image          string            `json:"image"`
 	SnapshotID     string            `json:"snapshotId"`
 	Hostname       string            `json:"hostname"`
@@ -158,8 +159,10 @@ func (p *provider) checkCreate(r createRequest) error {
 		return invalid("hostname is not a host name")
 	case r.SnapshotID != "" && !snapshotRe.MatchString(r.SnapshotID):
 		return &refusal{404, "not_found", "no such snapshot"}
+	case r.DiskMB < 0:
+		return invalid("diskMb must not be negative")
 	case r.SnapshotID == "" && r.Image != "" && (!imageRe.MatchString(r.Image) || !p.cfg.allows(r.Image)):
-		return invalid("this provider doesn't start the image %q", r.Image)
+		return &refusal{422, "image", fmt.Sprintf("this provider doesn't start the image %q", r.Image)}
 	}
 	for k := range r.Metadata {
 		if !metaNameRe.MatchString(k) {
@@ -194,6 +197,11 @@ func (p *provider) create(ctx context.Context, key string, r createRequest) (san
 	} else if !errors.Is(err, errNotFound) {
 		return sandboxView{}, err
 	}
+	if r.SnapshotID == "" && r.Image != "" && r.Image != p.cfg.image {
+		if err := p.pull(ctx, r.Image); err != nil {
+			return sandboxView{}, err
+		}
+	}
 	image := firstOf(r.SnapshotID, r.Image, p.cfg.image)
 	args := []string{"run", "-d", "--init", "--name", namePrefix + id, "--hostname", firstOf(r.Hostname, "cloud"),
 		"--label", labelOurs + "=1", "--network", p.cfg.network,
@@ -204,6 +212,9 @@ func (p *provider) create(ctx context.Context, key string, r createRequest) (san
 	}
 	if p.cfg.rootApart {
 		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	if p.cfg.diskLimit && r.DiskMB > 0 {
+		args = append(args, "--storage-opt", "size="+strconv.Itoa(r.DiskMB)+"m")
 	}
 	if p.cfg.runtime != "" {
 		args = append(args, "--runtime", p.cfg.runtime)
@@ -220,11 +231,39 @@ func (p *provider) create(ctx context.Context, key string, r createRequest) (san
 		}
 		// A container that was made and couldn't start is empty, and nobody has its id yet.
 		_, _ = p.d.run(context.WithoutCancel(ctx), "rm", "-f", namePrefix+id)
+		if r.SnapshotID == "" && r.Image != "" && r.Image != p.cfg.image && cantRun(err) {
+			log.Printf("docker-provider: the image %q: %v", r.Image, err)
+			return sandboxView{}, &refusal{422, "image", fmt.Sprintf("Nothing can run in the image %q. The provider's log says why", r.Image)}
+		}
 		return sandboxView{}, err
 	}
 	p.setExpiry(id, r.TimeoutSeconds)
 	c, err := p.find(ctx, id)
 	return p.view(id, c), err
+}
+
+// pull gets a project's own image, if it isn't here. Whatever goes wrong with its registry, also a wrong host name, is about this
+// image: as an error of the provider it would keep the sandboxes of everybody else out too.
+func (p *provider) pull(ctx context.Context, image string) error {
+	if _, err := p.d.image(ctx, image); !errors.Is(err, errNoSuch) {
+		return err
+	}
+	_, err := p.d.run(ctx, "pull", "--quiet", image)
+	if err == nil || ctx.Err() != nil || strings.Contains(err.Error(), "no space left") || strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
+		return err
+	}
+	log.Printf("docker-provider: the image %q: %v", image, err)
+	return &refusal{422, "image", fmt.Sprintf("Docker can't get the image %q. The provider's log says why", image)}
+}
+
+// cantRun reports whether Docker says that nothing can run in an image: it has no shell tools, or is for another processor.
+func cantRun(err error) bool {
+	for _, says := range []string{"executable file not found", "exec format error", "does not match the specified platform"} {
+		if strings.Contains(err.Error(), says) {
+			return true
+		}
+	}
+	return false
 }
 
 // idFor makes the same id for the same key, and a new one without a key.

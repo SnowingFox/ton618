@@ -22,13 +22,20 @@ const idleThread = `NOT t.is_captain AND COALESCE(t.captain_id, '') = '' AND t.i
 	AND ` + quietThread
 
 // quietThread is the part that has to hold for the side threads too: nobody pinned it, nothing happened in it since $1, nothing
-// waits in it or leads to it, and nothing is only here: no turn, message, unread note, wake-up, automation, chat, cloud sandbox,
-// copy of a sandbox's files, or changes that never went back to the person's computer. updated_at counts too: to archive a
-// thread, or to take it out of the archive, is no activity in it, but somebody has just decided about it.
+// waits in it or leads to it, and nothing is only here: no turn, message, unread note, wake-up, automation, chat, published page,
+// cloud sandbox, copy of a sandbox's files, or changes that never went back to the person's computer. Nobody marked it unread to
+// come back to it, and it is on no step of a flow and has no open issue. A private thread takes its closed issues along too, so it
+// stays with any.
+// updated_at counts too: to archive a thread, or to take it out of the archive, is no activity in it, but somebody has just
+// decided about it.
 const quietThread = `GREATEST(t.last_activity_at, t.updated_at) < $1 AND NOT t.pinned AND t.status IN ('idle', 'error', 'archived')
 	AND NOT EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = t.id AND n.read_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM thread_reads r WHERE r.thread_id = t.id AND r.marked_unread)
+	AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.assigned_thread_id = t.id AND (t.visibility = 'private' OR i.status NOT IN ('done', 'cancelled')))
+	AND NOT EXISTS (SELECT 1 FROM flow_steps s WHERE s.thread_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM sandbox_previews p WHERE p.thread_id = t.id AND p.kind = 'html' AND p.revoked_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM turns_to_continue c WHERE c.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_wakeups w WHERE w.thread_id = t.id AND w.status IN ('pending', 'delivering'))
 	AND NOT EXISTS (SELECT 1 FROM automations a WHERE a.standing_thread_id = t.id)

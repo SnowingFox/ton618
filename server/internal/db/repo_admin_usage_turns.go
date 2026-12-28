@@ -17,7 +17,7 @@ func (d *DB) fillAdminTurnsAndErrors(
 ) error {
 	rows, err := d.pool.Query(ctx, `
 		SELECT
-			COALESCE(NULLIF(tr.user_id, ''), NULLIF(th.created_by_user_id, ''), '') AS uid,
+			tr.user_id AS uid,
 			COALESCE(MAX(NULLIF(us.name, '')), '') AS uname,
 			COALESCE(MAX(NULLIF(us.avatar_url, '')), '') AS uavatar,
 			COALESCE(MAX(NULLIF(w.name, '')), '') AS wname,
@@ -25,14 +25,13 @@ func (d *DB) fillAdminTurnsAndErrors(
 			COUNT(*) FILTER (WHERE tr.status = 'completed')::bigint AS completed_turns,
 			COUNT(*) FILTER (WHERE tr.status = 'failed')::bigint AS failed_turns,
 			MAX(tr.created_at) AS last_at
-		FROM turns tr
-		JOIN threads th ON th.id = tr.thread_id
-		LEFT JOIN users us ON us.id = COALESCE(NULLIF(tr.user_id, ''), th.created_by_user_id)
-		LEFT JOIN workspaces w ON w.id = th.workspace_id
-		WHERE ($1 = '' OR th.workspace_id = $1)
+		FROM `+everyTurn+` tr
+		LEFT JOIN users us ON us.id = tr.user_id
+		LEFT JOIN workspaces w ON w.id = tr.workspace_id
+		WHERE ($1 = '' OR tr.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR tr.created_at >= $2)
 			AND tr.created_at < $3
-		GROUP BY uid, th.workspace_id
+		GROUP BY uid, tr.workspace_id
 	`, q.WorkspaceID, q.From, q.To.UTC())
 	if err != nil {
 		return fmt.Errorf("admin usage turns by person: %w", err)
@@ -68,9 +67,8 @@ func (d *DB) fillAdminTurnsAndErrors(
 			TO_CHAR(tr.created_at AT TIME ZONE $4::text, 'YYYY-MM-DD') AS day,
 			COUNT(*)::bigint,
 			COUNT(*) FILTER (WHERE tr.status = 'failed')::bigint
-		FROM turns tr
-		JOIN threads th ON th.id = tr.thread_id
-		WHERE ($1 = '' OR th.workspace_id = $1)
+		FROM `+everyTurn+` tr
+		WHERE ($1 = '' OR tr.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR tr.created_at >= $2)
 			AND tr.created_at < $3
 		GROUP BY 1
@@ -99,10 +97,9 @@ func (d *DB) fillAdminTurnsAndErrors(
 			COALESCE(NULLIF(tr.error_code, ''), 'turn_failed') AS code,
 			COUNT(*)::bigint AS cnt,
 			MAX(tr.created_at) AS last_at
-		FROM turns tr
-		JOIN threads th ON th.id = tr.thread_id
+		FROM `+everyTurn+` tr
 		WHERE tr.status = 'failed'
-			AND ($1 = '' OR th.workspace_id = $1)
+			AND ($1 = '' OR tr.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR tr.created_at >= $2)
 			AND tr.created_at < $3
 		GROUP BY 1
@@ -154,17 +151,17 @@ func (d *DB) fillAdminTurnUsage(
 	rows, err := d.pool.Query(ctx, `
 		SELECT
 			TO_CHAR(u.created_at AT TIME ZONE $4::text, 'YYYY-MM-DD') AS day,
-			COALESCE(NULLIF(tr.user_id, ''), NULLIF(th.created_by_user_id, ''), '') AS uid,
+			u.user_id AS uid,
 			COALESCE(MAX(NULLIF(us.name, '')), '') AS uname,
 			COALESCE(MAX(NULLIF(us.avatar_url, '')), '') AS uavatar,
-			COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), '') AS model_key,
+			u.model_key,
 			EXISTS (
 				SELECT 1 FROM model_route_owners pc
-				WHERE pc.id = COALESCE(NULLIF(tr.route_id, ''), th.route_id)
+				WHERE pc.id = u.route_id
 					AND pc.scope = 'personal'
 					AND (pc.owner_user_id = '' OR pc.owner_user_id <> $5)
 			) AS hide_personal_model,
-			COALESCE(NULLIF(tr.harness, ''), 'unknown') AS harness_key,
+			COALESCE(NULLIF(u.harness, ''), 'unknown') AS harness_key,
 			COALESCE(SUM(u.input_tokens), 0)::bigint,
 			COALESCE(SUM(u.output_tokens), 0)::bigint,
 			COALESCE(SUM(u.cache_read_tokens), 0)::bigint,
@@ -177,11 +174,9 @@ func (d *DB) fillAdminTurnUsage(
 			COALESCE(SUM(u.cache_write_tokens) FILTER (WHERE u.cost_usd <= 0), 0)::bigint,
 			COUNT(DISTINCT u.turn_id)::bigint,
 			MAX(u.created_at)
-		FROM turn_usage u
-		JOIN turns tr ON tr.id = u.turn_id
-		JOIN threads th ON th.id = u.thread_id
-		LEFT JOIN users us ON us.id = COALESCE(NULLIF(tr.user_id, ''), th.created_by_user_id)
-		WHERE ($1 = '' OR th.workspace_id = $1)
+		FROM `+everyUsage+` u
+		LEFT JOIN users us ON us.id = u.user_id
+		WHERE ($1 = '' OR u.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND u.created_at < $3
 		GROUP BY 1, 2, 5, 6, 7
@@ -282,17 +277,15 @@ func (d *DB) fillBreakdownSessions(
 			CASE
 				WHEN EXISTS (
 					SELECT 1 FROM model_route_owners pc
-					WHERE pc.id = COALESCE(NULLIF(tr.route_id, ''), th.route_id)
+					WHERE pc.id = u.route_id
 						AND pc.scope = 'personal'
 						AND (pc.owner_user_id = '' OR pc.owner_user_id <> $4)
 				) THEN $5
-				ELSE COALESCE(NULLIF(u.model_key, ''), NULLIF(tr.model_key, ''), 'unknown')
+				ELSE COALESCE(NULLIF(u.model_key, ''), 'unknown')
 			END AS mkey,
 			COUNT(DISTINCT u.thread_id)::bigint
-		FROM turn_usage u
-		JOIN turns tr ON tr.id = u.turn_id
-		JOIN threads th ON th.id = u.thread_id
-		WHERE ($1 = '' OR th.workspace_id = $1)
+		FROM `+everyUsage+` u
+		WHERE ($1 = '' OR u.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND u.created_at < $3
 		GROUP BY 1
@@ -316,11 +309,9 @@ func (d *DB) fillBreakdownSessions(
 	}
 
 	hRows, err := d.pool.Query(ctx, `
-		SELECT COALESCE(NULLIF(tr.harness, ''), 'unknown'), COUNT(DISTINCT u.thread_id)::bigint
-		FROM turn_usage u
-		JOIN turns tr ON tr.id = u.turn_id
-		JOIN threads th ON th.id = u.thread_id
-		WHERE ($1 = '' OR th.workspace_id = $1)
+		SELECT COALESCE(NULLIF(u.harness, ''), 'unknown'), COUNT(DISTINCT u.thread_id)::bigint
+		FROM `+everyUsage+` u
+		WHERE ($1 = '' OR u.workspace_id = $1)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND u.created_at < $3
 		GROUP BY 1

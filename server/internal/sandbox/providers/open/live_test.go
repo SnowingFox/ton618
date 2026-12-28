@@ -42,6 +42,13 @@ func TestLiveProvider(t *testing.T) {
 	if again, _, _, err := d.Create(ctx, meta, sp); err != nil || again.Ref != conn.Ref {
 		t.Fatalf("the same Idempotency-Key made another sandbox: %s and %s, %v", conn.Ref, again.Ref, err)
 	}
+	if c.Images {
+		wrong := sp
+		wrong.Key, wrong.Image = scope+"-image", "registry.invalid/ton618/none:1"
+		if _, _, _, err := d.Create(ctx, meta, wrong); !errors.Is(err, sandbox.ErrImage) {
+			t.Errorf("an image that nobody can get has the code \"image\", or it counts against the whole provider: %v", err)
+		}
+	}
 	run := func(user, script string, env map[string]string) sandbox.ExecResult {
 		t.Helper()
 		out, err := d.Exec(ctx, meta, conn, sandbox.ExecSpec{Cmd: []string{"/bin/bash", "-c", script}, User: user, Env: env, Cwd: "/", Timeout: 30 * time.Second})

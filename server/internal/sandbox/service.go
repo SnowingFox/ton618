@@ -21,6 +21,7 @@ import (
 type Store interface {
 	ListCloudServices(ctx context.Context) ([]db.CloudServiceRow, error)
 	DeleteCloudService(ctx context.Context, id string) error
+	TouchCreatingCloudSandbox(ctx context.Context, id string) error
 	ReorderCloudServices(ctx context.Context, ids []string) error
 	GetCloudService(ctx context.Context, id string) (db.CloudServiceRow, error)
 	UpsertCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool) (db.CloudServiceRow, error)

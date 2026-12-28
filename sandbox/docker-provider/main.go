@@ -18,13 +18,16 @@ import (
 
 type config struct {
 	addr, key, image, network, runtime string
+	dataRoot                           string   // where Docker keeps containers and images: its free space is what ton618 hears
 	rootApart                          bool     // nobody in a sandbox can become root, also not with sudo
+	diskLimit                          bool     // Docker's storage can limit the disk of one container
 	images                             []string // prefixes of images that a request may name ("*" = every one)
 }
 
 func loadConfig(get func(string) string) (config, error) {
 	c := config{addr: firstOf(get("PROVIDER_ADDR"), "127.0.0.1:8700"), key: get("PROVIDER_API_KEY"), image: get("PROVIDER_IMAGE"),
-		network: firstOf(get("PROVIDER_NETWORK"), "bridge"), runtime: get("PROVIDER_RUNTIME"), rootApart: get("PROVIDER_ROOT_APART") == "true"}
+		network: firstOf(get("PROVIDER_NETWORK"), "bridge"), runtime: get("PROVIDER_RUNTIME"), rootApart: get("PROVIDER_ROOT_APART") == "true",
+		dataRoot: firstOf(get("PROVIDER_DATA_ROOT"), "/var/lib/docker"), diskLimit: get("PROVIDER_DISK_LIMIT") == "true"}
 	for _, p := range strings.Split(get("PROVIDER_ALLOWED_IMAGES"), ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			c.images = append(c.images, p)
