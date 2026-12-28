@@ -511,11 +511,8 @@ export class AuthManager extends EventEmitter {
 
     if (modeChanged || remoteUrlChanged) {
       // The desktop's own service must not keep serving the old server (TON-143).
-      if (remoteUrlChanged) {
-        await this.daemonManager.removeService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
-      } else if (input.mode === "local") {
-        await this.daemonManager.stopService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
-      }
+      if (remoteUrlChanged) await this.daemonManager.removeService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
+      else if (input.mode === "local") await this.daemonManager.stopService?.(previousRemoteUrl ?? undefined).catch(() => undefined);
       await this.daemonManager.stop();
       await this.onModeTransition?.(input.mode);
       if (input.mode === "remote" && this.sessionToken) {
