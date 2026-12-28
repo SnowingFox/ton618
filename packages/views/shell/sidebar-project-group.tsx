@@ -34,6 +34,7 @@ import {
 import { ProjectHoverCard } from "../projects/project-hover-card";
 import {
   isLinkedWorktree,
+  visibleSidebarBranches,
   type SidebarBranchGroup,
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
@@ -276,6 +277,7 @@ export interface SidebarProjectGroupSectionProps {
   projectPinned: boolean;
   onToggleProjectPin?: () => void;
   activePathname: string;
+  activeThreadId?: string | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
   isBranchCollapsed: (branch: SidebarBranchGroup) => boolean;
@@ -304,6 +306,7 @@ export function SidebarProjectGroupSection({
   projectPinned,
   onToggleProjectPin,
   activePathname,
+  activeThreadId,
   collapsed,
   onToggleCollapse,
   isBranchCollapsed,
@@ -320,6 +323,12 @@ export function SidebarProjectGroupSection({
 }: SidebarProjectGroupSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [showAllBranches, setShowAllBranches] = React.useState(false);
+  const { visible, hiddenCount } = visibleSidebarBranches(
+    group.branches,
+    activeThreadId,
+  );
+  const branches = showAllBranches ? group.branches : visible;
   let collapsedStatusGlyph: React.ReactNode = null;
   if (group.needsYouCount > 0) {
     collapsedStatusGlyph = (
@@ -491,7 +500,7 @@ export function SidebarProjectGroupSection({
 
       <Collapse open={!collapsed} unmountWhenClosed>
         <div id={panelId} className="flex flex-col gap-1.5 pb-1">
-          {group.branches.map((branch) =>
+          {branches.map((branch) =>
             branch.branch === null ? (
               // Plain-folder / Conversations threads sit directly under the group.
               <div key={branch.key} className="flex flex-col gap-0.5 pl-1">
@@ -539,6 +548,16 @@ export function SidebarProjectGroupSection({
                 defaultBranch={group.project?.defaultBranch}
               />
             ),
+          )}
+          {hiddenCount > 0 && (
+            <Pressable
+              type="button"
+              aria-expanded={showAllBranches}
+              onClick={() => setShowAllBranches((all) => !all)}
+              className="flex h-6 cursor-pointer items-center rounded-md pr-1 pl-[26px] text-left text-micro text-muted-foreground-3 tabular-nums transition-colors outline-none hover:bg-row-hover hover:text-foreground focus-visible:text-foreground"
+            >
+              {showAllBranches ? "Show less" : `Show ${hiddenCount} more`}
+            </Pressable>
           )}
         </div>
       </Collapse>

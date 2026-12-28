@@ -10,8 +10,11 @@ import {
   isBotOwnedThread,
   isLinkedWorktree,
   isSidebarGroupCollapsed,
+  SIDEBAR_BRANCH_LIMIT,
   SIDEBAR_IDLE_COLLAPSE_MS,
+  SIDEBAR_STALE_BRANCH_MS,
   sortProjectsStable,
+  visibleSidebarBranches,
 } from "./sidebar-grouping";
 
 function makeProject(overrides: Partial<Project> & { id: string; name: string }): Project {
@@ -418,6 +421,63 @@ describe("groupSidebarThreads", () => {
       "ton618",
       NO_PROJECT_GROUP_LABEL,
     ]);
+  });
+});
+
+describe("stale branches and Show more", () => {
+  const now = Date.parse("2026-12-28T12:00:00Z");
+  const at = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const stale = SIDEBAR_STALE_BRANCH_MS + 60_000;
+  const on = (branch: string, idleMs: number, createdAt: string, extra: Partial<Thread> = {}) =>
+    makeThread({ id: `t-${branch}`, title: branch, branch, createdAt, lastActivityAt: at(idleMs), ...extra });
+  const names = (list: { branch: string | null }[]) => list.map((b) => b.branch);
+
+  test("branches idle for over 3 days go behind the others, each part in its usual order", () => {
+    const threads = [
+      on("main", stale, "2026-12-01T00:00:00Z"),
+      on("old-a", stale, "2026-12-02T00:00:00Z"),
+      on("fresh-b", 60_000, "2026-12-03T00:00:00Z"),
+      on("old-c", stale * 3, "2026-12-04T00:00:00Z"),
+      on("fresh-d", SIDEBAR_STALE_BRANCH_MS, "2026-12-05T00:00:00Z"),
+    ];
+    expect(names(groupThreadsByBranch(threads, "main", null, now))).toEqual(["fresh-b", "fresh-d", "main", "old-a", "old-c"]);
+    expect(names(groupThreadsByBranch(threads, "main"))).toEqual(["main", "old-a", "fresh-b", "old-c", "fresh-d"]);
+  });
+
+  test("branchless threads stay on top, also when they are old", () => {
+    const threads = [
+      on("fresh", 60_000, "2026-12-03T00:00:00Z"),
+      makeThread({ id: "plain", title: "plain", lastActivityAt: at(stale) }),
+    ];
+    expect(names(groupThreadsByBranch(threads, null, null, now))).toEqual([null, "fresh"]);
+  });
+
+  const many = (n: number, extra: Record<number, Partial<Thread>> = {}) =>
+    groupThreadsByBranch(
+      Array.from({ length: n }, (_, i) => on(`b${i}`, 60_000, `2026-12-0${i + 1}T00:00:00Z`, extra[i])),
+      null,
+      null,
+      now,
+    );
+
+  test("shows at most five and says how many are hidden", () => {
+    expect(visibleSidebarBranches(many(SIDEBAR_BRANCH_LIMIT)).hiddenCount).toBe(0);
+    const out = visibleSidebarBranches(many(8));
+    expect(names(out.visible)).toEqual(["b0", "b1", "b2", "b3", "b4"]);
+    expect(out.hiddenCount).toBe(3);
+  });
+
+  test("the open thread and live work take a place without changing the order", () => {
+    const out = visibleSidebarBranches(many(8, { 6: { status: "running" } }), "t-b7");
+    expect(names(out.visible)).toEqual(["b0", "b1", "b2", "b6", "b7"]);
+    expect(out.hiddenCount).toBe(3);
+  });
+
+  test("branchless threads don't take one of the five places", () => {
+    const plain = groupThreadsByBranch([makeThread({ id: "plain", title: "plain", lastActivityAt: at(0) })]);
+    const out = visibleSidebarBranches([...plain, ...many(6)]);
+    expect(names(out.visible)).toEqual([null, "b0", "b1", "b2", "b3", "b4"]);
+    expect(out.hiddenCount).toBe(1);
   });
 });
 

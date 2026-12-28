@@ -90,12 +90,12 @@ export function sortProjectsStable(projects: readonly Project[]): Project[] {
 
 const FALLBACK_DEFAULT_BRANCHES = ["main", "master"];
 
-/**
- * Threads in one project grouped by branch, in a STABLE order that never depends on activity:
- * branchless threads first, then the default branch (project's `defaultBranch`, else
- * main/master), then the other branches by when their first thread was created, then name.
- * Threads inside a branch are ordered by most recent activity.
- */
+/** A branch without activity for longer than this goes behind the others. */
+export const SIDEBAR_STALE_BRANCH_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** How many branches a project shows before "Show more". */
+export const SIDEBAR_BRANCH_LIMIT = 5;
+
 function normalizeDir(dir: string | null | undefined): string {
   return (dir ?? "").trim().replace(/\/+$/, "");
 }
@@ -113,10 +113,19 @@ export function isLinkedWorktree(
   return wt !== normalizeDir(projectCwd);
 }
 
+/**
+ * Threads in one project grouped by branch, in a stable order: branchless threads first, then
+ * the default branch (project's `defaultBranch`, else main/master), then the other branches by
+ * when their first thread was created, then name. With `now`, branches without activity for
+ * `SIDEBAR_STALE_BRANCH_MS` go behind the others and keep that same order among themselves; this
+ * is the only way activity moves a branch. Threads inside a branch are ordered by most recent
+ * activity.
+ */
 export function groupThreadsByBranch(
   threads: readonly Thread[],
   defaultBranch?: string | null,
   projectCwd?: string | null,
+  now?: number,
 ): SidebarBranchGroup[] {
   const buckets = new Map<string, SidebarBranchGroup>();
   for (const thread of threads) {
@@ -159,7 +168,15 @@ export function groupThreadsByBranch(
     const idx = FALLBACK_DEFAULT_BRANCHES.indexOf(branch);
     return idx === -1 ? 3 : 1 + idx;
   };
+  // Branchless threads have no header of their own, so behind a branch they would look like its.
+  const isStale = (group: SidebarBranchGroup): boolean =>
+    now !== undefined &&
+    group.branch !== null &&
+    group.latestActivityMs > 0 &&
+    now - group.latestActivityMs > SIDEBAR_STALE_BRANCH_MS;
   out.sort((a, b) => {
+    const sa = isStale(a);
+    if (sa !== isStale(b)) return sa ? 1 : -1;
     const ra = defaultRank(a.branch);
     const rb = defaultRank(b.branch);
     if (ra !== rb) return ra - rb;
@@ -169,6 +186,34 @@ export function groupThreadsByBranch(
     return (a.branch ?? "").localeCompare(b.branch ?? "");
   });
   return out;
+}
+
+/**
+ * The branches a project shows while it isn't expanded: at most `SIDEBAR_BRANCH_LIMIT`, in their
+ * usual order. The open thread's branch and branches with running or waiting threads get a place
+ * first, so opening a thread never hides it. Branchless threads always show and don't count.
+ */
+export function visibleSidebarBranches(
+  branches: readonly SidebarBranchGroup[],
+  activeThreadId?: string | null,
+): { visible: SidebarBranchGroup[]; hiddenCount: number } {
+  const named = branches.filter((b) => b.branch !== null);
+  if (named.length <= SIDEBAR_BRANCH_LIMIT) return { visible: [...branches], hiddenCount: 0 };
+  const rank = (b: SidebarBranchGroup): number => {
+    if (activeThreadId && b.threads.some((t) => t.id === activeThreadId)) return 0;
+    return b.threads.some((t) => t.status === "running" || isNeedsYouStatus(t.status)) ? 1 : 2;
+  };
+  const shown = new Set(
+    named
+      .map((branch, index) => ({ branch, index, rank: rank(branch) }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .slice(0, SIDEBAR_BRANCH_LIMIT)
+      .map((entry) => entry.branch),
+  );
+  return {
+    visible: branches.filter((b) => b.branch === null || shown.has(b)),
+    hiddenCount: named.length - SIDEBAR_BRANCH_LIMIT,
+  };
 }
 
 type BotOwnershipFields = Pick<Thread, "isCaptain" | "captainId" | "crewOfCaptain" | "integrationBotId">;
@@ -203,7 +248,8 @@ export function filterUserThreads<T extends BotOwnershipFields>(threads: readonl
  * - Project groups keep a stable order: pinned projects first, then `sortOrder`, then
  *   creation time. They never reorder on thread activity.
  * - Inside a project, threads are grouped by branch in a stable order (default branch first,
- *   then by creation); threads within a branch are ordered by most recent activity.
+ *   then by creation; with `now`, stale branches last); threads within a branch are ordered by
+ *   most recent activity.
  * - Threads without a matching active project fall into a trailing, flat "No Project" group
  *   (no branch split).
  */
@@ -211,6 +257,7 @@ export function groupSidebarThreads(
   threads: readonly Thread[],
   projects: readonly Project[],
   pinnedProjectIds?: ReadonlySet<string>,
+  now?: number,
 ): GroupedSidebarThreads {
   const activeProjectsById = new Map<string, Project>();
   for (const project of projects) {
@@ -277,7 +324,7 @@ export function groupSidebarThreads(
       // "No Project" is a flat list: its threads come from unrelated folders, so a
       // branch split there only adds noise.
       branches: bucket.project
-        ? groupThreadsByBranch(sortedThreads, bucket.project.defaultBranch, bucket.project.cwd)
+        ? groupThreadsByBranch(sortedThreads, bucket.project.defaultBranch, bucket.project.cwd, now)
         : [
             {
               key: "folder",
