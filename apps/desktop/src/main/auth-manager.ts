@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { parseTon618DeepLink } from "./security";
+import { parseInAppAuthCallback, parseTon618DeepLink, type Ton618DeepLink } from "./security";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -12,7 +12,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { PlatformDesktopConnection } from "@ton618/core";
 import type { DaemonStatus, DesktopSignOutResult } from "../shared/ipc-types";
-import { DESKTOP_PROFILE } from "../shared/profile";
+import { DESKTOP_PROFILE, normalizeDesktopProtocol } from "../shared/profile";
 import { createCanAdoptChecker, type CanAdoptNode } from "./daemon-adoption";
 
 /** The server this build signs in to by default (its build profile, TON-190). */
@@ -84,6 +84,8 @@ export interface AuthManagerOptions {
   onModeTransition?: (mode: "local" | "remote") => Promise<void> | void;
   /** Mode of a fresh install (no connection.json yet). Default: the build profile's. */
   defaultMode?: "local" | "remote";
+  /** URL scheme accepted for OS deep-link callbacks (null disables OS callbacks). Default: profile's. */
+  protocol?: string | null;
 }
 
 export interface DeepLinkHandleResult {
@@ -131,10 +133,15 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-export function isTon618AuthCallbackUrl(rawUrl: string): boolean {
+export function isTon618AuthCallbackUrl(
+  rawUrl: string,
+  protocol: string | null = DESKTOP_PROFILE.protocol,
+): boolean {
+  const scheme = normalizeDesktopProtocol(protocol);
+  if (!scheme) return false;
   try {
     const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "ton618:") return false;
+    if (parsed.protocol !== `${scheme}:`) return false;
     const host = parsed.hostname.toLowerCase();
     const path = parsed.pathname.replace(/\/+$/, "");
     return host === "auth" && path === "/callback";
@@ -220,6 +227,7 @@ export class AuthManager extends EventEmitter {
   private nodeToken: string | undefined;
   private pendingNonce: PendingDesktopNonce | null = null;
   private readonly defaultMode: "local" | "remote";
+  private readonly protocol: string | null;
 
   constructor(options: AuthManagerOptions) {
     super();
@@ -235,6 +243,7 @@ export class AuthManager extends EventEmitter {
     this.now = options.now ?? (() => Date.now());
     this.onModeTransition = options.onModeTransition;
     this.defaultMode = options.defaultMode ?? DESKTOP_PROFILE.defaultMode;
+    this.protocol = options.protocol === undefined ? DESKTOP_PROFILE.protocol : options.protocol;
 
     this.state = {
       mode: this.defaultMode,
@@ -555,21 +564,19 @@ export class AuthManager extends EventEmitter {
 
   async completeInAppSignIn(rawUrl: string): Promise<DeepLinkHandleResult> {
     if (typeof rawUrl !== "string") return { handled: false, ok: false, error: "Invalid callback URL" };
-    const res = await this.handleDeepLink(rawUrl);
-    return res.handled ? res : { handled: true, ok: false, error: "Invalid callback URL" };
+    const link = parseInAppAuthCallback(rawUrl, this.protocol);
+    if (!link) return { handled: true, ok: false, error: "Invalid callback URL" };
+    return this.exchangeAuthCallback(link);
   }
 
   async handleDeepLink(rawUrl: string): Promise<DeepLinkHandleResult> {
-    if (!isTon618AuthCallbackUrl(rawUrl)) {
-      return { handled: false, ok: false };
-    }
+    if (!isTon618AuthCallbackUrl(rawUrl, this.protocol)) return { handled: false, ok: false };
+    const link = parseTon618DeepLink(rawUrl, this.protocol);
+    if (!link) return { handled: true, ok: false, error: "Invalid callback URL" };
+    return this.exchangeAuthCallback(link);
+  }
 
-    // Strict shape check (TON-115): exactly `code` and `nonce`, token characters only.
-    const link = parseTon618DeepLink(rawUrl);
-    if (!link) {
-      return { handled: true, ok: false, error: "Invalid callback URL" };
-    }
-
+  private async exchangeAuthCallback(link: Ton618DeepLink): Promise<DeepLinkHandleResult> {
     const { code, nonce } = link;
     if (!code || !nonce) {
       return {

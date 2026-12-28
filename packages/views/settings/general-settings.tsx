@@ -319,7 +319,7 @@ function DesktopServerConnectionSection({
                 ? conn.relayOnline
                   ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your Cloud sandboxes.`
                   : "Signed in; enroll or reconnect to relay your local Magpie."
-                : "Sign in in your browser to link this Desktop app via ton618://."
+                : "Sign in in your browser to link this Desktop app."
             }
             control={
               <div className="flex items-center gap-1.5">

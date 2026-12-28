@@ -53,6 +53,45 @@ export function updateFeedUrl(profile: DesktopProfile = DESKTOP_PROFILE): string
   return base.replace(/\/+$/, "");
 }
 
+const DESKTOP_PROTOCOL_RE = /^[a-z][a-z0-9+.-]{0,63}$/;
+
+const FORBIDDEN_DESKTOP_PROTOCOLS = new Set([
+  "about",
+  "blob",
+  "chrome",
+  "chrome-extension",
+  "data",
+  "devtools",
+  "file",
+  "ftp",
+  "ftps",
+  "http",
+  "https",
+  "javascript",
+  "mailto",
+  "tel",
+  "vbscript",
+  "view-source",
+  "ws",
+  "wss",
+]);
+
+/** Whether `scheme` is a safe custom lowercase RFC 3986 URI scheme for Desktop deep links. */
+export function isValidDesktopProtocol(scheme: unknown): scheme is string {
+  return (
+    typeof scheme === "string" &&
+    DESKTOP_PROTOCOL_RE.test(scheme) &&
+    !FORBIDDEN_DESKTOP_PROTOCOLS.has(scheme)
+  );
+}
+
+/** Normalize an optional protocol to a valid lowercase scheme, or null when unset/invalid. */
+export function normalizeDesktopProtocol(protocol: string | null | undefined): string | null {
+  if (typeof protocol !== "string") return null;
+  const trimmed = protocol.trim().toLowerCase();
+  return isValidDesktopProtocol(trimmed) ? trimmed : null;
+}
+
 /** Validate a profile file (scripts/package.ts, tests). Returns a list of problems. */
 export function profileProblems(p: Partial<DesktopProfile>): string[] {
   const out: string[] = [];
@@ -61,8 +100,8 @@ export function profileProblems(p: Partial<DesktopProfile>): string[] {
     if (typeof p[k] !== "string" || !(p[k] as string).trim()) out.push(`${k} is required`);
   }
   if (p.defaultMode !== "local" && p.defaultMode !== "remote") out.push("defaultMode must be local or remote");
-  if (p.protocol !== null && (typeof p.protocol !== "string" || !/^[a-z][a-z0-9+.-]*$/.test(p.protocol))) {
-    out.push("protocol must be a lowercase URL scheme or null");
+  if (p.protocol !== null && !isValidDesktopProtocol(p.protocol)) {
+    out.push("protocol must be a safe lowercase custom URL scheme or null");
   }
   if (typeof p.serverUrl === "string") {
     try {

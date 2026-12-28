@@ -490,4 +490,86 @@ describe("AuthManager device enrollment (TON-143)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("matches custom profile protocol and rejects mismatched or null protocol OS deep links", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-proto-"));
+    try {
+      const { daemon } = createFakeDaemon();
+      const exchanged: string[] = [];
+      const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/auth/desktop/exchange") && init?.method === "POST") {
+          exchanged.push(String(init.body ?? ""));
+          return new Response(
+            JSON.stringify({ sessionToken: "ton_ss_custom_proto", user: { id: "u-custom" } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof globalThis.fetch;
+
+      const opened: string[] = [];
+      const customMgr = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        protocol: "ton618-custom",
+        openExternal: async (u) => {
+          opened.push(u);
+        },
+        fetchImpl: fakeFetch,
+      });
+
+      await customMgr.startBrowserSignIn();
+      const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce")!;
+
+      // Default ton618:// scheme is ignored by a custom-protocol build.
+      const wrong = await customMgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+      assert.deepEqual(wrong, { handled: false, ok: false });
+      assert.equal(exchanged.length, 0);
+
+      // Matching custom scheme succeeds.
+      const right = await customMgr.handleDeepLink(`ton618-custom://auth/callback?code=goodcode&nonce=${nonce}`);
+      assert.equal(right.handled, true);
+      assert.equal(right.ok, true);
+      assert.equal(customMgr.isSignedIn(), true);
+      assert.equal(exchanged.length, 1);
+
+      // Null-protocol build rejects all OS deep links (including ton618://), while in-app sign-in works.
+      const nullDir = mkdtempSync(join(tmpdir(), "ton618-auth-null-proto-"));
+      try {
+        const nullMgr = new AuthManager({
+          userDataDir: nullDir,
+          daemonManager: daemon,
+          safeStorage: createFakeSafeStorage(true),
+          protocol: null,
+          fetchImpl: fakeFetch,
+        });
+        const inAppNonce = nullMgr.beginInAppSignIn();
+        assert.deepEqual(
+          await nullMgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${inAppNonce}`),
+          { handled: false, ok: false },
+        );
+        assert.deepEqual(
+          await nullMgr.handleDeepLink(`ton618-custom://auth/callback?code=goodcode&nonce=${inAppNonce}`),
+          { handled: false, ok: false },
+        );
+        assert.equal(exchanged.length, 1);
+
+        // Dangerous schemes are rejected even in-app.
+        const badInApp = await nullMgr.completeInAppSignIn(`javascript://auth/callback?code=goodcode&nonce=${inAppNonce}`);
+        assert.equal(badInApp.ok, false);
+        assert.equal(exchanged.length, 1);
+
+        // Safe custom scheme completes in-app sign-in on a null-protocol build.
+        const okInApp = await nullMgr.completeInAppSignIn(`ton618-custom://auth/callback?code=goodcode&nonce=${inAppNonce}`);
+        assert.equal(okInApp.ok, true);
+        assert.equal(nullMgr.isSignedIn(), true);
+      } finally {
+        rmSync(nullDir, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
