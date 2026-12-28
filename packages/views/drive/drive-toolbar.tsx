@@ -154,7 +154,7 @@ export function DriveToolbar({
                     <div className="flex items-center justify-end gap-1.5">
                       <Button
                         type="submit"
-                        variant="primary"
+                        variant="plate"
                         size="xs"
                         disabled={!newFolderName.trim() || createFolderPending}
                       >
