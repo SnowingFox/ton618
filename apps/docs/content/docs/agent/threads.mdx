@@ -67,6 +67,14 @@ ton618 sets the status from what the agent is doing:
 | `idle` | At rest until someone messages it. |
 | `archived` | Hidden from the sidebar. |
 
+### Threads nobody uses
+
+In the sidebar, a branch without activity for 3 days moves below the others, and a project shows five branches until you click **Show more**.
+
+A thread without activity for **30 days** is deleted with its messages and side threads, also when it is archived. This can't be undone. The branch and the files on your computer stay. **To keep a thread, pin it.**
+
+The 30 days start again when you rename, archive or unarchive a thread. ton618 never deletes these by itself: pinned threads, captains and their crew, chat threads, and threads with a running or waiting turn, an unread message, a wake-up, an automation, a cloud sandbox or cloud work that you haven't taken over yet.
+
 ### Needs you
 
 The three `awaiting_*` states and `error` are what the [Fleet](/docs/agent/fleet) board collects under **Needs you**. The gate appears in a tray above the composer: approvals first, then questions, then plans. Separately, a crew thread blocked on something outside ton618, a key, access, a decision, sets its [issue](/docs/agent/issues) to `needs_you` and says what it needs.

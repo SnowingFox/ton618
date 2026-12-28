@@ -58,6 +58,8 @@ func ProviderLabel(p string) string {
 		return "Local test sandbox"
 	case ProviderAgent37:
 		return "Agent37"
+	case ProviderOpen:
+		return "Custom provider"
 	}
 	if p == "" {
 		return ""
@@ -422,7 +424,7 @@ func (s *Service) capsInfo(row db.CloudServiceRow, c Capabilities, available boo
 	return protocol.CloudProviderInfo{
 		ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
 		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots, KeepsPaused: c.KeepsPaused,
-		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs,
+		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs, Images: c.Images,
 		PTY: c.PTY || (c.RootApart && s.hasAgentTerminals()), Desktop: c.Desktop, Ports: c.Ports, DesktopPort: desktopPort,
 		Template: c.Template, OS: c.OS,
 	}
@@ -458,6 +460,11 @@ func (s *Service) serviceView(e *svcEntry, running int) protocol.CloudService {
 		var c protocol.CloudServiceE2BConfig
 		_ = json.Unmarshal(r.Config, &c)
 		v.E2B = &c
+	}
+	if r.Provider == string(ProviderOpen) {
+		var c protocol.CloudServiceOpenConfig
+		_ = json.Unmarshal(r.Config, &c)
+		v.Open = &c
 	}
 	for _, sz := range r.Sizes {
 		v.Sizes = append(v.Sizes, sz)

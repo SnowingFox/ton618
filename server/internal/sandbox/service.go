@@ -219,6 +219,9 @@ type Options struct {
 	AgentPinned bool
 	// AgentVersion is the version of that build ("" = not known: an agent that runs is never exchanged).
 	AgentVersion func() string
+	// CheckProviderURL checks the address of a service with the open protocol, and returns it as it is stored (nil = none can
+	// be configured here).
+	CheckProviderURL func(raw string) (string, error)
 }
 
 // Service owns cloud sandboxes: records, the state machine, service choice and failover,
@@ -244,6 +247,7 @@ type Service struct {
 	agentBinary      func(arch string) ([]byte, error)
 	agentPinned      bool
 	agentVersion     func() string
+	checkProviderURL func(raw string) (string, error)
 	exchanged        sync.Map // sandbox id → the version its agent is settled for, see outdatedAgent
 	gate             gateFile
 
@@ -296,7 +300,7 @@ func New(o Options) *Service {
 	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
-		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary, agentPinned: o.AgentPinned, agentVersion: o.AgentVersion,
+		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary, agentPinned: o.AgentPinned, agentVersion: o.AgentVersion, checkProviderURL: o.CheckProviderURL,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{}, instance: uuid.NewString(),
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
 		gate: gateFile{path: o.Config.OnlyUsersFile, list: o.Config.OnlyUsers},

@@ -75,6 +75,7 @@ type Coordinator struct {
 	machineGate           machines.Gate
 	cloud                 *sandbox.Service  // SetCloud: cloud sandboxes (nil = Cloud off)
 	cloudRepoInfo         CloudRepoInfoFunc // SetCloud: a project's repo for snapshot decisions
+	setupSync             func(ctx context.Context, proj protocol.Project)
 	turnTokens            TurnTokenIssuer
 	subscriptionCreds     SubscriptionCredentials
 	turnTracer            TurnTracer

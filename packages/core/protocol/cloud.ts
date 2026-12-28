@@ -127,6 +127,8 @@ export interface CloudProviderInfo {
   memorySnapshot: boolean;
   metrics: boolean;
   logs: boolean;
+  /** A project can bring its own base image. */
+  images?: boolean;
   /** Interactive PTY terminal via envd (gates the Shell tab, TON-224). */
   pty?: boolean;
   /** On-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab, TON-225). */
@@ -180,13 +182,21 @@ export interface CloudServiceE2BConfig {
   desktopPort?: number;
 }
 
+/** Endpoint of a service that speaks the open provider protocol (docs/cloud/PROVIDER-PROTOCOL.md). */
+export interface CloudServiceOpenConfig {
+  /** The address up to /v1, without it. */
+  url: string;
+  /** Base image of new sandboxes; absent = the provider's own. */
+  image?: string;
+}
+
 /** One configured provider endpoint (operator-only). */
 export interface CloudService {
   /** svc_… */
   id: string;
   /** Admin label ("default", "us-east"). */
   name: string;
-  /** Provider type: "e2b" | "fake". */
+  /** Provider type: "e2b" | "open" | "agent37" | "fake". */
   provider: string;
   /** "E2B" */
   providerLabel: string;
@@ -198,6 +208,7 @@ export interface CloudService {
   /** "db" (added in admin) | "env" (seeded from E2B_* env; endpoint and key read-only). */
   source: "db" | "env";
   e2b?: CloudServiceE2BConfig;
+  open?: CloudServiceOpenConfig;
   /** The key is write-only: only whether it is set and a 4-char hint ("…3f9a"). */
   apiKeySet: boolean;
   apiKeyHint?: string;
@@ -224,6 +235,7 @@ export interface CloudServiceInput {
   priority?: number;
   maxRunning?: number;
   e2b?: CloudServiceE2BConfig;
+  open?: CloudServiceOpenConfig;
   apiKey?: string;
   sizes?: CloudSize[];
 }
@@ -361,6 +373,8 @@ export interface CloudConfig {
   ratePerHourMicros: number;
   /** Services in priority order (names and up/down only). */
   services?: CloudServiceSummary[];
+  /** A project can bring its own base image, because a service here can start one. */
+  images?: boolean;
   /** The server keeps copies of the files of sleeping sandboxes, so people have to read about it (TON-362). */
   copies?: boolean;
 }

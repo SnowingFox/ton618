@@ -191,6 +191,9 @@ func Validate(spec machines.EnvironmentSpec) error {
 	if _, ok := machines.SizeByID(spec.Size); !ok {
 		add("size %q is not a machine size", spec.Size)
 	}
+	if spec.Image != "" && !machines.ValidImage(spec.Image) {
+		add("image %q is not the name of an image", spec.Image)
+	}
 	if len(spec.Repositories) > MaxRepositories {
 		add("at most %d repositories", MaxRepositories)
 	}

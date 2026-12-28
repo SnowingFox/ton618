@@ -321,7 +321,8 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if repoEnv := c.projectEnvRepo(ctx, &proj, proj.RepoURL); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
 		logf("running setup")
 		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
-		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: repoEnv.Scripts.Initialize, Shell: true, Cwd: path, Timeout: 30 * time.Minute})
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: repoEnv.Scripts.Initialize, Shell: true, Cwd: path,
+			Timeout: phaseTimeout(repoEnv.Timeouts.Initialize, 30*time.Minute)})
 		if res != nil {
 			for _, line := range strings.Split(strings.TrimSpace(res.Stdout+"\n"+res.Stderr), "\n") {
 				if strings.TrimSpace(line) != "" {

@@ -66,6 +66,13 @@ const MEMORY_MODE_LABELS: Record<TriStateMode, string> = {
   false: "Filesystem only",
 };
 
+type ServiceProvider = "e2b" | "open";
+
+const PROVIDER_LABELS: Record<ServiceProvider, string> = {
+  e2b: "E2B",
+  open: "Custom provider",
+};
+
 /** Add or edit a service. The API key is write-only: leave it empty to keep the stored key. */
 export function ServiceDialog({
   service,
@@ -81,6 +88,10 @@ export function ServiceDialog({
   const create = useCreateCloudService();
   const update = useUpdateCloudService();
   const envBacked = service?.source === "env";
+  const [provider, setProvider] = React.useState<ServiceProvider>(service?.provider === "open" ? "open" : "e2b");
+  const isOpen = provider === "open";
+  const [openUrl, setOpenUrl] = React.useState(service?.open?.url ?? "");
+  const [openImage, setOpenImage] = React.useState(service?.open?.image ?? "");
   const [name, setName] = React.useState(service?.name ?? "");
   const [apiUrl, setApiUrl] = React.useState(service?.e2b?.apiUrl ?? "");
   const [sandboxUrl, setSandboxUrl] = React.useState(service?.e2b?.sandboxUrl ?? "");
@@ -111,6 +122,10 @@ export function ServiceDialog({
     e.preventDefault();
     if (!envBacked && !name.trim()) {
       toast.error("Give the service a name");
+      return;
+    }
+    if (!envBacked && isOpen && !openUrl.trim()) {
+      toast.error("Enter the provider's address");
       return;
     }
     const parsedPort = !envBacked && desktop !== "false" && desktopPort.trim() ? Number(desktopPort.trim()) : 0;
@@ -153,7 +168,12 @@ export function ServiceDialog({
     };
     if (!envBacked) {
       input.name = name.trim();
-      input.provider = "e2b";
+      input.provider = provider;
+      if (apiKey.trim()) input.apiKey = apiKey.trim();
+    }
+    if (!envBacked && isOpen) {
+      input.open = { url: openUrl.trim(), image: openImage.trim() || undefined };
+    } else if (!envBacked) {
       input.e2b = {
         apiUrl: apiUrl.trim() || undefined,
         sandboxUrl: sandboxUrl.trim() || undefined,
@@ -164,7 +184,6 @@ export function ServiceDialog({
         desktopPort: desktop === "false" ? undefined : parsedPort || undefined,
         caPem: service?.e2b?.caPem || undefined,
       };
-      if (apiKey.trim()) input.apiKey = apiKey.trim();
     }
     const done = {
       onSuccess: () => {
@@ -182,75 +201,98 @@ export function ServiceDialog({
       <DialogContent className="flat-overlay max-h-[85vh] overflow-y-auto sm:max-w-[540px]">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>{service ? `Edit ${service.name}` : "Add an E2B service"}</DialogTitle>
+            <DialogTitle>{service ? `Edit ${service.name}` : "Add a service"}</DialogTitle>
             <DialogDescription>
               {envBacked
                 ? "Endpoint, template and key come from the server's E2B_* environment."
-                : "Any E2B-compatible endpoint. Same settings as the official E2B SDKs."}
+                : isOpen
+                  ? "Any service that speaks the ton618 provider protocol over HTTP."
+                  : "Any E2B-compatible endpoint. Same settings as the official E2B SDKs."}
             </DialogDescription>
           </DialogHeader>
+          {!service && (
+            <Field label="Provider" htmlFor="svc-provider">
+              <Select value={provider} onValueChange={(v) => v && setProvider(v as ServiceProvider)}>
+                <SelectTrigger id="svc-provider" size="sm" className="w-full">
+                  <SelectValue>{(v) => PROVIDER_LABELS[v === "open" ? "open" : "e2b"]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="e2b">{PROVIDER_LABELS.e2b}</SelectItem>
+                  <SelectItem value="open">{PROVIDER_LABELS.open}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field label="Name" htmlFor="svc-name">
             <Input id="svc-name" value={name} disabled={envBacked} onChange={(e) => setName(e.target.value)} placeholder="us-east" />
           </Field>
-          <Field label="API URL" htmlFor="svc-api" hint="Default https://api.<domain>">
-            <Input id="svc-api" value={apiUrl} disabled={envBacked} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.e2b.app" className="font-mono text-caption" />
-          </Field>
+          {isOpen ? (
+            <OpenProviderFields url={openUrl} onUrl={setOpenUrl} image={openImage} onImage={setOpenImage} />
+          ) : (
+            <>
+              <Field label="API URL" htmlFor="svc-api" hint="Default https://api.<domain>">
+                <Input id="svc-api" value={apiUrl} disabled={envBacked} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.e2b.app" className="font-mono text-caption" />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Sandbox URL" htmlFor="svc-sbx" hint="Optional single endpoint">
+                  <Input id="svc-sbx" value={sandboxUrl} disabled={envBacked} onChange={(e) => setSandboxUrl(e.target.value)} className="font-mono text-caption" />
+                </Field>
+                <Field label="Domain" htmlFor="svc-domain" hint="Default e2b.app">
+                  <Input id="svc-domain" value={domain} disabled={envBacked} onChange={(e) => setDomain(e.target.value)} className="font-mono text-caption" />
+                </Field>
+              </div>
+              <Field label="Template" htmlFor="svc-template" hint="Leave empty to use the server default">
+                <Input
+                  id="svc-template"
+                  value={template}
+                  disabled={envBacked}
+                  onChange={(e) => setTemplate(e.target.value)}
+                  placeholder={defaultTemplate || "ton618-agent"}
+                  className="font-mono text-caption"
+                />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Desktop" htmlFor="svc-desktop" hint="On-demand XFCE + VNC stack">
+                  <Select value={desktop} onValueChange={(v) => v && setDesktop(v as typeof desktop)} disabled={envBacked}>
+                    <SelectTrigger id="svc-desktop" size="sm" className="w-full">
+                      <SelectValue>{(v) => DESKTOP_MODE_LABELS[normalizeTriState(v as string | undefined)]}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Detect from template</SelectItem>
+                      <SelectItem value="true">Enabled</SelectItem>
+                      <SelectItem value="false">Disabled</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Desktop port" htmlFor="svc-desktop-port" hint="WebSocket VNC port (default 6080)">
+                  <Input
+                    id="svc-desktop-port"
+                    inputMode="numeric"
+                    disabled={envBacked || desktop === "false"}
+                    value={desktopPort}
+                    onChange={(e) => setDesktopPort(e.target.value.replace(/[^0-9]/g, ""))}
+                    placeholder="6080"
+                    className="font-mono text-caption"
+                  />
+                </Field>
+              </div>
+            </>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Sandbox URL" htmlFor="svc-sbx" hint="Optional single endpoint">
-              <Input id="svc-sbx" value={sandboxUrl} disabled={envBacked} onChange={(e) => setSandboxUrl(e.target.value)} className="font-mono text-caption" />
-            </Field>
-            <Field label="Domain" htmlFor="svc-domain" hint="Default e2b.app">
-              <Input id="svc-domain" value={domain} disabled={envBacked} onChange={(e) => setDomain(e.target.value)} className="font-mono text-caption" />
-            </Field>
-          </div>
-          <Field label="Template" htmlFor="svc-template" hint="Leave empty to use the server default">
-            <Input
-              id="svc-template"
-              value={template}
-              disabled={envBacked}
-              onChange={(e) => setTemplate(e.target.value)}
-              placeholder={defaultTemplate || "ton618-agent"}
-              className="font-mono text-caption"
-            />
-          </Field>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Desktop" htmlFor="svc-desktop" hint="On-demand XFCE + VNC stack">
-              <Select value={desktop} onValueChange={(v) => v && setDesktop(v as typeof desktop)} disabled={envBacked}>
-                <SelectTrigger id="svc-desktop" size="sm" className="w-full">
-                  <SelectValue>{(v) => DESKTOP_MODE_LABELS[normalizeTriState(v as string | undefined)]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">Detect from template</SelectItem>
-                  <SelectItem value="true">Enabled</SelectItem>
-                  <SelectItem value="false">Disabled</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="Desktop port" htmlFor="svc-desktop-port" hint="WebSocket VNC port (default 6080)">
-              <Input
-                id="svc-desktop-port"
-                inputMode="numeric"
-                disabled={envBacked || desktop === "false"}
-                value={desktopPort}
-                onChange={(e) => setDesktopPort(e.target.value.replace(/[^0-9]/g, ""))}
-                placeholder="6080"
-                className="font-mono text-caption"
-              />
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Memory snapshots" htmlFor="svc-mem">
-              <Select value={memory} onValueChange={(v) => v && setMemory(v as typeof memory)} disabled={envBacked}>
-                <SelectTrigger id="svc-mem" size="sm" className="w-full">
-                  <SelectValue>{(v) => MEMORY_MODE_LABELS[normalizeTriState(v as string | undefined)]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">Detect</SelectItem>
-                  <SelectItem value="true">Yes</SelectItem>
-                  <SelectItem value="false">Filesystem only</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+            {!isOpen && (
+              <Field label="Memory snapshots" htmlFor="svc-mem">
+                <Select value={memory} onValueChange={(v) => v && setMemory(v as typeof memory)} disabled={envBacked}>
+                  <SelectTrigger id="svc-mem" size="sm" className="w-full">
+                    <SelectValue>{(v) => MEMORY_MODE_LABELS[normalizeTriState(v as string | undefined)]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Detect</SelectItem>
+                    <SelectItem value="true">Yes</SelectItem>
+                    <SelectItem value="false">Filesystem only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field label="Max running" htmlFor="svc-max" hint="0 = no cap">
               <Input id="svc-max" inputMode="numeric" value={maxRunning} onChange={(e) => setMaxRunning(e.target.value.replace(/[^0-9]/g, ""))} />
             </Field>
@@ -259,7 +301,7 @@ export function ServiceDialog({
             <Field
               label="API key"
               htmlFor="svc-key"
-              hint={service?.apiKeySet ? `Stored ${service.apiKeyHint ?? ""}. Leave empty to keep it.` : "Sent as X-API-Key. Never shown again."}
+              hint={service?.apiKeySet ? `Stored ${service.apiKeyHint ?? ""}. Leave empty to keep it.` : "Sent only to this service. Never shown again."}
             >
               <Input id="svc-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={service?.apiKeySet ? "••••••••" : ""} />
             </Field>
@@ -376,6 +418,29 @@ export function ServiceDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function OpenProviderFields({
+  url,
+  onUrl,
+  image,
+  onImage,
+}: {
+  url: string;
+  onUrl: (v: string) => void;
+  image: string;
+  onImage: (v: string) => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <Field label="Address" htmlFor="svc-open-url" hint="Without /v1">
+        <Input id="svc-open-url" value={url} onChange={(e) => onUrl(e.target.value)} placeholder="https://sandboxes.example.com" className="font-mono text-caption" />
+      </Field>
+      <Field label="Base image" htmlFor="svc-open-image" hint="Leave empty to use the provider's own. A project can have its own image.">
+        <Input id="svc-open-image" value={image} onChange={(e) => onImage(e.target.value)} placeholder="registry.example.com/team/base:1" className="font-mono text-caption" />
+      </Field>
+    </>
   );
 }
 

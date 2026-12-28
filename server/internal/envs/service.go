@@ -362,6 +362,7 @@ func (s *Service) Update(ctx context.Context, envID string, spec machines.Enviro
 	if err := Validate(next); err != nil {
 		return machines.Environment{}, err
 	}
+	next = keepNoSize(cur.Spec, spec, next)
 	if author == "" {
 		author = "user"
 	}
@@ -424,11 +425,18 @@ type RepoSyncResult struct {
 // branch when none is set) and saves a new version, attributed to repo@<sha>, when anything
 // changed. A repository whose file disappeared keeps the last values as an app entry.
 func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error) {
+	return s.syncRepo(ctx, envID, s.repos)
+}
+
+func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspector) (SyncResult, error) {
 	cur, err := s.store.GetEnvironment(ctx, envID)
 	if err != nil {
 		return SyncResult{}, mapStoreErr(err)
 	}
-	spec := Normalize(cur.Spec)
+	normal := func(spec machines.EnvironmentSpec) machines.EnvironmentSpec {
+		return keepNoSize(cur.Spec, spec, Normalize(spec))
+	}
+	spec := normal(cur.Spec)
 	res := SyncResult{Repos: []RepoSyncResult{}}
 	var shas []string
 	var invalid []string
@@ -444,14 +452,14 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 			res.Repos = append(res.Repos, rr)
 			continue
 		}
-		branch, commit, err := s.repos.ResolveBranch(ctx, r.URL, r.Branch)
+		branch, commit, err := repos.ResolveBranch(ctx, r.URL, r.Branch)
 		if err != nil {
 			rr.Status, rr.Detail = "error", err.Error()
 			res.Repos = append(res.Repos, rr)
 			continue
 		}
 		rr.Branch, rr.Commit = branch, commit
-		data, found, err := s.repos.FetchSetupFile(ctx, r.URL, commit)
+		data, found, err := repos.FetchSetupFile(ctx, r.URL, commit)
 		switch {
 		case err != nil:
 			rr.Status, rr.Detail = "error", err.Error()
@@ -475,8 +483,9 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 				rr.Status, rr.Detail = "error", aerr.Error()
 				break
 			}
-			if jsonEqual(next, spec) {
-				rr.Status = "unchanged"
+			if sameButCommit(next, spec) {
+				rr.Status = "unchanged" // another commit with the same file is no new version: each one rebuilds the snapshot
+				next = spec
 			} else {
 				rr.Status = "applied"
 				shas = append(shas, short(commit))
@@ -485,8 +494,8 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 		}
 		res.Repos = append(res.Repos, rr)
 	}
-	spec = Normalize(spec)
-	if jsonEqual(spec, Normalize(cur.Spec)) {
+	spec = normal(spec)
+	if jsonEqual(spec, normal(cur.Spec)) {
 		res.Environment = s.withPrebuild(ctx, cur)
 		if len(invalid) > 0 {
 			return res, &ValidationError{Problems: invalid}
@@ -496,7 +505,7 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 		}
 		return res, nil
 	}
-	if err := Validate(spec); err != nil {
+	if err := Validate(Normalize(spec)); err != nil {
 		return res, err
 	}
 	env, err := s.store.AddEnvironmentVersion(ctx, envID, cur.CurrentVersion, spec, SpecSource(spec), "repo@"+strings.Join(shas, ","), "synced "+SetupFilePath)
@@ -506,6 +515,17 @@ func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error
 	res.Environment = s.withPrebuild(ctx, env)
 	res.Changed = true
 	return res, nil
+}
+
+// sameButCommit reports whether a and b differ at most in the commits that their setup files were read at.
+func sameButCommit(a, b machines.EnvironmentSpec) bool {
+	a, b = cloneSpec(a), cloneSpec(b)
+	for _, s := range []machines.EnvironmentSpec{a, b} {
+		for i := range s.Repositories {
+			s.Repositories[i].SourceRef = ""
+		}
+	}
+	return jsonEqual(a, b)
 }
 
 // ErrRepoUnreadable means no repository's setup file could be read (network, access).

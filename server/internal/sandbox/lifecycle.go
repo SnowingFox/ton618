@@ -28,6 +28,8 @@ type StartRequest struct {
 	NoSnapshot bool
 	// snapshot pins the snapshot to start from (the smoke; normal starts look it up by git key).
 	snapshot *db.CloudSnapshotRow
+	// image is the project's own base image, looked up for each create.
+	image string
 	// Progress receives stage updates for the transcript.
 	Progress func(stage, message string, sb *db.CloudSandboxRow)
 	// SkipAgentBootstrap skips starting/waiting for the ton618-daemon over /ws/nodes (used by
@@ -51,6 +53,10 @@ type Started struct {
 	Snapshot *db.CloudSnapshotRow // the snapshot it started from (nil = template)
 	// SnapshotUnavailable: a snapshot existed but could not be used (evicted/broken).
 	SnapshotUnavailable bool
+	// Image is the project's own base image that a new sandbox started from. ImageLeftOut: the project has one, and no service
+	// could use it, so the sandbox has the default one.
+	Image        string
+	ImageLeftOut bool
 	// RestartedAgent: the daemon had to be started again. That alone says nothing about the other programs: after a pause with
 	// memory they still run, and only the agent didn't come back in time.
 	RestartedAgent bool

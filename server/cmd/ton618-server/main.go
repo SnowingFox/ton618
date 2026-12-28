@@ -468,6 +468,7 @@ func main() {
 	}
 	apiServer.StartAttachmentCleanup(watchCtx)
 	apiServer.StartCloudSyncCleanup(watchCtx)
+	apiServer.StartIdleThreadSweep(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
 	startEventLogShortening(watchCtx, store, os.Getenv(eventLogDaysEnv), logger)
 	gitWatcher.Start(watchCtx)
@@ -498,6 +499,7 @@ func main() {
 			apiServer.SetDiskCopies(diskCopies)
 		}
 		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
+		coordinator.SetSetupSync(apiServer.SyncSetupFile)
 		cloudSvc.RecoverBuilds(context.Background())
 		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry, event pruning
 	} else {

@@ -28,6 +28,7 @@ type CloudSnapshotRow struct {
 	ServiceID        string
 	Size             string
 	SnapshotRef      string
+	Image            string // the project's own base image that it was built from ("" = the service's)
 	SnapshotAt       *time.Time
 	SnapshotBytes    int64
 	LastUsedAt       *time.Time
@@ -59,7 +60,7 @@ type CloudSnapshotRow struct {
 const cloudSnapshotCols = `c.id, c.workspace_id, c.repo, c.branch, c.is_default_branch, c.provider, c.service_id, c.size,
 	c.snapshot_ref, c.snapshot_at, c.snapshot_bytes, c.last_used_at, c.source_commit, c.other_repo_commits, c.inputs_hash,
 	c.status, c.trigger, c.pending_trigger, c.build_project_id, c.build_sandbox_id, c.build_started_at, c.build_finished_at,
-	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, c.build_steps, c.build_request_id, c.build_user_id, COALESCE(cs.name, '')`
+	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, c.build_steps, c.build_request_id, c.build_user_id, c.image, COALESCE(cs.name, '')`
 
 const cloudSnapshotFrom = ` FROM cloud_snapshots c LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> ''`
 
@@ -69,7 +70,7 @@ func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	if err := row.Scan(&c.ID, &c.WorkspaceID, &c.Repo, &c.Branch, &c.IsDefaultBranch, &c.Provider, &c.ServiceID, &c.Size,
 		&c.SnapshotRef, &c.SnapshotAt, &c.SnapshotBytes, &c.LastUsedAt, &c.SourceCommit, &other, &c.InputsHash,
 		&c.Status, &c.Trigger, &c.PendingTrigger, &c.BuildProjectID, &c.BuildSandboxID, &c.BuildStartedAt, &c.BuildFinishedAt,
-		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &steps, &c.BuildRequestID, &c.BuildUserID, &c.ServiceName); err != nil {
+		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &steps, &c.BuildRequestID, &c.BuildUserID, &c.Image, &c.ServiceName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, ErrNotFound
 		}
@@ -271,6 +272,7 @@ type CloudSnapshotResult struct {
 	ServiceID        string
 	Size             string
 	SnapshotRef      string
+	Image            string
 	SnapshotAt       time.Time
 	Bytes            int64
 	SourceCommit     string
@@ -327,10 +329,10 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
 			snapshot_ref = $6, snapshot_at = $7, snapshot_bytes = $8, source_commit = $9, other_repo_commits = $10, inputs_hash = $11,
 			build_log = $12, error = '', build_finished_at = $13, pending_deletes = $14, build_sandbox_id = '', last_used_at = $13,
-			trigger = CASE WHEN $15 <> '' THEN $15 ELSE trigger END, pending_trigger = '', updated_at = NOW()
+			trigger = CASE WHEN $15 <> '' THEN $15 ELSE trigger END, pending_trigger = '', image = $16, updated_at = NOW()
 			WHERE id = $1`,
 			snapshotID, next, r.Provider, r.ServiceID, r.Size, r.SnapshotRef, r.SnapshotAt.UTC(), r.Bytes, r.SourceCommit,
-			other, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, pendingTrigger)
+			other, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, pendingTrigger, r.Image)
 	} else {
 		// A failed build keeps a usable previous snapshot: status reflects the last build, the ref stays.
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, build_log = $3, error = $4,

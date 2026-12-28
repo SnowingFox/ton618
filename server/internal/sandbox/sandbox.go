@@ -38,6 +38,8 @@ const (
 	ProviderFake ProviderID = "fake"
 	// ProviderAgent37 has an API of its own (providers/agent37).
 	ProviderAgent37 ProviderID = "agent37"
+	// ProviderOpen is any service that speaks the open provider protocol (providers/open, docs/cloud/PROVIDER-PROTOCOL.md).
+	ProviderOpen ProviderID = "open"
 )
 
 // Isolation is the boundary between a sandbox and its host, as the provider documents it.
@@ -93,6 +95,7 @@ type Capabilities struct {
 	RootApart       bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
 	SettingsVersion int  // Info.SettingsVersion of the sandboxes that Create makes now
 	Snapshots       bool
+	Images          bool // Create takes CreateSpec.Image
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
@@ -133,6 +136,7 @@ type CreateSpec struct {
 	Key          string // cloud_sandboxes.id
 	Template     string
 	FromSnapshot string // start from this snapshot instead of Template ("" = template)
+	Image        string // the project's own base image instead of Template. Only for a service with Capabilities.Images
 	Hostname     string // neutral hostname set at create time ("" = DefaultSandboxHostname)
 	Size         Size
 	Timeout      time.Duration

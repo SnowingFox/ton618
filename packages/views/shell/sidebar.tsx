@@ -154,8 +154,8 @@ export function MainSidebar({
     [myThreadsQuery.data, whoamiQuery.data],
   );
   const { pinned, groups } = React.useMemo(
-    () => groupSidebarThreads(myThreads, projects, pinnedProjects),
-    [myThreads, projects, pinnedProjects],
+    () => groupSidebarThreads(myThreads, projects, pinnedProjects, collapseNow),
+    [myThreads, projects, pinnedProjects, collapseNow],
   );
   const sidebarFlipSignature = React.useMemo(
     () =>
@@ -445,6 +445,7 @@ export function MainSidebar({
                     : undefined
                 }
                 activePathname={nav.pathname}
+                activeThreadId={activeThreadId}
                 collapsed={isGroupCollapsed(group.key, group)}
                 onToggleCollapse={() =>
                   toggleProjectCollapsed(

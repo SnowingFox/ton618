@@ -23,9 +23,16 @@ func serviceAccount(r db.CloudServiceRow) string {
 	if r.APIKey == "" {
 		return ""
 	}
-	var c protocol.CloudServiceE2BConfig
-	_ = json.Unmarshal(r.Config, &c)
-	address := E2BAddress(c.APIURL, c.Domain)
+	address := ""
+	if r.Provider == string(ProviderOpen) {
+		var c protocol.CloudServiceOpenConfig
+		_ = json.Unmarshal(r.Config, &c)
+		address = c.URL
+	} else {
+		var c protocol.CloudServiceE2BConfig
+		_ = json.Unmarshal(r.Config, &c)
+		address = E2BAddress(c.APIURL, c.Domain)
+	}
 	if u, err := url.Parse(address); err == nil && u.Host != "" {
 		host, port := strings.ToLower(u.Hostname()), u.Port()
 		if port == "" {

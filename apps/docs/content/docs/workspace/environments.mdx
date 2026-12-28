@@ -12,7 +12,7 @@ An **environment** tells Cloud sandboxes how to get a project ready to work: whi
 
 | Section | What it holds |
 | --- | --- |
-| **Cloud** | The size new sandboxes and the project snapshot use (workspace default: Large). Running sandboxes keep theirs. |
+| **Cloud** | The size new sandboxes and the project snapshot use (workspace default: Large). Running sandboxes keep theirs. **Base image** appears when the server has a [custom provider](/docs/workspace/machines#custom-providers) that can start images: your own image with system packages, internal tools and certificates. |
 | **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
 | **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
 | **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |
@@ -64,6 +64,8 @@ The repository file covers the scripts, timeouts, startup tasks and commands. Si
 | `commands[]` | `name`, `command`, optional `cwd`, `port` and `icon`. Run on demand. |
 
 Unknown fields are rejected, and the file may be at most 256 KB (64 KB per script, 32 startup tasks, 64 commands). Repositories are capped at 20 per environment.
+
+ton618 reads the file from the project's branch when a cloud thread starts a turn. A changed file is saved as a new version, and the snapshot is rebuilt. If the file has a mistake, the last version stays, and **Sync** shows what is wrong.
 
 ## Versions and sync
 

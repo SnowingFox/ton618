@@ -5,7 +5,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
 ## Model
 
 - **Cloud** is the user-facing name. A **cloud sandbox** is disposable compute for one thread (`kind: "thread"`) or for one project's environment prebuild (`kind: "prebuild"`). Sandbox rows are history and are never deleted.
-- A **provider** is a type: `e2b` now, more later. `fake` exists only in local auth mode for dev and tests.
+- A **provider** is a type: `e2b`, `agent37`, or `open` for any service that speaks our HTTP protocol ([PROVIDER-PROTOCOL.md](PROVIDER-PROTOCOL.md)). `fake` exists only in local auth mode for dev and tests.
 - A **service** is one configured endpoint of a provider. A provider can have several. Services are operator-only and kept in the `cloud_services` table. When `E2B_*` env is set, it seeds one read-only service named `default` (`source: "env"`). One provider account, which is an address and an API key, belongs to one entry: saving a second entry for it is refused.
 - **Choosing a service on create**:
   - Services are tried in `priority` order (lower first).
@@ -283,10 +283,15 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 - `websockify` listens on `0.0.0.0:6080` (`--web=/usr/share/novnc`, canonical WebSocket path `/websockify`, `/` also accepted).
 - **Security invariant:** ton618 creates every sandbox with `network.allowPublicTraffic: false`, so the E2B endpoint requires `e2b-traffic-access-token` on every non-envd port (including `:6080`). Only the ton618 server holds that token (from Create/Connect/Detail, never sent to browsers, URLs, or logs). Browsers talk only to ton618's authenticated WebSocket proxy, which injects the header upstream. Any direct request to `:6080` without a valid traffic token gets `403`.
 
+**A project's own base image** (TON-610): `image` in the environment. It goes only to services with `capabilities.images`, which are tried first for such a project. When none of them is free the sandbox starts from the default image, and its "Start sandbox" step says so. A snapshot has the image it was built from (`cloud_snapshots.image`), and a sandbox starts only from one of the project's image. An E2B template is no image: a project can't choose one, because template names also cover other workspaces' snapshots.
+
+**`.ton618/setup.json`** is read from the project's branch before a cloud turn and before a rebuild, as the person who acts, at most once a minute. A changed file is a new version of the environment. The same file at another commit is none. When it can't be read, or has a mistake, the environment stays as it is, and **Sync** says why. `timeouts` limit both scripts.
+
 **Policy**:
 
 | Env | Default |
 |---|---|
+| `TON618_CLOUD_PRIVATE_PROVIDERS` | `false`: a service of the type `open` needs https and a public address, checked at every connection. `true` allows http and addresses in the server's own network, for everybody who may add a service, which is the operator |
 | `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `agent37`; `fake` (local auth mode only) |
 | `TON618_CLOUD_ONLY_USERS` | unset = everybody. User ids separated by commas, `*` for everybody, or `none` for nobody: for all others Cloud is off, for their agents too (see "Agent37"). `agent37` needs it |
 | `TON618_CLOUD_ONLY_USERS_FILE` | unset. A file with the same list, which is read again every 5 seconds, so a change needs no restart, and every change is one line in the log. While it is missing, empty or can't be read, the last list stays. `none` closes Cloud: running turns finish, and sandboxes are still saved, paused and ended |
