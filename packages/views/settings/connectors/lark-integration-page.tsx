@@ -265,7 +265,7 @@ function LarkBotRow({
       variant="ghost"
       data-slot="lark-bot-row"
       onClick={() =>
-        isWorkstreamsScope ? nav.push("/workstreams") : openCaptainSettings(c.botId, "integrations")
+        isWorkstreamsScope ? nav.push("/workstreams") : nav.push("/captains/connectors")
       }
       aria-label={`${captainName}: ${botName}, ${status.label}. Open Lark settings`}
       className="group flex h-auto w-full items-center justify-start gap-3 rounded-none border-0 px-4 py-3 text-left font-normal hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:ring-inset"

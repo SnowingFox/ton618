@@ -22,6 +22,10 @@ export interface PanelAddMenuInput {
   isBot: boolean;
   /** Team captain (workstream): omits Outcomes and Integrations. */
   isWorkstream?: boolean;
+  /** Managed connector agent (`captainKind === "connector"`): enables Integrations tab (TON-606). */
+  isConnector?: boolean;
+  /** Optional thread fallback so callers spreading props don't need to pass `isConnector` separately. */
+  thread?: { captainKind?: string };
   /** Tabs the strip shows right now. */
   visibleTabs: readonly string[];
   openIssueCount?: number;
@@ -66,6 +70,7 @@ export function panelAddMenuGroups(input: PanelAddMenuInput): PanelAddMenuGroup[
   const changes = input.hasCheckout ? [withCount("changes", input.changedCount)] : [];
   const subagents = input.subagentCount > 0 ? [withCount("subagent", input.subagentCount)] : [];
 
+  const isConnector = Boolean(input.isConnector ?? input.thread?.captainKind === "connector");
   const rawViews: PanelAddMenuEntry[] = input.isBot
     ? [
         { id: "flows" },
@@ -73,7 +78,7 @@ export function panelAddMenuGroups(input: PanelAddMenuInput): PanelAddMenuGroup[
         issues,
         { id: "drive" },
         { id: "memory" },
-        ...(!input.isWorkstream ? [integrations] : []),
+        ...(isConnector ? [integrations] : []),
         { id: "files" },
         prs,
         ...changes,

@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  isWorkstream,
+  isConnectorAgent, isWorkstream,
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
@@ -150,9 +150,10 @@ export function WorkspacePanel({
   const setWorkspacePanelWidth = useShellStore((s) => s.setWorkspacePanelWidth);
 
   const teamCaptain = isWorkstreamProp ?? isWorkstream(thread);
+  const connectorAgent = isBot && !teamCaptain && isConnectorAgent(thread);
   const defaults = React.useMemo(
-    () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
-    [isBot, thread?.projectId, teamCaptain],
+    () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain, isConnector: connectorAgent }),
+    [isBot, thread?.projectId, teamCaptain, connectorAgent],
   );
   const panelState = useThreadWorkspacePanelState(threadId, defaults);
   const setActiveTab = useWorkspacePanelStore((s) => s.setActiveTab);
@@ -200,8 +201,8 @@ export function WorkspacePanel({
     onNavigateThread,
   });
 
-  const integrationsQuery = useBotIntegrations(isBot ? threadId : undefined, {
-    enabled: live && isBot,
+  const integrationsQuery = useBotIntegrations(isBot && connectorAgent ? threadId : undefined, {
+    enabled: live && isBot && connectorAgent,
   });
   const integrationAttention = integrationAttentionCount(
     integrationsQuery.data?.conversations ?? [],
@@ -277,8 +278,8 @@ export function WorkspacePanel({
 
   if (!mounted) return null;
 
-  // Bot-only tabs drop out on non-bot threads; workstreams drop Outcomes & Integrations.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, teamCaptain);
+  // Bot-only tabs drop out on non-bot threads; Integrations is shown only on managed connector agents.
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, teamCaptain, connectorAgent);
   const activeTab: WorkspacePanelTabId = visibleTabs.includes(panelState.activeTab)
     ? panelState.activeTab
     : "overview";
@@ -492,7 +493,7 @@ export function WorkspacePanel({
             </PanelScrollArea>
           )}
 
-          {activeTab === "integrations" && isBot && !teamCaptain && (
+          {activeTab === "integrations" && isBot && connectorAgent && (
             <PanelScrollArea>
               <IntegrationsTab
                 botId={threadId}

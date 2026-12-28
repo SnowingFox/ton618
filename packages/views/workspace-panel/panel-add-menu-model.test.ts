@@ -5,7 +5,7 @@ import {
   type PanelAddMenuInput,
 } from "./panel-add-menu-model";
 
-const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"];
+const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "memory"];
 
 function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   return {
@@ -21,7 +21,7 @@ function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
 }
 
 describe("panel + menu", () => {
-  test("captains: views include every closable tab (Flows/Outcomes/Issues/Drive/Memory/Integrations/etc.) and mark already-open tabs", () => {
+  test("regular captains: views omit Integrations and mark already-open tabs (TON-606)", () => {
     const groups = panelAddMenuGroups(input({}));
     expect(groups).toHaveLength(1);
     expect(groups[0]?.id).toBe("views");
@@ -31,7 +31,6 @@ describe("panel + menu", () => {
       { id: "issues", open: true },
       { id: "drive", open: true },
       { id: "memory", open: true },
-      { id: "integrations", open: true },
       { id: "files" },
       { id: "prs" },
       { id: "automations" },
@@ -47,8 +46,23 @@ describe("panel + menu", () => {
     expect(afterClose.find((e) => e.id === "issues")).toEqual({ id: "issues" });
     expect(afterClose.find((e) => e.id === "drive")).toEqual({ id: "drive" });
     expect(afterClose.find((e) => e.id === "memory")).toEqual({ id: "memory" });
-    expect(afterClose.find((e) => e.id === "integrations")).toEqual({ id: "integrations" });
+    expect(afterClose.find((e) => e.id === "integrations")).toBeUndefined();
     expect(afterClose.find((e) => e.id === "files")).toEqual({ id: "files", open: true });
+  });
+
+  test("managed connector agents: include Integrations with attention count (TON-606)", () => {
+    const entries = panelAddMenuEntries(
+      input({
+        isConnector: true,
+        visibleTabs: ["overview", "integrations"],
+        integrationAttention: 3,
+      }),
+    );
+    expect(entries.find((e) => e.id === "integrations")).toEqual({
+      id: "integrations",
+      count: 3,
+      open: true,
+    });
   });
 
   test("workstreams: omit Outcomes and Integrations while keeping Flows/Issues/Drive/Memory reopenable", () => {
@@ -73,6 +87,7 @@ describe("panel + menu", () => {
   test("captains: Subagents only when >0, Changes only with checkout, counts only above zero", () => {
     const entries = panelAddMenuEntries(
       input({
+        isConnector: true,
         visibleTabs: ["overview"],
         openIssueCount: 4,
         integrationAttention: 2,

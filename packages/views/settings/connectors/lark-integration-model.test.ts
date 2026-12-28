@@ -35,14 +35,17 @@ function lark(partial: Partial<Connector>): Connector {
 }
 
 describe("lark integration model", () => {
-  test("the Messaging card is captain-only", () => {
-    expect(larkMessagingCardState({ isCaptain: true }, true, false)).toBe("show");
-    // A crew thread opened on a bot route, a plain thread, a subagent's parent thread: hidden.
+  test("the Messaging card is connector-agent-only (TON-606)", () => {
+    expect(larkMessagingCardState({ isCaptain: true, captainKind: "connector" }, true, false)).toBe("show");
+    // Regular captains, workstreams, crew threads, plain threads: hidden.
+    expect(larkMessagingCardState({ isCaptain: true }, false, false)).toBe("hide");
+    expect(larkMessagingCardState({ isCaptain: true, captainKind: "" }, true, false)).toBe("hide");
+    expect(larkMessagingCardState({ isCaptain: true, captainKind: "workstream" }, false, false)).toBe("hide");
     expect(larkMessagingCardState({ captainId: "cap" }, false, false)).toBe("hide");
     expect(larkMessagingCardState({}, false, false)).toBe("hide");
     // The thread prop wins over a stale captains list.
     expect(larkMessagingCardState({ isCaptain: false }, true, false)).toBe("hide");
-    // Without the thread, the captains list decides; while it loads keep the footprint.
+    // Without the thread, the connector card flag decides; while loading keep the footprint.
     expect(larkMessagingCardState(undefined, true, true)).toBe("show");
     expect(larkMessagingCardState(undefined, false, true)).toBe("loading");
     expect(larkMessagingCardState(undefined, false, false)).toBe("hide");
