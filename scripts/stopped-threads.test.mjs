@@ -36,6 +36,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
     if (request.method() !== "GET") {
       if (!p.endsWith("/sandbox/wake")) sent.push([p.replace("/api/", ""), request.postDataJSON()]); // opening the thread does that
+      if (p.endsWith("/warned")) return route.fulfill({ status: 204 });
       if (p.endsWith("/enable-bypass-permissions")) return json(await enable());
       if (request.method() === "PATCH") return json(Object.assign(thread, request.postDataJSON()));
       if (p.endsWith("/sandbox/wake")) return json((sandbox = { ...(sandbox ?? DISK), state: "running", display: "running" }));
@@ -264,11 +265,36 @@ describe.skipIf(!hasChromium())("a sandbox with a date", () => {
     await t.close();
   }, 20_000);
 
-  test("in the last three days the line is back", async () => {
-    const t = await open([], { cloud: true, sandbox: { ...DISK, keepUntil: inDays(2) } });
-    await t.chat.locator('[data-cloud-state="Idle"]').waitFor();
-    expect(await t.line.innerText()).toMatch(/^This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/);
-    await t.shot("sleeping-last-days");
-    await t.close();
-  }, 20_000);
+  test("no sandbox warnings or Save button appear in chat; opening the Cloud popover shows the warning and reports it once (TON-598)", async () => {
+    const cases = [
+      { sandbox: { ...DISK, keepUntil: inDays(2) }, warnsInPopover: false },
+      { sandbox: { ...DISK, stateReason: "not_pushed", error: "The sandbox's agent is not connected", keepUntil: inDays(6), useCount: 3, failure: 1 }, warnsInPopover: true },
+      { sandbox: { ...DISK, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push", keepUntil: inDays(2), useCount: 3, failure: 1 }, warnsInPopover: true, hasSave: true },
+      { sandbox: { ...DISK, stateReason: "left_out", error: ".env", keepUntil: inDays(2), useCount: 3, failure: 1 }, warnsInPopover: true },
+      { sandbox: { ...DISK, state: "killed", display: "ended", endReason: "retention", workLost: true }, warnsInPopover: false },
+    ];
+    for (const { sandbox, warnsInPopover, hasSave } of cases) {
+      const t = await open([], { cloud: true, sandbox });
+      const chip = t.chat.locator('[data-slot="composer-target-footer"]');
+      await chip.waitFor();
+      // Chat transcript stays clean and never acknowledges a warning from the chip alone.
+      expect(await t.line.count()).toBe(0);
+      expect(await t.chat.locator('[data-slot="sandbox-idle-line"], [data-slot="sandbox-not-pushed"], [data-slot="sandbox-waits"], [data-slot="sandbox-work-lost"]').count()).toBe(0);
+      expect(await t.chat.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
+      expect(t.sent.filter(([p]) => p.endsWith("/warned"))).toEqual([]);
+      // Explicitly opening the Cloud popover shows the warning (and Save for waits_for_person) and reports /warned once.
+      if (warnsInPopover) {
+        const warnedReq = t.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/warned"));
+        await chip.click();
+        const warning = t.page.locator('[data-slot="footer-sandbox-warning"]');
+        await warning.waitFor();
+        if (hasSave) await warning.getByRole("button", { name: "Save", exact: true }).waitFor();
+        await warnedReq;
+        await t.page.waitForTimeout(150);
+        expect(t.sent.filter(([p]) => p.endsWith("/warned")).map(([, body]) => body)).toEqual([{ id: "sbx_1", use: 3, failure: 1 }]);
+      }
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
+  }, 40_000);
 });
