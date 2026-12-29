@@ -18,6 +18,8 @@ import {
   type DismissibleCard,
 } from "@ton618/core";
 import { SIDEBAR_MY_THREADS_PARAMS } from "../shell/sidebar-params";
+import { resolveSetupCard, type SetupCard } from "./setup-card-model";
+import { useSetupItems } from "./setup-items";
 import {
   hasUsableDevice,
   magpieAvailable,
@@ -29,6 +31,8 @@ import {
 
 export interface SetupState {
   progress: SetupProgress;
+  /** Every request behind `progress` has an answer or has failed. */
+  settled: boolean;
   hasDevice: boolean;
   magpieFound: boolean;
   subscriptionReady: boolean;
@@ -50,6 +54,9 @@ export function useSetupState(options?: { enabled?: boolean }): SetupState {
   // every few seconds while it waits for Magpie.
   const gateway = useGatewayStatus({ enabled, retry: false, refetchInterval: 60_000, staleTime: 30_000 });
   const myThreads = useThreads(SIDEBAR_MY_THREADS_PARAMS, { enabled });
+
+  // errorUpdatedAt, not isError: a failed request is "pending" again while it is repeated.
+  const settled = [github, devices, quotas, models, gateway, myThreads].every((q) => Boolean(q.data) || q.errorUpdatedAt > 0);
 
   return React.useMemo(() => {
     const subscription = {
@@ -77,6 +84,7 @@ export function useSetupState(options?: { enabled?: boolean }): SetupState {
     );
     return {
       progress,
+      settled,
       hasDevice: localMode || hasUsableDevice(devices.data, userId),
       magpieFound: magpieAvailable(subscription),
       subscriptionReady: subscriptionReady(subscription),
@@ -94,7 +102,33 @@ export function useSetupState(options?: { enabled?: boolean }): SetupState {
     gateway.isError,
     myThreads.data,
     localMode,
+    settled,
   ]);
+}
+
+/** The card with the added items, for this person. */
+export function useSetupCard(forced = false): { card: SetupCard; setup: SetupState; dismissed: DismissedCards; ownGitHub: boolean } {
+  const setup = useSetupState();
+  const items = useSetupItems();
+  const dismissed = useDismissedCards();
+  const ownGitHub = !forced && dismissed.loaded && setup.needsOwnGitHub && !dismissed.isDismissed("connect-github");
+  const card = resolveSetupCard({
+    progress: setup.progress,
+    settled: setup.settled,
+    items,
+    closedKnown: dismissed.loaded,
+    closed: dismissed.isDismissed("finish-setup"),
+    forced,
+    ownGitHub,
+  });
+  return { card, setup, dismissed, ownGitHub };
+}
+
+export interface DismissedCards {
+  loaded: boolean;
+  isDismissed: (card: DismissibleCard) => boolean;
+  dismiss: (card: DismissibleCard) => void;
+  restore: (card: DismissibleCard) => void;
 }
 
 /**
@@ -102,12 +136,7 @@ export function useSetupState(options?: { enabled?: boolean }): SetupState {
  * dismissal follows them to the desktop app. Until preferences load, nothing counts as closed
  * but nothing is shown either (`loaded` false).
  */
-export function useDismissedCards(): {
-  loaded: boolean;
-  isDismissed: (card: DismissibleCard) => boolean;
-  dismiss: (card: DismissibleCard) => void;
-  restore: (card: DismissibleCard) => void;
-} {
+export function useDismissedCards(): DismissedCards {
   const prefs = usePreferences();
   const update = useUpdatePreferences();
   const mutate = update.mutate;

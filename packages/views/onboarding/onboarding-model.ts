@@ -7,10 +7,12 @@ import {
   type ProviderKind,
   type ProviderWireApi,
 } from "@ton618/core";
+import type { OnboardingReader } from "./onboarding-reader";
 
 /**
- * Steps (TON-196 added Device after Profile). Named so a renumbering never misses one; the
- * devtool's step buttons and `?step=` deep links use these numbers.
+ * The wizard's own steps (TON-196 added Device after Profile) and their numbers in `?step=`: the devtool and older links
+ * use them. A number keeps its step when another package adds one in between (onboardingSteps), so it isn't the n of
+ * "Step n of N".
  */
 export const ONBOARDING_STEPS = {
   workspace: 1,
@@ -21,6 +23,9 @@ export const ONBOARDING_STEPS = {
   plan: 6,
 } as const;
 
+export type OnboardingStepId = keyof typeof ONBOARDING_STEPS;
+
+/** How many steps the wizard has by itself. */
 export const TOTAL_STEPS = 6;
 
 export const STEP_NAMES = [
@@ -170,19 +175,25 @@ export function formatCompactCount(n: number): string {
   return String(n);
 }
 
-export function loadOnboardingDraft(): Partial<OnboardingDraft> {
+/** Whose draft it is: one person's, for one workspace. */
+type DraftOwner = Pick<OnboardingReader, "userId" | "workspaceId">;
+
+/** The draft of `owner`; nothing when it is somebody else's, or another workspace's. */
+export function loadOnboardingDraft(owner: DraftOwner): Partial<OnboardingDraft> {
   try {
     const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Partial<OnboardingDraft>;
+    const saved = JSON.parse(raw) as Partial<OnboardingDraft> & { owner?: DraftOwner };
+    const theirs = saved.owner?.userId === owner.userId && saved.owner?.workspaceId === owner.workspaceId;
+    return theirs ? saved : {};
   } catch {
     return {};
   }
 }
 
-export function saveOnboardingDraft(draft: OnboardingDraft): void {
+export function saveOnboardingDraft({ userId, workspaceId }: DraftOwner, draft: OnboardingDraft): void {
   try {
-    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, owner: { userId, workspaceId } }));
   } catch {
     // Ignore storage failures.
   }

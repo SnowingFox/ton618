@@ -152,17 +152,24 @@ export function useApproveCliAuth() {
   });
 }
 
-export function useCompleteOnboarding() {
+/** `beforeMove` runs right before the finished workspace is opened, when that is another one than now. */
+export function useCompleteOnboarding({ beforeMove }: { beforeMove?: (workspaceId: string) => void } = {}) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<
     { ok: boolean; user: User; workspace: Workspace },
     Error,
-    OnboardingCompleteInput
+    OnboardingCompleteInput,
+    { reader: number }
   >({
     mutationFn: (input) => api.completeOnboarding(input),
-    onSuccess: (res) => {
+    onMutate: () => ({ reader: useWorkspaceStore.getState().scopeRevision }),
+    onSuccess: (res, _input, { reader }) => {
+      // Somebody else is reading by now: this answer is about the person before.
+      const { scopeRevision, activeWorkspaceId } = useWorkspaceStore.getState();
+      if (scopeRevision !== reader) return;
       if (res.workspace?.id) {
+        if (res.workspace.id !== activeWorkspaceId) beforeMove?.(res.workspace.id);
         useWorkspaceStore.getState().setActiveWorkspaceId(res.workspace.id);
       }
       // Synchronously update cached auth.me so AuthGate never bounces back to /onboarding
