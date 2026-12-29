@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -22,16 +24,24 @@ type captainAgentKey struct{}
 // withCaptainAgent notes in the request's context that an agent of a captain is calling. A turn token says so itself. On a
 // person's own computer the `ton` CLI calls with that person's sign-in and names its thread (ActingThreadHeader).
 func (s *Server) withCaptainAgent(r *http.Request, p auth.Principal) *http.Request {
-	id := ""
+	id, named := "", false
 	switch p.Kind {
 	case auth.PrincipalTurn:
 		id = p.ThreadID
 	case auth.PrincipalLocalOwner, auth.PrincipalUser:
-		id = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		id, named = strings.TrimSpace(r.Header.Get(ActingThreadHeader)), true
 	}
-	if id == "" || s.db == nil || !s.worksForCaptain(r.Context(), id) {
+	if id == "" || s.db == nil {
 		return r
 	}
+	th, err := s.db.GetThread(r.Context(), id)
+	switch {
+	case named && errors.Is(err, db.ErrNotFound):
+		return r // a thread of another server, whose agent uses this one: here it is the person who signed in
+	case err == nil && s.isPersonThread(r.Context(), th):
+		return r
+	}
+	// Also when the thread can't be read: nothing says then that the agent may do more.
 	return r.WithContext(context.WithValue(r.Context(), captainAgentKey{}, true))
 }
 
@@ -41,20 +51,13 @@ func isCaptainAgent(ctx context.Context) bool {
 	return agent
 }
 
-// worksForCaptain: the thread is a captain, its crew, one of its chats, or a side thread of these. An agent whose thread
-// can't be found counts as one: nothing says that it may do more.
-func (s *Server) worksForCaptain(ctx context.Context, threadID string) bool {
-	th, err := s.db.GetThread(ctx, threadID)
-	return err != nil || !s.isPersonThread(ctx, th)
-}
-
 // isPersonThread: no captain has the thread, and it is none itself. A side thread is what its parent is, and a thread that
 // another agent started is what that one's thread is: the threads of a person's own agent are that person's too.
 func (s *Server) isPersonThread(ctx context.Context, t protocol.Thread) bool {
-	if parent, ok := s.sideThreadParent(ctx, t); ok {
-		t = parent
-	}
 	for range 8 { // crew of crew; the limit only ends a loop in the data
+		if parent, ok := s.sideThreadParent(ctx, t); ok {
+			t = parent
+		}
 		if t.IsCaptain || strings.TrimSpace(t.IntegrationBotID) != "" {
 			return false
 		}

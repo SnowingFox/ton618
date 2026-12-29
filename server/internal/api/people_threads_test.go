@@ -9,6 +9,8 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/automations"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -164,6 +166,77 @@ func TestCaptainsOnlyReadThreadsThatPeopleOpened(t *testing.T) {
 		if status, code, msg := call(agent, "POST", "/api/threads/"+theirs.ID+"/cancel", nil); code == errCodePersonThread || status == http.StatusForbidden {
 			t.Errorf("%s drives its new crew: %d %s %s", agent.name, status, code, msg)
 		}
+	}
+}
+
+// Where the rule must not reach, and two places it has to (review of #569).
+func TestTheReadOnlyRuleStaysWithTheCaptainsAgent(t *testing.T) {
+	f := newSharingFixture(t)
+	f.srv.SetAutomations(automations.NewService(f.store, f.srv.AutomationHooks(), automations.Options{Logf: func(string, ...any) {}}))
+	place := f.thread("workspace", false).TargetID
+	mk := func(th protocol.Thread) protocol.Thread {
+		t.Helper()
+		th.WorkspaceID, th.CreatedByUserID, th.Visibility, th.Status, th.TargetID = f.teamWS.ID, f.creator.ID, "workspace", protocol.ThreadStatusIdle, place
+		out, err := f.store.CreateThread(f.ctx, th)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	captain, theirs := mk(protocol.Thread{Title: "Captain", IsCaptain: true}), mk(protocol.Thread{Title: "Opened by a person"})
+	as := func(id string) map[string]string { return map[string]string{ActingThreadHeader: id} }
+
+	// A run asks about the person it runs as, whoever started it: it must not switch their automation off.
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, TargetID: place, Name: "Repo " + randomHex(3), Cwd: "/srv/" + randomHex(3), CreatedByUserID: f.creator.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := automationInput("")
+	delete(in, "captainId")
+	in["targetKind"], in["projectId"] = "project", proj.ID
+	rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/automations", in)
+	var a protocol.Automation
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || rec.Code >= 300 {
+		t.Fatalf("automation: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE automations SET standing_thread_id = $2, enabled = TRUE WHERE id = $1`, a.ID, theirs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.doWith(f.creatorTok, f.teamWS.ID, "POST", "/api/automations/"+a.ID+"/run", map[string]any{}, as(captain.ID)); rec.Code != http.StatusAccepted {
+		t.Errorf("the captain's agent runs the person's automation: %d %s", rec.Code, rec.Body)
+	}
+	if now, err := f.store.GetAutomation(f.ctx, f.teamWS.ID, a.ID); err != nil || !now.Enabled {
+		t.Errorf("the run switched the automation off: %+v, %v", now.Enabled, err)
+	}
+
+	// What a captain's side thread started belongs to the captain, however far down.
+	side := mk(protocol.Thread{Title: "Side thread of the captain", ParentThreadID: captain.ID})
+	started := mk(protocol.Thread{Title: "Started from it", CaptainID: side.ID})
+	if f.srv.isPersonThread(f.ctx, started) {
+		t.Error("work from a captain's side thread counts as a person's")
+	}
+	if rec := f.doWith(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+started.ID, map[string]any{"title": "Renamed"}, as(captain.ID)); rec.Code != http.StatusOK {
+		t.Errorf("the captain renames it: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.doWith(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+theirs.ID, map[string]any{"title": "Mine"}, as(started.ID)); codeOf(rec) != errCodePersonThread {
+		t.Errorf("its own agent changes a person's thread: %d %s", rec.Code, rec.Body)
+	}
+
+	// A preview of a person's thread is part of that thread.
+	id, _ := GeneratePreviewToken()
+	if _, err := f.store.CreateSandboxPreview(f.ctx, db.SandboxPreviewRow{ID: id, WorkspaceID: f.teamWS.ID, ThreadID: theirs.ID, OwnerUserID: f.creator.ID, Kind: "port", Port: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.doWith(f.creatorTok, f.teamWS.ID, "DELETE", "/api/previews/"+id, nil, as(captain.ID)); codeOf(rec) != errCodePersonThread {
+		t.Errorf("the captain's agent revokes a preview: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "DELETE", "/api/previews/"+id, nil); rec.Code >= 300 {
+		t.Errorf("the person revokes it: %d %s", rec.Code, rec.Body)
+	}
+
+	// An agent of another server names a thread that this one doesn't know. Here it is the person who signed in.
+	if rec := f.doWith(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+theirs.ID, map[string]any{"title": "From elsewhere"}, as("a-thread-of-another-server")); rec.Code != http.StatusOK {
+		t.Errorf("a thread id of another server: %d %s", rec.Code, rec.Body)
 	}
 }
 
