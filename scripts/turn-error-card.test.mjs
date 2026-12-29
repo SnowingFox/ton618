@@ -159,13 +159,13 @@ describe.skipIf(!hasChromium())("the card of a failed turn (TON-618)", () => {
       await run({ error: cap }, async ({ page, card, buttons }) => {
         expect(await card.innerText()).toContain("Ada or Bo can raise it. It starts again on Jan 1.");
         expect(await card.innerText()).not.toContain("$");
-        expect(await buttons()).toEqual(["Raise the cap", "Use a different model", "Retry"]);
+        expect(await buttons()).toEqual(["Raise the cap", "Use a different model", "Continue"]);
         await card.getByRole("button", { name: "Raise the cap" }).click();
         await page.waitForURL("**/settings/billing");
       });
       await run({ error: cap, role: "member" }, async ({ card, buttons }) => {
         expect(await card.innerText()).toContain("Ada or Bo can raise it.");
-        expect(await buttons()).toEqual(["Use a different model", "Retry"]);
+        expect(await buttons()).toEqual(["Use a different model", "Continue"]);
       });
     }, 30_000);
 

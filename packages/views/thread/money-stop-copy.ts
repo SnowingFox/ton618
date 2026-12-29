@@ -48,5 +48,6 @@ export function moneyStopCopy({ code, message = "", resetsAt, raisedBy, requestI
     : [{ label: "Add credits", addCredits: code === "model_out_of_credits" ? "llm" : "machine" }];
   // Another model needs no credits of ours, but a sandbox does.
   if (!stopped && code !== "out_of_credits") fixes.push({ label: "Use a different model", pickModel: true });
-  return { tone: "neutral", title: TITLES.get(code)!, text: stopped ? `${text} The files are kept.` : text, details, fixes, retry: stopped ? "continue" : "quiet" };
+  // A cap mostly refuses a call in the middle of a turn, and Retry would drop what the agent did until then.
+  return { tone: "neutral", title: TITLES.get(code)!, text: stopped ? `${text} The files are kept.` : text, details, fixes, retry: stopped || cap ? "continue" : "quiet" };
 }

@@ -41,9 +41,9 @@ describe("credits and spending caps (TON-618)", () => {
     expect([credits.text, credits.retry]).toEqual(["An owner or admin can add credits. The files are kept.", "continue"]);
   });
 
-  test("a refused model call keeps the server's sentence in the details, and Retry", () => {
+  test("a refused model call keeps the server's sentence in the details, and a cap offers Continue", () => {
     const c = copy("organization_cap", { message: REFUSED, requestId: "req_1" });
-    expect(c.retry).toBe("quiet");
+    expect([c.retry, copy("member_cap").retry, copy("model_out_of_credits").retry]).toEqual(["continue", "continue", "quiet"]);
     expect(c.details).toEqual([{ label: "Message", value: REFUSED }, { label: "Request ID", value: "req_1" }]);
     expect(copy("out_of_credits", { message: "Out of credits" }).details).toEqual([]);
   });
