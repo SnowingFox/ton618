@@ -676,20 +676,24 @@ func TestDefaultPlanOnFirstUse(t *testing.T) {
 	if err != nil || summary.PlanID != billing.PlanMax || summary.Allowances[1].Remaining != 120_000 {
 		t.Fatalf("first Usage read: %s, %+v, %v", summary.PlanID, summary.Allowances, err)
 	}
-	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.Plan.ID != billing.PlanMax || a.DefaultPlan != billing.PlanMax || a.MachineMinutesIncluded != 120_000 || a.BillingEnforced || a.OfficialRoutes {
+	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.Plan.ID != billing.PlanMax || a.DefaultPlan != billing.PlanMax || a.MachineMinutesIncluded != 0 || a.BillingEnforced || a.OfficialRoutes {
 		t.Fatalf("first Billing read: %+v", a)
 	}
 	if err := l.SeedDefaultPlan(ctx, ws, billing.PlanMax); err != nil {
 		t.Fatal(err)
 	}
-	if entries := ledger(t, l, ws); len(entries) != 2 || entries[0].EntryType != billing.EntryPlanGrant || entries[1].EntryType != billing.EntryPlanChange || entries[1].UserID != "" {
+	if entries := ledger(t, l, ws); len(entries) != 0 {
+		t.Fatalf("nobody has these limits, so nobody reads about them: %+v", entries)
+	}
+	written := newLedger(store, billing.Options{}) // reads them all
+	if entries := ledger(t, written, ws); len(entries) != 2 || entries[0].EntryType != billing.EntryPlanGrant || entries[1].EntryType != billing.EntryPlanChange || entries[1].UserID != "" {
 		t.Fatalf("expected one system change and grant: %+v", entries)
 	}
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanFree, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	downgraded := account(t, newLedger(store, opts), ws)
-	if downgraded.PlanID != billing.PlanFree || len(ledger(t, l, ws)) != 3 {
+	if downgraded.PlanID != billing.PlanFree || len(ledger(t, written, ws)) != 3 {
 		t.Fatalf("explicit downgrade reverted on restart: %+v", downgraded)
 	}
 	// Subsequent reads on a downgraded Free workspace must stay on the read-only fast path

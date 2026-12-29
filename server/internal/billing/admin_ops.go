@@ -262,11 +262,24 @@ func (l *Ledger) ListLedger(ctx context.Context, workspaceID string, threads Thr
 	if limit > 500 {
 		limit = 500
 	}
-	entries, err := l.store.ListBillingLedger(ctx, workspaceID, limit, before)
+	entries, err := l.store.ListBillingLedger(ctx, workspaceID, limit, before, l.unshown())
 	if err != nil {
 		return nil, err
 	}
 	return forReader(ctx, threads, entries)
+}
+
+// unshown are the entries about what a plan includes, on a server where that holds for nobody.
+func (l *Ledger) unshown() []string {
+	if l.enforce {
+		return []string{}
+	}
+	return []string{EntryPlanGrant, EntryPlanChange, EntryPeriodReset}
+}
+
+// AnythingRecorded reports whether ListLedger has an entry for the workspace.
+func (l *Ledger) AnythingRecorded(ctx context.Context, workspaceID string) (bool, error) {
+	return l.store.BillingLedgerHasOthers(ctx, workspaceID, l.unshown())
 }
 
 // UsageGroups are the supported UsageReport groupings.

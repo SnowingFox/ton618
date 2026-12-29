@@ -1,7 +1,7 @@
 import * as React from "react";
 import { PanelRight } from "lucide-react";
 import { useCloudConfig, type CloudConfig, type CloudSandboxUsage, type UsageSummary } from "@ton618/core";
-import { Pressable, buildSeriesPoints } from "@ton618/ui";
+import { Pressable, buildSeriesPoints, cn } from "@ton618/ui";
 import { formatCloudCost, gbText } from "../../cloud/cloud-model";
 import { ThreadGlyph } from "../../entities/thread-glyph";
 import { AppLink } from "../../navigation";
@@ -15,8 +15,10 @@ const minutes = (unitSeconds: number) => Math.round(unitSeconds / 60).toLocaleSt
 const GB = (mb: number) => `${gbText(mb)} GB`;
 
 /** What the person's own sandboxes used in the range. */
-export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: {
+export function SandboxUsageCards({ usage, period, limits, rangeLabel, onOpenSandbox }: {
   usage: CloudSandboxUsage | undefined;
+  /** False on a server without plans and credits: nothing can run out, and nobody paid for the time. */
+  limits: boolean;
   /** The billing period: what is left of it. */
   period: UsageSummary | undefined;
   rangeLabel: string;
@@ -38,12 +40,12 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
           { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: countingHint(config), loading },
           { label: "Sandboxes started", value: String(usage?.started ?? 0), sub: "new or woken up", loading },
           { label: "Peak memory", value: GB(usage?.peakMemoryMb ?? 0), sub: "at once", loading },
-          { ...leftThisPeriod(period, config), loading: !period },
+          ...(limits ? [{ ...leftThisPeriod(period, config), loading: !period }] : []),
           { label: "Est. cost", value: formatCloudCost(usage?.micros ?? 0), sub: "at the provider's prices", loading },
         ]}
       />
-      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-        <SourceCard usage={usage} />
+      <div className={cn("grid grid-cols-1 gap-4", limits && "@2xl:grid-cols-2")}>
+        {limits && <SourceCard usage={usage} />}
         <MemoryOverTimeCard points={usage?.memory ?? []} to={usage?.to} peakMb={usage?.peakMemoryMb ?? 0} />
       </div>
       <SandboxDaysCard usage={usage} rangeLabel={rangeLabel} />

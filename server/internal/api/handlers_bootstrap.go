@@ -151,5 +151,6 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Jobs:          s.visibleJobs(r),
 		GatewayStatus: gwStatus,
 		CodeProvider:  s.codeProvider(),
+		Billing:       s.billingMode(ctx, wsID),
 	})
 }

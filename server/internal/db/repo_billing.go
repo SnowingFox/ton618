@@ -338,17 +338,17 @@ const billingLedgerColumns = `id, workspace_id, entry_type, source, amount_micro
 	machine_id, thread_id, turn_id, user_id, api_key_id, model_key, description, idempotency_key, created_at`
 
 // ListBillingLedger returns the newest entries first. before > 0 pages to ids below it.
-func (d *DB) ListBillingLedger(ctx context.Context, workspaceID string, limit int, before int64) ([]BillingLedgerEntry, error) {
+func (d *DB) ListBillingLedger(ctx context.Context, workspaceID string, limit int, before int64, without []string) ([]BillingLedgerEntry, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+billingLedgerColumns+`
 		FROM billing_ledger
-		WHERE workspace_id = $1 AND ($2::bigint <= 0 OR id < $2)
+		WHERE workspace_id = $1 AND ($2::bigint <= 0 OR id < $2) AND NOT entry_type = ANY($4::text[])
 		ORDER BY id DESC
 		LIMIT $3
-	`, workspaceID, before, limit)
+	`, workspaceID, before, limit, without)
 	if err != nil {
 		return nil, fmt.Errorf("list billing ledger: %w", err)
 	}

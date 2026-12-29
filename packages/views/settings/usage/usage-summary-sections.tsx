@@ -3,6 +3,7 @@ import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
   type BillingAccount,
   useBillingAccount,
+  useLimitsHold,
   useCloudConfig,
   useUsageSummary,
   type CloudPeriodUsage,
@@ -72,13 +73,15 @@ export function UsageSummarySections(): React.JSX.Element {
   const summary = query.data;
   const account = useBillingAccount();
   const official = account.data?.officialRoutes !== false;
+  const limits = useLimitsHold();
   const loading = query.isLoading || account.isLoading;
 
   return (
     <div className="flex flex-col gap-6">
-      <WhatsLeftSection of="credits" official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />
+      {limits && <WhatsLeftSection of="credits" official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />}
       <SpendSection
         official={official}
+        limits={limits}
         summary={summary}
         loading={loading}
         stale={query.isPlaceholderData}
@@ -97,6 +100,32 @@ export function UsageSummarySections(): React.JSX.Element {
 
 /** "What's left" of the tab Sandboxes. */
 export function CloudTimeLeft(): React.JSX.Element {
+  return useLimitsHold() ? <CloudTimeLeftCard /> : <CloudTimeUsed />;
+}
+
+/** Where nothing can run out: what was used, and by which threads. */
+function CloudTimeUsed(): React.JSX.Element | null {
+  const query = useUsageSummary({ source: "all", tz: localTimeZone() });
+  const config = useCloudConfig();
+  const cloud = query.data?.cloudPeriod;
+  if (config.data && !config.data.enabled) return <p className="py-6 text-center text-caption text-muted-foreground-2">Cloud is off on this server.</p>;
+  if (!cloud && !query.isLoading) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card">
+      <span className="flex h-6 items-center text-label font-medium text-foreground">Cloud time</span>
+      {cloud ? (
+        <>
+          <span className="text-[24px] leading-8 font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {formatAllowance(Math.round(cloud.unitSeconds / 60), "minutes")} minutes
+          </span>
+          <CloudPeriodLines cloud={cloud} showFree={false} />
+        </>
+      ) : <><Skeleton className="h-8 w-36" /><Skeleton className="h-3.5 w-56" /><Skeleton className="h-3.5 w-40" /></>}
+    </div>
+  );
+}
+
+function CloudTimeLeftCard(): React.JSX.Element {
   const query = useUsageSummary({ source: "all", tz: localTimeZone() });
   const account = useBillingAccount();
   return (
@@ -375,7 +404,7 @@ interface StatSpec {
   title?: string;
 }
 
-function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSpec[] {
+function statSpecs(summary: UsageSummary | undefined, official: boolean, limits: boolean): StatSpec[] {
   const t = summary?.totals;
   const unpriced =
     t && t.unpricedTokens > 0
@@ -386,7 +415,7 @@ function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSp
       id: "billed",
       label: "Billed by ton618",
       value: formatMicrosCompact(t?.billedMicros),
-      caption: t && !t.billedMicros && t.estApiMicros > 0 ? "Your models ran on your own plans" : official ? "Paid from your workspace credits" : "Cloud charges",
+      caption: t && !t.billedMicros && t.estApiMicros > 0 ? "Your models ran on your own plans" : !official ? "Cloud charges" : limits ? "Paid from your workspace credits" : "Official models and Cloud",
       title:
         t && t.machineBilledMicros > 0
           ? official
@@ -414,6 +443,7 @@ function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSp
 
 function SpendSection({
   official,
+  limits,
   summary,
   loading,
   stale,
@@ -427,6 +457,7 @@ function SpendSection({
   onSplit,
 }: {
   official: boolean;
+  limits: boolean;
   summary: UsageSummary | undefined;
   loading: boolean;
   stale: boolean;
@@ -439,7 +470,7 @@ function SpendSection({
   split: SpendSplit;
   onSplit: (s: SpendSplit) => void;
 }): React.JSX.Element {
-  const stats = React.useMemo(() => statSpecs(summary, official), [summary, official]);
+  const stats = React.useMemo(() => statSpecs(summary, official, limits), [summary, official, limits]);
   const chart = React.useMemo(() => {
     if (!summary) return null;
     const built = buildSpendChart(summary, metric, split);
@@ -560,7 +591,7 @@ function SpendSection({
             height={CHART_HEIGHT}
             format={format}
             loading={loading}
-            emptyLabel={!official && metric === "billed" ? "No Cloud charges in this range." : emptySplitLabel(metric, split)}
+            emptyLabel={official && !limits && metric === "billed" ? "Nothing was billed in this range." : !official && metric === "billed" ? "No Cloud charges in this range." : emptySplitLabel(metric, split)}
           />
           <div className="flex min-h-4 items-center">
             {chart && !chart.empty && split !== "total" && chart.series.length > 0 && (

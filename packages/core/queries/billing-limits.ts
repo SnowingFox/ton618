@@ -1,12 +1,48 @@
+import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
+import { getCoreStorageAdapter } from "../platform/storage";
 import type { BillingCaps, EnterpriseContactInput, UpdateBillingCapsInput } from "../protocol/billing-limits";
+import type { BillingMode } from "../protocol/providers";
 import { queryKeys } from "./keys";
+import { useBootstrap } from "./providers";
 
 /** What the plan allows and what is in use. `billing.updated` refreshes it. */
 export function usePlanLimits(options?: { enabled?: boolean }) {
   const api = useApi();
   return useQuery({ ...options, queryKey: queryKeys.billing.limits(), queryFn: ({ signal }) => api.getPlanLimits(signal) });
+}
+
+const LAST_MODE = "ton618.billingMode";
+
+function lastBillingMode(): BillingMode | undefined {
+  const mode = getCoreStorageAdapter().getItem(LAST_MODE);
+  return mode === "limits" || mode === "use" || mode === "none" ? mode : undefined;
+}
+
+/** What the server says that Billing is; undefined until it has said it. */
+export function useKnownBillingMode(): BillingMode | undefined {
+  const before = useBootstrap().data?.billing;
+  // Where no limit holds, the first use brings the page: only there it is asked again.
+  const { data } = usePlanLimits({ enabled: before === "use" || before === "none" });
+  const mode = !data ? before : data.enforced ? "limits" : data.nothing ? "none" : "use";
+  React.useEffect(() => {
+    if (mode) getCoreStorageAdapter().setItem(LAST_MODE, mode);
+  }, [mode]);
+  return mode;
+}
+
+/** The same, and the last answer in this browser until the server has said it: a page that loads doesn't show plans for a moment. */
+export function useBillingMode(): BillingMode | undefined {
+  const known = useKnownBillingMode();
+  const [last] = React.useState(lastBillingMode);
+  return known ?? last;
+}
+
+/** False on a server where no plan or credit limits anything: nothing can run out there. */
+export function useLimitsHold(): boolean {
+  const mode = useBillingMode();
+  return mode === undefined || mode === "limits";
 }
 
 export function useBillingCaps(options?: { enabled?: boolean }) {
