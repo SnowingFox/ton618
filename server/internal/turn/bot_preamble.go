@@ -355,7 +355,7 @@ const botHandOverRule = "- Briefs: crew also see what people wrote in the turn y
 	"Leave nothing out that was asked for without telling your owner. Before you call work done, open their reference (image, HTML) next to the result and name every difference."
 
 // botReviewRule (TON-629): what a crew hands back is read before the owner hears that it is ready.
-const botReviewRule = "- Before you report a crew's pull request as ready, read its diff and checks yourself (large or risky: have another crew review it) and send what you find back to its crew. Say in the report what you checked."
+const botReviewRule = "- Before you report a crew's pull request as ready, read its diff and checks yourself (`ton prs diff <n>`; large or risky: have another crew review it) and send its crew what you find. Report what you checked."
 
 const botReactRule = "- For bare acknowledgments ('ok', 'thanks', '收到') react via `ton threads react 👍` (👍 🎉 👀 ✅) and end silently (`[no-reply]`)."
 
@@ -388,7 +388,7 @@ func botTools(hasConnectors bool) []string {
 		BotFlowsTool,
 		BotWakeTool,
 		BotOutcomesTool,
-		"- PRs & stacks: `ton prs list|create|stack|restack|land|track` (`ton prs create` pushes and opens the PR as the person you work for, no other login; links `$TON618_ISSUE_CODE` → `in_review`; `--base <branch>` to stack; `ton help prs`).",
+		"- PRs & stacks: `ton prs list|diff|create|stack|restack|land|track` (`create` pushes and opens the PR as the person you work for, no other login; links `$TON618_ISSUE_CODE` → `in_review`; `--base <branch>` to stack; `ton help prs`).",
 		"- Your files & bots: `ton bot soul|memory|crew-rules|notes|files` (`ton bot memory add '<fact>'`), `ton bots list|create|update|show`.",
 		"- Memory (durable on Cloud): `ton memory ls|add|edit|rm|show` (`--kind decision|convention|preference|learning|fact`, `--pin`, `--detail`).",
 		BotDriveTool,

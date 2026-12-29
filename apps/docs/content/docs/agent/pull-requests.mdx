@@ -19,6 +19,18 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 Captains can default their crew to draft PRs (*Open PRs as draft* in the captain's [setup](/docs/agent/bots#environment)).
 
+## Read a pull request
+
+```bash
+ton prs diff 42                        # files, checks and the diff
+ton prs diff acme/api#42 --stat        # files and checks only, of a repository you name
+ton prs diff 42 --file src/server.ts   # one file in full
+```
+
+`ton prs diff` needs no checkout and no `gh`: the server reads the pull request with the access of the person the thread works for. It works for open, closed and merged ones. A captain uses it to review what its crew made before it reports it. A captain and its crew can read the repositories of their own projects, no others. When the captain's crew works on several repositories, it has to name one.
+
+A long diff is cut after whole files, and the output names every file that is missing. Each check has its name, its result and a link. One that still runs says `running`, never a result.
+
 ## News about a pull request
 
 ton618 watches the open pull requests of a thread on GitHub and tells that thread what happened. The agent doesn't have to wait or check by itself.

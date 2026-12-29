@@ -26,6 +26,7 @@ type madeUpHost struct {
 	away  error
 	needs bool // Capabilities.NeedsPerson
 	snaps bool // Capabilities.Snapshots
+	diffs bool // its Provider is a githost.DiffProvider
 }
 
 const madeUpRepo = "https://code.example.test/team/app.git"
@@ -90,6 +91,9 @@ func (h *madeUpHost) Account(_ context.Context, a githost.AuthContext, _ githost
 
 func (h *madeUpHost) Provider(_ context.Context, _ githost.AuthContext, ref githost.RepoRef) (githost.RepoRef, githost.Provider, error) {
 	ref.HostKind = "example"
+	if h.diffs {
+		return ref, madeUpDiffs{madeUpProvider{h}}, nil
+	}
 	return ref, madeUpProvider{h}, nil
 }
 

@@ -3,6 +3,7 @@ import type {
   CreateGitHostPullResult,
   GitHostDetectResult,
   GitHostToken,
+  ReadGitHostPullResult,
   SaveGitHostTokenInput,
   SaveGitHostTokenResult,
   TestGitHostTokenResult,
@@ -34,6 +35,12 @@ export interface GitHostsApi {
   testToken(id: string): Promise<TestGitHostTokenResult>;
   detect(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult>;
   createPull(input: CreateGitHostPullInput): Promise<CreateGitHostPullResult>;
+  /** A pull request with its files, their diffs and its checks. `repo` is an address or owner/name on GitHub. */
+  readPull(
+    number: number,
+    input?: { repo?: string; projectId?: string; stat?: boolean; file?: string },
+    signal?: AbortSignal,
+  ): Promise<ReadGitHostPullResult>;
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult>;
   /** Whose account and commit identity Git work uses for the caller (no secrets). */
   getGitHubPushIdentity(repo?: string, signal?: AbortSignal): Promise<GitHubPushIdentity>;
@@ -75,6 +82,15 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     },
     createPull(input) {
       return req<CreateGitHostPullResult>("/api/git-hosts/pulls", { method: "POST", body: input });
+    },
+    readPull(number, input = {}, signal) {
+      const q = new URLSearchParams();
+      if (input.repo) q.set("repo", input.repo);
+      if (input.projectId) q.set("projectId", input.projectId);
+      if (input.stat) q.set("stat", "1");
+      if (input.file) q.set("file", input.file);
+      const query = q.toString();
+      return req<ReadGitHostPullResult>(`/api/git-hosts/pulls/${number}${query ? `?${query}` : ""}`, { signal });
     },
     createGitHubPull(input) {
       return req<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });

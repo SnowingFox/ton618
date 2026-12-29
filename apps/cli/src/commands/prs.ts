@@ -6,6 +6,7 @@ import { optString } from '../cli/args';
 import { SilentError } from '../errors';
 import type { TonCommandRuntime } from '../runtime';
 import { runCreatePRCommand } from './prs-create';
+import { runDiffPRCommand } from './prs-diff';
 import { currentBranchOf } from './prs-githost';
 import {
   formatLayerResultsText,
@@ -53,7 +54,7 @@ export {
 };
 
 const USAGE =
-  'ton prs <list|stack|create|restack|land|track> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
+  'ton prs <list|diff|stack|create|restack|land|track> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
 
 type LayerView = LocalLayer | BotStackLayer;
 
@@ -167,6 +168,9 @@ export const runPRsCommand = async (
       return 0;
     }
 
+    case 'diff':
+      return runDiffPRCommand(client, rest, options, runtime);
+
     case 'create':
     case 'new':
       return runCreatePRCommand(client, rest, options, runtime);
@@ -192,10 +196,12 @@ export const registerPRsCommand = (
     )
     .alias('pr')
     .usage(USAGE)
-    .option('--project <id>', 'Project ID, slug, or name (list, stack, create, restack)')
+    .option('--project <id>', 'Project ID, slug, or name (list, diff, stack, create, restack)')
     .option('--bot <id>', 'Bot ID, prefix, name, or "me" (list, stack)')
     .option('--thread <id>', 'Thread ID, prefix, or "me" (list, stack)')
     .option('--refresh', 'Bypass PR cache and refresh from GitHub (list, stack)')
+    .option('--stat', 'Only the files and the checks, no diff (diff)')
+    .option('--file <path>', 'The whole diff of one file (diff)')
     .option('--title <title>', 'Pull request title (create)')
     .option('--body <text>', 'Pull request description body (create)')
     .option('--base <ref>', 'Base branch (create), parent branch (track), or base whose stacks to restack (restack)')

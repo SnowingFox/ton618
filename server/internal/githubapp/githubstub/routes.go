@@ -70,6 +70,7 @@ func (g *GitHub) Handler() http.Handler {
 	mux.HandleFunc("DELETE /applications/{client}/grant", g.deleteGrant)
 	mux.HandleFunc("POST /graphql", g.graphQL)
 	g.contentRoutes(mux)
+	g.pullDiffRoutes(mux)
 	mux.HandleFunc("GET /{owner}/{name}/info/refs", g.gitRefs)
 	mux.HandleFunc("GET /repos/{owner}/{name}", g.repo)
 	mux.HandleFunc("GET /repos/{owner}/{name}/pulls", g.listPulls)

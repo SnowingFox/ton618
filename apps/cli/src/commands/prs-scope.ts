@@ -34,6 +34,8 @@ export type PRsCommandOptions = GlobalCliOptions & {
   into?: string | number;
   squash?: boolean;
   message?: string;
+  stat?: boolean;
+  file?: string | number;
 };
 
 export type PRScopeResult =
