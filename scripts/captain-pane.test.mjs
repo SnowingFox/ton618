@@ -30,7 +30,7 @@ function detailPayload(id) {
   return { thread, turns: [], blocks: [], latestSeq: 1, totalTurns: 0, liveActive: false };
 }
 
-async function open(scenario, { width = 820, height = 760, gateThreadId = null } = {}) {
+async function open(scenario, { width = 820, height = 760, gateThreadId = null, customDetail = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -54,11 +54,11 @@ async function open(scenario, { width = 820, height = 760, gateThreadId = null }
     }
     if (gateThreadId && p === `/api/threads/${gateThreadId}`) {
       await gate;
-      return route.fulfill({ json: detailPayload(gateThreadId) });
+      return route.fulfill({ json: customDetail ?? detailPayload(gateThreadId) });
     }
     if (/^\/api\/threads\/[^/]+$/.test(p)) {
       const id = p.split("/").at(-1);
-      return route.fulfill({ json: detailPayload(id) });
+      return route.fulfill({ json: customDetail ?? detailPayload(id) });
     }
     if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role: "owner", name: "Me", activeWorkspaceId: "ws" } });
     if (p === "/api/cloud") return route.fulfill({ json: { enabled: false } });
@@ -152,4 +152,57 @@ describe.skipIf(!hasChromium())("linked captain tab in the right pane (TON-612)"
       await context.close();
     }
   }, 20_000);
+
+  test("a glued automation note stays hidden between live streaming deltas", async () => {
+    const { page, context, errors } = await open("live-auto");
+    try {
+      await pane(page).waitFor();
+      const bodies = [];
+      for (const delta of ["[no-", "reply]", "已将进度同步", "，检查结束。"]) {
+        await page.evaluate((d) => window.paneFixture.emitText(d), delta);
+        await page.waitForTimeout(180);
+        bodies.push(await page.locator("body").innerText());
+      }
+      for (const body of bodies) {
+        expect(body).not.toContain("[no-");
+        expect(body).not.toContain("已将进度同步");
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
+
+  for (const [kind, path, captainKind] of [["captain", "captains", undefined], ["workstream", "workstreams", "workstream"]]) {
+    test(`Copy link from a linked ${kind} points at the linked thread, not the parent page`, async () => {
+      const id = "cap-detail";
+      const base = detailPayload(id);
+      const thread = { ...base.thread, id, code: "TH-88", title: "Harbor", isCaptain: true, captainKind };
+      const now = new Date().toISOString();
+      const customDetail = {
+        ...base, thread, totalTurns: 1, latestSeq: 1,
+        turns: [{ id: "t", threadId: id, turnIndex: 1, userMessage: "Run report", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: "completed", startedAt: now, completedAt: now }],
+        blocks: [{ id: "b", turnId: "t", seq: 1, kind: "text", content: "Quarterly results", createdAt: now }],
+      };
+      const { page, context, errors } = await open("detail", { width: 900, height: 690, customDetail });
+      try {
+        await page.getByText("Quarterly results", { exact: true }).first().waitFor();
+        await page.evaluate(() => {
+          history.replaceState(null, "", "/captains/page-1");
+          Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { writeText: async (v) => { window.reviewClip = v; } },
+          });
+        });
+        await page.getByText("Quarterly results", { exact: true }).first().hover();
+        await page.getByRole("button", { name: "More message actions" }).last().click();
+        await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
+        await page.waitForFunction(() => Boolean(window.reviewClip));
+        expect(await page.evaluate(() => window.reviewClip)).toBe(`https://fixture.invalid/${path}/cap-detail#turn-t`);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    }, 20_000);
+  }
 });

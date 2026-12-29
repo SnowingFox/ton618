@@ -7,6 +7,7 @@ import {
   type WorkstreamMember,
 } from "@ton618/core";
 import type { ThreadLayoutShape } from "../thread/thread-layout-shape";
+import { threadRoutePath } from "../navigation/thread-route";
 import type { ChatRoom } from "./chat-presentation";
 
 /** The chat room of a thread drawn as a chat, with whether the viewer may moderate its queue. */
@@ -70,6 +71,7 @@ export function useWorkstreamChatRoom(shape: ThreadLayoutShape): WorkstreamChatR
       membersPending,
       viewerId,
       captain: { id: threadId, name: known?.title || "Captain", avatar: known?.captainAvatar },
+      threadPath: threadRoutePath(known ?? { id: threadId, isCaptain: true, captainKind: team ? "workstream" : undefined }),
       defaultSenderUserId: !team ? known?.createdByUserId || viewerId : undefined,
       canModerate: Boolean(team && ws.data?.canManageMembers),
     };

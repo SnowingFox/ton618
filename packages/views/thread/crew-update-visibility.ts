@@ -1,5 +1,5 @@
 import { isOptimisticTurnId, type ChatBlock, type MessageSource, type SteerBlock, type TextBlock, type ToolCallBlock, type TurnAttachment, type TurnRecord } from "@ton618/core";
-import { isNoteForPerson, isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
+import { isGluedAutomationNote, isNoteForPerson, isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { findImageTextIndexes, isActionCardBlock, type TurnSegment } from "./transcript-segments";
 
@@ -80,6 +80,11 @@ const isSteerForCaptainOnly = (steer: SteerBlock): boolean => fromOneSender(stee
 
 /** `[no-reply]` while it streams in, alone or under a note: "[no-re" must not flash. */
 function mutedWhileArriving(block: TextBlock): TextBlock {
+  // A glued leading marker was never visible; keep its derived note hidden while streaming unless
+  // `withNoteForPerson` already chose it as the answer for the person (TON-612 M1).
+  if (isGluedAutomationNote(block) && !isNoteForPerson(block)) {
+    return block.content === "" ? block : { ...block, content: "" };
+  }
   const content = block.streaming ? withoutArrivingMarker(block.content) : block.content;
   return content === block.content ? block : { ...block, content };
 }

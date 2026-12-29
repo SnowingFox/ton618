@@ -23,6 +23,8 @@ export interface ChatRoom {
   membersPending?: boolean;
   viewerId?: string;
   captain: { id: string; name: string; avatar?: CaptainAvatarValue };
+  /** Canonical route path of this chat (`/captains/:id`, `/workstreams/:id`), when known. */
+  threadPath?: string;
   /** Fallback sender id for legacy single-owner captain turns without a stamped senderUserId. */
   defaultSenderUserId?: string;
 }

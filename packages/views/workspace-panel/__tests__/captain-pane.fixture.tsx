@@ -79,9 +79,9 @@ function historyDetail(thread: Thread): ThreadDetail {
   return { thread, turns, blocks, latestSeq: seq, totalTurns: 3, liveActive: false };
 }
 
-function liveDetail(thread: Thread): ThreadDetail {
+function liveDetail(thread: Thread, source: MessageSource = routine): ThreadDetail {
   const turns: TurnRecord[] = [
-    { id: "t-live", threadId: thread.id, turnIndex: 1, userMessage: "[crew update]", source: routine,
+    { id: "t-live", threadId: thread.id, turnIndex: 1, userMessage: "[crew update]", source,
       harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: ago(1) } as TurnRecord,
   ];
   const blocks: ChatBlock[] = [
@@ -126,6 +126,12 @@ if (scenario === "history" || scenario === "warm" || scenario === "snapshot") {
   const t = captainThread("cap-live");
   threadId = t.id;
   detail = liveDetail(t);
+  queryClient.setQueryData(queryKeys.threads.detail(threadId), detail);
+  useThreadStreamStore.getState().hydrate(threadId, detail);
+} else if (scenario === "live-auto") {
+  const t = captainThread("cap-live-auto");
+  threadId = t.id;
+  detail = liveDetail(t, automation);
   queryClient.setQueryData(queryKeys.threads.detail(threadId), detail);
   useThreadStreamStore.getState().hydrate(threadId, detail);
 } else if (scenario === "crew") {

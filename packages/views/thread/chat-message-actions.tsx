@@ -151,7 +151,12 @@ export function ChatMessageActions({
   };
 
   const copyLink = async () => {
-    const base = typeof window === "undefined" ? "" : window.location.href.split("#")[0];
+    const base =
+      room?.threadPath && typeof window !== "undefined"
+        ? `${window.location.origin}${room.threadPath}`
+        : typeof window === "undefined"
+          ? ""
+          : window.location.href.split("#")[0];
     if (await copyText(`${base}#turn-${turnId}`)) toast.success("Copied message link");
   };
 

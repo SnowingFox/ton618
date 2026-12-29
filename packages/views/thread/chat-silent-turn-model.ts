@@ -6,6 +6,13 @@ import type { TurnSegment } from "./transcript-model";
 const SILENT_END_RE = /(?:^|\n)\s*(?:`?\[\s*no[-_\s]?reply\s*\]`?\s*)+$/i;
 /** One or more literal `[no-reply]` markers at the very start, glued straight to a word (TON-612). */
 const LEADING_GLUED_SILENT_RE = /^(?:\[\s*no[-_\s]?reply\s*\])+(?=\p{L})/iu;
+/** Blocks derived from a glued leading marker, so the live filter can keep the note hidden. */
+const gluedAutomationNotes = new WeakSet<object>();
+
+/** True when a derived block came from a malformed glued leading `[no-reply]` (TON-612). */
+export function isGluedAutomationNote(block: object): boolean {
+  return gluedAutomationNotes.has(block);
+}
 
 /** Wake-up notes the captain answers for an automation/reminder, never a person. */
 export function isAutomationNoteSource(source: MessageSource | null | undefined): boolean {
@@ -16,15 +23,24 @@ export function isAutomationNoteSource(source: MessageSource | null | undefined)
 /**
  * Earlier stored automation wakes sometimes put `[no-reply]` at the start, glued to a Chinese note
  * (`[no-reply]已将 …`). Returns that note without the marker, or null when the text is not this
- * malformed shape. Spaced or newline-separated markers, code, and prose are left alone.
+ * malformed shape. Spaced or newline-separated markers, code (four spaces or a tab to column four),
+ * and prose are left alone.
  */
 export function malformedLeadingSilentNote(content: string | null | undefined): string | null {
   if (!content) return null;
-  const trimStart = content.length - content.trimStart().length;
-  if (content[trimStart] !== "[") return null;
-  const match = LEADING_GLUED_SILENT_RE.exec(content.slice(trimStart));
+  let start = 0;
+  while (start < content.length && /\s/.test(content[start]!)) start += 1;
+  if (start >= content.length || content[start] !== "[") return null;
+  // Markdown code-indented lines (four columns, with tabs advancing to multiples of four) stay literal.
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  let column = 0;
+  for (let i = lineStart; i < start; i += 1) {
+    column += content[i] === "\t" ? 4 - (column % 4) : 1;
+  }
+  if (column >= 4) return null;
+  const match = LEADING_GLUED_SILENT_RE.exec(content.slice(start));
   if (!match) return null;
-  const note = content.slice(trimStart + match[0].length).trim();
+  const note = content.slice(start + match[0].length).trim();
   return note || null;
 }
 
@@ -51,7 +67,9 @@ export function normalizeAutomationSilentBlocks(
       const note = malformedLeadingSilentNote(block.content);
       if (note !== null) {
         if (!out) out = blocks.slice(0, i);
-        out.push({ ...block, content: `${note}\n[no-reply]` });
+        const copy = { ...block, content: `${note}\n[no-reply]` };
+        gluedAutomationNotes.add(copy);
+        out.push(copy);
         continue;
       }
     }

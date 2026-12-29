@@ -93,6 +93,43 @@ describe("malformed leading marker on automation wakes (TON-612)", () => {
     ]) expect([other, malformedLeadingSilentNote(other)]).toEqual([other, null]);
   });
 
+  test("leaves Markdown code-indented lines untouched and keeps 1-3 leading spaces", () => {
+    expect(malformedLeadingSilentNote("[no-reply]Example")).toBe("Example");
+    expect(malformedLeadingSilentNote("  [no-reply]Example")).toBe("Example");
+    expect(malformedLeadingSilentNote("   [no-reply]Example")).toBe("Example");
+    expect(malformedLeadingSilentNote("    [no-reply]Example")).toBeNull();
+    expect(malformedLeadingSilentNote("\t[no-reply]Example")).toBeNull();
+    expect(malformedLeadingSilentNote("   \t[no-reply]Example")).toBeNull();
+    expect(malformedLeadingSilentNote("\n    [no-reply]Example\n    second line")).toBeNull();
+    const code = text("code", 1, "    [no-reply]Example\n    second line");
+    expect(normalizeAutomationSilentBlocks({ source: automation }, [code])[0]).toBe(code);
+  });
+
+  test("a glued note stays hidden between streaming deltas unless it is the person's answer", () => {
+    const turn = { id: "t", threadId: "cap", turnIndex: 1, userMessage: "[automation wake-up]", source: automation,
+      harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: at } as TurnRecord;
+    const glued = normalizeAutomationSilentBlocks(turn, [text("b", 1, "[no-reply]已将进度同步", true)]);
+    expect(glued[0]!.kind === "text" && glued[0]!.content).toBe("已将进度同步\n[no-reply]");
+    const gluedView = crewTurnView({
+      inChat: true, turn, blocks: glued,
+      segments: splitTurnIntoSegments(partitionTurnBlocks(glued), Date.parse(at), undefined),
+      isActiveTurn: true,
+    });
+    const shown = gluedView.segments.flatMap((seg) => [...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]).map((b) => b.content).join("");
+    expect(shown).not.toContain("已将进度同步");
+    expect(shown).not.toContain("[no-reply]");
+    // Ordinary text followed by a trailing marker was already visible and stays visible while streaming.
+    const trailing = [text("t", 1, "已同步进度\n[no-reply]", true)];
+    const trailingView = crewTurnView({
+      inChat: true, turn: { ...turn, source: undefined }, blocks: trailing,
+      segments: splitTurnIntoSegments(partitionTurnBlocks(trailing), Date.parse(at), undefined),
+      isActiveTurn: true,
+    });
+    const trailingShown = trailingView.segments.flatMap((seg) => [...seg.pureTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]).map((b) => b.content).join("");
+    expect(trailingShown).toContain("已同步进度");
+    expect(trailingShown).not.toContain("[no-reply]");
+  });
+
   test("normalizes only automation/flow/timer/outcome replies, tracking steer sources forward", () => {
     const note = text("a", 1, "[no-reply]已将 FL-40 的步骤更新为 todo");
     // No change returns the exact same array (no allocation).
