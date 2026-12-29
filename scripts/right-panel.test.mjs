@@ -25,12 +25,13 @@ const drive = (path, kind = "file", patch = {}) => ({
   id: path, path, parentPath: path.split("/").slice(0, -1).join("/"), name: path.split("/").at(-1), kind, sizeBytes: 900, version: 1, createdAt: at, updatedAt: at, mimeType: "text/markdown", ...patch,
 });
 
-async function open({ touch = false, width = 1440, height = 900, path = "/captains/cap", files = FILES, canEdit = true, storage } = {}) {
+async function open({ touch = false, width = 1440, height = 900, path = "/captains/cap", files = FILES, canEdit = true, storage, home = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: touch, isMobile: touch });
   if (storage) await context.addInitScript((s) => { for (const [k, v] of Object.entries(s)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v); }, storage);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
-  const app = { context, requests: [], sent: [], errors: [], refused: false, drive: [drive("reports", "folder"), drive("reports/latency.md", "file", { version: 2 }), drive("reports/old", "folder"), drive("notes.md")] };
+  const app = { context, requests: [], sent: [], errors: [], refused: false, home, homeRefused: false, saved: {}, hold: null, drive: [drive("reports", "folder"), drive("reports/latency.md", "file", { version: 2 }), drive("reports/old", "folder"), drive("notes.md")] };
   const all = {
+    beta: thread("beta", 8, "Beta", { isCaptain: true }),
     cap: thread("cap", 4, "Atlas", { isCaptain: true, ...(canEdit ? {} : { createdByUserId: "someone", captainKind: "workstream" }) }),
     "th-a": thread("th-a", 1, "Checkout release"),
     "th-b": thread("th-b", 2, "Fix uploads"),
@@ -55,15 +56,25 @@ async function open({ touch = false, width = 1440, height = 900, path = "/captai
     if (p.endsWith("/git")) return json({ isRepo: true, branch: "main", files: [{ path: "src/cart.ts", status: "modified", additions: 1, deletions: 1 }], diffs: [{ path: "src/cart.ts", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-const old = 1;\n+const fresh = 2;\n" }] });
     if (p === "/api/targets/mac/files") return json(files.map((path) => ({ path, name: path.split("/").at(-1), isDir: false })));
     if (p === "/api/targets/mac/file") return json({ path: q.get("path"), content: `text of ${q.get("path")}`, size: 20, binary: false });
+    const homeOf = /^\/api\/bots\/([^/]+)\/files?$/.exec(p)?.[1];
+    if (homeOf && app.home) {
+      if (app.homeRefused) return json({ code: "forbidden", message: "Access denied" }, 403);
+      const { path: name, ...rest } = app.home;
+      if (p.endsWith("/files")) return json({ files: [{ path: name, name, editable: true }] });
+      if (request.method() === "PUT") { const { content } = request.postDataJSON(); app.sent.push(["save", homeOf, content]); await app.hold; app.saved[homeOf] = content; }
+      const content = app.saved[homeOf] ?? rest.content ?? `Text of ${homeOf}`;
+      return json({ botId: homeOf, path: name, editable: true, truncated: false, size: content.length, ...rest, content });
+    }
     if (p === "/api/bots/cap/files") return json({ files: [{ path: "SOUL.md", name: "SOUL.md" }] });
     if (p.startsWith("/api/drive/cap/")) {
       if (app.refused) return json({ code: "not_found", message: "captain not found" }, 404);
       const body = request.postDataJSON?.bind(request);
       if (request.method() === "DELETE") { const gone = decodeURIComponent(p.split("/files/")[1]); app.sent.push(["delete", gone]); app.drive = app.drive.filter((e) => e.path !== gone && !e.path.startsWith(`${gone}/`)); return json({ deleted: 1 }); }
-      if (p.endsWith("/move")) { const { from, to } = body(); app.sent.push(["move", from, to]); app.drive = app.drive.map((e) => (e.path === from || e.path.startsWith(`${from}/`) ? { ...drive(to + e.path.slice(from.length), e.kind), version: e.version } : e)); return json(app.drive.find((e) => e.path === to)); }
+      if (p.endsWith("/move")) { const { from, to } = body(); app.sent.push(["move", from, to]); await app.hold; app.drive = app.drive.map((e) => (e.path === from || e.path.startsWith(`${from}/`) ? { ...drive(to + e.path.slice(from.length), e.kind), version: e.version } : e)); return json(app.drive.find((e) => e.path === to)); }
       if (p.endsWith("/folders")) { const { path: folder } = body(); app.sent.push(["folder", folder]); app.drive.push(drive(folder, "folder")); return json(drive(folder, "folder")); }
       if (p.endsWith("/restore")) { app.sent.push(["restore", body().version]); return json(drive(body().path, "file", { version: 3 })); }
       if (p.endsWith("/upload")) { const text = request.postData() ?? ""; app.sent.push(["upload", /name="path"\r\n\r\n([^\r]*)/.exec(text)?.[1]]); return json({ entry: drive("reports/up.txt") }); }
+      if (p.endsWith("/summary")) return json({ captainId: "cap", fileCount: 2, folderCount: 2, usedBytes: 1000, workspaceUsedBytes: 1000, quotaBytes: 1e9, maxFileBytes: 1e8, recent: [] });
       if (p.endsWith("/entries")) return json({ entries: app.drive.filter((e) => (q.get("recursive") ? e.path.includes(q.get("q") ?? "") : e.parentPath === (q.get("path") ?? ""))), usedBytes: 1000, quotaBytes: 1e9 });
       if (p.endsWith("/stat")) { const entry = app.drive.find((e) => e.path === q.get("path")); return entry ? json({ entry, versions: Array.from({ length: entry.version }, (_, i) => ({ id: `v${i}`, version: entry.version - i, sha256: "a".repeat(64), sizeBytes: 9, mimeType: "text/markdown", authorName: "Me", createdAt: at })) }) : json({ code: "drive_entry_not_found", message: "no such file" }, 404); }
       if (p.includes("/files/")) return route.fulfill({ contentType: "text/markdown", body: `# About ${decodeURIComponent(p.split("/files/")[1])}` });
@@ -399,6 +410,125 @@ describe.skipIf(!hasChromium())("Drive", () => {
     await page.getByText("Couldn't load Drive").waitFor();
     expect(await tabs()).toEqual(START);
     expect(await page.locator("body").innerText()).not.toContain("notes.md");
+  }), TIME);
+});
+
+describe.skipIf(!hasChromium())("an answer that comes late, and rows out of view", () => {
+  test("an open file follows its rename, also when Drive was left before the answer", run({}, async (app) => {
+    const { page, select, row, tab, tabs, menu } = app;
+    const answer = Promise.withResolvers();
+    app.hold = answer.promise;
+    await select("drive");
+    await row("notes.md").dblclick();
+    await tab("drive:notes.md").waitFor();
+    await select("drive");
+    await row("notes.md").click({ button: "right" });
+    await menu("Rename");
+    await page.getByRole("textbox", { name: "New name of notes.md" }).fill("plan.md");
+    await page.keyboard.press("Enter");
+    await select("overview");
+    answer.resolve();
+    await tab("drive:plan.md").waitFor();
+    expect(await tabs()).not.toContain("drive:notes.md");
+  }), TIME);
+
+  test("what a search found keeps its folder when it is renamed; a found folder opens in its place", run({}, async ({ page, select, row, menu, sent }) => {
+    await select("drive");
+    const search = page.getByRole("textbox", { name: "Search drive" });
+    await search.fill("latency");
+    await row("reports/latency.md").click({ button: "right" });
+    await menu("Rename");
+    await page.getByRole("textbox", { name: "New name of latency.md" }).fill("p95.md");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sent).toEqual([["move", "reports/latency.md", "reports/p95.md"]]);
+    await search.fill("reports");
+    await row("notes.md").waitFor({ state: "detached" });
+    await row("reports").click();
+    await row("reports/p95.md").waitFor();
+    expect([await search.inputValue(), await row("notes.md").count()]).toEqual(["", 1]);
+  }), TIME);
+
+  test("a new folder can be named from the end of a long list and from a search", run({}, async (app) => {
+    const { page, select, row, menu, sent } = app;
+    app.drive.push(...Array.from({ length: 250 }, (_, i) => drive(`z-${String(i).padStart(3, "0")}.md`)));
+    await select("drive");
+    await row("reports").focus();
+    await page.keyboard.press("End");
+    await row("z-249.md").waitFor();
+    await page.getByRole("button", { name: "New folder", exact: true }).click();
+    const name = page.getByRole("textbox", { name: "Name of the new folder" });
+    await name.waitFor();
+    expect(await name.evaluate((el) => el === document.activeElement && el.getBoundingClientRect().top > 0)).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "Search drive" }).fill("reports");
+    await row("notes.md").waitFor({ state: "detached" });
+    await row("reports").click({ button: "right" });
+    await menu("New folder");
+    await name.fill("2027");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sent).toEqual([["folder", "reports/2027"]]);
+  }), TIME);
+});
+
+describe.skipIf(!hasChromium())("a file of the captain's home", () => {
+  const edit = async (app) => {
+    const { home } = app;
+    await app.files();
+    await app.row(home.path).click();
+    await app.header.waitFor();
+    return { button: app.header.getByRole("button", { name: "Edit", exact: true }), area: app.page.getByRole("textbox", { name: home.path, exact: true }), save: app.header.getByRole("button", { name: "Save", exact: true }) };
+  };
+
+  test("what is typed during a save stays, and is saved next", run({ home: { path: "SOUL.md" } }, async (app) => {
+    const { button, area, save } = await edit(app);
+    const answer = Promise.withResolvers();
+    app.hold = answer.promise;
+    await button.click();
+    await area.fill("one");
+    await save.click();
+    await expect.poll(() => app.sent.length).toBe(1);
+    await area.fill("one two");
+    answer.resolve();
+    await expect.poll(() => save.isEnabled()).toBe(true);
+    expect(await area.inputValue()).toBe("one two");
+    await area.press("Control+s");
+    await button.waitFor();
+    expect(app.sent).toEqual([["save", "cap", "one"], ["save", "cap", "one two"]]);
+  }), TIME);
+
+  test("a file that came cut off is only for reading", run({ home: { path: "log.txt", content: "a line\n".repeat(50), size: 270_000, truncated: true } }, async (app) => {
+    const { button } = await edit(app);
+    await app.page.getByText("Only the start of this large file is shown.").waitFor();
+    expect(await button.count()).toBe(0);
+  }), TIME);
+
+  test("two captains with the same file keep their own text", run({ home: { path: "SOUL.md" } }, async (app) => {
+    const { page, files, row } = app;
+    const { button, area } = await edit(app);
+    await button.waitFor();
+    await page.evaluate(() => { history.pushState(null, "", "/captains/beta"); dispatchEvent(new PopStateEvent("popstate")); });
+    await page.getByText("Question to Beta").first().waitFor();
+    await files();
+    await row("SOUL.md").click();
+    await button.click();
+    await area.fill("only for Beta");
+    await page.goBack();
+    await page.getByText("Question to Atlas").first().waitFor();
+    await button.click();
+    expect(await area.inputValue()).toBe("Text of cap");
+  }), TIME);
+
+  test("a refused home leaves no name behind", run({ home: { path: "client-agenda.md" } }, async (app) => {
+    const { page, select, tabs } = app;
+    const { button } = await edit(app);
+    await button.waitFor();
+    await select("files");
+    app.homeRefused = true;
+    await page.getByRole("button", { name: "Refresh Captain Home" }).click({ force: true });
+    await expect.poll(async () => (await tabs()).filter((t) => t.startsWith("home:"))).toEqual([]);
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await page.locator('[data-slot="panel-home"]').waitFor();
+    expect(await page.locator("body").innerText()).not.toContain("client-agenda.md");
   }), TIME);
 });
 

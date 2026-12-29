@@ -87,7 +87,9 @@ export function FilesBrowser({ threadId, thread, folder, isBot, selected, showFo
   }, [showFolder, onFolderShown]);
 
   const { canEdit } = useThreadAccess(thread);
-  const { open, toggle } = useOpenFolders(`sources:${threadId}`, OPEN);
+  const { open, toggle, add } = useOpenFolders(`sources:${threadId}`, OPEN);
+  // A search shows every place, also one that is folded away: what comes next in the Drive should stay in sight.
+  const leaveSearchForDrive = React.useCallback(() => { setSearch(""); add(["drive"]); }, [add]);
   const captainId = driveCaptainId(thread) ?? (isBot ? threadId : undefined);
   const targetId = thread?.targetId;
   const { data: targets } = useTargets();
@@ -131,7 +133,7 @@ export function FilesBrowser({ threadId, thread, folder, isBot, selected, showFo
           <section>
             <SourceRow title={isBot ? thread?.title || "Captain" : "Captain"} icon={HardDrive} open={shown("drive")} onToggle={() => toggle("drive")} onRefresh={() => void driveTop?.refetch()} />
             {shown("drive") && (
-              <DriveTree captainId={captainId!} canEdit={isBot && canEdit} query={query} typing={typing} scroller={scroller} base={1} selected={pathOf("drive")} onOpen={(path, keep) => onOpen("drive", path, keep)} onMoved={onMoved} />
+              <DriveTree captainId={captainId!} canEdit={isBot && canEdit} query={query} typing={typing} scroller={scroller} base={1} selected={pathOf("drive")} onOpen={(path, keep) => onOpen("drive", path, keep)} onMoved={onMoved} onLeaveSearch={leaveSearchForDrive} />
             )}
           </section>
         )}

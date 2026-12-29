@@ -76,10 +76,11 @@ export function DriveDeleteDialog({ captainId, entry, onClose, onDeleted }: {
             size="sm"
             autoFocus
             disabled={remove.isPending}
-            onClick={() => remove.mutate({ captainId, path: entry.path, recursive: folder }, {
-              onSuccess: () => { onDeleted(); onClose(); },
-              onError: (err) => toast.error(err.message || `Couldn't delete ${entry.name}`),
-            })}
+            // The promise: its tabs close also when this dialog is gone before the answer.
+            onClick={() => void remove.mutateAsync({ captainId, path: entry.path, recursive: folder }).then(
+              () => { onDeleted(); onClose(); },
+              (err: Error) => toast.error(err.message || `Couldn't delete ${entry.name}`),
+            )}
           >
             Delete
           </Button>

@@ -7,7 +7,7 @@ import {
 import { Button, DropdownMenuItem, DropdownMenuSeparator, copyText, toast } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { FileTree, FileTreeSkeleton } from "../files/file-tree";
-import { driveRows, searchRows, searchTerms, type TreeItem, type TreeRow } from "../files/tree-rows-model";
+import { driveRows, foldersAbove, searchRows, searchTerms, type TreeItem, type TreeRow } from "../files/tree-rows-model";
 import { useOpenFolders, useWayTo } from "../files/tree-view-memory";
 import { useTreeDrop } from "../files/use-tree-drop";
 import { DriveDeleteDialog, DriveMoveDialog } from "./drive-entry-dialogs";
@@ -37,6 +37,8 @@ export interface DriveTreeProps {
   onMoved: (from: string, to: string | null) => void;
   onUpload?: (files: File[], folder: string) => void;
   onPickFiles?: (folder: string) => void;
+  /** Ends the search, because a folder should be seen in its place. */
+  onLeaveSearch: () => void;
   handle?: React.Ref<DriveTreeHandle>;
 }
 
@@ -48,7 +50,7 @@ const describe = (entry: DriveEntry) =>
     .filter(Boolean).join(" · ");
 
 /** The captain's Drive as a tree, the same one in Drive and in Files, with everything that can be done to a row. */
-export function DriveTree({ captainId, canEdit, query, typing = false, scroller, base = 0, selected, onOpen, onMoved, onUpload, onPickFiles, handle }: DriveTreeProps): React.JSX.Element {
+export function DriveTree({ captainId, canEdit, query, typing = false, scroller, base = 0, selected, onOpen, onMoved, onUpload, onPickFiles, onLeaveSearch, handle }: DriveTreeProps): React.JSX.Element {
   const api = useApi();
   const { open, toggle, add } = useOpenFolders(`drive:${captainId}`, NONE);
   useWayTo(selected, add);
@@ -57,24 +59,35 @@ export function DriveTree({ captainId, canEdit, query, typing = false, scroller,
   const createFolder = useCreateDriveFolder();
   const moveEntry = useMoveDriveEntry();
   const [draftIn, setDraftIn] = React.useState<string | null>(null);
+  /** The folder that was picked in a search. */
+  const [folderHit, setFolderHit] = React.useState<{ path: string } | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [dialog, setDialog] = React.useState<{ kind: "move" | "delete" | "versions"; entry: DriveEntry } | null>(null);
 
   const newFolder = React.useCallback((parent = "") => {
-    if (parent) add([parent]);
+    if (parent) add([...foldersAbove(parent), parent]);
+    onLeaveSearch();
     setDraftIn(parent);
-  }, [add]);
+  }, [add, onLeaveSearch]);
   React.useImperativeHandle(handle, () => ({ newFolder }), [newFolder]);
 
   // Whoever lost access keeps no question about a file on screen either.
   const refused = isCaptainRefusal(root.error) || isCaptainRefusal(found.error);
   React.useLayoutEffect(() => { if (refused) { setDialog(null); setRenaming(null); setDraftIn(null); } }, [refused]);
 
+  // A folder that was found opens in its place in the tree.
+  const openHit = (path: string) => {
+    add([...foldersAbove(path), path]);
+    setFolderHit({ path });
+    onLeaveSearch();
+  };
+  const closeDialog = (path: string) => setDialog((cur) => (cur?.entry.path === path ? null : cur));
   const move = (from: string, to: string) => {
-    moveEntry.mutate({ captainId, from, to }, {
-      onSuccess: (moved) => { onMoved(from, moved.path); setDialog(null); },
-      onError: (err) => toast.error(err.message || "Couldn't move it"),
-    });
+    // The promise, not the callbacks of `mutate`: those are lost when the tree is left before the answer.
+    moveEntry.mutateAsync({ captainId, from, to }).then(
+      (moved) => { onMoved(from, moved.path); closeDialog(from); },
+      (err: Error) => toast.error(err.message || "Couldn't move it"),
+    );
   };
   const into = (folder: string, path: string) => `${folder ? `${folder}/` : ""}${path.slice(path.lastIndexOf("/") + 1)}`;
   const drop = useTreeDrop({
@@ -88,7 +101,7 @@ export function DriveTree({ captainId, canEdit, query, typing = false, scroller,
     if (!name) return;
     const path = row.parent ? `${row.parent}/${name}` : name;
     if (row.path) return move(row.path, path);
-    createFolder.mutate({ captainId, path }, { onError: (err) => toast.error(err.message || "Couldn't make the folder") });
+    createFolder.mutateAsync({ captainId, path }).catch((err: Error) => toast.error(err.message || "Couldn't make the folder"));
   };
   const copy = async (text: string, said: string) => { if (await copyText(text)) toast.success(said); };
 
@@ -153,7 +166,8 @@ export function DriveTree({ captainId, canEdit, query, typing = false, scroller,
         rows={rows}
         scroller={scroller}
         selected={selected}
-        onToggle={toggle}
+        onToggle={query ? openHit : toggle}
+        show={query ? null : folderHit}
         onOpen={onOpen}
         menu={menu}
         renaming={renaming}
@@ -167,7 +181,7 @@ export function DriveTree({ captainId, canEdit, query, typing = false, scroller,
     <div data-slot="drive-tree" onDragLeave={drop.leave} {...(failed ? {} : drop.zone(""))} className={drop.target === "" ? "min-h-full rounded-lg bg-secondary/60" : "min-h-full"}>
       {content}
       {dialog?.kind === "move" && <DriveMoveDialog captainId={captainId} entry={dialog.entry} busy={moveEntry.isPending} onClose={() => setDialog(null)} onMove={(folder) => move(dialog.entry.path, into(folder, dialog.entry.path))} />}
-      {dialog?.kind === "delete" && <DriveDeleteDialog captainId={captainId} entry={dialog.entry} onClose={() => setDialog(null)} onDeleted={() => onMoved(dialog.entry.path, null)} />}
+      {dialog?.kind === "delete" && <DriveDeleteDialog captainId={captainId} entry={dialog.entry} onClose={() => closeDialog(dialog.entry.path)} onDeleted={() => onMoved(dialog.entry.path, null)} />}
       {dialog?.kind === "versions" && <DriveVersionsDialog captainId={captainId} path={dialog.entry.path} canEdit={canEdit} onClose={() => setDialog(null)} />}
     </div>
   );

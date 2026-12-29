@@ -43,6 +43,7 @@ export function CaptainDriveTab({ captainId, canEdit = true, selected, showFolde
   const [top] = useDriveFolders(captainId, [""]);
   const refused = isCaptainRefusal(top?.error);
 
+  const leaveSearch = React.useCallback(() => setSearch(""), []);
   const pick = (folder: string) => {
     pickFor.current = folder;
     picker.current?.click();
@@ -56,7 +57,7 @@ export function CaptainDriveTab({ captainId, canEdit = true, selected, showFolde
       <FileSearchRow value={search} onChange={setSearch} inputRef={searchRef} placeholder="Search drive">
         {canEdit && !refused && (
           <>
-            <Button variant="ghost" size="icon-xs" aria-label="New folder" title="New folder" className="text-muted-foreground-2 hover:text-foreground" onClick={() => { setSearch(""); tree.current?.newFolder(); }}><FolderPlus strokeWidth={1.6} /></Button>
+            <Button variant="ghost" size="icon-xs" aria-label="New folder" title="New folder" className="text-muted-foreground-2 hover:text-foreground" onClick={() => tree.current?.newFolder()}><FolderPlus strokeWidth={1.6} /></Button>
             <Button variant="ghost" size="icon-xs" aria-label="Upload files" title="Upload files" className="text-muted-foreground-2 hover:text-foreground" onClick={() => pick("")}><Upload strokeWidth={1.6} /></Button>
           </>
         )}
@@ -64,7 +65,7 @@ export function CaptainDriveTab({ captainId, canEdit = true, selected, showFolde
       <div ref={scroller} data-slot="drive-scroll" className="scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1.5 pb-4">
         <DriveTree
           captainId={captainId} canEdit={canEdit} query={query} typing={search.trim() !== query} scroller={scroller} handle={tree}
-          selected={selected ?? (folderInSight ? `${folderInSight}/.` : null)} onOpen={onOpen} onMoved={onMoved} onUpload={uploads.upload} onPickFiles={pick}
+          selected={selected ?? (folderInSight ? `${folderInSight}/.` : null)} onOpen={onOpen} onMoved={onMoved} onUpload={uploads.upload} onPickFiles={pick} onLeaveSearch={leaveSearch}
         />
       </div>
       <DriveQuotaFooter

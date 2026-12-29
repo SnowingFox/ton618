@@ -17,4 +17,3 @@ export function useDriveListings(captainId: string, open: ReadonlySet<string>, e
   });
   return { listings, root: reads[0]! };
 }
-

@@ -19,6 +19,8 @@ export interface FileTreeProps {
   scroller: React.RefObject<HTMLElement | null>;
   /** The file that is open. */
   selected?: string | null;
+  /** A row that should come into view, once for each object. */
+  show?: { path: string } | null;
   onToggle: (path: string) => void;
   /** `keep` for a double click: the file gets a tab that stays. */
   onOpen: (path: string, keep: boolean) => void;
@@ -81,7 +83,7 @@ function NameField({ initial, label, onDone }: { initial: string; label: string;
  * The tree of Files and of Drive (TON-623). Only the rows in view are drawn, so a folder of
  * thousands scrolls like a small one. One Tab stop; the arrows, Home and End move in it, Enter opens.
  */
-export function FileTree({ label, rows, scroller, selected, onToggle, onOpen, menu, renaming, onNamed, drop }: FileTreeProps): React.JSX.Element {
+export function FileTree({ label, rows, scroller, selected, show, onToggle, onOpen, menu, renaming, onNamed, drop }: FileTreeProps): React.JSX.Element {
   const rowHeight = useIsPhone() ? TOUCH_ROW : ROW;
   const list = React.useRef<HTMLDivElement>(null);
   const [from, to] = useRowWindow(scroller, list, rows.length, rowHeight);
@@ -98,7 +100,9 @@ export function FileTree({ label, rows, scroller, selected, onToggle, onOpen, me
   const stop = [indexOf(focused), indexOf(selected), first].find((i) => i !== -1) ?? -1;
   // The Tab stop stays drawn also out of view: it can hold the focus.
   const drawn = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
-  if (stop !== -1 && (stop < from || stop >= to)) drawn.push(stop);
+  // So does a name that is being typed.
+  const draftAt = rows.findIndex((r) => r.type === "draft");
+  for (const index of new Set([stop, draftAt, indexOf(renaming)])) if (index !== -1 && (index < from || index >= to)) drawn.push(index);
 
   const reveal = React.useCallback((index: number) => {
     const [box, el] = [scroller.current, list.current];
@@ -124,6 +128,17 @@ export function FileTree({ label, rows, scroller, selected, onToggle, onOpen, me
     shown.current = selected;
     reveal(at);
   }, [selected, at, reveal]);
+
+  // The name of a new folder is typed where the folder will be, wherever the list was scrolled to.
+  React.useEffect(() => { if (draftAt !== -1) reveal(draftAt); }, [draftAt, reveal]);
+
+  const showAt = indexOf(show?.path);
+  const seen = React.useRef<typeof show>(null);
+  React.useEffect(() => {
+    if (!show || showAt === -1 || seen.current === show) return;
+    seen.current = show;
+    reveal(showAt);
+  }, [show, showAt, reveal]);
 
   const goTo = (index: number) => {
     const row = rows[index];

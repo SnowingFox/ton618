@@ -179,10 +179,10 @@ export function DriveFilePreviewPane({
       </DocumentHeader>
       {entry && asking === "move" && (
         <DriveMoveDialog captainId={captainId} entry={entry} busy={moveEntry.isPending} onClose={() => setAsking(null)}
-          onMove={(folder) => moveEntry.mutate({ captainId, from: path, to: folder ? `${folder}/${entry.name}` : entry.name }, {
-            onSuccess: (moved) => { setAsking(null); onMoved(path, moved.path); },
-            onError: (err) => toast.error(err.message || "Couldn't move it"),
-          })} />
+          onMove={(folder) => void moveEntry.mutateAsync({ captainId, from: path, to: folder ? `${folder}/${entry.name}` : entry.name }).then(
+            (moved) => { setAsking(null); onMoved(path, moved.path); },
+            (err: Error) => toast.error(err.message || "Couldn't move it"),
+          )} />
       )}
       {entry && asking === "delete" && <DriveDeleteDialog captainId={captainId} entry={entry} onClose={() => setAsking(null)} onDeleted={() => onMoved(path, null)} />}
 

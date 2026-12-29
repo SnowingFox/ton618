@@ -143,7 +143,7 @@ export function searchRows<T extends { path: string }>(items: readonly T[], quer
   }
   hits.sort((a, b) => a.rank - b.rank || a.item.path.length - b.item.path.length || a.item.path.localeCompare(b.item.path));
   return hits.map(({ item }) => ({
-    type: "item", path: item.path, name: item.path.slice(item.path.lastIndexOf("/") + 1), isDir: false, depth: base, parent: null, expanded: false,
+    type: "item", path: item.path, name: item.path.slice(item.path.lastIndexOf("/") + 1), isDir: false, depth: base, parent: parentOf(item.path) || null, expanded: false,
     detail: parentOf(item.path), ...toItem(item),
   }));
 }

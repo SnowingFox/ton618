@@ -1,5 +1,5 @@
 import * as React from "react";
-import { isCaptainRefusal, useDriveFolders, type BrowserTab, type Thread, type ThreadFolder } from "@ton618/core";
+import { isCaptainRefusal, useBotFiles, useDriveFolders, type BrowserTab, type Thread, type ThreadFolder } from "@ton618/core";
 import { ErrorBoundary } from "@ton618/ui";
 import { CaptainDriveTab, DriveFilePreviewPane } from "../drive";
 import { DiffDocument } from "../files/diff-document";
@@ -7,6 +7,7 @@ import { DocumentFrame } from "../files/document-frame";
 import { DocumentHeader } from "../files/document-header";
 import { FilesBrowser } from "../files/files-browser";
 import { HomeDocument } from "../files/home-document";
+import { dropHomeDrafts } from "../files/home-drafts";
 import { BrowserWorkspaceView, type BrowserWorkspace } from "../thread/browser-workspace";
 import { driveCaptainId } from "../thread/thread-images";
 import { FileViewerColumn } from "../thread/workspace-file-viewer";
@@ -47,6 +48,13 @@ export function PanelDocumentTabs({ threadId, thread, folder, isBot, canEdit, de
   const [drive] = useDriveFolders(captainId, [""], { enabled: false });
   const refused = isCaptainRefusal(drive?.error);
   React.useLayoutEffect(() => { if (refused) moved("", null); }, [refused, moved]);
+  // The same for the captain's home, with what was typed into its files.
+  const homeRefused = isCaptainRefusal(useBotFiles(isBot ? threadId : undefined, { enabled: false }).error);
+  React.useLayoutEffect(() => {
+    if (!homeRefused) return;
+    getWorkspacePanelStore().moveDocuments(threadId, "home", "", null);
+    dropHomeDrafts(threadId);
+  }, [homeRefused, threadId]);
 
   const pageId = parseBrowserPageTabId(activeTab);
   if (pageId) return browser ? <BrowserWorkspaceView key={pageId} threadId={threadId} tabId={pageId} workspace={browser.workspace} /> : null;
@@ -91,7 +99,7 @@ export function PanelDocumentTabs({ threadId, thread, folder, isBot, canEdit, de
   };
   return (
     <DocumentFrame tree={files} shown={activeTab} onKeep={() => getWorkspacePanelStore().keepTab(threadId, activeTab)}>
-      <ErrorBoundary key={activeTab} resetKeys={[activeTab]} title="Couldn't show this file">{viewer()}</ErrorBoundary>
+      <ErrorBoundary key={`${threadId}:${activeTab}`} resetKeys={[activeTab]} title="Couldn't show this file">{viewer()}</ErrorBoundary>
     </DocumentFrame>
   );
 }

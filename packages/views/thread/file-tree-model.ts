@@ -180,4 +180,3 @@ export function flattenVisibleTree(
   walk(nodes, 0, null);
   return rows;
 }
-
