@@ -48,7 +48,7 @@ import {
   MAGPIE_LINKS,
   magpieGuideStage,
 } from "./setup-progress";
-import { OPEN_MAGPIE_GUIDE_EVENT, useDismissedCards, useSetupState } from "./use-setup-state";
+import { OPEN_MAGPIE_GUIDE_EVENT, useSetupCard, useSetupState } from "./use-setup-state";
 
 export const MAGPIE_CARD_TITLE = "Use your subscription in TON 618";
 export const MAGPIE_CARD_LINE = "Magpie relays your Claude/Codex subscription to TON 618.";
@@ -113,14 +113,11 @@ export function MagpieCard({
  * guide sheet (also opened by `openMagpieGuide()` from onboarding and the checklist).
  */
 export function SidebarMagpieCard({ className }: { className?: string }): React.JSX.Element | null {
-  const setup = useSetupState();
-  const dismissed = useDismissedCards();
-  const checklistShowing =
-    setup.progress.ready && !setup.progress.complete && !dismissed.isDismissed("finish-setup");
+  const { card, setup, dismissed } = useSetupCard();
   const show =
     setup.progress.ready &&
     dismissed.loaded &&
-    !checklistShowing &&
+    !card.first &&
     !setup.subscriptionReady &&
     !dismissed.isDismissed("magpie-guide");
   return show ? (

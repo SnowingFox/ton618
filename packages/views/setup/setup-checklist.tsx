@@ -11,13 +11,14 @@
  */
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
+import { useConnectGitHubIntegration, usePlatform, useWorkspaceStore } from "@ton618/core";
 import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { openNewThreadPalette } from "../threads/new-thread-palette";
 import { AddDeviceDialog } from "../machines/devices-section";
-import type { SetupStep, SetupStepId, SetupProgress } from "./setup-progress";
-import { OPEN_SETUP_CHECKLIST_EVENT, openMagpieGuide, useDismissedCards, useSetupState } from "./use-setup-state";
+import { useSetupItemRuns } from "./setup-items";
+import type { SetupStep, SetupProgress } from "./setup-progress";
+import { OPEN_SETUP_CHECKLIST_EVENT, openMagpieGuide, useSetupCard } from "./use-setup-state";
 
 /** The dashed ring of an undone step, a quiet check once done. 14px, like the row's text. */
 function StepGlyph({ done }: { done: boolean }): React.JSX.Element {
@@ -40,7 +41,8 @@ export function SetupChecklist({
   className,
 }: {
   progress: SetupProgress;
-  onAction: (step: SetupStepId) => void;
+  /** The id of the next step. */
+  onAction: (step: string) => void;
   onClose?: () => void;
   className?: string;
 }): React.JSX.Element {
@@ -120,15 +122,16 @@ export function ConnectOwnGitHubCard({ onConnect, onClose }: { onConnect: () => 
 
 /** What each step's action does (the card's one action). */
 export function useSetupActions(): {
-  run: (step: SetupStepId) => void;
+  run: (step: string) => void;
   dialogs: React.ReactNode;
 } {
   const nav = useNavigation();
   const platform = usePlatform();
   const connectGitHub = useConnectGitHubIntegration();
   const [deviceOpen, setDeviceOpen] = React.useState(false);
-  const run = React.useCallback(
-    (step: SetupStepId) => {
+  const itemRun = useSetupItemRuns();
+  const runOwn = React.useCallback(
+    (step: string) => {
       switch (step) {
         case "github":
           connectGitHub.mutate(
@@ -160,55 +163,57 @@ export function useSetupActions(): {
     [connectGitHub, nav, platform],
   );
   return {
-    run,
+    run: (step) => {
+      const added = itemRun(step);
+      if (added) added();
+      else runOwn(step);
+    },
     dialogs: <AddDeviceDialog open={deviceOpen} onOpenChange={setDeviceOpen} />,
   };
 }
 
 /**
- * The sidebar card: shown while steps remain and the person hasn't closed it. The avatar menu's
- * "Finish setting up" brings it back (clears the dismissal), even when everything is done.
+ * The sidebar card: shown while steps remain and the person hasn't closed it, or while a required item is open. The avatar
+ * menu's "Finish setting up" brings it back (clears the dismissal), even when everything is done.
  */
 export function SidebarSetupCard({ className }: { className?: string }): React.JSX.Element | null {
-  const setup = useSetupState();
-  const dismissed = useDismissedCards();
+  // Opened from the menu, by this reader: the next person or workspace has its own answer to that.
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
+  const [openedBy, setOpenedBy] = React.useState<number | null>(null);
+  const forced = openedBy === reader;
+  const { card, dismissed, ownGitHub } = useSetupCard(forced);
   const actions = useSetupActions();
-  const [forced, setForced] = React.useState(false);
 
   React.useEffect(() => {
     const onOpen = () => {
-      setForced(true);
+      setOpenedBy(reader);
       dismissed.restore("finish-setup");
     };
     window.addEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
-  }, [dismissed]);
-
-  const { progress } = setup;
-  const ownGitHub = !forced && dismissed.loaded && setup.needsOwnGitHub && !dismissed.isDismissed("connect-github");
-  const show =
-    !ownGitHub &&
-    progress.ready &&
-    dismissed.loaded &&
-    (forced || (!progress.complete && !dismissed.isDismissed("finish-setup")));
+  }, [dismissed, reader]);
 
   return (
     <>
+      {card.shown && (
+        <div className={cn("glass-rise-in px-2 pb-2", className)} data-slot="sidebar-setup-card">
+          <SetupChecklist
+            progress={card.shown}
+            onAction={actions.run}
+            onClose={
+              card.closable
+                ? () => {
+                    setOpenedBy(null);
+                    dismissed.dismiss("finish-setup");
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
       {ownGitHub && (
         <div className={cn("glass-rise-in px-2 pb-2", className)}>
           <ConnectOwnGitHubCard onConnect={() => actions.run("github")} onClose={() => dismissed.dismiss("connect-github")} />
-        </div>
-      )}
-      {show && (
-        <div className={cn("glass-rise-in px-2 pb-2", className)} data-slot="sidebar-setup-card">
-          <SetupChecklist
-            progress={progress}
-            onAction={actions.run}
-            onClose={() => {
-              setForced(false);
-              dismissed.dismiss("finish-setup");
-            }}
-          />
         </div>
       )}
       {actions.dialogs}
