@@ -128,7 +128,7 @@ func newE2E(t *testing.T) *e2e {
 		"ton_sk_owner": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "owner", APIKeyID: "k1", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_free":  {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "free-" + e.ws, APIKeyID: "k3", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_other": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "other", APIKeyID: "k2", Scopes: []auth.Scope{auth.ScopeGateway}},
-		"ton_tt_other": {Kind: auth.PrincipalTurn, WorkspaceID: e.ws, UserID: "other", ThreadID: "th-1", TurnID: "tu-1", Scopes: []auth.Scope{auth.ScopeGateway}},
+		"ton_tt_other": {Kind: auth.PrincipalTurn, WorkspaceID: e.ws, UserID: "other", ThreadID: "th-1", TurnID: "tu-1", RouteID: "official"},
 	}
 	mg := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		Auth: authz, Billing: e.ledger, LocalMode: false,
