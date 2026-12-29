@@ -16,7 +16,6 @@ import {
 import {
   formatChatTime,
   formatChatTimeFull,
-  hasActiveCrewInChat,
   type ChatPerson,
 } from "../workstreams/workstream-model";
 import { ActionCardRow } from "./action-card-row";
@@ -60,7 +59,6 @@ export interface TurnSegmentStreamProps {
   tailWaiting: boolean;
   room: ChatRoom | null;
   chatSender?: ChatPerson | null;
-  chatFolded: boolean;
   silentChatTurn?: boolean;
   chatMeta: WorkstreamTurnMeta;
   settledAbnormally: boolean;
@@ -116,7 +114,6 @@ export function TurnSegmentStream({
   tailWaiting,
   room,
   chatSender,
-  chatFolded,
   silentChatTurn = false,
   chatMeta,
   settledAbnormally,
@@ -234,7 +231,6 @@ export function TurnSegmentStream({
                   machineWaking: isFirstSegment && machineWaking,
                   retrying: hasRetryingPreStream,
                   hasAnyErrorBlock: seg.errorBlocks.length > 0 || hasAnyErrorBlock,
-                  hasActiveCrew: hasActiveCrewInChat(room, [seg]),
                 })
               : chatMeta;
 
@@ -328,7 +324,8 @@ export function TurnSegmentStream({
               // Chat combines all work chunks in one live summary after the last message.
               if (chunk.kind === "work" && room) return null;
               if (chunk.kind === "subagents") {
-                if (chatFolded) return null;
+                // The pill above the composer counts them; the trace of the turn opens each one (TON-620).
+                if (room) return null;
                 return (
                   <SubagentGroup
                     key={chunk.id}
@@ -471,7 +468,7 @@ export function TurnSegmentStream({
             {/* Mount only a populated slot. WebKit 18.4 can keep a :has(>div:empty) slot
                 hidden after sandbox setup hands back to the live summary (TON-18). */}
             {room && isLastSegment && (showChatWorking || segHasAnswer) ? (
-              <ChatLiveSlot working={showChatWorking} summary={{ threadId, cwd, startedAtMs, segments, onOpenDiff, onUrlClick, onFileClick }}>
+              <ChatLiveSlot working={showChatWorking} summary={{ threadId, cwd, startedAtMs, subagentsRun: segRunningSubagents > 0, segments, onOpenDiff, onUrlClick, onFileClick }}>
                 {answerNodes}
               </ChatLiveSlot>
             ) : (

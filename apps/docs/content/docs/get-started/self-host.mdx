@@ -109,7 +109,7 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_CLOUD_IDLE_AFTER` | `5m` | How long a sandbox without work stays awake. A Go duration. The other limits and times are in the [Cloud contract](https://github.com/universeio/ton618/blob/main/docs/cloud/CONTRACT.md#configuration-env). |
 | `TON618_CLOUD_SHARE_CREW` | `off` | `on` lets the crew of a captain share one sandbox. |
 | `TON618_CLOUD_PRIVATE_PROVIDERS` | `false` | [Custom sandbox providers](/docs/workspace/machines#custom-providers) must have a public `https` address. `true` also allows `http` and addresses in the server's own network. |
-| `TON618_IDLE_THREAD_DAYS` | `30` | Threads without activity for this many days are [deleted](/docs/agent/threads#threads-nobody-uses). `off` keeps them all. |
+| `TON618_IDLE_THREAD_DAYS` | Off | Threads are kept for good. With a number, threads without activity for that many days are [deleted](/docs/agent/threads#threads-nobody-uses). |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
 | `TON618_CLI_BUNDLE` | `../share/ton618/cli.js` next to the binary, else `apps/cli/dist/cli.js` in a source checkout | The `ton` CLI bundle that the server hands to agents at turn start, in Cloud and on [your own computers](/docs/get-started/install#the-ton-cli-your-agents-use). Agents use it to read issues, open PRs and message threads. The Docker image, `make release-server` and the Lighthouse deploy all ship it at the default path. The startup log names the bundle it found, or says there is none. |
 | `TON618_MACHINES_ENABLED` | `false` | Legacy cloud machines, retired and operator-only (Cloudflare provider only). New servers leave it off. |
@@ -155,7 +155,7 @@ Attachments, checkpoints and [Captain Drive](/docs/workspace/drive) use the same
 
 `ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. [`apps/site/ROUTING.md`](https://github.com/universeio/ton618/blob/main/apps/site/ROUTING.md) has the route table and a `cloudflared` example.
 
-To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or **Admin → Updates**. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. On a server with Cloud, always do it this way and restart the server: a hot reload would run two servers side by side, and both could start an agent in the same sandbox. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
+To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or `/admin/updates` in the app. No menu links to `/admin`; only the server operator can open it. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. On a server with Cloud, always do it this way and restart the server: a hot reload would run two servers side by side, and both could start an agent in the same sandbox. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
 
 <Screenshot src="admin-updates.webp" alt="Admin, Updates: new turns are held until a set time, with the turns that still run and the messages that wait" />
 
@@ -168,6 +168,6 @@ SELECT * FROM turn_hold_start('deploy script', 60, 'install 1.4.2', change_end =
 SELECT * FROM turn_hold_end('deploy script');
 ```
 
-The rules are the same, and **Admin → Updates** shows who holds and why. End the hold from a `trap`, so it also ends when the script fails.
+The rules are the same, and `/admin/updates` shows who holds and why. End the hold from a `trap`, so it also ends when the script fails.
 
 A shared server usually also sets `TON618_AUTH_MODE=jwt` and `TON618_ENV=production`, turns on at least one [sign-in method](/docs/account/teams#sign-in-methods), and backs up the database together with the secret key file.

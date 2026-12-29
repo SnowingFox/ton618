@@ -57,10 +57,12 @@ function TurnTime({ since }: { since: number }) {
  * for the turn (TON-335), not a second summary list. The rows mount only while open, so a
  * collapsed summary never builds the trace (TON-147).
  */
-export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenDiff, onUrlClick, onFileClick }: {
+export function ChatWorkingSummary({ threadId, cwd, blocks, subagentsRun = false, startedAtMs, onOpenDiff, onUrlClick, onFileClick }: {
   threadId: string;
   cwd?: string;
   blocks: readonly ChatBlock[];
+  /** Subagents are at work: the captain waits for them, it doesn't think. */
+  subagentsRun?: boolean;
   startedAtMs?: number;
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick?: (url: string) => void;
@@ -109,7 +111,7 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
             {/* Capped at the line's width less the chevron: the summary truncates, the time never does */}
             <AutoWidth className="min-w-0" innerClassName="max-w-[calc(100cqw-20px)] gap-1.5">
               <span className="inline-flex shrink-0 items-center whitespace-pre">
-                <TextRoll text={summary ? "Working" : "Thinking"} minHoldMs={0} minWidthText={["Thinking"]} fadeRight={false} className="text-[length:inherit] font-medium" />
+                <TextRoll text={summary || subagentsRun ? "Working" : "Thinking"} minHoldMs={0} minWidthText={["Thinking"]} fadeRight={false} className="text-[length:inherit] font-medium" />
                 <span>{" for "}</span>
                 <TurnTime since={startedAtMs ?? mountedAt} />
               </span>

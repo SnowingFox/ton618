@@ -1,0 +1,96 @@
+// What a captain chat shows of its work, and how text looks in a thread (TON-620). Real transcript, CSS and Chromium.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium, iso, mountChat, shell, text, turn } from "./chat-motion-browser.mjs";
+
+let browser, script, css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css, browser] = await Promise.all([buildFixture(), buildAppCss(), chromium.launch()]);
+}, 60_000);
+afterAll(() => browser?.close());
+
+const agentCall = (id, status) => ({
+  id: `call-${id}`, callId: id, turnId: "t1", seq: 3, kind: "tool_call", toolName: "Task", category: "subagent", toolKind: "other",
+  input: { description: "Read the checkout code", prompt: "Read it" }, output: status === "completed" ? "Read 12 files" : undefined, status,
+  startedAt: iso(9000), createdAt: iso(9000), updatedAt: iso(2000), completedAt: status === "completed" ? iso(2000) : undefined,
+});
+const agentTask = (id, status, more = {}) => ({
+  id: `task-${id}`, turnId: "t1", seq: 4, kind: "task", createdAt: iso(9000), updatedAt: iso(2000),
+  task: { taskId: id, kind: "subagent", title: "Read the checkout code", status, startedAt: iso(9000), completedAt: status === "completed" ? iso(2000) : undefined, ...more },
+});
+const running = { status: "running", completedAt: undefined, startedAt: iso(10_000) };
+const open = async (turnPatch, blocks, { thread = false, dark = false, width = 1440 } = {}) => {
+  const page = await mountChat(browser, { script, css, width, reducedMotion: "reduce" });
+  if (dark) await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.evaluate(([thread, t, blocks]) => {
+    if (thread) window.fixture.asCrewThread();
+    window.fixture.hydrate([t], blocks, t.status === "running" ? t.id : undefined);
+  }, [thread, turn("t1", "Look at the checkout", turnPatch), blocks]);
+  return page;
+};
+const styleOf = (locator) => locator.evaluate((el) => { const c = getComputedStyle(el); return { size: c.fontSize, line: c.lineHeight, weight: c.fontWeight, smooth: c.webkitFontSmoothing }; });
+
+describe.skipIf(!hasChromium())("a captain chat", () => {
+  test("text between steps has the size of the answer; a thread keeps its own", async () => {
+    const blocks = [shell("t1", 1, "ls"), text("t1", 2, "先看一下现在的实现。\n\n- one\n- two"), shell("t1", 3, "rg x", "running")];
+    const page = await open(running, blocks);
+    await page.locator('[data-slot="chat-working-live"] + button, [aria-label^="Ran"], [aria-label^="Running"]').first().click();
+    const step = page.locator('[data-slot="step-text"]');
+    await step.waitFor();
+    const answer = await mountChat(browser, { script, css, reducedMotion: "reduce" });
+    await answer.evaluate(([t, b]) => window.fixture.hydrate([t], b), [turn("t1", "Hi"), [text("t1", 1, "Answer\n\n- one")]]);
+    for (const tag of ["p", "li"]) {
+      const inStep = await styleOf(step.locator(tag).first());
+      expect(inStep).toMatchObject({ size: "12.5px", line: "19.375px" });
+      expect(inStep).toEqual(await styleOf(answer.locator(`[data-slot="chat-answer"] ${tag}`).first()));
+    }
+    await Promise.all([page.close(), answer.close()]);
+  }, 30_000);
+
+  test("running subagents get no row of their own; the live line stays, with a first answer too", async () => {
+    for (const said of [[], [text("t1", 1, "Two of them look into it.")]]) {
+      const page = await open(running, [...said, agentCall("a1", "running"), agentTask("a1", "running")]);
+      const live = page.locator('[data-slot="chat-working-live"]');
+      await live.waitFor();
+      expect(await live.innerText()).toContain("Working");
+      expect(await page.locator('[data-slot="chat-crew-activity"], [data-slot="subagent-group"]').count()).toBe(0);
+      expect(await page.locator("body").innerText()).not.toContain("1 running");
+      await page.close();
+    }
+  }, 30_000);
+
+  test("a finished turn lists its subagents in the trace, once each, also those without a call", async () => {
+    const page = await open({}, [agentCall("a1", "completed"), agentTask("a1", "completed"), { ...agentTask("a2", "completed", { title: "Check the tests" }), seq: 5 }, text("t1", 6, "Done.")]);
+    await page.getByText("Done.").hover();
+    await page.getByRole("button", { name: "More message actions" }).last().click();
+    await page.getByText("View trace").click();
+    await page.getByRole("dialog").getByRole("button", { name: /subagents/ }).click();
+    const rows = page.locator('[data-slot="subagent-step-row"]');
+    await rows.first().waitFor();
+    expect((await rows.allInnerTexts()).map((s) => s.replace(/\s+/g, " ").trim())).toEqual(["Ran subagent Read the checkout code", "Ran subagent Check the tests"]);
+    await rows.first().click();
+    await page.getByRole("dialog").waitFor({ state: "detached" }); // it opens beside the chat
+    await page.close();
+  }, 30_000);
+});
+
+describe.skipIf(!hasChromium())("text in a thread", () => {
+  const blocks = [text("t1", 1, "已经查清了。The fix keeps one key.\n\n```ts\nconst a = 1\n```")];
+  const smoothing = async (look) => {
+    const page = await open({}, blocks, look);
+    const out = [];
+    for (const at of ['[data-slot="user-message"] p', ".markdown-content p", ".markdown-content pre"]) out.push(look.thread || at.startsWith(".") ? (await styleOf(page.locator(at).first())).smooth : "antialiased");
+    const { weight } = await styleOf(page.locator(".markdown-content p").first());
+    await page.close();
+    return { out, weight };
+  };
+
+  test("keeps the system's smoothing in the light theme, not in code, the dark theme or a captain chat", async () => {
+    const [light, dark, chat] = await Promise.all([smoothing({ thread: true }), smoothing({ thread: true, dark: true }), smoothing({})]);
+    expect(light.out).toEqual(["auto", "auto", "antialiased"]);
+    expect(dark.out).toEqual(["antialiased", "antialiased", "antialiased"]);
+    expect(chat.out).toEqual(["antialiased", "antialiased", "antialiased"]);
+    expect([light.weight, dark.weight, chat.weight]).toEqual(["400", "400", "400"]); // above that, Chinese jumps to Medium
+  }, 30_000);
+});

@@ -109,7 +109,7 @@ Also there:
 - **Fleet.** One page with every thread, grouped into working, waiting and idle. [Fleet →](https://docs-ton618.ai-skills.sh/docs/agent/fleet)
 - **Shell, desktop and previews.** Open a terminal on a device or in a sandbox, or a preview of an app that runs in one. Some Cloud services also offer a remote desktop. [Runtime tools →](https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs)
 
-Threads that nobody uses for 30 days are deleted unless you pin them; [the docs](https://docs-ton618.ai-skills.sh/docs/agent/threads#threads-nobody-uses) list what else is kept.
+Threads are kept for good. On your own server you can have unused ones [deleted after some days](https://docs-ton618.ai-skills.sh/docs/agent/threads#threads-nobody-uses).
 
 ## Quick start
 

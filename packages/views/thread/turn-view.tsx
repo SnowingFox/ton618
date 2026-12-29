@@ -15,7 +15,6 @@ import {
   deriveWorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
 import {
-  hasActiveCrewInChat,
   messageOrigin,
   resolveChatPerson,
   stripConnectorMetadata,
@@ -398,9 +397,6 @@ export const TurnView = React.memo(function TurnView({
     hasPreStreamStatus: hasSetupPreStream || hasRetryingPreStream,
     canRetry,
   });
-  const chatFolded = Boolean(
-    room && isSettled && turn.status === "completed" && chatHasAnswer,
-  );
   const chatMeta = deriveWorkstreamTurnMeta({
     room,
     turn,
@@ -409,7 +405,6 @@ export const TurnView = React.memo(function TurnView({
     machineWaking,
     retrying: Boolean(retrying) || chatReconnecting,
     hasAnyErrorBlock,
-    hasActiveCrew: hasActiveCrewInChat(room, segments),
   });
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
@@ -423,7 +418,7 @@ export const TurnView = React.memo(function TurnView({
   const hasTurnLevelFailure = turn.status === "failed" && !hasAnyErrorBlock;
 
   const contents = segments.map((seg, i) =>
-    segmentContent(seg, i, segments.length, { room, chatFolded, tailWaiting, chatMeta, hasSetupPreStream, hasRetryingPreStream, hasTurnLevelFailure, cancelledNote, canRetry }),
+    segmentContent(seg, i, segments.length, { room, tailWaiting, chatMeta, hasSetupPreStream, hasRetryingPreStream, hasTurnLevelFailure, cancelledNote, canRetry }),
   );
   const places = room
     ? chatTurnPlaces({
@@ -505,7 +500,6 @@ export const TurnView = React.memo(function TurnView({
       tailWaiting={tailWaiting}
       room={room}
       chatSender={chatSender}
-      chatFolded={chatFolded}
       silentChatTurn={silentChatTurn}
       chatMeta={chatMeta}
       settledAbnormally={settledAbnormally}

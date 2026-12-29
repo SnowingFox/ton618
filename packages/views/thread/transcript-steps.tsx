@@ -14,7 +14,6 @@ import { Pressable,
   DotGridLoader,
   EditToolView,
   StepGroupSummary,
-  StreamingMarkdown,
   ThinkingLine,
   cn,
   findLiveStepGroupId,
@@ -42,6 +41,9 @@ import {
   normalizeToolInput,
   stringifyToolOutput,
 } from "./transcript-model";
+import { useChatRoom } from "../workstreams/chat-presentation";
+import { StepText } from "./step-text";
+import { SubagentStepRow, subagentOfStep } from "./subagent-step-row";
 
 export interface BlockStep extends TranscriptStep {
   block: ChatBlock;
@@ -205,6 +207,9 @@ function buildTranscriptStep(block: ChatBlock): BlockStep {
       };
     }
     case "task":
+      if (subagentOfStep(block)) {
+        return { id: block.id, kind: "tool_call", toolName: "Task", toolCategory: "subagent", title: block.task.title, status: "completed", block };
+      }
       // Background shells / monitors count as commands. Launching them is done,
       // so they never keep the surrounding group shimmering; the row shows live state.
       return {
@@ -777,6 +782,9 @@ const GroupStepRow = React.memo(function GroupStepRow({
   threadId: string;
   turnActive: boolean;
 }): React.JSX.Element {
+  const inChat = useChatRoom() !== null;
+  const subagent = inChat ? subagentOfStep(block) : undefined;
+  if (subagent) return <SubagentStepRow threadId={threadId} task={subagent} />;
   if (block.kind === "thinking") {
     return (
       <ThinkingLine
@@ -822,17 +830,7 @@ const StandaloneStepRow = React.memo(function StandaloneStepRow({
         />
       );
     case "text":
-      return (
-        <div className="py-0.5 text-[13.5px] leading-[1.62] text-foreground">
-          <StreamingMarkdown
-            content={block.content}
-            isStreaming={turnActive && Boolean(block.streaming)}
-            mode="minimal"
-            onUrlClick={onUrlClick}
-            onFileClick={onFileClick}
-          />
-        </div>
-      );
+      return <StepText block={block} live={turnActive} onUrlClick={onUrlClick} onFileClick={onFileClick} />;
     case "tool_call": {
       if (block.category === "edit") {
         return <EditStepRow block={block} cwd={cwd} turnActive={turnActive} onOpenDiff={onOpenDiff} />;

@@ -2,6 +2,7 @@ import * as React from "react";
 import type { ChatBlock } from "@ton618/core";
 import { isSilentReplyText } from "./chat-silent-turn-model";
 import { presentToolCall } from "./tool-presentation";
+import { getTaskFamily } from "./transcript-model";
 
 /**
  * What a chat turn's trace lists, in order: the tools the captain used and everything it said that the
@@ -12,15 +13,16 @@ import { presentToolCall } from "./tool-presentation";
  * With `shown` (a turn with crew messages, TON-379) the texts on screen are known, not worked out.
  */
 export function traceSteps(blocks: readonly ChatBlock[], shown?: ReadonlySet<ChatBlock> | null): ChatBlock[] {
+  const uncalled = subagentsWithoutCall(blocks);
   if (shown) {
-    return blocks.filter((b) => (b.kind === "text" ? !shown.has(b) && !isSilentReplyText(b.content) : b.kind === "tool_call" && presentToolCall(b)?.kind !== "hidden"));
+    return blocks.filter((b) => (b.kind === "text" ? !shown.has(b) && !isSilentReplyText(b.content) : uncalled.has(b) || (b.kind === "tool_call" && presentToolCall(b)?.kind !== "hidden")));
   }
   const steps: ChatBlock[] = [];
   let stretch: ChatBlock[] = [];
   const close = () => {
     const last = stretch[stretch.length - 1];
     if (stretch.some((b) => b.kind !== "text")) {
-      steps.push(...stretch.filter((b) => b.kind === "tool_call" || (b.kind === "text" && b !== last && !isSilentReplyText(b.content))));
+      steps.push(...stretch.filter((b) => b.kind === "tool_call" || uncalled.has(b) || (b.kind === "text" && b !== last && !isSilentReplyText(b.content))));
     }
     stretch = [];
   };
@@ -31,6 +33,12 @@ export function traceSteps(blocks: readonly ChatBlock[], shown?: ReadonlySet<Cha
   }
   close();
   return steps;
+}
+
+/** Subagents that the harness reports without a tool call; one with a call is listed by that. */
+function subagentsWithoutCall(blocks: readonly ChatBlock[]): ReadonlySet<ChatBlock> {
+  const calls = new Set(blocks.flatMap((b) => (b.kind === "tool_call" ? [b.callId] : [])));
+  return new Set(blocks.filter((b) => b.kind === "task" && getTaskFamily(b.task) === "subagent" && !b.task.parentTaskId && !calls.has(b.task.taskId) && !(b.task.callId && calls.has(b.task.callId))));
 }
 
 /** The captain's texts on screen in the turn being drawn (`captainTexts`), or null to work them out. */

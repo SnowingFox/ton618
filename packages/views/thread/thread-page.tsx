@@ -321,6 +321,7 @@ function ThreadPageContent({
                   {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
                   <div
                     data-slot="conversation-column"
+                    data-look={d.isBot ? "chat" : "thread"}
                     className={cn(
                       "relative flex min-w-0 flex-1 flex-col overflow-hidden",
                       threadLayout.mode === "docked" && "min-w-[420px]",

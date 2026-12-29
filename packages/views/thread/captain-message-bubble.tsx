@@ -3,7 +3,7 @@ import type { CaptainAvatar as CaptainAvatarValue, SteerBlock, TurnAttachment } 
 import { MessageSquare } from "lucide-react";
 import { HarnessLogo, StreamingMarkdown, cn } from "@ton618/ui";
 import { ThreadEntityChip } from "../entities/entity-chips";
-import { ChatAnswerBubble, ChatCaptainColumn, useChatRoom } from "../workstreams/chat-presentation";
+import { CHAT_TEXT_CLASS, ChatAnswerBubble, ChatCaptainColumn, useChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
 import { isFromOwnCaptain, type InboundMessage } from "./inbound-message-model";
@@ -76,7 +76,7 @@ export function CaptainMessageBubble({
         content={body}
         isStreaming={false}
         mode="full"
-        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
+        className={CHAT_TEXT_CLASS}
       />
     </MessageAttachmentsProvider>
   );

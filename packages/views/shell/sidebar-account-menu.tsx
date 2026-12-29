@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Repeat2,
   Settings,
-  ShieldCheck,
   Sparkles,
   Sun,
 } from "lucide-react";
@@ -115,11 +114,9 @@ export interface AccountStatus {
  */
 export function SidebarAccountMenu({
   status,
-  isAdmin,
   onCloseMobile,
 }: {
   status: AccountStatus;
-  isAdmin: boolean;
   onCloseMobile?: () => void;
 }): React.JSX.Element {
   const nav = useNavigation();
@@ -312,12 +309,6 @@ export function SidebarAccountMenu({
               )}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          {isAdmin && (
-            <DropdownMenuItem onClick={() => go("/admin/overview")}>
-              <ShieldCheck />
-              <span>Admin</span>
-            </DropdownMenuItem>
-          )}
           <DropdownMenuSeparator />
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
