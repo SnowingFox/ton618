@@ -474,7 +474,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "only the sandbox's owner or a workspace admin can do this")
 			return
 		}
-		if agent, _ := r.Context().Value(captainAgentKey{}).(bool); agent {
+		if isCaptainAgent(r.Context()) {
 			// Its threads are asked, not its owner: a captain's agent on that person's computer has their sign-in.
 			theirs, err := s.onEverySandboxThread(r.Context(), row, func(th protocol.Thread) bool { return !s.readsOnly(r.Context(), th) })
 			if err != nil {

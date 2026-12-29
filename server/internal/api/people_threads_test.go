@@ -143,6 +143,15 @@ func TestCaptainsOnlyReadThreadsThatPeopleOpened(t *testing.T) {
 		}
 	}
 
+	// What an agent of a captain starts is crew, also when it doesn't say so.
+	for _, agent := range agents(captain) {
+		rec := f.doWith(agent.token, f.teamWS.ID, "POST", "/api/threads", map[string]any{"title": "New", "targetId": captain.TargetID}, agent.headers)
+		var started protocol.Thread
+		if _ = json.Unmarshal(rec.Body.Bytes(), &started); rec.Code != http.StatusCreated || started.CaptainID != captain.ID {
+			t.Errorf("%s starts a thread: %d, captain %q, %s", agent.name, rec.Code, started.CaptainID, rec.Body)
+		}
+	}
+
 	// The person renames it, and adds it to a crew by hand. From then on the captain drives it.
 	person := caller{token: f.creatorTok}
 	if status, _, msg := call(person, "PATCH", "/api/threads/"+theirs.ID, map[string]any{"title": "Renamed"}); status != http.StatusOK {

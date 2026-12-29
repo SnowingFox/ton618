@@ -35,6 +35,12 @@ func (s *Server) withCaptainAgent(r *http.Request, p auth.Principal) *http.Reque
 	return r.WithContext(context.WithValue(r.Context(), captainAgentKey{}, true))
 }
 
+// isCaptainAgent: withCaptainAgent noted an agent of a captain.
+func isCaptainAgent(ctx context.Context) bool {
+	agent, _ := ctx.Value(captainAgentKey{}).(bool)
+	return agent
+}
+
 // worksForCaptain: the thread is a captain, its crew, one of its chats, or a side thread of these. An agent whose thread
 // can't be found counts as one: nothing says that it may do more.
 func (s *Server) worksForCaptain(ctx context.Context, threadID string) bool {
@@ -67,8 +73,7 @@ func (s *Server) isPersonThread(ctx context.Context, t protocol.Thread) bool {
 
 // readsOnly: ctx is a request of a captain's agent, and t is a thread that a person opened.
 func (s *Server) readsOnly(ctx context.Context, t protocol.Thread) bool {
-	agent, _ := ctx.Value(captainAgentKey{}).(bool)
-	return agent && s.isPersonThread(ctx, t)
+	return isCaptainAgent(ctx) && s.isPersonThread(ctx, t)
 }
 
 func writePersonThread(w http.ResponseWriter) {
@@ -78,10 +83,7 @@ func writePersonThread(w http.ResponseWriter) {
 // refusePersonThread writes the refusal of any change to /threads/{id} that r may not make. A thread that the caller can't see
 // is left to the handler, so nobody learns here that it exists.
 func (s *Server) refusePersonThread(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return false
-	}
-	if agent, _ := r.Context().Value(captainAgentKey{}).(bool); !agent {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || !isCaptainAgent(r.Context()) {
 		return false
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/threads/")
