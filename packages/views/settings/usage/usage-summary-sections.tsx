@@ -4,6 +4,7 @@ import {
   type BillingAccount,
   useBillingAccount,
   useLimitsHold,
+  useLimitsUnknown,
   useCloudConfig,
   useUsageSummary,
   type CloudPeriodUsage,
@@ -74,11 +75,12 @@ export function UsageSummarySections(): React.JSX.Element {
   const account = useBillingAccount();
   const official = account.data?.officialRoutes !== false;
   const limits = useLimitsHold();
+  const unknown = useLimitsUnknown();
   const loading = query.isLoading || account.isLoading;
 
   return (
     <div className="flex flex-col gap-6">
-      {limits && <WhatsLeftSection of="credits" official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />}
+      {limits && <WhatsLeftSection of="credits" official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading || unknown} error={query.error?.message} />}
       <SpendSection
         official={official}
         limits={limits}
@@ -128,6 +130,7 @@ function CloudTimeUsed(): React.JSX.Element | null {
 function CloudTimeLeftCard(): React.JSX.Element {
   const query = useUsageSummary({ source: "all", tz: localTimeZone() });
   const account = useBillingAccount();
+  const unknown = useLimitsUnknown();
   return (
     <WhatsLeftSection
       of="machine_minutes"
@@ -135,7 +138,7 @@ function CloudTimeLeftCard(): React.JSX.Element {
       free={account.data?.modelFree}
       paused={officialPausedUntil(account.data)}
       summary={query.data}
-      loading={query.isLoading || account.isLoading}
+      loading={query.isLoading || account.isLoading || unknown}
       error={query.error?.message}
     />
   );

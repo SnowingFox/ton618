@@ -25,7 +25,8 @@ export function useKnownBillingMode(): BillingMode | undefined {
   const before = useBootstrap().data?.billing;
   // Where no limit holds, the first use brings the page: only there it is asked again.
   const { data } = usePlanLimits({ enabled: before === "use" || before === "none" });
-  const mode = !data ? before : data.enforced ? "limits" : data.nothing ? "none" : "use";
+  // A server from before the field: its pages stay as they were, whatever another page has read.
+  const mode = !before || !data ? before : data.enforced ? "limits" : data.nothing ? "none" : "use";
   React.useEffect(() => {
     if (mode) getCoreStorageAdapter().setItem(LAST_MODE, mode);
   }, [mode]);
@@ -43,6 +44,12 @@ export function useBillingMode(): BillingMode | undefined {
 export function useLimitsHold(): boolean {
   const mode = useBillingMode();
   return mode === undefined || mode === "limits";
+}
+
+/** True while it isn't known yet whether limits hold: the first visit in this browser, until the server has answered. */
+export function useLimitsUnknown(): boolean {
+  const mode = useBillingMode();
+  return useBootstrap().isLoading && !mode;
 }
 
 export function useBillingCaps(options?: { enabled?: boolean }) {

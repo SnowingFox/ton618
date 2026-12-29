@@ -46,7 +46,7 @@ type BillingUse struct {
 func (d *DB) BillingUseBetween(ctx context.Context, workspaceID string, from, to time.Time) (u BillingUse, err error) {
 	if err = d.pool.QueryRow(ctx, `SELECT
 			COALESCE(SUM(CASE entry_type WHEN 'machine_time' THEN machine_minutes * 60 WHEN 'sandbox_time' THEN COALESCE((quantity->>'unitSeconds')::bigint, 0) END), 0)::bigint,
-			COALESCE(SUM(COALESCE((quantity->>'unbilledMicros')::bigint, 0) - amount_micros) FILTER (WHERE entry_type = 'model_usage'), 0)::bigint
+			COALESCE(SUM(COALESCE((quantity->>'unbilledMicros')::bigint, 0) + COALESCE((quantity->>'freeMicros')::bigint, 0) - amount_micros) FILTER (WHERE entry_type = 'model_usage'), 0)::bigint
 		FROM billing_ledger
 		WHERE workspace_id = $1 AND created_at >= $2 AND created_at < $3 AND entry_type IN ('machine_time', 'sandbox_time', 'model_usage')`,
 		workspaceID, from.UTC(), to.UTC()).Scan(&u.UnitSeconds, &u.ModelMicros); err != nil {

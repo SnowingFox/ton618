@@ -2,6 +2,7 @@ package billing_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -158,6 +159,13 @@ func TestAccountWithoutLimitsSaysWhatWasUsed(t *testing.T) {
 		}
 		if a := account(t, l, ws); a.MachineMinutesUsed != 7 || a.ModelMicrosUsed != 12_000_000 || a.MachineMinutesIncluded != 0 || a.ModelMicrosIncluded != 0 {
 			t.Fatalf("%s: %d minutes and %d micros of %d and %d", plan, a.MachineMinutesUsed, a.ModelMicrosUsed, a.MachineMinutesIncluded, a.ModelMicrosIncluded)
+		}
+		// What a free allowance paid while this server still billed was used too. The second row of a call has no amounts but its own.
+		for i, row := range []string{`'free', 0, '{"costMicros": 500000, "freeMicros": 300000}'`, `'balance', -200000, '{"costMicros": 500000}'`} {
+			exec(t, store, `INSERT INTO billing_ledger (workspace_id, entry_type, source, amount_micros, quantity, idempotency_key) VALUES ($1, 'model_usage', `+row+`, $2)`, ws, fmt.Sprintf("free-%s-%d", ws, i))
+		}
+		if a := account(t, l, ws); a.ModelMicrosUsed != 12_500_000 {
+			t.Fatalf("%s, with a free part: %d micros, want 12500000", plan, a.ModelMicrosUsed)
 		}
 		if any, err := l.AnythingRecorded(ctx, ws); err != nil || !any {
 			t.Fatalf("%s, after it: recorded=%v, %v", plan, any, err)

@@ -316,6 +316,11 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "drive.updated":
+      // The first file can bring Billing on a server without limits, and Billing shows how much is stored.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.billing.limits() });
+      invalidateSharedContextWorkspaceEvent(queryClient, event);
+      break;
+
     case "memory.updated":
     case "sandbox_preview.updated": {
       invalidateSharedContextWorkspaceEvent(queryClient, event);

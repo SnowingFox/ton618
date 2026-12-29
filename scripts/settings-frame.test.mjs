@@ -150,6 +150,32 @@ describe.skipIf(!hasChromium())("a server without limits", () => {
     }, 30_000);
   }
 
+  test("a server from before the field keeps its page", async () => {
+    const more = UNLIMITED("use");
+    delete more["/api/bootstrap"].billing;
+    const t = await open("/settings/billing", { more });
+    await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+    await t.page.waitForTimeout(400);
+    expect(await t.page.getByRole("heading", { name: "Plans" }).count()).toBe(1);
+    await t.close();
+  }, 30_000);
+
+  test("Usage names nothing that is left, also on a first visit to a slow server", async () => {
+    const summary = { ...BILLING["/api/usage/summary"], allowances: [{ key: "credits", unit: "micros", label: "Workspace credits", remaining: 9e6, total: 10e6, fractionLeft: 0.9, resetsAt: NOW, runsOutFirst: false }] };
+    const t = await open("/settings/usage", { more: { ...UNLIMITED("use"), "/api/usage/summary": summary }, slow: "/api/bootstrap" });
+    const seen = [];
+    await t.page.exposeFunction("seen", (words) => seen.push(words));
+    await t.page.addInitScript(() => new MutationObserver(() => window.seen(document.body?.innerText ?? "")).observe(document, { childList: true, subtree: true }));
+    await t.page.evaluate(() => localStorage.clear());
+    await t.page.reload();
+    await t.page.getByText("Spend and tokens").waitFor();
+    await t.page.getByText("What's left").waitFor({ state: "detached" });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((words) => /Workspace credits|\$9 left|of \$10/.test(words))).toEqual([]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
   test("Usage says that Cloud is off instead of nothing", async () => {
     const t = await open("/settings/usage#sandboxes", { more: { ...UNLIMITED("use"), "/api/cloud": { enabled: false, sizes: [], limits: {} } } });
     await t.page.getByText("Cloud is off on this server.").waitFor();

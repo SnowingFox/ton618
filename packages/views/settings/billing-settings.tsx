@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  useAuthMe, useBillingAccount, useBillingMode, useBillingPlans, useBootstrap, useCreateBillingPortal, useLimitsHold, usePlanLimits, usePlatform,
+  useAuthMe, useBillingAccount, useBillingPlans, useBootstrap, useCreateBillingPortal, useLimitsHold, useLimitsUnknown, usePlanLimits, usePlatform,
   type BillingAccount,
 } from "@ton618/core";
 import { Button, NoticeAction, Notice, SettingsCard, SettingsRow, Skeleton, buttonVariants, toast } from "@ton618/ui";
@@ -20,10 +20,9 @@ import { SettingsRowsSkeleton } from "./settings-rows-skeleton";
 /** Settings → Organization → Billing. On a server where no limit holds it says only what was used (TON-630). */
 export function BillingSettings(): React.JSX.Element {
   const limits = useLimitsHold();
-  const mode = useBillingMode();
-  const asking = useBootstrap().isLoading;
+  const unknown = useLimitsUnknown();
   // The first time in this browser: no plans before the server has said that it has any.
-  if (!mode && asking) return <SettingsPage title="Billing"><SettingsCard><SettingsRowsSkeleton count={2} /></SettingsCard></SettingsPage>;
+  if (unknown) return <SettingsPage title="Billing"><SettingsCard><SettingsRowsSkeleton count={2} /></SettingsCard></SettingsPage>;
   return limits ? <PlanBilling /> : <UseOnly />;
 }
 
