@@ -23,7 +23,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []error) (*Started, error) {
 	sizeID, sizeErr := s.planSize(ctx, req.WorkspaceID, req.Size)
 	req.image = s.projectImage(ctx, req.ProjectID)
-	snap, notTheirs := s.lookupSnapshot(ctx, req)
+	snap := s.lookupSnapshot(ctx, req)
 	startedFrom, snapRef, prefer := "template", "", ""
 	if snap != nil {
 		startedFrom, snapRef, prefer = "snapshot", snap.SnapshotRef, snap.ServiceID
@@ -165,7 +165,6 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		s.discard(started.Row, protocol.CloudEndThreadDeleted, "its thread was deleted while it started")
 		return nil, fmt.Errorf("%w: the thread was deleted", db.ErrNotFound)
 	}
-	started.SnapshotNotTheirs = notTheirs
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		s.discard(started.Row, protocol.CloudEndCreateFailed, berr.Error())
 		return nil, berr
@@ -183,7 +182,13 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 		Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,
 			"ton618.thread": row.ThreadID, "ton618.request": row.RequestID, "ton618.kind": row.Kind},
 	}
-	usedSnapshot := snap != nil && snap.ServiceID == e.row.ID
+	notTheirs := false
+	if snap != nil && snap.ServiceID != e.row.ID {
+		snap = nil // it is at another service: this one starts from the template, and its setup has to run
+	} else if snap != nil && !s.mayStartFrom(ctx, req) {
+		snap, notTheirs = nil, true
+	}
+	usedSnapshot := snap != nil
 	if usedSnapshot {
 		spec.FromSnapshot = snap.SnapshotRef
 	}
@@ -220,6 +225,14 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 		data["error"], data["attempt"] = cerr.Error(), attempt
 		return db.CloudEventRow{Type: protocol.CloudEventCreateAttemptFailed, ActorKind: protocol.CloudActorProvider, ServiceID: e.row.ID,
 			ProviderRequestID: ProviderRequestIDOf(cerr), Data: data}
+	}
+	if notTheirs && ctx.Err() != nil { // stopped while the Git host was asked: nothing was made yet
+		end := s.now()
+		_, err = store(protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: strp(protocol.CloudEndRequest), Error: strp("stopped before it started"), Attempts: &attempt}, attemptFailed(ctx.Err(), map[string]any{}))
+		if err != nil {
+			s.logSandbox(row, "record the stop: %v", err) // it stays 'creating', the sweep settles it
+		}
+		return nil, ctx.Err()
 	}
 	conn, info, res, cerr := call()
 	snapshotGone := false
@@ -278,7 +291,7 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	if snapshotGone {
 		data["snapshot_unavailable"] = true
 	}
-	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone, Image: spec.Image, ImageLeftOut: req.image != spec.Image, ImageError: imageError}
+	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone, SnapshotNotTheirs: notTheirs, Image: spec.Image, ImageLeftOut: req.image != spec.Image, ImageError: imageError}
 	out, err := store(protocol.CloudSandboxRunning, db.CloudSandboxPatch{Provider: strp(e.row.Provider), ProviderRef: strp(conn.Ref),
 		ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
 		StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),

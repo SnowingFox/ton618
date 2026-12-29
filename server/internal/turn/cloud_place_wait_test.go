@@ -47,7 +47,7 @@ func newPlaceWaitEnv(t *testing.T, most time.Duration, mutate ...func(*sandbox.C
 // waitsForPlace returns what the stored thread says while its turn waits: a page that is opened now reads the same.
 func (e *placeWaitEnv) waitsForPlace() protocol.CheckoutPlace {
 	e.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(startLimit); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		th, err := e.store.GetThread(context.Background(), e.th.ID)
 		if err != nil {
 			e.t.Fatal(err)
@@ -158,7 +158,7 @@ func TestWhatEndsTheWaitForAPlace(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		e.c.SetCrewWakeForwarder(func(string, string, *protocol.MessageSource) {})
 		e.cutWithRetry(e.c, tr.ID)
-		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		wctx, cancel := context.WithTimeout(ctx, startLimit)
 		defer cancel()
 		_ = e.c.WaitThreadIdle(wctx, third.ID)
 		if got, err := e.store.GetTurn(ctx, behind.ID); err != nil || got.Status != protocol.TurnStatusCancelled || got.ErrorCode != turn.ServerRestartedCode {

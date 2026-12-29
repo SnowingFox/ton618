@@ -53,6 +53,7 @@ type Screen struct {
 
 	looks    sync.Mutex // guards what follows
 	sleepsAt time.Time  // as told
+	due      time.Time  // the end that was ahead at the last look
 	looked   time.Time  // the end for which the foreground was looked at
 	using    func()     // set while it holds the sandbox
 	letGo    bool       // a save may have begun since
@@ -181,16 +182,22 @@ func (c *Screen) look(ctx context.Context) bool {
 		return true
 	}
 	held := r.BusyHolder != "" || s.Busy(r.ID)
-	if !held && !end.Final && !now.Before(end.At.Add(-s.cfg.Screens.warning())) && now.Before(end.At) && !c.looked.Equal(end.At) {
-		c.looked = end.At
+	// The look in these last minutes can be missed, or its answer not stored: an end that was ahead a look ago is still asked about.
+	ahead := now.Before(end.At) || c.due.Equal(end.At)
+	if !held && !end.Final && !now.Before(end.At.Add(-s.cfg.Screens.warning())) && ahead && !c.looked.Equal(end.At) {
+		looked := end.At
 		if s.runsInFront(ctx, r, !c.o.Desktop) {
 			if end, err = c.end(ctx, r, input, now); err != nil {
-				return true
+				return true // asked again at the next look
 			}
 		}
+		c.looked = looked
 	}
 
 	awake := now.Before(end.At)
+	if awake {
+		c.due = end.At
+	}
 	c.hold(awake || held)
 	// Once its time was over a save may have begun. What is typed now is new work, and that save doesn't have it.
 	if expired := r.ExpiresAt != nil && !now.Before(*r.ExpiresAt); awake && !held && (c.letGo || expired) {

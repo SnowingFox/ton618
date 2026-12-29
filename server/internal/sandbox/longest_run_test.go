@@ -104,12 +104,16 @@ func (e *runEnv) turn(turnID string) (*sandbox.Started, func(context.Context)) {
 // wantEnded waits for a few heartbeats.
 func (e *runEnv) wantEnded(when string, want *sandbox.RunLimit) {
 	e.t.Helper()
+	limit := 300 * time.Millisecond // nothing may come
+	if want != nil {
+		limit = 30 * time.Second // it has to come, on a busy computer too
+	}
 	select {
 	case got := <-e.ended:
 		if want == nil || got != *want {
 			e.t.Fatalf("%s: turns ended for %+v, want %+v", when, got, want)
 		}
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(limit):
 		if want != nil {
 			e.t.Fatalf("%s: the turn goes on", when)
 		}

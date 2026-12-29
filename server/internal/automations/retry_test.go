@@ -36,6 +36,7 @@ func TestIsQuotaOrRateLimitError(t *testing.T) {
 		{"crew_limit", "HTTP 429 crew_limit: maxConcurrentCrew reached"},
 		{"", "write failed: disk quota exceeded"},
 		{"", "exit status 1"},
+		{"member_cap", "A personal spending cap is reached, so the agent stopped. The files are kept. Send a message to continue once it is raised, or on Jan 1. Ada can raise it."},
 	}
 	for _, tc := range no {
 		if automations.IsQuotaOrRateLimitError(tc.code, tc.msg) {

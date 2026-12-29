@@ -167,7 +167,8 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
 	unpaid := false
 	if !tooLong && !idle && !busy && r.UseCount > 0 && s.canPause(r) {
-		unpaid, _ = s.unpaid(ctx, r) // it goes on after a top-up
+		why, _ := s.unpaid(ctx, r)
+		unpaid = why != "" // it goes on after a top-up, or a higher cap
 	}
 	if !tooLong && !idle && !unpaid {
 		return

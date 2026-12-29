@@ -50,6 +50,8 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "free_models_used_up",
   "free_models_too_little",
   "run_limit_reached",
+  "member_cap",
+  "organization_cap",
 ]);
 
 /**
@@ -113,6 +115,8 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   free_models_used_up: "Free models are used up for this month",
   free_models_too_little: "This call costs more than what is left this month",
   run_limit_reached: "Cloud run limit reached",
+  member_cap: "Spending cap reached",
+  organization_cap: "Spending cap reached",
 };
 
 /**

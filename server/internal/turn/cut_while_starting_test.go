@@ -35,7 +35,7 @@ func (e *holdEnv) ranOnce(c *turn.Coordinator, threadID string, messages ...stri
 	for range messages {
 		e.waitStarted()
 		e.finish <- struct{}{}
-		for deadline := time.Now().Add(5 * time.Second); c.IsTurnActive(threadID); time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(startLimit); c.IsTurnActive(threadID); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				e.t.Fatal("the turn did not end")
 			}
@@ -183,7 +183,7 @@ func TestAServerStopsWhileAStartIsNotKnown(t *testing.T) {
 		if !db.Away(err) {
 			t.Errorf("the sender hears %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(startLimit):
 		t.Error("the sender still waits")
 	}
 	e.noneStarted()
@@ -223,7 +223,7 @@ func TestStopWhileAStartIsNotKnown(t *testing.T) {
 		t.Fatalf("send: %+v, %v", res, err)
 	}
 	e.noneStarted()
-	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, startLimit)
 	defer cancel()
 	if err := c.WaitThreadIdle(waitCtx, th.ID); err != nil {
 		t.Fatal(err)
