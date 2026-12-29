@@ -11,7 +11,7 @@ let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([
-    buildFixture("packages/views/workspace-panel/__tests__/captain-pane.fixture.tsx"),
+    buildFixture("packages/views/workspace-panel/__tests__/captain-pane.fixture.tsx", { profiling: true }),
     buildAppCss(),
   ]);
   browser = await chromium.launch();
@@ -257,16 +257,24 @@ describe.skipIf(!hasChromium())("the hint and the fades of a thread in the pane 
   }, 30_000);
 
   test("each edge fades only while something is scrolled past it, without a React render", async () => {
-    const { page, context } = await open("long-crew");
+    const { page, context } = await open("long-live");
+    const count = () => page.evaluate(() => window.paneFixture.renders());
     try {
       await opened(page);
+      // The counter works: it counted the mount, and it counts an update.
+      const mounted = await count();
+      expect(mounted).toBeGreaterThan(0);
+      await page.evaluate(() => window.paneFixture.emitText("On it."));
+      await page.getByText("On it.").waitFor();
+      expect(await count()).toBeGreaterThan(mounted);
+
       expect(await fades(page)).toEqual([1, 0]);
       expect(await fades(page, 300)).toEqual([1, 1]);
-      const renders = await page.evaluate(() => window.paneFixture.renders());
+      const renders = await count();
       expect(await fades(page, 400)).toEqual([1, 1]);
       expect(await fades(page, 12)).toEqual([0.5, 1]);
       expect(await fades(page, 0)).toEqual([0, 1]);
-      expect(await page.evaluate(() => window.paneFixture.renders())).toBe(renders);
+      expect(await count()).toBe(renders);
       expect(await fades(page, -12)).toEqual([1, 0.5]);
       expect(await fades(page, -0.0001)).toEqual([1, 0]);
     } finally {
