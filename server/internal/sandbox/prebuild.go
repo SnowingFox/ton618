@@ -587,7 +587,7 @@ func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID s
 		return out, err
 	}
 	for _, r := range rows {
-		if !r.IsDefaultBranch { // from before TON-614, and about to be deleted
+		if r.Branch != repo.DefaultBranch { // from before TON-614, or before the default branch had another name: it goes away unused
 			continue
 		}
 		out.Snapshots = append(out.Snapshots, s.SnapshotView(r))
