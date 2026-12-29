@@ -30,7 +30,7 @@ const buttonVariants = cva(
         "icon-sm":
           "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
         "icon-lg": "size-9",
-        pill: "h-10 gap-2 rounded-full px-4.5 text-[15px]",
+        pill: "h-9 gap-2 rounded-full px-4 text-[14px]",
         "pill-lg": "h-12 gap-2 rounded-full px-6 text-base",
       },
     },

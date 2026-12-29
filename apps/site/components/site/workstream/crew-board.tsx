@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { Cloud, Laptop } from "lucide-react"
 
-import { IssueRing, type IssueState } from "../hero-app/glyphs"
+import { IssueRing, type IssueState } from "./issue-ring"
 import styles from "./workstream.module.css"
 
 const columns = [

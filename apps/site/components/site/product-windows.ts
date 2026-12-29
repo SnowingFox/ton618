@@ -1,0 +1,74 @@
+import type { StaticImageData } from "next/image"
+
+import captainDark from "./windows/desk-dark-captain.avif"
+import connectorsDark from "./windows/desk-dark-connectors.avif"
+import filesDark from "./windows/desk-dark-files.avif"
+import fleetDark from "./windows/desk-dark-fleet.avif"
+import issuesDark from "./windows/desk-dark-issues.avif"
+import planDark from "./windows/desk-dark-plan.avif"
+import settingsDark from "./windows/desk-dark-settings.avif"
+import snapshotDark from "./windows/desk-dark-snapshot.avif"
+import captainLight from "./windows/desk-light-captain.avif"
+import connectorsLight from "./windows/desk-light-connectors.avif"
+import filesLight from "./windows/desk-light-files.avif"
+import fleetLight from "./windows/desk-light-fleet.avif"
+import issuesLight from "./windows/desk-light-issues.avif"
+import planLight from "./windows/desk-light-plan.avif"
+import settingsLight from "./windows/desk-light-settings.avif"
+import snapshotLight from "./windows/desk-light-snapshot.avif"
+import captainPhoneDark from "./windows/phone-dark-captain.avif"
+import connectorsPhoneDark from "./windows/phone-dark-connectors.avif"
+import filesPhoneDark from "./windows/phone-dark-files.avif"
+import fleetPhoneDark from "./windows/phone-dark-fleet.avif"
+import issuesPhoneDark from "./windows/phone-dark-issues.avif"
+import planPhoneDark from "./windows/phone-dark-plan.avif"
+import settingsPhoneDark from "./windows/phone-dark-settings.avif"
+import snapshotPhoneDark from "./windows/phone-dark-snapshot.avif"
+import captainPhoneLight from "./windows/phone-light-captain.avif"
+import connectorsPhoneLight from "./windows/phone-light-connectors.avif"
+import filesPhoneLight from "./windows/phone-light-files.avif"
+import fleetPhoneLight from "./windows/phone-light-fleet.avif"
+import issuesPhoneLight from "./windows/phone-light-issues.avif"
+import planPhoneLight from "./windows/phone-light-plan.avif"
+import settingsPhoneLight from "./windows/phone-light-settings.avif"
+import snapshotPhoneLight from "./windows/phone-light-snapshot.avif"
+
+type Shots = { light: StaticImageData; dark: StaticImageData; phoneLight: StaticImageData; phoneDark: StaticImageData; alt: string }
+
+/** Real windows of the app with an invented company in it, at 2x: 1080 px wide, and 390 px for phones. */
+export const WINDOWS = {
+  captain: {
+    light: captainLight, dark: captainDark, phoneLight: captainPhoneLight, phoneDark: captainPhoneDark,
+    alt: "A chat with the captain Release: three pull requests are ready to merge, and two decisions wait under Needs you",
+  },
+  files: {
+    light: filesLight, dark: filesDark, phoneLight: filesPhoneLight, phoneDark: filesPhoneDark,
+    alt: "A thread that changed one file, with the project's files open in tabs of the right panel",
+  },
+  snapshot: {
+    light: snapshotLight, dark: snapshotDark, phoneLight: snapshotPhoneLight, phoneDark: snapshotPhoneDark,
+    alt: "The Dev environment page of a project: its environment variables and its Cloud snapshot of the main branch",
+  },
+  connectors: {
+    light: connectorsLight, dark: connectorsDark, phoneLight: connectorsPhoneLight, phoneDark: connectorsPhoneDark,
+    alt: "The Connectors tab on the Captains page with two connected Lark bots, each with an agent of its own",
+  },
+  settings: {
+    light: settingsLight, dark: settingsDark, phoneLight: settingsPhoneLight, phoneDark: settingsPhoneDark,
+    alt: "Settings: all pages in one list, the Organization page open",
+  },
+  plan: {
+    light: planLight, dark: planDark, phoneLight: planPhoneLight, phoneDark: planPhoneDark,
+    alt: "A thread in plan mode: the agent's plan waits above the message box with the buttons Request changes, View plan and Build",
+  },
+  fleet: {
+    light: fleetLight, dark: fleetDark, phoneLight: fleetPhoneLight, phoneDark: fleetPhoneDark,
+    alt: "The Fleet board: how many threads work, wait and are idle, and the captains with their crew",
+  },
+  issues: {
+    light: issuesLight, dark: issuesDark, phoneLight: issuesPhoneLight, phoneDark: issuesPhoneDark,
+    alt: "The Issues page, grouped into Needs you, In progress and In review",
+  },
+} satisfies Record<string, Shots>
+
+export type WindowName = keyof typeof WINDOWS

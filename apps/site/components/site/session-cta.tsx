@@ -7,7 +7,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/components/site/session"
 import { pinSiteDownloadUrl } from "@/lib/download-url"
-import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, type MacArch } from "@/lib/site"
+import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, signInTo, type MacArch } from "@/lib/site"
 
 /**
  * Where "Continue in web" goes: the app (/new) with a session, the app's own sign-in page
@@ -15,6 +15,11 @@ import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, type Mac
  */
 export function useWebHref(): string {
   return useSession() === "signed-in" ? APP_URL : SIGNIN_URL
+}
+
+/** A link to a page of the app. Without a session it goes through sign-in and arrives there afterwards. */
+export function AppLink({ to, ...props }: { to: string } & Omit<React.ComponentProps<"a">, "href">) {
+  return <a {...props} href={useSession() === "signed-in" ? to : signInTo(to)} />
 }
 
 type UADataWithArch = {
@@ -91,7 +96,7 @@ export function HeroActions({ className }: { className?: string }) {
         variant="outline"
         nativeButton={false}
         render={<a href={href} />}
-        className="border-border-2 bg-background/60 backdrop-blur dark:bg-background/40"
+        className="border-border-2 bg-transparent dark:bg-transparent"
       >
         Continue in web
         <ArrowRight aria-hidden className="size-4" />
@@ -131,14 +136,13 @@ export function HeaderCta({ className }: { className?: string }) {
     >
       <a
         href={signedIn ? downloadHref : SIGNIN_URL}
-        className="hidden h-7 items-center rounded-[4px] px-2.5 text-[13px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground lg:inline-flex"
+        className="hidden h-9 items-center px-3 text-[14px] text-muted-foreground transition-colors duration-100 hover:text-foreground lg:inline-flex"
       >
         {signedIn ? "Download" : "Sign in"}
       </a>
-      {/* TON-171: the header's main action is a hairline outline button, not a black pill. */}
       <a
         href={signedIn ? APP_URL : SIGNIN_URL}
-        className="inline-flex h-7 min-w-[7.5rem] items-center justify-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 active:brightness-97"
+        className="inline-flex h-9 min-w-[8.5rem] items-center justify-center rounded-full border border-border-2 px-4 text-[14px] font-medium text-foreground transition-colors duration-100 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 active:brightness-97"
       >
         {signedIn ? "Open app" : "Continue in web"}
       </a>

@@ -15,7 +15,7 @@ export const CI_GROUPS = ["scripts", "desktop", "site", "worker"];
 
 const WORKER = "deploy/cloudflare/machines-worker";
 const OWN_WORKFLOW = ["scripts/check-file-size.test.mjs", "scripts/check-ui-primitives.test.mjs"]; // the two ratchets
-const NEEDS_SITE_BUILD = ["scripts/site-downloads.test.mjs"];
+const NEEDS_SITE_BUILD = ["scripts/site-downloads.test.mjs", "scripts/site-pages.test.mjs"];
 const USES_A_BROWSER = /^(?:import\b|\}).* from ["'](?:playwright|\.\/[\w-]+-browser\.mjs)["']/m; // an import, not a text that names one
 
 /** The group of a test file, or null when nothing runs it. */

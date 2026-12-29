@@ -163,13 +163,16 @@ describe("Inter typography unicode-range rules (TON-322)", () => {
     expect(tokensCss).toMatch(/--font-inter:\s*"Inter",\s*"Inter Enclosed",\s*"Inter Fallback",/)
   })
 
-  test("keeps next/font InterVariable declarations in apps/site and apps/docs aligned", () => {
+  test("keeps the next/font InterVariable declaration of apps/docs aligned, and the site's cut of it away from other scripts", () => {
     const expectedRange = "U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF"
-    for (const relPath of ["apps/site/app/(landing)/layout.tsx", "apps/docs/app/layout.tsx"]) {
-      const source = readFileSync(resolve(REPO_ROOT, relPath), "utf8")
-      expect(source).toContain("InterVariable.woff2")
-      expect(source).toContain(`prop: "unicode-range"`)
-      expect(source).toContain(expectedRange)
-    }
+    const docs = readFileSync(resolve(REPO_ROOT, "apps/docs/app/layout.tsx"), "utf8")
+    expect(docs).toContain("InterVariable.woff2")
+    expect(docs).toContain(`prop: "unicode-range"`)
+    expect(docs).toContain(expectedRange)
+
+    const site = readFileSync(resolve(REPO_ROOT, "apps/site/app/(landing)/layout.tsx"), "utf8")
+    const ranges = parseUnicodeRange(/value: "(U\+[^"]+)"/.exec(site)![1]!)
+    for (const glyph of ["A", "g", "é", "→", "“", "·"]) expect(containsCodePoint(ranges, glyph.codePointAt(0)!)).toBe(true)
+    for (const glyph of ["①", "僵", "。"]) expect(containsCodePoint(ranges, glyph.codePointAt(0)!)).toBe(false)
   })
 })

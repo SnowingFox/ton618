@@ -6,7 +6,7 @@ import { Tabs } from "@base-ui/react/tabs"
 import { cn } from "cn"
 import { copyText } from "@ton618/ui/lib/clipboard"
 
-import { Inset, Section, SectionHeader } from "@/components/site/primitives"
+import { Section, SectionHeader } from "@/components/site/primitives"
 import { REPO_URL, docs } from "@/lib/site"
 
 const INSTALLS = [
@@ -59,42 +59,23 @@ const POINTS = [
 export function OpenSource() {
   return (
     <Section id="open-source" aria-labelledby="oss-title">
-      <div className="grid gap-12 lg:grid-cols-[1fr_1.2fr]">
-        <div>
-          <SectionHeader
-            id="oss-title"
-            eyebrow="Open source"
-            title="Yours to run."
-            muted="On your hardware, under your rules."
-            link={{ href: docs("get-started/self-host"), label: "Self-hosting guide" }}
-          />
-          <ul className="mt-10 flex flex-col divide-y divide-border border-y border-border">
-            {POINTS.map((p) => (
-              <li key={p.title} className="py-5">
-                <h3 className="text-[16px] font-[500]">{p.title}</h3>
-                <p className="mt-1 text-[14.5px] leading-[1.6] text-muted-foreground">
-                  {p.body}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <Tabs.Root
-          defaultValue="docker"
-          className="min-w-0 self-start rounded-[24px] bg-surface p-5 sm:p-7"
-        >
-          <Tabs.List
-            aria-label="Install options"
-            className="flex gap-5 border-b border-border"
-          >
+      <SectionHeader
+        id="oss-title"
+        eyebrow="Open source"
+        title="Yours to run."
+        lead="The server, the daemon, the apps and the CLI are one MIT-licensed repository. Run them on your hardware, under your rules."
+        link={{ href: docs("get-started/self-host"), label: "Self-hosting guide" }}
+      />
+      <div className="mt-10 grid gap-x-14 gap-y-10 sm:mt-12 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <Tabs.Root defaultValue="docker" className="min-w-0 self-start overflow-hidden rounded-[20px] border border-border bg-card">
+          <Tabs.List aria-label="Install options" className="flex gap-1 overflow-x-auto border-b border-border p-2">
             {INSTALLS.map((i) => (
               <Tabs.Tab
                 key={i.value}
                 value={i.value}
                 className={cn(
-                  "-mb-px border-b-2 border-transparent pb-3 text-[14.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground",
-                  "data-active:border-foreground data-active:text-foreground"
+                  "h-8 shrink-0 rounded-full px-3.5 text-[13.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  "data-active:bg-secondary data-active:text-foreground"
                 )}
               >
                 {i.label}
@@ -102,14 +83,20 @@ export function OpenSource() {
             ))}
           </Tabs.List>
           {INSTALLS.map((i) => (
-            <Tabs.Panel key={i.value} value={i.value} className="outline-none">
-              <p className="mt-5 min-h-[48px] text-[14.5px] leading-[1.6] text-muted-foreground">
-                {i.note}
-              </p>
+            <Tabs.Panel key={i.value} value={i.value} className="p-5 outline-none sm:p-6">
+              <p className="min-h-12 text-[14px] leading-6 text-pretty text-muted-foreground">{i.note}</p>
               <CodeBlock lines={i.lines} />
             </Tabs.Panel>
           ))}
         </Tabs.Root>
+        <ul className="flex flex-col divide-y divide-border self-start border-y border-border">
+          {POINTS.map((p) => (
+            <li key={p.title} className="py-5">
+              <h3 className="text-[15px] leading-6 font-medium">{p.title}</h3>
+              <p className="mt-0.5 text-[14px] leading-[22px] text-pretty text-muted-foreground">{p.body}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </Section>
   )
@@ -129,21 +116,23 @@ function CodeBlock({ lines }: { lines: readonly string[] }) {
   }
 
   return (
-    <Inset className="relative mt-4 bg-background dark:bg-card min-h-[128px] overflow-x-auto p-4 pr-12 font-mono text-[12.5px] leading-[1.9]">
+    <div className="relative mt-4 min-h-[116px] rounded-xl bg-surface dark:bg-surface-2">
       <button
         type="button"
         onClick={copy}
         aria-label={copied ? "Copied" : "Copy commands"}
-        className="absolute top-3 right-3 grid size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-accent hover:text-foreground"
+        className="absolute top-2.5 right-2.5 z-[1] grid size-8 place-items-center rounded-full bg-surface text-muted-foreground dark:bg-surface-2 transition-colors hover:text-foreground"
       >
         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
       </button>
-      {lines.map((line) => (
-        <p key={line} className="whitespace-pre">
-          {line.startsWith(" ") ? null : <span className="text-faint">$ </span>}
-          {line}
-        </p>
-      ))}
-    </Inset>
+      <div className="overflow-x-auto p-4 pr-14 font-mono text-[12.5px] leading-[1.9]">
+        {lines.map((line) => (
+          <p key={line} className="whitespace-pre">
+            {line.startsWith(" ") ? null : <span className="text-faint select-none">$ </span>}
+            {line}
+          </p>
+        ))}
+      </div>
+    </div>
   )
 }

@@ -2,25 +2,16 @@ import { cn } from "cn"
 
 import {
   MiniBrowser,
-  MiniBubble,
   MiniComposer,
-  MiniCrewList,
   MiniDiff,
-  MiniFleet,
-  MiniGitHubComment,
-  MiniIssues,
-  MiniLarkChat,
-  MiniMachines,
   MiniModelPicker,
-  MiniNeedsYou,
   MiniPhone,
-  MiniPlan,
   MiniPrStack,
   MiniSubagents,
   MiniTerminal,
 } from "@/components/site/mini-ui"
 
-/** A framed stage: the soft surface a mock UI sits on, like a product card. */
+/** The plate that a small UI stands on. */
 export function Stage({
   children,
   className,
@@ -32,7 +23,7 @@ export function Stage({
     <div
       aria-hidden
       className={cn(
-        "relative flex items-center justify-center overflow-hidden rounded-[24px] bg-surface px-5 py-10 sm:px-10 sm:py-14",
+        "relative flex items-center justify-center overflow-hidden rounded-[20px] bg-[image:var(--plate)] px-4 py-10 ring-1 ring-border ring-inset sm:px-10 sm:py-14 md:rounded-[28px]",
         className
       )}
     >
@@ -41,45 +32,11 @@ export function Stage({
   )
 }
 
-const CREW = [
-  { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12 · ton618/ton-12", state: "done" as const, harness: "claude" as const },
-  { title: "Backfill billing events", meta: "GPT-6.2 Sol · TON-13 · ton618/ton-13", state: "working" as const, harness: "codex" as const },
-  { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14 · ton618/ton-14", state: "working" as const, harness: "claude" as const },
-  { title: "Docs for the new plans", meta: "Sonnet 5.5 · TON-15", state: "idle" as const, harness: "opencode" as const },
-]
-
-const MACHINES = [
-  { name: "MacBook Pro", kind: "local" as const, detail: "This computer", state: "busy" as const },
-  { name: "build-box", kind: "ssh" as const, detail: "SSH · dev@build.example.com", state: "online" as const },
-  { name: "Cloud sandbox", kind: "cloud" as const, detail: "Large · TH-12", state: "sleeping" as const },
-]
-
-/** The mock UI for each section on /features, keyed by FEATURES id. */
+/** The small UI of a section on /features that has no window of its own, by FEATURES id. */
 export function FeatureMock({ id }: { id: string }) {
   switch (id) {
-    case "threads":
-      return (
-        <div className="grid w-full max-w-[720px] items-center gap-4 md:grid-cols-2">
-          <MiniPlan />
-          <div className="flex flex-col items-end gap-3">
-            <MiniBubble>Skip the UI tests for now</MiniBubble>
-            <MiniComposer className="w-full" placeholder="Steer without interrupting" />
-          </div>
-        </div>
-      )
     case "subagents":
       return <MiniSubagents className="w-full max-w-[420px]" />
-    case "captains":
-      return (
-        <div className="grid w-full max-w-[720px] items-center gap-4 md:grid-cols-[1fr_1.1fr]">
-          <MiniNeedsYou />
-          <MiniCrewList rows={CREW} />
-        </div>
-      )
-    case "fleet":
-      return <MiniFleet className="w-full max-w-[380px]" />
-    case "issues":
-      return <MiniIssues className="w-full max-w-[460px]" />
     case "pull-requests":
       return (
         <div className="grid w-full max-w-[760px] items-center gap-4 md:grid-cols-2">
@@ -96,19 +53,10 @@ export function FeatureMock({ id }: { id: string }) {
           <MiniPrStack />
         </div>
       )
-    case "machines":
-      return <MiniMachines rows={MACHINES} className="w-full max-w-[440px]" />
     case "browser":
       return <MiniBrowser className="w-full max-w-[380px]" />
     case "models":
       return <MiniModelPicker className="w-full max-w-[380px]" />
-    case "connectors":
-      return (
-        <div className="grid w-full max-w-[760px] items-center gap-4 md:grid-cols-2">
-          <MiniLarkChat />
-          <MiniGitHubComment />
-        </div>
-      )
     case "cli":
       return (
         <MiniTerminal
