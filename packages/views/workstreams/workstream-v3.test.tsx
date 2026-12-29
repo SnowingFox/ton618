@@ -526,8 +526,10 @@ describe("Workstreams v3 polish (TON-240)", () => {
       </ChatRoomContext.Provider>,
     );
     expect(thinkingHtml.match(/data-slot="chat-working-summary"/g)).toHaveLength(1);
-    expect(thinkingHtml).toContain('data-slot="text-shimmer"');
+    expect(thinkingHtml).toContain('data-slot="chat-working-live"');
+    expect(thinkingHtml).toContain("ton-live-shimmer");
     expect(thinkingHtml).toContain("Thinking");
+    expect(thinkingHtml).not.toContain('data-slot="text-shimmer"');
     expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
 
     // Traditional non-captain thread (ChatRoomContext = null) stays in transcript layout
@@ -650,7 +652,8 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(liveHtml).not.toContain('data-slot="work-group"');
     expect(liveHtml).toContain("1 command");
     expect(liveHtml).toContain("Working");
-    expect(liveHtml).toContain('data-slot="text-shimmer"');
+    expect(liveHtml).toContain("ton-live-shimmer");
+    expect(liveHtml).not.toContain('data-slot="text-shimmer"');
     expect(liveHtml).not.toContain('data-slot="chat-thinking"');
     expect(liveHtml).not.toContain('data-slot="dot-grid-loader"');
 

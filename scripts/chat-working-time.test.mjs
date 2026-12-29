@@ -88,7 +88,8 @@ describe.skipIf(!hasChromium())("the live line's time in Chromium (TON-375)", ()
       await page.locator(`${LINE} [role=timer]`).waitFor();
       expect(await slot.count()).toBe(1);
       expect(await slot.getAttribute("data-state")).toBe("working");
-      expect(await page.locator(`${LINE} .ton-shimmer-base`).innerText()).toBe("Thinking");
+      expect(await page.locator(`${LINE} [data-slot="chat-working-live"]`).innerText()).toContain("Thinking");
+      expect(await page.locator(`${LINE} [data-slot="chat-working-live"]`).innerText()).toContain(" for ");
       expect(await page.locator('[data-slot="sandbox-status-line"], [data-live-slot-ghost]').count()).toBe(0);
     } finally {
       await page.close();
@@ -209,8 +210,121 @@ describe.skipIf(!hasChromium())("the live line's time in Chromium (TON-375)", ()
       expect(seen.at(-1).time).toBe("1m 0s");
       expect(seen.reduce((most, f) => Math.max(most, f.moving), 0)).toBe(0);
       expect(await page.locator(`${LINE} [data-slot="chat-working-steps"]`).textContent()).toContain("2");
+      const live = await page.locator(`${LINE} [data-slot="chat-working-live"]`).evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { anim: s.animationName, mask: s.maskImage || s.webkitMaskImage };
+      });
+      expect(live.anim).toBe("none");
+      expect(live.mask).toBe("none");
     } finally {
       await page.close();
     }
   });
+});
+
+describe.skipIf(!hasChromium())("whole-row live shimmer in Chromium (TON-613)", () => {
+  test("one alpha mask sweeps the whole live row: text, timer, steps and Lucide icons together", async () => {
+    const mcp = { ...shell("lv", 3, ""), toolName: "mcp__fs__read", toolKind: "mcp", category: "mcp" };
+    const page = await openLive({}, 8_100, [read(1, "a.ts"), shell("lv", 2, "ls"), mcp]);
+    try {
+      const live = page.locator(`${LINE} [data-slot="chat-working-live"]`);
+      await live.waitFor();
+      const style = await live.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return {
+          mask: s.maskImage || s.webkitMaskImage,
+          maskSize: s.maskSize || s.webkitMaskSize,
+          animation: s.animationName,
+          text: el.textContent,
+          chevron: el.querySelectorAll("svg.lucide-chevron-right").length,
+          cable: el.querySelectorAll("svg.lucide-cable").length,
+          triggerInside: el.querySelectorAll("[aria-expanded]").length,
+          oldShimmer: el.querySelectorAll(".ton-shimmer, .ton-shimmer-sweep").length,
+          color: s.color,
+        };
+      });
+      expect(style.mask).toContain("linear-gradient(105deg");
+      expect(style.mask).toContain("0.54");
+      expect(style.maskSize).toBe("300% 100%");
+      expect(style.animation).toBe("ton-live-shimmer");
+      expect(style.text).toContain("Working");
+      expect(style.text).toMatch(/8\s*s/);
+      expect(style.text).toContain("1 file");
+      expect(style.chevron).toBe(1);
+      expect(style.cable).toBe(1);
+      expect(style.triggerInside).toBe(0);
+      expect(style.oldShimmer).toBe(0);
+      // The click/focus overlay stays outside the mask.
+      expect(await page.locator(`${LINE} [aria-expanded]`).count()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("the mask sweeps continuously across a timer tick without restarting or shifting layout", async () => {
+    const page = await openLive({}, 8_400, [shell("lv", 1, "ls")]);
+    try {
+      const live = page.locator(`${LINE} [data-slot="chat-working-live"]`);
+      await live.waitFor();
+      const sample = () => live.evaluate((el) => {
+        const s = getComputedStyle(el);
+        const row = el.closest('[data-slot="chat-working-summary"]');
+        const box = row.querySelector('[data-slot="auto-width"]').getBoundingClientRect();
+        const chevron = row.querySelector("svg.lucide-chevron-right").getBoundingClientRect();
+        const anim = el.getAnimations().find((a) => a.animationName === "ton-live-shimmer");
+        return {
+          pos: s.maskPosition || s.webkitMaskPosition,
+          start: anim?.startTime,
+          time: row.querySelector('[role="timer"]').getAttribute("aria-label"),
+          width: box.width,
+          chevronLeft: chevron.left - box.left,
+        };
+      });
+      const frames = [];
+      for (let i = 0; i < 14; i += 1) {
+        frames.push(await sample());
+        await page.waitForTimeout(150);
+      }
+      expect(new Set(frames.map((f) => f.pos)).size).toBeGreaterThan(4);
+      expect(new Set(frames.map((f) => f.time)).size).toBeGreaterThan(1);
+      expect(new Set(frames.map((f) => f.start)).size).toBe(1);
+      expect(frames.at(-1).width).toBeCloseTo(frames[0].width, 1);
+      expect(frames.at(-1).chevronLeft).toBeCloseTo(frames[0].chevronLeft, 1);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("pixels of the live row and its icons change as the mask band sweeps, and stay static with reduced motion", async () => {
+    const mcp = { ...shell("lv", 3, ""), toolName: "mcp__fs__read", toolKind: "mcp", category: "mcp" };
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      const page = await openLive({ reducedMotion }, 35_100, [shell("lv", 1, "ls"), mcp]);
+      try {
+        const live = page.locator(`${LINE} [data-slot="chat-working-live"]`);
+        await live.waitFor();
+        await page.waitForTimeout(900);
+        const targets = {
+          word: await page.locator(`${LINE} [data-slot="text-roll"]`).boundingBox(),
+          chevron: await page.locator(`${LINE} svg.lucide-chevron-right`).boundingBox(),
+          cable: await page.locator(`${LINE} svg.lucide-cable`).boundingBox(),
+        };
+        const clips = Object.fromEntries(
+          Object.entries(targets).map(([k, b]) => [k, { x: Math.ceil(b.x + 1), y: Math.ceil(b.y + 1), width: Math.max(1, Math.floor(b.width - 2)), height: Math.max(1, Math.floor(b.height - 2)) }]),
+        );
+        const seen = { word: new Set(), chevron: new Set(), cable: new Set() };
+        for (let i = 0; i < 12; i += 1) {
+          for (const [key, clip] of Object.entries(clips)) {
+            seen[key].add((await page.screenshot({ clip })).toString("base64"));
+          }
+          await page.waitForTimeout(190);
+        }
+        for (const key of Object.keys(seen)) {
+          if (reducedMotion === "reduce") expect(seen[key].size).toBe(1);
+          else expect(seen[key].size).toBeGreaterThan(1);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  }, 45_000);
 });

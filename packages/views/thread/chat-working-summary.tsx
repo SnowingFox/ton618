@@ -73,6 +73,7 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
   const { summary, detail } = useThrottledValue(latest);
   const [open, setOpen] = React.useState(false);
   const [rowsMounted, setRowsMounted] = React.useState(false);
+  const expandable = activities.length > 0;
   if (open && !rowsMounted) setRowsMounted(true);
   React.useEffect(() => {
     if (open || !rowsMounted) return;
@@ -96,35 +97,38 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
     return () => observer.disconnect();
   }, [open]);
   const [mountedAt] = React.useState(Date.now);
-  const expandable = activities.length > 0;
   return (
     <div ref={summaryRef} data-slot="chat-working-summary" className="@container min-w-0 max-w-full scroll-mb-12 text-[12.5px] leading-5 text-muted-foreground-2">
       <Collapsible open={open} onOpenChange={setOpen}>
         {/* The same row for the whole turn, so the word, the time and the counts roll in place.
-            The button lies over it: its name holds still while the time ticks. */}
-        <div className={cn("relative flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-md px-0.5", expandable && "hover:text-foreground")}>
-          {/* Capped at the line's width less the chevron: the summary truncates, the time never does */}
-          <AutoWidth className="min-w-0" innerClassName="max-w-[calc(100cqw-24px)] gap-1.5">
-            <span className="inline-flex shrink-0 items-center whitespace-pre">
-              <TextRoll text={summary ? "Working" : "Thinking"} minHoldMs={0} minWidthText={["Thinking"]} shimmer fadeRight={false} className="text-[length:inherit] font-medium" />
-              <span>{" for "}</span>
-              <TurnTime since={startedAtMs ?? mountedAt} />
-            </span>
-            {summary && (
-              <>
-                <span aria-hidden="true">·</span>
-                {/* Inline parts, so a narrow row cuts mid-text instead of dropping a whole part */}
-                <span aria-hidden="true" data-slot="chat-working-steps" className="min-w-0 truncate tabular-nums">
-                  {detail ? <>{detail.action} <StepDetailPartsInline parts={detail.detailParts} className="inline [&>span]:inline [&_svg]:mr-1" /></> : summary}
-                </span>
-              </>
-            )}
-          </AutoWidth>
-          {expandable && (
-            <>
+            The button lies over it: its name holds still while the time ticks. One alpha mask
+            sweeps the whole live content (text, rolling digits and inline Lucide icons) together;
+            the absolute trigger stays outside the mask so its focus ring is never dimmed (TON-613). */}
+        <div className="ton-live-shimmer-row relative flex min-h-7 w-fit max-w-full items-center rounded-md px-0.5">
+          <div data-slot="chat-working-live" className="ton-live-shimmer flex min-w-0 max-w-full items-center gap-1.5">
+            {/* Capped at the line's width less the chevron: the summary truncates, the time never does */}
+            <AutoWidth className="min-w-0" innerClassName="max-w-[calc(100cqw-24px)] gap-1.5">
+              <span className="inline-flex shrink-0 items-center whitespace-pre">
+                <TextRoll text={summary ? "Working" : "Thinking"} minHoldMs={0} minWidthText={["Thinking"]} fadeRight={false} className="text-[length:inherit] font-medium" />
+                <span>{" for "}</span>
+                <TurnTime since={startedAtMs ?? mountedAt} />
+              </span>
+              {summary && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  {/* Inline parts, so a narrow row cuts mid-text instead of dropping a whole part */}
+                  <span aria-hidden="true" data-slot="chat-working-steps" className="min-w-0 truncate tabular-nums">
+                    {detail ? <>{detail.action} <StepDetailPartsInline parts={detail.detailParts} className="inline [&>span]:inline [&_svg]:mr-1" /></> : summary}
+                  </span>
+                </>
+              )}
+            </AutoWidth>
+            {expandable && (
               <ChevronRight aria-hidden className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
-              <CollapsibleTrigger render={<Pressable type="button" aria-label={summary ?? "Show steps"} title={summary} className="absolute inset-0 rounded-md" />} />
-            </>
+            )}
+          </div>
+          {expandable && (
+            <CollapsibleTrigger render={<Pressable type="button" aria-label={summary ?? "Show steps"} title={summary} className="absolute inset-0 rounded-md" />} />
           )}
         </div>
         {expandable && (

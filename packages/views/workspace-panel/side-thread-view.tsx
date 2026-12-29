@@ -11,6 +11,7 @@ import {
   useThreadAccess,
   useThreadFolder,
   useThreadStream,
+  isWorkstream,
   type Thread,
 } from "@ton618/core";
 import { cn, toast } from "@ton618/ui";
@@ -34,6 +35,7 @@ import { useRequestTrays } from "../thread/use-request-trays";
 import { SideThreadDivider } from "./side-thread-divider";
 import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { sideThreadRelation } from "./side-thread-relation";
+import { ChatRoomContext, useWorkstreamChatRoom } from "../workstreams";
 import { ButtonSendContext } from "../thread/button-send";
 import { useSideThreadSend } from "./use-side-thread-send";
 import { useSideThreadSettings } from "./use-side-thread-settings";
@@ -72,6 +74,38 @@ export function SideThreadView({
   } = useThreadStream(sideThreadId, { secondary: true });
   const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
   const thread = detail?.thread;
+  // A linked captain/workstream tab uses the same captain chat visibility as its full page
+  // (silent replies, crew bookkeeping, for-owner answers); ordinary threads and side threads keep
+  // the transcript look (TON-612). Use fresh stream metadata on warm reopen, and never paint a
+  // transcript in the wrong layout while the thread's kind is still unconfirmed (cached snapshot).
+  const streamThread = stream && stream.threadId === sideThreadId && !stream.hydratedFromSnapshot
+    ? stream.hydratedThread
+    : undefined;
+  const confirmedThread = thread ?? streamThread;
+  const chatConfirmed = Boolean(confirmedThread);
+  const chatKindKnown = confirmedThread ?? (stream?.hydratedFromSnapshot ? stream.hydratedThread : undefined);
+  const layoutShape = React.useMemo(
+    () => chatConfirmed && confirmedThread
+      ? {
+          threadId: sideThreadId,
+          chat: Boolean(confirmedThread.isCaptain),
+          workstream: isWorkstream(confirmedThread),
+          pending: false,
+          confirmed: true,
+          known: confirmedThread,
+        }
+      : {
+          threadId: sideThreadId,
+          chat: false,
+          workstream: false,
+          pending: Boolean(chatKindKnown?.isCaptain),
+          confirmed: false,
+          known: chatKindKnown,
+        },
+    [sideThreadId, chatConfirmed, confirmedThread, chatKindKnown],
+  );
+  const chatRoom = useWorkstreamChatRoom(layoutShape);
+  const waitingForKind = Boolean(stream) && !chatConfirmed;
   useFocusTurn(sideThreadId, loadEarlier, { loaded: Boolean(detail) && !detailFetching, followHash: false });
   const relation = sideThreadRelation(thread, parent);
   // A side thread is read-only work on the page's thread; everything else is a thread of its own.
@@ -164,6 +198,8 @@ export function SideThreadView({
         <SideThreadDivider relation={relation} thread={thread} parent={parent} onOpenParent={onOpenParent} fullPageHref={own ? fullPageHref : undefined} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
+        ) : waitingForKind ? (
+          <TranscriptSkeleton />
         ) : (stream?.turnOrder.length ?? 0) === 0 && !queuedMessages?.length ? (
           <div
             data-slot="side-thread-empty"
@@ -189,27 +225,30 @@ export function SideThreadView({
             )}
           </div>
         ) : (
-          <ButtonSendContext.Provider value={buttonSend}><TranscriptList
-            key={sideThreadId}
-            threadId={sideThreadId}
-            targetId={thread?.targetId}
-            isCloud={onCloud || Boolean(target?.machineId)}
-            cwd={folder.cwd}
-            stream={stream}
-            activeTurnId={activeTurnId}
-            hasMoreTurns={hasMoreTurns}
-            loadingEarlier={loadingEarlier}
-            totalTurns={totalTurns}
-            onLoadEarlier={loadEarlier}
-            waitingForRepo={
-              isCheckoutPreparing(thread)
-                ? thread?.checkoutStatus?.repo || "the repository"
-                : undefined
-            }
-            setupView={setupView}
-            setupThread={thread}
-            queue={queuedMessages}
-          /></ButtonSendContext.Provider>
+          <ButtonSendContext.Provider value={buttonSend}><ChatRoomContext.Provider value={chatRoom}>
+            <TranscriptList
+              key={sideThreadId}
+              threadId={sideThreadId}
+              targetId={thread?.targetId}
+              isCloud={onCloud || Boolean(target?.machineId)}
+              cwd={folder.cwd}
+              stream={stream}
+              activeTurnId={activeTurnId}
+              hasMoreTurns={hasMoreTurns}
+              loadingEarlier={loadingEarlier}
+              totalTurns={totalTurns}
+              onLoadEarlier={loadEarlier}
+              waitingForRepo={
+                isCheckoutPreparing(thread)
+                  ? thread?.checkoutStatus?.repo || "the repository"
+                  : undefined
+              }
+              setupView={setupView}
+              setupThread={thread}
+              queue={queuedMessages}
+              canModerate={chatRoom?.canModerate}
+            />
+          </ChatRoomContext.Provider></ButtonSendContext.Provider>
         )}
 
         <div className="relative z-10 flex shrink-0 flex-col gap-2 bg-panel px-3 pt-1 pb-3">

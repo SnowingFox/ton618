@@ -1,9 +1,82 @@
-import type { TextBlock, TurnRecord } from "@ton618/core";
+import type { ChatBlock, MessageSource, TextBlock, TurnRecord } from "@ton618/core";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import type { TurnSegment } from "./transcript-model";
 
 /** The marker, alone on the last line (or lines). */
 const SILENT_END_RE = /(?:^|\n)\s*(?:`?\[\s*no[-_\s]?reply\s*\]`?\s*)+$/i;
+/** One or more literal `[no-reply]` markers at the very start, glued straight to a word (TON-612). */
+const LEADING_GLUED_SILENT_RE = /^(?:\[\s*no[-_\s]?reply\s*\])+(?=\p{L})/iu;
+/** Blocks derived from a glued leading marker, so the live filter can keep the note hidden. */
+const gluedAutomationNotes = new WeakSet<object>();
+
+/** True when a derived block came from a malformed glued leading `[no-reply]` (TON-612). */
+export function isGluedAutomationNote(block: object): boolean {
+  return gluedAutomationNotes.has(block);
+}
+
+/** Wake-up notes the captain answers for an automation/reminder, never a person. */
+export function isAutomationNoteSource(source: MessageSource | null | undefined): boolean {
+  const kind = source?.kind;
+  return kind === "automation" || kind === "timer" || kind === "outcome" || kind === "flow";
+}
+
+/**
+ * Earlier stored automation wakes sometimes put `[no-reply]` at the start, glued to a Chinese note
+ * (`[no-reply]已将 …`). Returns that note without the marker, or null when the text is not this
+ * malformed shape. Spaced or newline-separated markers, code (four spaces or a tab to column four),
+ * and prose are left alone.
+ */
+export function malformedLeadingSilentNote(content: string | null | undefined): string | null {
+  if (!content) return null;
+  let start = 0;
+  while (start < content.length && /\s/.test(content[start]!)) start += 1;
+  if (start >= content.length || content[start] !== "[") return null;
+  // Markdown code-indented lines (four columns, with tabs advancing to multiples of four) stay literal.
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  let column = 0;
+  for (let i = lineStart; i < start; i += 1) {
+    column += content[i] === "\t" ? 4 - (column % 4) : 1;
+  }
+  if (column >= 4) return null;
+  const match = LEADING_GLUED_SILENT_RE.exec(content.slice(start));
+  if (!match) return null;
+  const note = content.slice(start + match[0].length).trim();
+  return note || null;
+}
+
+/**
+ * Derived copy of a turn's blocks where malformed leading silent markers on automation-wake replies
+ * are normalized to the trailing marker form, without touching stored messages (TON-612). Uses the
+ * turn/steer source of each text block so user text, person-opened turns, crew messages, code and
+ * real answers keep their exact wording. Single forward pass; allocates only when something changes.
+ */
+export function normalizeAutomationSilentBlocks(
+  turn: Pick<TurnRecord, "source">,
+  blocks: readonly ChatBlock[],
+): readonly ChatBlock[] {
+  let source: MessageSource | null | undefined = turn.source;
+  let out: ChatBlock[] | null = null;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    if (block.kind === "steer") {
+      source = block.source;
+      if (out) out.push(block);
+      continue;
+    }
+    if (block.kind === "text" && isAutomationNoteSource(source)) {
+      const note = malformedLeadingSilentNote(block.content);
+      if (note !== null) {
+        if (!out) out = blocks.slice(0, i);
+        const copy = { ...block, content: `${note}\n[no-reply]` };
+        gluedAutomationNotes.add(copy);
+        out.push(copy);
+        continue;
+      }
+    }
+    if (out) out.push(block);
+  }
+  return out ?? blocks;
+}
 
 /**
  * What stands above the marker in a text that is not meant to be read ("" = nothing), or null for a text
