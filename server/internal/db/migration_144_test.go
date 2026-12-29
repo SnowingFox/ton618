@@ -96,11 +96,14 @@ func TestMigration144LetsATurnStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := start.Exec(ctx, `SET LOCAL lock_timeout = '3s'`); err != nil {
+	// Asked at once: Postgres stops one of the two after a second, and a migration that it stops is tried again, so nobody would see it.
+	var holds bool
+	if err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'turns'::regclass AND granted AND mode = 'AccessExclusiveLock'
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&holds); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := start.Exec(ctx, `LOCK TABLE turns IN ROW EXCLUSIVE MODE`); err != nil {
-		t.Errorf("the turn start: %v", err)
+	if holds {
+		t.Error("it holds turns while it waits for threads")
 	}
 	if err := start.Rollback(ctx); err != nil {
 		t.Error(err)
