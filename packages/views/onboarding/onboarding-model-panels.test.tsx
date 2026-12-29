@@ -71,7 +71,7 @@ describe("onboarding step list (without local skills import)", () => {
 
   test("stepper renders 6 segments", () => {
     const html = renderToStaticMarkup(
-      <OnboardingStepProgress step={4} stepName="Models" canAdvance onSelectStep={() => undefined} />,
+      <OnboardingStepProgress step={4} total={TOTAL_STEPS} stepName="Models" canAdvance onSelectStep={() => undefined} />,
     );
     expect(html).toContain("Step 4 of 6");
     expect(html).toContain("Models");
