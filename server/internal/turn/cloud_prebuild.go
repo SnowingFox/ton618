@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -133,7 +134,7 @@ func (c *Coordinator) otherCheckouts(ctx context.Context, thread protocol.Thread
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, cloudsync.Checkout{Dir: firstNonEmptyStr(strings.TrimSpace(m.Folder), strings.TrimSpace(th.WorktreePath)), Branch: strings.TrimSpace(th.Branch)})
+		out = append(out, cloudsync.Checkout{Dir: firstNonEmptyStr(strings.TrimSpace(m.Folder), strings.TrimSpace(th.WorktreePath), strings.TrimSpace(th.Cwd)), Branch: strings.TrimSpace(th.Branch)})
 	}
 	return out, nil
 }
@@ -262,10 +263,18 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 
 type cloudSetupRunner struct{ c *Coordinator }
 
-// RunSetup clones the project's repository at the branch in a prebuild sandbox and runs the
+// RunSetup clones the project's repository at its default branch in a prebuild sandbox and runs the
 // environment's initialize script there.
 func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
 	c := r.c
+	build := GitTurn{BuildID: "build-" + st.Row.ID, CausedBy: gitperson.CauseFrom(ctx), ReadOnly: true}
+	ctx = context.WithValue(ctx, gitTurnKey{}, build)
+	c.cfgMu.RLock()
+	ended := c.gitTurnEnded
+	c.cfgMu.RUnlock()
+	if ended != nil {
+		defer ended(context.WithoutCancel(ctx), build.BuildID)
+	}
 	proj, err := c.store.GetProject(ctx, job.ProjectID)
 	if err != nil {
 		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
@@ -301,11 +310,12 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)
 	}
 	branch := job.Branch
-	if job.Branch != "" {
+	if job.Branch != "" { // as it is on the Git host now: this clone is new
 		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"checkout", "-q", "-B", job.Branch, "origin/" + job.Branch}, Cwd: path, Timeout: time.Minute})
 		if err != nil || res.ExitCode != 0 {
-			logf("branch " + job.Branch + " is not on origin; using the default branch")
-			branch = "default branch"
+			line := "the default branch " + job.Branch + " is not on the Git host"
+			job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, line)
+			return sandbox.SetupResult{}, errors.New("clone: " + line)
 		}
 	}
 	head, _ := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "HEAD"}, Cwd: path, Timeout: 20 * time.Second})
@@ -318,6 +328,12 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
 	}
 	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, withRetryNote(cloneDetail, co.retried))
+	inputs := func(map[string]string) string { return "" }
+	if _, fn := c.cloudService(); fn != nil { // before the scripts are read: a change meanwhile counts as one
+		if info := fn(ctx, proj); info.InputsHash != nil {
+			inputs = info.InputsHash
+		}
+	}
 	if repoEnv := c.projectEnvRepo(ctx, &proj, proj.RepoURL); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
 		logf("running setup")
 		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
@@ -340,29 +356,14 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	} else {
 		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepSkipped, "skipped: no initialize script")
 	}
-	if _, fn := c.cloudService(); fn != nil {
-		if info := fn(ctx, proj); info.InputsHash != nil {
-			out.InputsHash = info.InputsHash(ctx, job.Branch)
-		}
+	if _, locks, ok := lockfilesAt(ctx, tgt, path, "HEAD"); ok {
+		out.InputsHash = inputs(locks)
+	}
+	if err := noteSetupPending(ctx, tgt, path); err != nil {
+		return sandbox.SetupResult{}, err
 	}
 	return out, nil
 }
-
-// CloudScrubScript removes injected secrets, sign-ins and session state from a prebuild sandbox
-// and fails (exit 1) when any credential file is still there. Prebuilds never carry a
-// subscription sign-in (no turn runs there), but the check covers every place a harness keeps
-// one (TON-209): the Codex sign-ins ton618 places, Claude's and Codex's own credential files,
-// opencode's auth store.
-const CloudScrubScript = `set -u
-creds="$HOME/.ton618/env $HOME/.ton618/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
-for f in $creds; do rm -f "$f" 2>/dev/null; done
-rm -rf "$HOME/.ton618/codex-subscriptions" "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
-find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
-left=""
-for f in $creds; do [ -e "$f" ] && left="$left $f"; done
-[ -e "$HOME/.ton618/codex-subscriptions" ] && left="$left $HOME/.ton618/codex-subscriptions"
-if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
-echo scrubbed`
 
 // ProjectSize is the project's own cloud size ("" = none): prebuilds run at the size its
 // sandboxes start with (sandbox.BuildSizer).
@@ -372,27 +373,4 @@ func (r cloudSetupRunner) ProjectSize(ctx context.Context, projectID string) str
 		return ""
 	}
 	return r.c.projectCloudSize(ctx, proj)
-}
-
-// Scrub removes injected secrets and session state from a prebuild sandbox and verifies they
-// are gone; the snapshot is never taken when it fails.
-func (r cloudSetupRunner) Scrub(ctx context.Context, st *sandbox.Started, logf func(string)) error {
-	rt, ok := r.c.resolveNode(st.NodeID)
-	if !ok {
-		return errors.New("the prebuild sandbox's agent is not connected")
-	}
-	tgt, err := rt.Target(protocol.ExecutionTarget{NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
-	if err != nil {
-		return err
-	}
-	script := CloudScrubScript
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: time.Minute})
-	if err != nil {
-		return err
-	}
-	if res.ExitCode != 0 {
-		return errors.New(execFailure(res))
-	}
-	logf("secrets scrubbed and verified")
-	return nil
 }

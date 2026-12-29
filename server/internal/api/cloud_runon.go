@@ -14,8 +14,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
-	"github.com/SnowingFox/ton618/server/internal/githubapp"
-	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -265,8 +263,8 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 			}
 		}
 	}
-	if ref, err := githost.ParseURL(proj.RepoURL); err == nil && !s.gitHostRegistry().Can(ref).Snapshots {
-		info.Enabled, info.NoSnapshots = false, true
+	if ref, err := githost.ParseURL(proj.RepoURL); info.Repo != "" && (err != nil || !s.gitHostRegistry().Can(ref).Snapshots) {
+		info.NoSnapshots = true // also when nobody's access to it could be checked
 	}
 	template := ""
 	if s.cloud != nil {
@@ -278,62 +276,11 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 	if image != "" {
 		template = image
 	}
-	wsID, repoURL := proj.WorkspaceID, proj.RepoURL
-	info.InputsHash = func(ctx context.Context, branch string) string {
-		lock, ok := s.lockfileBlobs(ctx, wsID, repoURL, branch)
-		if !ok {
-			return "" // unknown: callers treat it as "can't tell" (no skip, no branch snapshot)
-		}
-		return sandbox.InputsHash(envVersion, template, size, lock)
+	info.InputsHash = func(lockfiles map[string]string) string {
+		return sandbox.InputsHash(envVersion, template, size, lockfiles)
 	}
 	return info
 }
-
-// lockfileBlobs returns the blob SHAs of the repo's lockfiles at branch (path → sha), read from
-// GitHub's tree API as ctx's gitperson, so what starts a snapshot build must carry one. The hashes
-// are cached per (repo, branch) for a minute; they say nothing about the files.
-func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch string) (map[string]string, bool) {
-	slug := githubapp.RepoSlugFromURL(repoURL)
-	branch = strings.TrimSpace(branch)
-	if slug == "" || branch == "" {
-		return nil, false
-	}
-	key := workspaceID + "\x00" + slug + "\x00" + branch
-	if v, ok := lockfileCache.get(key); ok {
-		return v, true
-	}
-	who, err := s.repoReader(ctx, workspaceID, gitperson.From(ctx), slug)
-	if err != nil {
-		return nil, false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	files, err := who.RepoTree(cctx, branch, "", 0)
-	if err != nil {
-		return nil, false
-	}
-	want := map[string]bool{}
-	for _, n := range sandbox.LockfileNames {
-		want[n] = true
-	}
-	out := map[string]string{}
-	for _, e := range files {
-		base := e.Path
-		if i := strings.LastIndex(base, "/"); i >= 0 {
-			base = base[i+1:]
-		}
-		// Lockfiles at any depth up to three levels (monorepo packages), and the setup file.
-		if want[e.Path] || (want[base] && strings.Count(e.Path, "/") <= 3) {
-			out[e.Path] = e.SHA
-		}
-	}
-	lockfileCache.put(key, out)
-	return out, true
-}
-
-// lockfileCache keeps lockfile blob maps for a minute (a turn start asks twice: default branch
-// and thread branch).
-var lockfileCache = &ttlCache{ttl: time.Minute, m: map[string]ttlEntry{}}
 
 type ttlEntry struct {
 	v  map[string]string

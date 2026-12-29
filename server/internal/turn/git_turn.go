@@ -17,6 +17,8 @@ type GitTurn struct {
 	CausedBy string
 	// ReadOnly: a side thread, which gets nothing that can push.
 	ReadOnly bool
+	// BuildID: it is no turn, but the build of a snapshot (githost.AuthContext.BuildID).
+	BuildID string
 }
 
 // GitSettings are what a Git host hands to git for one turn. They never reach the person's own computer.

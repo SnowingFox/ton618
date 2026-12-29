@@ -360,7 +360,7 @@ func TestRefusals(t *testing.T) {
 	if res := bad.Check(ctx, meta); res.OK {
 		t.Error("a wrong key passes the check")
 	}
-	if res := d.Check(ctx, meta); !res.OK || !res.Caps.KeepsPaused || res.Caps.PTY || res.Caps.Ports || res.Caps.Desktop || res.Caps.Snapshots {
+	if res := d.Check(ctx, meta); !res.OK || !res.Caps.KeepsPaused || res.Caps.PTY || res.Caps.Ports || res.Caps.Desktop || !res.Caps.Snapshots {
 		t.Errorf("check: %+v", res)
 	}
 	if n := len(s.Calls("DELETE", "")); n != 0 || s.Len() != 1 {

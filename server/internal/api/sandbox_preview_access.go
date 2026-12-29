@@ -179,9 +179,9 @@ func (s *Server) buildCloudWakeRequest(ctx context.Context, owner protocol.Threa
 			repo := s.CloudRepoInfo(ctx, proj)
 			req.Repo = repo.Repo
 			req.DefaultBranch = repo.DefaultBranch
-			if !repo.Enabled {
-				req.NoSnapshot = true
-			}
+			// Nobody's access to the repository is checked here, so it never starts from the project's snapshot
+			// (StartRequest.MayRead). The first turn gets the code.
+			req.NoSnapshot = true
 			req.OnlyKept = s.folderRules().OnlyKeptSandbox(ctx, owner.ID, proj)
 		}
 		if env, err := s.db.GetEnvironmentByProject(ctx, owner.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {

@@ -153,7 +153,7 @@ func TestNoSnapshotForAHostThatWantsNone(t *testing.T) {
 	e.svc.SetSetupRunner(&scrubRunner{})
 	ctx := gitperson.With(context.Background(), "usr-owner")
 	repo := sandbox.RepoInfo{Repo: "code.example.test/team/" + e.ws, DefaultBranch: "main", Enabled: true, NoSnapshots: true}
-	if plan := e.svc.PlanSnapshots(ctx, "", e.ws, repo, "main"); plan.ID != "" {
+	if plan := e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{}); plan.ID != "" {
 		t.Error("one is planned")
 	}
 	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, ""); !errors.Is(err, sandbox.ErrNoSnapshotsHere) {

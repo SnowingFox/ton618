@@ -619,7 +619,7 @@ export interface CloudSandboxLogPage {
 /** "missing": the service evicted it on its own; lookups fall back. */
 export type CloudSnapshotStatus = "none" | "queued" | "building" | "ready" | "failed" | "missing";
 
-export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "branch";
+export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "moved" | "branch";
 
 export interface CloudSnapshot {
   /** snp_… */
@@ -664,6 +664,8 @@ export interface CloudProjectSnapshots {
   projectId: string;
   /** A service supports snapshots. */
   supported: boolean;
+  /** The project's Git host wants none of its code in a snapshot; `supported` is false then. */
+  hostAllowsNone?: boolean;
   /** "Use cloud snapshots" (on by default). */
   enabled: boolean;
   repo?: string;

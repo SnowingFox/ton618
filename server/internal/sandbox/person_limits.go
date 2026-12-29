@@ -94,7 +94,7 @@ func (s *Service) balanceFor(ctx context.Context, e *svcEntry, userID string) bo
 // keptDays is for how many days the balance has to pay for the disks that are there when nothing new starts any more.
 const keptDays = 3
 
-// balanceStop is the setting, or what the kept disks cost in keptDays when that is more.
+// balanceStop is the setting, or what the kept disks and the snapshots cost in keptDays when that is more.
 func (s *Service) balanceStop(ctx context.Context, e *svcEntry, b Balance) float64 {
 	stop := s.cfg.Person.BalanceStop
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
@@ -108,7 +108,11 @@ func (s *Service) balanceStop(ctx context.Context, e *svcEntry, b Balance) float
 			diskMB += r.DiskMB
 		}
 	}
-	return max(stop, float64(diskMB)/1024*b.DiskGBDayUSD*keptDays)
+	_, snapshots, err := s.db.CloudSnapshotStorage(ctx, e.row.ID)
+	if err != nil {
+		s.logf("cloud: what the snapshots cost: %v", err)
+	}
+	return max(stop, (float64(diskMB)/1024+float64(snapshots)/(1<<30))*b.DiskGBDayUSD*keptDays)
 }
 
 func (s *Service) watchBalance(ctx context.Context, e *svcEntry) { _, _, _, _ = s.readBalance(ctx, e) }

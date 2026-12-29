@@ -8,7 +8,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  Collapse,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -30,13 +29,10 @@ import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { projectNotices } from "./project-notices";
 
-const VISIBLE = 3;
-
 /**
- * Cloud snapshots (TON-204; owner: snapshots are keyed by git, expire after 14 days unused): a
- * short quiet list of the project's primary repo snapshots, default branch first. Each row says
- * branch, commit, when it was updated and last used, a muted "expires in 9d", its status, and
- * has Rebuild and View log. No history: one snapshot per branch, replaced on rebuild.
+ * The project's cloud snapshot (TON-204, TON-614): one, of the default branch, for everybody in the workspace. The row says its
+ * commit, when it was updated and last used, a muted "expires in 9d", its status, and has Rebuild and View log. No history: a
+ * build replaces it.
  */
 export function CloudSnapshotsList({
   projectId,
@@ -48,7 +44,6 @@ export function CloudSnapshotsList({
   const query = useProjectCloudSnapshots(projectId);
   const data = query.data;
   const snapshots = data?.snapshots ?? [];
-  const [showAll, setShowAll] = React.useState(false);
   const [logFor, setLogFor] = React.useState<CloudSnapshot | null>(null);
   const live = snapshots.some((s) => s.status === "building" || s.status === "queued");
   const now = useNow(live ? 1000 : 60_000, true);
@@ -57,21 +52,22 @@ export function CloudSnapshotsList({
     return (
       <div data-slot="cloud-snapshots" data-state="loading">
         <SnapshotRowSkeleton />
-        <SnapshotRowSkeleton />
       </div>
     );
   }
   if (query.isError || !data) {
     return (
       <Notice className="px-4 py-4" details={query.error ? [{ label: "Message", value: query.error.message }] : []} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
-        The snapshots couldn't load.
+        The snapshot couldn't load.
       </Notice>
     );
   }
   if (!data.supported) {
     return (
       <p data-slot="cloud-snapshots" data-state="unsupported" className="px-4 py-4 text-caption text-muted-foreground-2">
-        Snapshots aren't available with this provider; each sandbox sets up from scratch.
+        {data.hostAllowsNone
+          ? "This project's Git host allows no snapshots of its code; each sandbox sets up from scratch."
+          : "Snapshots aren't available with this provider; each sandbox sets up from scratch."}
       </p>
     );
   }
@@ -83,58 +79,14 @@ export function CloudSnapshotsList({
     );
   }
 
-  const ordered = [...snapshots].sort((a, b) => Number(b.isDefaultBranch) - Number(a.isDefaultBranch));
-  const head = ordered.slice(0, VISIBLE);
-  const rest = ordered.slice(VISIBLE);
+  const snap = snapshots.find((s) => s.isDefaultBranch);
 
   return (
     <div data-slot="cloud-snapshots" className="flex flex-col">
-      {ordered.length === 0 ? (
-        <SnapshotEmptyRow
-          projectId={projectId}
-          defaultBranch={data.defaultBranch}
-          canRebuild={canRebuild}
-        />
+      {snap ? (
+        <SnapshotRow projectId={projectId} snap={snap} now={now} canRebuild={canRebuild} onLog={() => setLogFor(snap)} />
       ) : (
-        <>
-          <div className="flex flex-col divide-y-[0.5px] divide-border-1">
-            {head.map((s) => (
-              <SnapshotRow
-                key={s.id}
-                projectId={projectId}
-                snap={s}
-                now={now}
-                canRebuild={canRebuild}
-                onLog={() => setLogFor(s)}
-              />
-            ))}
-          </div>
-          {rest.length > 0 && (
-            <>
-              <Collapse open={showAll} unmountWhenClosed>
-                <div className="flex flex-col divide-y-[0.5px] divide-border-1 border-t-[0.5px] border-border-1">
-                  {rest.map((s) => (
-                    <SnapshotRow
-                      key={s.id}
-                      projectId={projectId}
-                      snap={s}
-                      now={now}
-                      canRebuild={canRebuild}
-                      onLog={() => setLogFor(s)}
-                    />
-                  ))}
-                </div>
-              </Collapse>
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                className="flex h-9 w-full cursor-pointer items-center border-t-[0.5px] border-border-1 px-4 text-left text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:bg-row-active"
-              >
-                {showAll ? "Show less" : `Show all ${ordered.length}`}
-              </button>
-            </>
-          )}
-        </>
+        <SnapshotEmptyRow projectId={projectId} defaultBranch={data.defaultBranch} canRebuild={canRebuild} />
       )}
       {logFor && (
         <SnapshotLogSheet
@@ -177,9 +129,9 @@ function SnapshotRow({
   const doRebuild = () => {
     const notice = projectNotices();
     rebuild.mutate(
-      { projectId, branch: snap.isDefaultBranch ? undefined : snap.branch },
+      { projectId },
       {
-        onSuccess: () => notice.success(`Rebuilding the ${snap.branch} snapshot`),
+        onSuccess: () => notice.success("Rebuilding the Cloud snapshot"),
         onError: notice.failed,
       },
     );
@@ -271,7 +223,7 @@ function SnapshotStatusText({ snap, now }: { snap: CloudSnapshot; now: number })
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground-3" />
           <span className="min-w-0 truncate">
-            Removed by the service{snap.isDefaultBranch ? " · rebuilding on the next cloud thread" : ""}
+            Removed by the service · rebuilding on the next cloud thread
           </span>
         </span>
       );
@@ -334,7 +286,7 @@ function SnapshotRowSkeleton(): React.JSX.Element {
   );
 }
 
-/** The last build's log for one branch (no history), with the error on top when it failed. */
+/** The last build's log (no history), with the error on top when it failed. */
 function SnapshotLogSheet({
   projectId,
   snap,
@@ -399,6 +351,10 @@ function SnapshotLogSheet({
               <Skeleton key={i} className="h-3 rounded-[3px]" style={{ width: `${35 + ((i * 29) % 60)}%` }} />
             ))}
           </div>
+        ) : logQuery.isError ? (
+          <Notice className="px-4 py-3" details={[{ label: "Message", value: logQuery.error.message }]}>
+            You can't see this log. It needs access to the repository.
+          </Notice>
         ) : (
           <pre
             ref={ref}

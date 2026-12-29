@@ -169,6 +169,12 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			}
 			return missing
 		}
+		if co.cloned {
+			in.freshCheckout = true // also in a running sandbox: somebody opened its terminal before the first turn
+			if err := noteSetupPending(ctx, cl.exec, path); err != nil {
+				return err
+			}
+		}
 		if getCode {
 			if err := c.codeArrived(ctx, in, owner.ID, path); err != nil {
 				return err
@@ -177,6 +183,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			c.tellCodeArrived(ctx, in, path) // the turn that got it didn't start
 		}
 		in.repoPath = path
+		if co.cloned || !cl.reused && !cl.started.Resumed { // else what it knows of the default branch can be days old
+			c.planSnapshot(ctx, in)
+		}
 		detail := ""
 		if head, herr := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "--short=7", "HEAD"}, Cwd: path, Timeout: 20 * time.Second}); herr == nil && head.ExitCode == 0 {
 			detail = "@ " + strings.TrimSpace(head.Stdout)
@@ -198,29 +207,28 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "no code to check out")
 		case branch == "":
+			if cl.started.Snapshot != nil && !cl.reused && !cl.started.Resumed { // it has the commit it was built from
+				if _, err := c.placeBranch(ctx, in, firstNonEmptyStr(cl.repo.DefaultBranch, "main")); err != nil {
+					return errors.New(sanitizeSetupDetail(err.Error()))
+				}
+			}
 			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "the thread has no branch; using the default branch")
 		}
 		rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, "Checking branch", "", "Switching to "+branch)
-		detail := ""
-		if exists, err := target.Git(cl.exec).BranchExists(ctx, in.repoPath, branch); err == nil && !exists {
-			if def := firstNonEmptyStr(cl.repo.DefaultBranch, "main"); def != "" {
-				detail = "new from " + def
-				rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, detail, "", "Switching to "+branch)
-			}
-		}
 		if saves := c.sharedSaver(); saves != nil && !in.isSide { // before anything is made there
 			if err := saves.BindWork(ctx, cl.started.Row.ID, *owner); err != nil {
 				return fmt.Errorf("note where the work belongs: %w", err)
 			}
 		}
-		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
-		if err != nil && c.fetchBranchFiles(ctx, cl.exec, cl.tgtCfg, *proj, owner.WorkspaceID, in.repoPath, branch) {
-			wt, err = cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
-		}
+		place, err := c.placeBranch(ctx, in, branch)
 		if err != nil {
 			safeErr := sanitizeSetupDetail(err.Error())
 			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, safeErr, "", "")
 			return errors.New(safeErr)
+		}
+		wt, detail := place.Dir, ""
+		if place.How == "new" {
+			detail = "new from " + firstNonEmptyStr(cl.repo.DefaultBranch, "main")
 		}
 		if wt != "" {
 			in.worktree = wt
@@ -293,14 +301,16 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
 	case sandbox.StepRefresh:
-		// Setup runs once per sandbox: on a fresh one (from the template, or a snapshot whose
-		// inputs changed), or when a fallback injection cloned the repo for the first time.
+		// Setup runs once per checkout: on a fresh sandbox (from the template, or a snapshot whose inputs changed), after a
+		// clone, and in a new worktree. One that was cut off runs again.
+		work := firstNonEmptyStr(in.worktree, in.repoPath)
+		pending := in.repoPath != "" && !in.folderMode && isSetupPending(ctx, cl.exec, work)
 		switch {
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "no code")
-		case cl.reused && !in.freshCheckout:
+		case cl.reused && !in.freshCheckout && !pending:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "the sandbox is already set up")
-		case cl.started.Resumed && !in.freshCheckout:
+		case cl.started.Resumed && !in.freshCheckout && !pending:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "resumed sandbox keeps its setup")
 		}
 		checkout := "" // a copied folder is no repository, whatever address its project has now
@@ -311,7 +321,15 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		if repoEnv == nil && in.folderMode {
 			return skip(protocol.CheckoutStepRefresh, "Run setup", "setup scripts belong to a repository, and this is a copied folder")
 		}
-		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot, repoEnv)
+		snap := ic.Snapshot
+		if in.worktree != "" { // nothing is installed in a worktree
+			snap = nil
+		}
+		err := c.cloudRefresh(ctx, cl, work, snap, repoEnv, in.gitImported)
+		if pending && ctx.Err() == nil {
+			setupIsDone(ctx, cl.exec, work)
+		}
+		return err
 	case sandbox.StepStartup:
 		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
 		// lost them with its memory (the agent is gone then too), or a fallback injection that just checked
@@ -479,8 +497,8 @@ done`
 }
 
 // cloudRefresh runs the setup of the checkout's entry (nil = it has none): initialize on a fresh
-// clone (from the template), refresh only when the setup inputs differ from the snapshot's.
-func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow, repoEnv *machines.EnvironmentRepo) error {
+// clone (from the template), refresh only when the setup inputs differ from the snapshot's. changed: local work was brought along.
+func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow, repoEnv *machines.EnvironmentRepo, changed bool) error {
 	rep := cl.rep
 	skip := func(label, reason string) error {
 		rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
@@ -493,13 +511,10 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	label := "Run setup"
 	if snap != nil {
 		label = "Run refresh"
-		cur := ""
-		if cl.repo.InputsHash != nil {
-			// The inputs at the branch being worked on (the thread's, else the default).
-			cur = cl.repo.InputsHash(ctx, firstNonEmptyStr(cl.branch, cl.repo.DefaultBranch))
-		}
-		if cur != "" && cur == snap.InputsHash {
-			return skip("Refresh", "inputs unchanged")
+		if _, locks, ok := lockfilesAt(ctx, cl.exec, cwd, "HEAD"); ok && !changed && cl.repo.InputsHash != nil {
+			if cur := cl.repo.InputsHash(locks); cur != "" && cur == snap.InputsHash {
+				return skip("Refresh", "inputs unchanged")
+			}
 		}
 	}
 	if script == "" {

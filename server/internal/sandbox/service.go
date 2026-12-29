@@ -94,7 +94,7 @@ type Store interface {
 	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListBuildingCloudSnapshots(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
-	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string) (db.CloudSnapshotRow, bool, error)
+	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID, causedBy string) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
 	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
@@ -103,7 +103,9 @@ type Store interface {
 	GetCloudSnapshotByBuildRequest(ctx context.Context, requestID string) (db.CloudSnapshotRow, error)
 	FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r db.CloudSnapshotResult) (string, error)
 	TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error
-	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error
+	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, ref, reason string) (bool, error)
+	NoteCloudSnapshotInMaking(ctx context.Context, snapshotID, serviceID, ref string, until time.Time) error
+	CloudSnapshotStorage(ctx context.Context, serviceID string) (count int, bytes int64, err error)
 	SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, before, pend []db.CloudSnapshotDelete) error
 	ExpireCloudSnapshot(ctx context.Context, snapshotID string) (db.CloudSnapshotRow, error)
 	ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]db.OrphanSnapshotDelete, error)
@@ -262,6 +264,7 @@ type Service struct {
 	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
 	building       map[string]bool        // snapshot ids being built in this process
+	buildTurn      sync.Mutex             // see buildAlone
 	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
 	wokenToSave    map[string]time.Time   // sandboxes woken for a last save, and when
 	oldSavesSeen   bool                   // LookAgainAfterOlderServers has run

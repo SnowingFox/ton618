@@ -32,6 +32,8 @@ type Config struct {
 	MaxKept, MaxKeptPerson, MaxKeptService int
 	// SnapshotExpireAfter: a snapshot that started no sandbox for this long is deleted.
 	SnapshotExpireAfter time.Duration
+	// SnapshotsMax and SnapshotsMaxGB bound what a service that we pay from a balance stores of them.
+	SnapshotsMax, SnapshotsMaxGB int
 
 	// TurnLeaseTTL is the provider TTL kept while a turn holds the sandbox; it is refreshed
 	// every TurnLeaseHeartbeat. If ton618 dies, the provider acts on its own within the TTL.
@@ -187,6 +189,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		MaxKeptService:      integer("TON618_CLOUD_MAX_KEPT_SERVICE", 60),
 		MaxKeptPerson:       integer("TON618_CLOUD_MAX_KEPT_PERSON", 20),
 		SnapshotExpireAfter: dur("TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER", 7*24*time.Hour, time.Second),
+		SnapshotsMax:        integer("TON618_CLOUD_SNAPSHOTS_MAX", 20),
+		SnapshotsMaxGB:      integer("TON618_CLOUD_SNAPSHOTS_MAX_GB", 40),
 		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 5*time.Minute, time.Second),
 		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", time.Minute, 100*time.Millisecond),
 		AgentWait:           dur("TON618_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),

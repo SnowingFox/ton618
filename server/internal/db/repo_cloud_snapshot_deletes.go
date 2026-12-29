@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,6 +17,8 @@ type CloudSnapshotDelete struct {
 	Ref       string `json:"ref"`
 	Attempts  int    `json:"attempts"`
 	LastError string `json:"lastError,omitempty"`
+	// NotBefore: a running build is making it. When that build never ends, it is deleted then.
+	NotBefore *time.Time `json:"notBefore,omitempty"`
 }
 
 func marshalDeletes(pend []CloudSnapshotDelete) []byte {
@@ -31,6 +34,28 @@ func marshalDeletes(pend []CloudSnapshotDelete) []byte {
 func (d *DB) SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, before, pend []CloudSnapshotDelete) error {
 	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET pending_deletes = $2 WHERE id = $1 AND pending_deletes = $3`, snapshotID, marshalDeletes(pend), marshalDeletes(before))
 	return err
+}
+
+// NoteCloudSnapshotInMaking writes down a snapshot before its provider is asked to make it, so that it is deleted also when
+// this server ends in the middle. FinishCloudSnapshotBuild settles it.
+func (d *DB) NoteCloudSnapshotInMaking(ctx context.Context, snapshotID, serviceID, ref string, until time.Time) error {
+	until = until.UTC()
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET pending_deletes = pending_deletes || $2::jsonb WHERE id = $1`,
+		snapshotID, marshalDeletes([]CloudSnapshotDelete{{ServiceID: serviceID, Ref: ref, NotBefore: &until}}))
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// CloudSnapshotStorage is what a service stores: how many snapshots, with those that are still to be deleted, and their bytes.
+// Of the ones to delete only the number is known.
+func (d *DB) CloudSnapshotStorage(ctx context.Context, serviceID string) (count int, bytes int64, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE service_id = $1 AND snapshot_ref <> '')
+			+ COALESCE(SUM((SELECT COUNT(*) FROM jsonb_array_elements(pending_deletes) p WHERE p->>'serviceId' = $1)), 0)
+			+ (SELECT COUNT(*) FROM cloud_snapshot_deletes WHERE service_id = $1),
+		COALESCE(SUM(snapshot_bytes) FILTER (WHERE service_id = $1 AND snapshot_ref <> ''), 0) FROM cloud_snapshots`, serviceID).Scan(&count, &bytes)
+	return count, bytes, err
 }
 
 // ExpireCloudSnapshot removes a snapshot row, moving its current ref and pending deletes into

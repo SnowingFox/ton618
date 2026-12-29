@@ -25,6 +25,7 @@ type madeUpHost struct {
 	cloud []bool // of every question for access that wants a credential for another computer
 	away  error
 	needs bool // Capabilities.NeedsPerson
+	snaps bool // Capabilities.Snapshots
 }
 
 const madeUpRepo = "https://code.example.test/team/app.git"
@@ -53,7 +54,7 @@ func (h *madeUpHost) About(githost.RepoRef) githost.Integration {
 		Fix: protocol.CheckoutFixConnectHost, Button: protocol.FixButton{Label: "Connect Example Code", Page: "/settings/account/integrations/example-code"}}
 }
 func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities {
-	return githost.Capabilities{NeedsPerson: h.needs}
+	return githost.Capabilities{NeedsPerson: h.needs, Snapshots: h.snaps}
 }
 
 func (h *madeUpHost) Access(_ context.Context, in githost.AccessRequest) (githost.Access, error) {
@@ -62,6 +63,9 @@ func (h *madeUpHost) Access(_ context.Context, in githost.AccessRequest) (githos
 		h.mu.Lock()
 		h.cloud = append(h.cloud, in.Cloud)
 		h.mu.Unlock()
+	}
+	if in.BuildID != "" {
+		h.note("build %s confirmed=%v turn=%v", in.BuildID, in.Confirmed, in.TurnID != "")
 	}
 	out := in.Answer()
 	switch {
@@ -238,8 +242,52 @@ func TestAnAddedHostAnswersForItself(t *testing.T) {
 			t.Errorf("%s saves the address: %d %s", person, rec.Code, rec.Body)
 		}
 	}
-	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.Enabled || !info.NoSnapshots {
+	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); !info.NoSnapshots {
 		t.Error("its code goes into a snapshot")
+	}
+}
+
+// The code of a host that allows it goes into a project's snapshot. The host hears for which build, and who is confirmed to have
+// caused it, and only people who can read the repository read what the build printed.
+func TestSnapshotsOfAnAddedHost(t *testing.T) {
+	f, h := withMadeUpHost(t)
+	h.snaps = true
+	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.NoSnapshots || !info.Enabled {
+		t.Errorf("not allowed: %+v", info)
+	}
+	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: "/srv/git/app"}); info.Repo != "" && !info.NoSnapshots {
+		t.Error("nobody's access to a folder can be checked")
+	}
+	a, err := f.srv.turnGitAccess(f.ctx, turn.GitAccessInput{WorkspaceID: f.ws, PersonID: f.ada, Target: inTheCloud, Project: protocol.Project{RepoURL: madeUpRepo}, Turn: turn.GitTurn{BuildID: "build-1", CausedBy: f.ada}})
+	if err != nil || !a.Usable || h.took("build build-1 confirmed=true turn=false") != 1 {
+		t.Errorf("for a build: usable %v, %v, %v", a.Usable, err, h.calls)
+	}
+
+	proj := f.project(madeUpRepo)
+	repo := protocol.NormalizeRepoRemote(madeUpRepo)
+	row, err := f.store.EnsureProjectCloudSnapshot(f.ctx, "snp_"+proj[:8], f.ws, proj, repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.UpdateCloudSnapshotLog(f.ctx, row.ID, "a line about the code"); err != nil {
+		t.Fatal(err)
+	}
+	for person, want := range map[string]int{f.ada: http.StatusOK, f.bob: http.StatusForbidden} {
+		rec := f.call("GET", "/api/projects/"+proj+"/cloud-snapshots/"+row.ID+"/log", f.session(person), "")
+		if rec.Code != want || strings.Contains(rec.Body.String(), "a line about the code") != (want == http.StatusOK) {
+			t.Errorf("%s reads the log: %d %s", person, rec.Code, rec.Body)
+		}
+	}
+}
+
+// A terminal or a preview starts a sandbox without a question about the repository, so without its code.
+func TestAWakeNeverStartsFromTheSnapshot(t *testing.T) {
+	f, h := withMadeUpHost(t)
+	h.snaps = true
+	proj := f.project(madeUpRepo)
+	req := f.srv.buildCloudWakeRequest(f.ctx, protocol.Thread{ID: "th", WorkspaceID: f.ws, ProjectID: proj, Branch: "feat/x"}, f.bob)
+	if !req.NoSnapshot || req.MayRead != nil || req.Repo == "" {
+		t.Errorf("%+v", req)
 	}
 }
 

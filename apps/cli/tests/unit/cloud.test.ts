@@ -417,7 +417,7 @@ describe('ton cloud', () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('cloud', 'snapshot', 'web'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
-    expect(text).toContain('Cloud snapshots for project web (github.com/acme/web)');
+    expect(text).toContain('Cloud snapshot for project web (github.com/acme/web)');
     expect(text).toMatch(/main \*\s+ready\s+a1b2c3d\s+2h ago\s+19m ago\s+in 6d 23h 40m 1s\s+E2B · default\s+1\.0 GB/);
     expect(text).toContain('feat/pnpm: setup failed: pnpm install exit 1');
     expect(text).toContain('Build log (feat/pnpm, last 3 lines):');

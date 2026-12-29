@@ -671,7 +671,8 @@ type CloudSandboxLogPage struct {
 }
 
 // Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
-// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them.
+// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them. Only the default branch has
+// one (TON-614).
 // A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
 // expires: deleted at its service and its row removed.
 type CloudSnapshotStatus string
@@ -693,7 +694,8 @@ const (
 	CloudTriggerLockfile = "lockfile"
 	CloudTriggerManual   = "manual"
 	CloudTriggerBroken   = "broken"
-	CloudTriggerBranch   = "branch" // first cloud use of a branch whose setup inputs differ from the default branch
+	CloudTriggerMoved    = "moved"  // the default branch has new commits, and the snapshot is a day old
+	CloudTriggerBranch   = "branch" // only in rows from before TON-614
 )
 
 // NormalizeRepoRemote turns a git remote into a stable key: "host/owner/repo", lowercase host,
@@ -778,9 +780,12 @@ const (
 // CloudProjectSnapshots is GET /api/projects/{id}/cloud-snapshots: the snapshots of the
 // project's primary repo, default branch first.
 type CloudProjectSnapshots struct {
-	ProjectID     string          `json:"projectId"`
-	Supported     bool            `json:"supported"` // a service supports snapshots
-	Enabled       bool            `json:"enabled"`   // "Use cloud snapshots" (environment toggle)
+	ProjectID string `json:"projectId"`
+	Supported bool   `json:"supported"` // a service supports snapshots
+	// HostAllowsNone: the project's Git host wants none of its code in a snapshot. Supported is false then.
+	HostAllowsNone bool `json:"hostAllowsNone,omitempty"`
+
+	Enabled       bool            `json:"enabled"` // "Use cloud snapshots" (environment toggle)
 	Repo          string          `json:"repo,omitempty"`
 	DefaultBranch string          `json:"defaultBranch,omitempty"`
 	Snapshots     []CloudSnapshot `json:"snapshots"`

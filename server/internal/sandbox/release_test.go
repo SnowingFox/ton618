@@ -20,6 +20,12 @@ import (
 // right away and then by the reconciler until the service confirms; a build that finishes after
 // its row went doesn't leave its fresh snapshot behind.
 
+// onBranch is repo after its default branch was renamed to branch: the only way to a second row.
+func onBranch(repo sandbox.RepoInfo, branch string) sandbox.RepoInfo {
+	repo.DefaultBranch = branch
+	return repo
+}
+
 func allSnapshots(e *env) []string {
 	var out []string
 	for _, d := range e.drivers {
@@ -62,7 +68,7 @@ func TestDeletedProjectSnapshotsAreDeletedAtTheService(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSnapshot(t, e, mainRow.ID, "ready")
-	br, err := e.svc.RebuildSnapshot(ctx, proj.ID, e.ws, info, "feature")
+	br, err := e.svc.RebuildSnapshot(ctx, proj.ID, e.ws, onBranch(info, "feature"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +229,7 @@ func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 	info := sandbox.RepoInfo{Repo: "github.com/acme/recreate", DefaultBranch: "main", Enabled: true}
 	p := repoProject(t, e, "https://"+info.Repo)
 	build := func(branch string) db.CloudSnapshotRow {
-		row, err := e.svc.RebuildSnapshot(ctx, p.ID, e.ws, info, branch)
+		row, err := e.svc.RebuildSnapshot(ctx, p.ID, e.ws, onBranch(info, branch), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +323,7 @@ func TestSharedRepoMultiBranchSnapshotsAndDeletedServiceCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSnapshot(t, e, mainRow.ID, "ready")
-	featRow, err := e.svc.RebuildSnapshot(ctx, p2.ID, e.ws, info, "feature")
+	featRow, err := e.svc.RebuildSnapshot(ctx, p2.ID, e.ws, onBranch(info, "feature"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

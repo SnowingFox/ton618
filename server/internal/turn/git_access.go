@@ -244,7 +244,11 @@ func (c *Coordinator) fetchBranchFiles(ctx context.Context, tgt target.Execution
 		return c.requireGitAccess(ctx, workspaceID, tgtCfg, project, after)
 	}, func(a GitAccess) error {
 		var err error
-		for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch, "refs/remotes/origin/HEAD"} {
+		refs := []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch, "refs/remotes/origin/HEAD"}
+		if branch == strings.TrimSpace(project.DefaultBranch) { // the local one can be older, and complete
+			refs = refs[1:]
+		}
+		for _, ref := range refs {
 			got, ferr := target.FetchMissingFiles(ctx, tgt, dir, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), ref, a.gitCredential(), checkoutFetchTimeout)
 			if fetched = fetched || got; ferr == nil {
 				return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,13 +265,22 @@ func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
 // Snapshots (git-keyed)
 // ---------------------------------------------------------------------------
 
+// withoutOutput leaves out what the scripts printed: it can be about the code. The log has it, for those who may read the repository.
+func withoutOutput(steps []protocol.CheckoutStep) []protocol.CheckoutStep {
+	steps = slices.Clone(steps)
+	for i := range steps {
+		steps[i].Output = ""
+	}
+	return steps
+}
+
 // SnapshotView renders a snapshot row.
 func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 	v := protocol.CloudSnapshot{ID: c.ID, Repo: c.Repo, Branch: c.Branch, IsDefaultBranch: c.IsDefaultBranch, Status: protocol.CloudSnapshotStatus(c.Status),
 		SourceCommit: c.SourceCommit, OtherRepoCommits: c.OtherRepoCommits, SizeBytes: c.SnapshotBytes, SnapshotAt: rfcPtr(c.SnapshotAt),
 		LastUsedAt: rfcPtr(c.LastUsedAt), Provider: c.Provider, ServiceID: c.ServiceID, ServiceName: c.ServiceName, Size: c.Size,
 		Trigger: c.Trigger, BuildSandboxID: c.BuildSandboxID, BuildStartedAt: rfcPtr(c.BuildStartedAt), BuildFinishedAt: rfcPtr(c.BuildFinishedAt),
-		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: c.BuildSteps, BuildRequestID: c.BuildRequestID,
+		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: withoutOutput(c.BuildSteps), BuildRequestID: c.BuildRequestID,
 		Name: SnapshotName(c.WorkspaceID, c.Repo, c.Branch)}
 	base := c.LastUsedAt
 	if base == nil {
@@ -314,6 +324,10 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 		for _, c := range rows {
 			var keep []db.CloudSnapshotDelete
 			for _, d := range c.PendingDeletes {
+				if d.NotBefore != nil && now.Before(*d.NotBefore) { // a build is making it
+					keep = append(keep, d)
+					continue
+				}
 				if err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref); err != nil {
 					d.Attempts++
 					d.LastError = err.Error()
