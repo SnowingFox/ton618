@@ -46,14 +46,19 @@ export { connectPath };
 /** Window event that opens the composer's model picker (see `openModelPicker`). */
 export const OPEN_MODEL_PICKER_EVENT = "ton618:open-model-picker";
 
-/** Opens the composer's model picker, e.g. from an error block's "Pick another model". */
-export function openModelPicker(): void {
+/**
+ * Opens the composer's model picker, e.g. from an error card's "Use a different model". `threadId`: only
+ * that thread's, for a page that shows a second thread beside its own.
+ */
+export function openModelPicker(threadId?: string): void {
   if (typeof window !== "undefined")
-    window.dispatchEvent(new Event(OPEN_MODEL_PICKER_EVENT));
+    window.dispatchEvent(new CustomEvent(OPEN_MODEL_PICKER_EVENT, { detail: { threadId } }));
 }
 
 export interface ModelPickerProps {
   harness: HarnessId;
+  /** The thread whose composer this is in. */
+  threadId?: string | null;
   targetId?: string | null;
   modelKey: string;
   routeId: string;
@@ -68,6 +73,7 @@ export interface ModelPickerProps {
 
 export function ModelPicker({
   harness,
+  threadId,
   targetId,
   modelKey,
   routeId,
@@ -178,10 +184,13 @@ export function ModelPicker({
   // composer's picker through this window event.
   React.useEffect(() => {
     if (disabled) return;
-    const onOpen = () => setOpen(true);
+    const onOpen = (event: Event) => {
+      const wanted = (event as CustomEvent<{ threadId?: string } | null>).detail?.threadId;
+      if (!wanted || wanted === threadId) setOpen(true);
+    };
     window.addEventListener(OPEN_MODEL_PICKER_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_MODEL_PICKER_EVENT, onOpen);
-  }, [disabled]);
+  }, [disabled, threadId]);
 
   // Reset transient state when the popover/sheet closes.
   React.useEffect(() => {

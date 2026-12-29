@@ -56,7 +56,7 @@ describe("one event is one line (TON-425)", () => {
     const model = { ...errorBlock(t, "m"), seq: 3, code: "user_gateway_error", message: "Your gateway (OpenRouter): 502" } as ChatBlock;
     const out = html(<TurnView threadId="th" isCloud turn={t} blocks={[model, errorBlock(t), steer]} setupView={view} />);
     expect(count(out, 'data-slot="notice"')).toBe(1);
-    expect(count(out, 'data-slot="llm-error-notice"')).toBe(1);
+    expect(count(out, 'data-slot="turn-error-card"')).toBe(1);
     expect(out).toContain("And the title");
   });
 
@@ -75,8 +75,9 @@ describe("one event is one line (TON-425)", () => {
     expect(count(again, 'data-slot="notice"')).toBe(1);
     const mixed = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "user_gateway_error", "Your gateway (OpenRouter): 502")]} setupView={view} />);
     expect(count(mixed, 'data-slot="notice"')).toBe(1);
-    expect(mixed).toContain('data-slot="llm-error-notice"');
-    expect(mixed).toContain('data-slot="turn-retry"');
+    expect(mixed).toContain('data-slot="turn-error-card"');
+    expect(count(mixed, ">Retry<")).toBe(1);
+    expect(mixed).not.toContain('data-slot="turn-retry"');
   });
 
   test("a harness that Cloud doesn't have: the fix, or Retry where the harness is locked", () => {
@@ -180,10 +181,10 @@ describe("a project that can't run where its thread is (TON-576)", () => {
 });
 
 describe("a computer that went offline, and blocked permissions (TON-535)", () => {
-  test("one line with Retry in it, and no Retry below", () => {
+  test("one card with Retry in it, and no Retry below", () => {
     const t = turn({ errorCode: "device_offline", errorMessage: "demo-mac went offline during this turn, so the agent stopped. Send again once it's back online." });
     const out = html(<TurnView threadId="th" isLatestTurn turn={t} blocks={[errorBlock(t)]} />);
-    expect(plain(out)).toContain("demo-mac went offline Retry");
+    expect(plain(out)).toContain("demo-mac went offline The agent stopped. Try again once it's back online. Retry");
     expect(count(out, ">Retry<")).toBe(1);
     expect(out).not.toContain('data-slot="turn-retry"');
   });
@@ -196,17 +197,18 @@ describe("a computer that went offline, and blocked permissions (TON-535)", () =
 });
 
 describe("what is not Cloud stays as it was", () => {
-  test("a failed model call keeps its card, its Retry row and no notice, also in Cloud", () => {
+  test("a failed model call has its card with Retry in it and no notice, also in Cloud", () => {
     const t = turn({ errorCode: "user_gateway_error", errorMessage: "Your gateway (OpenRouter): API Error: 502 Bad Gateway" });
     const out = html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />);
-    expect(out).toContain('data-slot="llm-error-notice"');
-    expect(out).toContain('data-slot="turn-retry"');
+    expect(out).toContain('data-slot="turn-error-card"');
+    expect(count(out, ">Retry<")).toBe(1);
+    expect(out).not.toContain('data-slot="turn-retry"');
     expect(out).not.toContain('data-slot="notice"');
   });
   test("a managed machine without credits keeps its card, also where the caller says cloud", () => {
     const t = turn({ errorCode: "out_of_credits", errorMessage: "Out of credits" });
     const out = html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />);
-    expect(out).toContain('data-slot="machine-failure"');
+    expect(out).toContain('data-slot="turn-error-card"');
     expect(out).not.toContain('data-slot="notice"');
     expect(html(<TurnView threadId="th" isCloud turn={{ ...t, sandboxRequestId: "req_1" }} blocks={[errorBlock(t)]} />)).toContain('data-slot="notice"');
   });

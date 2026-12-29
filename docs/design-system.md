@@ -135,20 +135,32 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
 
 ## Errors
 
-Two looks, by what the error is about (owner, 2026-12-23 and 2026-12-27):
+Two looks, by what the error is about (owner, 2026-12-23, 2026-12-27 and 2026-12-29):
 
-- **What stopped a thread: the quiet notice strip**, `Notice` from `@ton618/ui`. Cloud and sandboxes (couldn't
-  start, a limit, waiting, ended, not saved), a model or a sign-in that can't run
-  (`route-error-notice.tsx`), a computer that went offline and blocked permissions; in the transcript,
-  the panel and the sandbox details. A flat `bg-section` well (`rounded-[var(--radius-card)]`, no shadow or loud border),
+- **What stopped a turn: the error card**, `ErrorCard` from `@ton618/ui`, drawn by `turn-error-card.tsx`. Card surface,
+  8px corners, a 0.5px border, no wash, no shadow and no coloured text: a 14px icon carries the severity (`error`: something
+  broke, `warning`: a limit or a refusal, `neutral`: the person has to choose). The title says what happened, one or two
+  muted lines say what helps, then one outline action and at most two quiet ones. The provider's own words go into
+  `details`, whole. Retry stands in the card, never below it.
+- **Everything around a turn: the quiet notice strip**, `Notice` from `@ton618/ui`. Cloud and sandboxes (couldn't
+  start, a limit, waiting, ended, not saved) and blocked permissions; in the transcript, the panel and the sandbox details.
+  A flat `bg-section` well (`rounded-[var(--radius-card)]`, no shadow or loud border),
   a subtle 14px status icon, one short sentence and at most one compact `outline size="xs"` `NoticeAction` button. What asks
   for nothing goes into `hint`, a tooltip on the sentence with an "i" on a touch screen. What somebody
   can lose stays in the sentence. `form="block"` stands in for a panel that couldn't
   load. `tone="error"` only when something broke; limits, waiting and paused are `neutral`.
-- **Failed model calls and gateways: the error card** (`llm-error-notice.tsx`), with the provider's
-  own words in it and Retry below. Fields and pages in Settings keep their own errors. A provider that only asks to
-  wait a minute or longer is no error: the turn goes on by itself, so it is the quiet line with the
-  time and Stop (`model-wait-line.tsx`).
+
+Fields and pages in Settings keep their own errors. A provider that only asks to wait a minute or longer is no error: the
+turn goes on by itself, so it is the quiet line with the time and Stop (`model-wait-line.tsx`).
+
+For the error card:
+
+- Do: add a new kind in `server/internal/turnerror`, which reads the provider's status and error type before its text, and its
+  words and actions in `turnErrorCopy` (`turn-error-model.ts`).
+- Don't: guess a cause. `unknown` shows the message and Retry.
+- Don't: offer what can't work there. Retry waits until another model is picked where the same one fails again, and Compact
+  is only for Claude Code.
+- Don't: send the message again by itself. "Use a different model" only opens the picker.
 
 For the quiet line:
 

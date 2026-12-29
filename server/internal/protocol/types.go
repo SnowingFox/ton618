@@ -367,4 +367,7 @@ type ChatBlock struct {
 	// error
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// ErrorKind is what stopped the turn (turnerror.Kind), ResetsAt when its limit ends.
+	ErrorKind string `json:"errorKind,omitempty"`
+	ResetsAt  string `json:"resetsAt,omitempty"`
 }

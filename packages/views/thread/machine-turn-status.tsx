@@ -1,17 +1,14 @@
 import * as React from "react";
-import { AlertCircle, ArrowRight, Info } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import type { TurnRecord } from "@ton618/core";
 import {
-  Button,
   DotGridLoader,
   TextShimmer,
   cn,
   durationSlotWidthCh,
   formatDuration,
 } from "@ton618/ui";
-import { FundingSheet, type FundingNeed } from "../billing/funding-sheet";
-import { machineFailureCopy, machineStageCopy } from "../machines/machine-model";
-import { AppLink } from "../navigation";
+import { machineStageCopy } from "../machines/machine-model";
 import { LONG_WAIT_MS, ModelWaitLine } from "./model-wait-line";
 
 /**
@@ -131,89 +128,5 @@ export function TurnRetryLine({
         </span>
       )}
     </div>
-  );
-}
-
-/**
- * Friendly card for machine & billing failures (`out_of_credits`, `model_out_of_credits`,
- * `machine_capacity`, `machine_unavailable`) with direct funding actions or a link to fix it.
- * Returns null for other codes.
- */
-export function MachineFailureNotice({
-  code,
-  message,
-}: {
-  code?: string;
-  message?: string;
-}): React.JSX.Element | null {
-  const [fundingOpen, setFundingOpen] = React.useState(false);
-  const copy = machineFailureCopy(code);
-  if (!copy) return null;
-
-  const isCreditsFailure =
-    code === "out_of_credits" || code === "model_out_of_credits";
-  const fundingNeeds: FundingNeed[] =
-    code === "model_out_of_credits" ? ["llm"] : ["machine"];
-
-  return (
-    <>
-      <div
-        data-slot="machine-failure"
-        data-code={code}
-        className={cn(
-          "mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-caption",
-          // Credits are a calm, fixable state, not an error (TON-92).
-          isCreditsFailure
-            ? "border-[0.5px] border-border-2 bg-secondary/60"
-            : "border-border-1 bg-destructive-soft/35",
-        )}
-      >
-        {isCreditsFailure ? (
-          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
-        ) : (
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        )}
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-col gap-0.5">
-            <span className={cn("font-medium", isCreditsFailure ? "text-foreground" : "text-destructive")}>
-              {copy.title}
-            </span>
-            <span className="text-foreground/85">{copy.body}</span>
-            {message && message !== copy.title && (
-              <span className="text-micro text-muted-foreground-2">{message}</span>
-            )}
-          </div>
-
-          {isCreditsFailure ? (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => setFundingOpen(true)}
-              >
-                Add credits
-              </Button>
-            </div>
-          ) : (
-            <AppLink
-              to={copy.link.to}
-              className="mt-0.5 inline-flex w-fit items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            >
-              <span>{copy.link.label}</span>
-              <ArrowRight className="size-3" />
-            </AppLink>
-          )}
-        </div>
-      </div>
-
-      {isCreditsFailure && (
-        <FundingSheet
-          open={fundingOpen}
-          onOpenChange={setFundingOpen}
-          needs={fundingNeeds}
-        />
-      )}
-    </>
   );
 }

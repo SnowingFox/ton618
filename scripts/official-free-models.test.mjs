@@ -116,9 +116,9 @@ for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[fa
 });
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
 for(const [code,message,action] of [
- ["free_models_used_up","Free models are used up for this month","Pick another model"],
+ ["free_models_used_up","Free models are used up for this month","Use a different model"],
  ["free_models_too_little","This call costs more than what is left this month","Pick a cheaper model"],
- ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Pick model"],
+ ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Use a different model"],
 ])for(const width of [1440,390])test(code+" "+width,async()=>{
  const modelKey=code==="route_mismatch"?"official/anthropic/claude-opus-5-5":flash.key;
  const t0=at(1);
@@ -128,7 +128,7 @@ for(const [code,message,action] of [
  const t=await open("/threads/th-a",{answers:data,width,role:"owner"});
  try{
    await t.page.waitForTimeout(480);
-   const line=t.page.locator('[data-slot="route-error-notice"]');
+   const line=t.page.locator('[data-slot="turn-error-card"]');
    const body=await t.page.locator("body").innerText();
    expect(await line.count()).toBe(1);expect(await line.getAttribute("data-tone")).toBe("neutral");
    expect(await line.innerText()).toContain(code==="free_models_too_little"?"This costs more than is left this month":message.split(". Pick")[0]);
@@ -179,7 +179,7 @@ for(const [name,opts,modelKey,shouldSend] of [
    if(opts.cap&&!opts.balance){
      const box=t.page.locator('[data-slot="official-used-up"]');
      expect(await box.innerText()).toContain("Free models are used up for this month");expect(await box.innerText()).not.toContain("credits");
-     await box.getByRole("button",{name:"Pick another model"}).click();await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
+     await box.getByRole("button",{name:"Use a different model"}).click();await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
    }
    if(shouldSend){expect(calls[0][1].modelKey).toBe(modelKey);expect(calls[0][1].routeId).toBe("official");}
    expect(await editor.inputValue()).toBe("Keep this draft");
@@ -222,7 +222,7 @@ for(const width of [390,1440])for(const allowance of [false,true])for(const [nam
  Object.assign(answers["/api/billing/account"],{stripeConfigured:true,checkout:"stripe"});
  const t=await open("/threads/th-a",{answers,width,role:"owner"});
  try{
-  await t.page.locator('[data-slot="route-error-notice"]').waitFor();await t.page.waitForTimeout(300);
+  await t.page.locator('[data-slot="turn-error-card"]').waitFor();await t.page.waitForTimeout(300);
   expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);
   const editor=t.page.locator("textarea:visible").first();await editor.fill("Keep this draft");await editor.press("Enter");
   const box=t.page.getByRole("dialog");await box.waitFor();
@@ -284,7 +284,7 @@ for(const width of [390,1440])for(const [name,models,none] of [["none for this p
   expect(await t.page.locator('[data-slot="credits-notice"]').count()).toBe(none?0:1);expect(await why.count()).toBe(none?1:0);
   await editor.fill("Keep this draft");await editor.press("Enter");await t.page.waitForTimeout(400);
   expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);expect(await t.page.getByRole("dialog").count()).toBe(none?0:1);expect(await editor.inputValue()).toBe("Keep this draft");
-  if(none){expect(await why.innerText()).toContain("Official has no models for you yet");await why.getByRole("button",{name:"Pick model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
+  if(none){expect(await why.innerText()).toContain("Official has no models for you yet");await why.getByRole("button",{name:"Use a different model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
   expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });
@@ -327,7 +327,7 @@ for(const width of [390,1440])for(const [name,first,then,cloud,before,after] of 
   entries=then;release();
   if(before==="official-unknown"&&first==="fails")await box.getByRole("button",{name:"Try again"}).click();else if(first!=="held")t.modelsUpdated();
   await t.page.waitForTimeout(400);await shows(after);
-  if(after==="official-none"){await box.getByRole("button",{name:"Pick model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
+  if(after==="official-none"){await box.getByRole("button",{name:"Use a different model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
   if(cloud)expect(await box.innerText()).not.toContain("Official models");
   expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
  }finally{release();await t.close()}

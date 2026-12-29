@@ -160,9 +160,19 @@ func openCodeModelSet(req TurnRequest, model string, raw json.RawMessage, err er
 // openCodeError is the error of an event of `opencode run`: 2.x has the message at the top, 1.x under data.
 type openCodeError struct {
 	Message string `json:"message"`
+	Type    any    `json:"type"`   // 2.x: "provider.rate-limit"
+	Status  any    `json:"status"` // 2.x
 	Data    struct {
-		Message string `json:"message"`
+		Message    string `json:"message"`
+		StatusCode any    `json:"statusCode"`
 	} `json:"data"`
+}
+
+func (e *openCodeError) failure() APIFailure {
+	if e == nil {
+		return APIFailure{}
+	}
+	return APIFailure{Status: max(fieldInt(e.Status), fieldInt(e.Data.StatusCode)), Types: []string{fieldString(e.Type)}}
 }
 
 func (e *openCodeError) text() string {

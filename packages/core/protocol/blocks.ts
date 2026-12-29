@@ -284,10 +284,28 @@ export interface SteerBlock extends ChatBlockBase {
   fromPerson?: boolean;
 }
 
+/** What stopped a turn (server: turnerror.Kind). `unknown`: nothing shows why, so say no cause. */
+export type TurnErrorKind =
+  | "unknown"
+  | "usage_limit"
+  | "rate_limit"
+  | "provider_credits"
+  | "provider_unavailable"
+  | "model_access"
+  | "access_denied"
+  | "model_unavailable"
+  | "auth"
+  | "context_too_long"
+  | "declined";
+
 export interface ErrorBlock extends ChatBlockBase {
   kind: "error";
   code: string;
   message: string;
+  /** What stopped the turn, as the server read it. Missing from an older server. */
+  errorKind?: TurnErrorKind;
+  /** When the limit that stopped it ends (RFC 3339), if the provider said so. */
+  resetsAt?: string;
 }
 
 export type ChatBlock =

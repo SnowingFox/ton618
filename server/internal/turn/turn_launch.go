@@ -294,7 +294,7 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 					if suppressMissingSessionErr && isMissingProviderSessionError(ev.Message) && !norm.HasVisibleOutput() {
 						return
 					}
-					classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, m, ev.Code, ev.Message)
+					classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, m, ev.Code, ev.Message, harness.APIFailure{})
 					ev.Code = classified.Code
 					ev.Message = classified.Message
 				}

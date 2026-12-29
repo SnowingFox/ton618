@@ -21,6 +21,7 @@ import type {
   ToolCategory,
   ToolDisplay,
   ToolKind,
+  TurnErrorKind,
 } from "./blocks";
 import type { QuotaStatus, QuotaWindow } from "./models";
 import type { SteerCancelledEvent, TurnSteeredEvent } from "./steer-events";
@@ -291,6 +292,8 @@ export interface TurnFailedEvent {
   turnId: string;
   code?: string;
   message: string;
+  errorKind?: TurnErrorKind;
+  resetsAt?: string;
   completedAt?: string;
 }
 

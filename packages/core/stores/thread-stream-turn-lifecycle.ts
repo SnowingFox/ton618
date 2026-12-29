@@ -427,6 +427,8 @@ export function reduceTurnLifecycleEvent(
         kind: "error",
         code: event.code ?? "turn_failed",
         message: event.message,
+        errorKind: event.errorKind,
+        resetsAt: event.resetsAt,
         createdAt: ts,
         updatedAt: ts,
       };

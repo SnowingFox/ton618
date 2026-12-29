@@ -4,7 +4,7 @@ import { formatModelDisplayName } from "./thread-metrics";
 /**
  * Why a turn in Cloud stopped or never started, for its one line (TON-425): one sentence that says
  * what happened and what to do, and one next step. This is the only place that turns a Cloud code
- * into words. Errors of models, gateways and devices have their own (route-error-notice.tsx).
+ * into words. Errors of models, gateways and devices have their own (turn-error-model.ts).
  */
 export type CloudFix = "retry" | "continue" | "add_key" | "add_credits" | "show_sandboxes" | "switch_harness" | "open_project";
 

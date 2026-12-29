@@ -41,7 +41,6 @@ import {
 } from "./transcript-model";
 import { TranscriptStepList } from "./transcript-steps";
 import type { TurnNotices } from "./turn-notices";
-import { TurnErrorBlock } from "./turn-error-notice";
 import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
 import { buildAggregateSummary } from "./work-aggregate-summary";
 
@@ -521,20 +520,7 @@ export function TurnSegmentStream({
             {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
             {seg.errorBlocks.map((block) => {
               const notice = errorNotice(block);
-              return notice === null ? null : (
-                <Arrival key={block.id}>
-                  {notice ?? (
-                    <TurnErrorBlock
-                      code={block.code}
-                      message={block.message}
-                      modelKey={turn.modelKey}
-                      setupFailedLive={setupFailedLive}
-                      setupView={setupView}
-                      setupThread={setupThread}
-                    />
-                  )}
-                </Arrival>
-              );
+              return notice && <Arrival key={block.id}>{notice}</Arrival>;
             })}
           </>
         );

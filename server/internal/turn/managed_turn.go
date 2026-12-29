@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turnerror"
 )
 
 type managedTurn struct {
@@ -446,7 +447,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		}
 		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
-			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
+			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), ErrorKind: string(turnerror.OfCode(code)), CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}

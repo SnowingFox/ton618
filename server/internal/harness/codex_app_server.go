@@ -56,6 +56,8 @@ type codexAppServerTurn struct {
 	stopReason       string
 	errCode          string
 	errMessage       string
+	failure          APIFailure
+	limitResetsAt    string
 	turnCompleted    bool
 	// inputClosed: the turn is over, so a steer would reach no turn (TON-388).
 	inputClosed bool
@@ -269,6 +271,7 @@ func (t *codexAppServerTurn) waitLoop() {
 		Usage:              t.usage,
 		ErrorCode:          t.errCode,
 		ErrorMessage:       t.errMessage,
+		Failure:            APIFailure{Status: t.failure.Status, Types: t.failure.Types, ResetsAt: t.limitResetsAt},
 		Cancelled:          cancelled,
 		SessionFallback:    t.sessionFallback,
 		UserMessageID:      t.codexTurnID,

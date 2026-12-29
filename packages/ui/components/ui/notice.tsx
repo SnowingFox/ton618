@@ -13,7 +13,7 @@ import { Pressable, type PressableProps } from "./pressable"
 /**
  * Restrained flat notice strip/callout for Cloud, sandboxes, offline devices and non-model errors
  * (TON-425, TON-603). Uses a flat `bg-section` well with a subtle status icon and compact outline
- * `NoticeAction` controls. Failed model calls keep their own error card (`llm-error-notice.tsx`).
+ * `NoticeAction` controls. What stopped a turn is an `ErrorCard` (error-card.tsx).
  *
  * - `line`: in the transcript and in lists.
  * - `block`: instead of a panel that couldn't load.
@@ -82,28 +82,7 @@ export function Notice({
       )}
     />
   )
-  const toggle = more && (
-    <Pressable
-      type="button"
-      data-slot="notice-details-toggle"
-      aria-expanded={open}
-      aria-controls={panelId}
-      onClick={() => setOpen(!open)}
-      className={cn(
-        TOUCH,
-        "inline-flex h-[var(--button-height-xs)] shrink-0 items-center gap-0.5 rounded-[var(--radius-button)] px-1.5 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/80 hover:text-foreground",
-      )}
-    >
-      Details
-      <ChevronRight
-        aria-hidden="true"
-        className={cn(
-          "size-3 transition-transform duration-150 motion-reduce:transition-none",
-          open && "rotate-90",
-        )}
-      />
-    </Pressable>
-  )
+  const toggle = more && <NoticeDetailsToggle open={open} onOpenChange={setOpen} controls={panelId} />
   const panel = more && (
     <Collapse id={panelId} open={open} className="w-full min-w-0">
       <NoticeDetails details={details} form={form} />
@@ -208,7 +187,39 @@ export function NoticeAction({ className, ...props }: PressableProps): React.JSX
   )
 }
 
-function NoticeDetails({
+/** Opens the details in place. */
+export function NoticeDetailsToggle({ open, onOpenChange, controls, className }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  controls: string
+  className?: string
+}): React.JSX.Element {
+  return (
+    <Pressable
+      type="button"
+      data-slot="notice-details-toggle"
+      aria-expanded={open}
+      aria-controls={controls}
+      onClick={() => onOpenChange(!open)}
+      className={cn(
+        TOUCH,
+        "inline-flex h-[var(--button-height-xs)] shrink-0 items-center gap-0.5 rounded-[var(--radius-button)] px-1.5 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/80 hover:text-foreground",
+        className,
+      )}
+    >
+      Details
+      <ChevronRight
+        aria-hidden="true"
+        className={cn(
+          "size-3 transition-transform duration-150 motion-reduce:transition-none",
+          open && "rotate-90",
+        )}
+      />
+    </Pressable>
+  )
+}
+
+export function NoticeDetails({
   details,
   form,
 }: {

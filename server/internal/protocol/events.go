@@ -148,6 +148,9 @@ type StreamEvent struct {
 	// turn_failed / turn_cancelled / rate_limit_updated
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// turn_failed: what stopped it (turnerror.Kind), and when its limit ends.
+	ErrorKind string `json:"errorKind,omitempty"`
+	ResetsAt  string `json:"resetsAt,omitempty"`
 }
 
 // ThreadEventRecord is a persisted row from thread_events ready to emit as a WSServerMessage("event").

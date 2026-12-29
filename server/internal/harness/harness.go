@@ -193,12 +193,14 @@ func (c Callbacks) sessionID(id string) {
 
 // TurnOutcome summarizes the terminal result of an executed harness turn.
 type TurnOutcome struct {
-	SessionID          string
-	StopReason         string
-	FinalText          string
-	Usage              *protocol.TurnUsage
-	ErrorCode          string
-	ErrorMessage       string
+	SessionID    string
+	StopReason   string
+	FinalText    string
+	Usage        *protocol.TurnUsage
+	ErrorCode    string
+	ErrorMessage string
+	// Failure is what the provider reported about the error as fields.
+	Failure            APIFailure
 	Cancelled          bool
 	UserMessageID      string
 	AssistantMessageID string
