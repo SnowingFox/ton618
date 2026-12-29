@@ -6,6 +6,7 @@ import {
   DISMISSED_INVITES_STORAGE_KEY,
   InvitationsPage,
 } from "../onboarding/invitations-page";
+import { rememberForAfterOnboarding } from "../onboarding/after-onboarding";
 import { captureInviteToken, INVITE_LINK_PATH } from "../onboarding/invite-link-model";
 import { InviteLinkPage } from "../onboarding/invite-link-page";
 import { OnboardingPage } from "../onboarding/onboarding-page";
@@ -94,6 +95,9 @@ export function AuthGate({
     !shouldRedirectToInvitations &&
     !me.data?.onboardedAt;
 
+  /** Who has onboarding still to do. */
+  const newPerson = me.data && !me.data.onboardedAt ? me.data.userId : undefined;
+
   const { api, queryClient, workspaceWs } = useCore();
   useCacheClearRetry();
   const hadSession = Boolean(me.data);
@@ -115,6 +119,7 @@ export function AuthGate({
       goToSignIn();
       return;
     }
+    if ((shouldRedirectToInvitations || shouldRedirectToOnboarding) && newPerson) rememberForAfterOnboarding(newPerson, pathname);
     if (shouldRedirectToInvitations) {
       navigate("/invitations", { replace: true });
       return;
@@ -127,6 +132,8 @@ export function AuthGate({
     goToSignIn,
     shouldRedirectToInvitations,
     shouldRedirectToOnboarding,
+    newPerson,
+    pathname,
     navigate,
   ]);
 
