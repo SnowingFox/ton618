@@ -21,7 +21,12 @@ import type {
 export type SetupStepId = "github" | "device" | "subscription" | "thread";
 
 export interface SetupStep {
-  id: SetupStepId;
+  /** A SetupStepId, or the id of an added item (setupItems). */
+  id: string;
+  /** Its place on the card, the smallest first; left out, it is the last. */
+  order?: number;
+  /** An added item that keeps the card open until it is done. */
+  required?: boolean;
   label: string;
   /** The outline action for this step when it is the next one. */
   action: string;
@@ -98,6 +103,7 @@ export function resolveSetupProgress(input: SetupInputs, loaded: { github: boole
   if (githubOffered) {
     steps.push({
       id: "github",
+      order: 10,
       label: "Connect GitHub",
       action: "Connect GitHub",
       done: (input.github?.installations?.length ?? 0) > 0,
@@ -105,32 +111,34 @@ export function resolveSetupProgress(input: SetupInputs, loaded: { github: boole
   }
   steps.push({
     id: "device",
+    order: 20,
     label: "Set up a device",
     action: "Add a device",
     done: Boolean(input.localMode) || hasUsableDevice(input.devices, input.userId),
   });
   steps.push({
     id: "subscription",
+    order: 30,
     label: "Use your subscription",
     action: "Set up Magpie",
     done: subscriptionReady(input.subscription),
   });
   steps.push({
     id: "thread",
+    order: 40,
     label: "Start your first thread",
     action: "Start a thread",
     done: (input.myThreads?.length ?? 0) > 0,
   });
-  const done = steps.filter((s) => s.done).length;
-  const next = steps.find((s) => !s.done) ?? null;
   return {
+    ...tallySteps(steps),
     ready: (loaded.github || input.githubUnavailable === true) && loaded.devices && loaded.subscription && loaded.threads,
-    steps,
-    done,
-    total: steps.length,
-    next,
-    complete: next === null,
   };
+}
+
+export function tallySteps(steps: SetupStep[]): SetupProgress {
+  const next = steps.find((s) => !s.done) ?? null;
+  return { ready: true, steps, done: steps.filter((s) => s.done).length, total: steps.length, next, complete: next === null };
 }
 
 /**
