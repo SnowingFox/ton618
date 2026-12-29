@@ -669,7 +669,7 @@ export type SetupAnchor = { kind: "turn"; turnId: string } | { kind: "standalone
  * (one line, under its message), never a second one at the end of the thread (TON-209).
  */
 const SETUP_FAILURE_CODES = new Set([
-  "checkout_failed", "harness_missing", "sandbox_start_failed", "out_of_credits", "limit_reached", "kept_limit_reached", "cloud_full", "cloud_unavailable", "project_device_only",
+  "checkout_failed", "harness_missing", "sandbox_start_failed", "out_of_credits", "member_cap", "organization_cap", "limit_reached", "kept_limit_reached", "cloud_full", "cloud_unavailable", "project_device_only",
 ]);
 
 /**

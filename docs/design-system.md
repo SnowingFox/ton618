@@ -183,6 +183,8 @@ For the error card:
 
 - Do: add a new kind in `server/internal/turnerror`, which reads the provider's status and error type before its text, and its
   words and actions in `turnErrorCopy` (`turn-error-model.ts`).
+- Do: for credits and spending caps, in Cloud too, say who can help and when it goes on by itself (`money-stop-copy.ts`).
+  Never an amount: whoever may open the thread reads it. "Add credits" and "Raise the cap" are only for owners and admins.
 - Don't: guess a cause. `unknown` shows the message and Retry.
 - Don't: offer what can't work there. Retry waits until another model is picked where the same one fails again, and Compact
   is only for Claude Code.

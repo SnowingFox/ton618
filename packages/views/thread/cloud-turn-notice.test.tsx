@@ -47,6 +47,17 @@ describe("one event is one line (TON-425)", () => {
     expect(plain(out)).toContain("Cloud is full");
   });
 
+  test("a start refused for credits or a cap is one card, with or without its error block (TON-618)", () => {
+    for (const code of ["out_of_credits", "member_cap", "organization_cap"]) {
+      const m = turn({ errorCode: code, errorMessage: "Out of credits", sandboxRequestId: "req_1" });
+      const refused = setupEnvironmentView(failed("Out of credits"), { isCloud: true });
+      for (const blocks of [[errorBlock(m)], []]) {
+        const out = html(<TurnView threadId="th" isCloud turn={m} blocks={blocks} setupView={refused} />);
+        expect([code, count(out, 'data-slot="turn-error-card"'), count(out, 'data-slot="notice"'), count(out, 'data-slot="setup-error-line"'), count(out, 'data-slot="turn-retry"')]).toEqual([code, 1, 0, 0, 0]);
+      }
+    }
+  });
+
   test("the same without an error block, as after a reload of an old turn", () => {
     expect(count(html(<TurnView threadId="th" isCloud turn={t} blocks={[]} setupView={view} />), 'data-slot="notice"')).toBe(1);
   });
@@ -89,7 +100,7 @@ describe("one event is one line (TON-425)", () => {
   });
 
   test("the failed setup belongs to that turn, never to the end of the thread", () => {
-    for (const errorCode of ["cloud_full", "limit_reached", "kept_limit_reached", "out_of_credits", "cloud_unavailable", "project_device_only"]) {
+    for (const errorCode of ["cloud_full", "limit_reached", "kept_limit_reached", "out_of_credits", "member_cap", "organization_cap", "cloud_unavailable", "project_device_only"]) {
       const one = turn({ errorCode });
       expect(resolveSetupAnchor(view, [one])).toEqual({ kind: "turn", turnId: one.id });
     }
