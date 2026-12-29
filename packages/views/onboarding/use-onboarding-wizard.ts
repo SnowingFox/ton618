@@ -419,7 +419,7 @@ export function useOnboardingWizard(reader: OnboardingReader) {
     [probeState.result, probeState.relayOnline, connectedSources, connectingSources],
   );
 
-  // GitHub connects through Settings → Account → Integrations' flow: authorize the account, then
+  // GitHub connects through Settings → Integrations' flow: authorize the account, then
   // install the platform app (the server picks the next GitHub page and returns here).
   const host = useCodeProvider();
   const codeProvider = host.loading ? undefined : host.provider;

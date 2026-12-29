@@ -424,3 +424,18 @@ func TestAuxRequestNeverUsesTheDefaultFolderForAProject(t *testing.T) {
 		t.Fatalf("aux cwd without a project = %q, want the default folder %q", cwd, gt.home)
 	}
 }
+
+// A cloud thread works in the main checkout of its sandbox, which is its own like a worktree on a computer (TON-614).
+func TestOwnCheckout(t *testing.T) {
+	cloud := db.CloudTargetID("ws")
+	for _, tc := range []struct{ target, cwd, worktree, want string }{
+		{"mac", "/code/web", "", ""},
+		{"mac", "/code/web", "/wt/web", "/wt/web"},
+		{cloud, "/workspace/web", "", "/workspace/web"},
+		{cloud, "/workspace/web", "/wt/web", "/wt/web"},
+	} {
+		if got := ownCheckout(protocol.Thread{TargetID: tc.target, Cwd: tc.cwd, WorktreePath: tc.worktree}); got != tc.want {
+			t.Errorf("%+v: %q", tc, got)
+		}
+	}
+}

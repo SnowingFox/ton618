@@ -105,6 +105,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 				botLookupID = ""
 			}
 		}
+	} else if botLookupID == "" && !in.IsCaptain && isCaptainAgent(ctx) {
+		// As with a turn token: what an agent of a captain starts is crew, or it could only read it afterwards (TON-620).
+		botLookupID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		in.CaptainID = botLookupID
 	}
 	if botLookupID != "" && s.db != nil {
 		if b, err := s.db.GetThread(ctx, botLookupID); err == nil && b.IsCaptain && (b.WorkspaceID == "" || b.WorkspaceID == wsID) {

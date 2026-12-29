@@ -21,6 +21,8 @@ export * from "./shared-work";
 export { sameScope } from "./reader-scope";
 export { isThreadRefusal } from "./thread-access-loss";
 export * from "./admin";
+export * from "./billing-limits";
+export * from "./profile-and-organization";
 export * from "./turn-hold";
 export * from "./github";
 export * from "./has-github";

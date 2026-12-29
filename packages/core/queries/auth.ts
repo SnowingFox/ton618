@@ -50,7 +50,6 @@ export {
   useCheckoutCredits,
   useCheckoutPlan,
   useCreateBillingPortal,
-  useUpdateBillingPolicy,
 } from "./admin";
 
 type Overrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<

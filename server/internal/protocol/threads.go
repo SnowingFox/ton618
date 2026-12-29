@@ -276,7 +276,9 @@ type TurnRecord struct {
 	// CausedVia and CausedDirectly: see Cause. They only get weaker while the turn runs (TON-528).
 	CausedVia      SignIn `json:"-"`
 	CausedDirectly bool   `json:"-"`
-	TurnIndex      int    `json:"turnIndex,omitempty"`
+	// OnCredits: credits stood behind it when it started, so it may finish below zero (TON-621). Only written.
+	OnCredits bool `json:"-"`
+	TurnIndex int  `json:"turnIndex,omitempty"`
 	// SenderUserID is the person who sent the turn's message (turns.user_id), shown on
 	// workstream chats as their avatar and name (TON-228). Empty for system turns (crew updates,
 	// wakes) and in single-user local mode. Only set on workstream threads (see

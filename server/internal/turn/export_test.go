@@ -117,9 +117,9 @@ func GitWaitTimes() ([]time.Duration, time.Duration, time.Duration) {
 
 // SetPlaceWaitForTest shortens the wait for a place, and returns the restore func.
 func SetPlaceWaitForTest(try, most time.Duration) func() {
-	t, m, n := placeWaitTry, placeWaitMax, placeWaitNoRoom
-	placeWaitTry, placeWaitMax, placeWaitNoRoom = try, most, try
-	return func() { placeWaitTry, placeWaitMax, placeWaitNoRoom = t, m, n }
+	t, m, n, c := placeWaitTry, placeWaitMax, placeWaitNoRoom, placeWaitMoney
+	placeWaitTry, placeWaitMax, placeWaitNoRoom, placeWaitMoney = try, most, try, try
+	return func() { placeWaitTry, placeWaitMax, placeWaitNoRoom, placeWaitMoney = t, m, n, c }
 }
 
 // SetDeviceWaitForTest shortens the wait for a computer, and returns the restore func.

@@ -11,7 +11,6 @@ import type {
   BillingAccount,
   BillingCheckoutResult,
   BillingPlan,
-  BillingPolicyInput,
   BillingUsageReport,
   UsageSummary,
   UsageSummaryBucket,
@@ -386,13 +385,6 @@ export const billingAdminClientMethods = {
   changePlan(this: Ton618ApiTransport, input: ChangePlanInput): Promise<BillingAccount> {
     return this.request<BillingAccount>("/api/admin/billing/plan", {
       method: "POST",
-      body: input,
-    });
-  },
-
-  updateBillingPolicy(this: Ton618ApiTransport, input: BillingPolicyInput): Promise<BillingAccount> {
-    return this.request<BillingAccount>("/api/billing/policy", {
-      method: "PATCH",
       body: input,
     });
   },

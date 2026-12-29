@@ -36,13 +36,20 @@ import {
   usageRangeStateFor,
 } from "./overview-model";
 import { OverviewPeopleCard } from "./overview-people-card";
+import { useAdminLinks } from "./run-links";
 
 export { eventMessage };
 
 export function AdminOverviewPage(): React.JSX.Element {
+  return <UsageOverview title="Overview" />;
+}
+
+/** People, turns, tokens and money. `workspaceOnly`: for the owners and admins of an organization, in Settings (TON-622). */
+export function UsageOverview({ title, workspaceOnly = false }: { title: string; workspaceOnly?: boolean }): React.JSX.Element {
   const whoami = useWhoAmI().data;
-  const allowed = canOpenAdmin(whoami);
-  const isOperator = isOperatorPrincipal(whoami);
+  const { runs } = useAdminLinks();
+  const allowed = workspaceOnly || canOpenAdmin(whoami);
+  const isOperator = !workspaceOnly && isOperatorPrincipal(whoami);
   const [range, setRange] = React.useState<AdminUsageRange>("30d");
   const [operatorScope, setOperatorScope] = React.useState<AdminUsageScope>("all");
   const scope: AdminUsageScope = isOperator ? operatorScope : "workspace";
@@ -88,18 +95,12 @@ export function AdminOverviewPage(): React.JSX.Element {
     }));
   }, [data?.daily, displayRange]);
 
-  if (!allowed) {
-    return (
-      <AdminNotice title="Admin access required">
-        Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas.
-      </AdminNotice>
-    );
-  }
+  if (!allowed) return <></>; // the layout is leaving
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
-        title="Overview"
+        title={title}
         description={
           displayScope === "all"
             ? "Real usage across all workspaces: people, turns, tokens, spend and cloud sandboxes."
@@ -189,10 +190,10 @@ export function AdminOverviewPage(): React.JSX.Element {
             title="Health"
             aside={
               <div className="flex items-center gap-3 text-caption">
-                <CellLink to="/admin/runs?status=failed" className="text-muted-foreground-2 hover:text-foreground">
+                <CellLink to={`${runs}?status=failed`} className="text-muted-foreground-2 hover:text-foreground">
                   Executions
                 </CellLink>
-                <CellLink to="/admin/stability" className="text-muted-foreground-2 hover:text-foreground">
+                <CellLink to={runs.replace(/[^/]+$/, "stability")} className="text-muted-foreground-2 hover:text-foreground">
                   Stability
                 </CellLink>
               </div>

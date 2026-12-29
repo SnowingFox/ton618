@@ -1,6 +1,7 @@
 import * as React from "react";
 import { CreditCard } from "lucide-react";
 import {
+  BILLING_PLANS,
   isAdminPrincipal,
   type AuthMe,
   type BillingAccount,
@@ -22,52 +23,8 @@ export type BillingInterval = "monthly" | "annual";
 
 export const ANNUAL_DISCOUNT_PERCENT = 20;
 
-export const FALLBACK_PLANS: readonly BillingPlan[] = [
-  {
-    id: "free",
-    name: "Free",
-    monthlyPriceMicros: 0,
-    includedMachineMinutes: 0,
-    includedModelMicros: 0,
-    memoryCapGb: 0,
-    maxSize: "",
-    apiRpm: 30,
-    sortOrder: 0,
-  },
-  {
-    id: "lite",
-    name: "Lite",
-    monthlyPriceMicros: 20_000_000,
-    includedMachineMinutes: 30_000,
-    includedModelMicros: 20_000_000,
-    memoryCapGb: 128,
-    maxSize: "large",
-    apiRpm: 60,
-    sortOrder: 1,
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    monthlyPriceMicros: 100_000_000,
-    includedMachineMinutes: 150_000,
-    includedModelMicros: 100_000_000,
-    memoryCapGb: 512,
-    maxSize: "ultra",
-    apiRpm: 300,
-    sortOrder: 2,
-  },
-  {
-    id: "max",
-    name: "Max",
-    monthlyPriceMicros: 200_000_000,
-    includedMachineMinutes: 300_000,
-    includedModelMicros: 200_000_000,
-    memoryCapGb: 1024,
-    maxSize: "hyper",
-    apiRpm: 600,
-    sortOrder: 3,
-  },
-];
+/** Shown until the server answers. */
+export const FALLBACK_PLANS = BILLING_PLANS;
 
 export const CORE_PLAN_IDS: readonly BillingPlan["id"][] = [
   "free",
@@ -195,44 +152,6 @@ export function applyCheckoutResult(
   }
   toast.success(options.instantSuccessMessage);
   options.onInstantSuccess?.(result.account);
-}
-
-const SEGMENTS = 20;
-
-export function BillingSegmentedMeter({
-  share,
-  className,
-}: {
-  share: number;
-  className?: string;
-}): React.JSX.Element {
-  const clamped = Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 0;
-  const filled = Math.round(clamped * SEGMENTS);
-  const fill =
-    clamped >= 0.9
-      ? "bg-destructive"
-      : clamped >= 0.75
-        ? "bg-warning"
-        : "bg-foreground/75";
-  return (
-    <span
-      role="meter"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped * 100)}
-      className={cn("flex h-2 w-full gap-0.5", className)}
-    >
-      {Array.from({ length: SEGMENTS }, (_, i) => (
-        <span
-          key={i}
-          className={cn(
-            "h-full flex-1 rounded-[2px] transition-colors duration-300",
-            i < filled ? fill : "bg-secondary",
-          )}
-        />
-      ))}
-    </span>
-  );
 }
 
 export function BillingIntervalToggle({

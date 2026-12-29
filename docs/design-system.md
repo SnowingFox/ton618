@@ -92,11 +92,37 @@ forms inside cards use the default 32px.
 
 `text-micro` 11/15 (meta, pills) · `text-caption` 12/16 (descriptions, row meta) ·
 `text-label` 13/18 (row titles, section headers) · `text-body` 14/20 · `text-title-sm` 16 ·
-`text-title` 18 (settings page titles) · `text-title-lg` 20 (wizard titles) ·
+`text-title` 18 · `text-title-lg` 20 (wizard titles) ·
 `text-display-sm` 24 (prices, editorial headings). Titles `font-semibold
 tracking-[-0.02em]`. Numbers that change are `tabular-nums` (sans); `font-mono` is for
 code, paths and keys only. Text colours: `text-foreground` → `muted-foreground-1`
 (secondary) → `-2` (descriptions) → `-3` (disabled / placeholders).
+
+## Settings pages
+
+Settled with the owner on 2026-12-29 (TON-622). A new page of settings follows this; `SettingsPage`,
+`SettingsSection`, `SettingsCard` and `SettingsRow` already draw it (`SettingsLookProvider value="page"`).
+Usage keeps its own cards inside the same frame.
+
+- **Frame.** The list stands where the sidebar is, with its width: back arrow, search, rows of 28px, 16px
+  between groups, and the person with their organization at the bottom. One list for everything, no second tab
+  bar, no switch that changes the list. Below 768px the list is a page of its own, and each page has a way back.
+- **Entries.** One word, no "&", and only with a real page behind it. Groups: your own (no label), Organization,
+  System. A page that few people need is a link row on the page it belongs to, not a new entry. An address that
+  changes gets a line in `MOVED` (`settings-registry.ts`).
+- **Column.** 768px wide with 24px at the sides, 64px above the title. Title 22px medium, with at most two
+  actions on its right. 40px between sections; a section title is 14px medium. Tables may use 944px.
+- **Rows.** A card with rows of at least 64px: name and at most one short line left, control right. Both lines
+  are 13px. Hairlines stop 16px before the edges. A name says what it is ("Logo", "Name"), never "Manage your …".
+- **Controls.** A choice is `SelectTrigger variant="quiet"`: text and a chevron, no frame. On or off is a
+  `Switch`. Text is a `SavedTextField` of 224px or 128px that saves when it is left or with Enter; there is no
+  Save button. Buttons are `size="sm"`, `outline` for the one action of a card and `ghost` for the rest.
+- **Text.** A sentence only when the person has to act now, or would lose something. No sentence under a page
+  title. An empty list says "No keys yet". What isn't open yet says so in the line of its row, and its button is
+  off. A saved change needs no toast: the control shows it.
+- **Delete** stands last, under "Danger zone", and asks for the name when it is for everyone.
+- **Motion.** Hover 100ms, colour only. A page comes in with `ton-pane-in`. Loading rows have the height of the
+  real ones, so nothing jumps, also not when the page changes.
 
 ## Pills
 
@@ -187,15 +213,21 @@ centre clear, so content leads.
 
 ## Right pane, trees & motion
 
-- **Tab strip:** borderless soft-grey active pill (`bg-secondary`, no outer border), `12.5px`
-  labels, `14px` muted outline icons at `strokeWidth={1.6}`, and one `0.5px` bottom hairline.
-  Show the full name in a clean floating tooltip when a file or dynamic tab truncates.
-- **Unified lists & file trees (Drive, Files, `+ New tab`):** borderless flat rows
-  (`h-[34px]` for top-level entries, `h-7` for nested tree rows) with quiet hover wash
-  (`hover:bg-row-hover`) — never wrap every folder or action row in a boxed rounded card.
-  Use `13px` normal-weight text, `14–15px` `1.5–1.6px`-stroke muted icons, right-aligned
-  tabular counts (omitting zero counts), and a subtle `1px` vertical guide line (`border-border-1`)
-  for nested children and empty/loading states.
+- **Tab strip** (`workspace-panel/panel-tab.tsx`): a tab is as wide as its icon and name, at most
+  240px, `12.5px` in one weight, so choosing it moves nothing. Active and hovered tabs have the
+  `bg-secondary` fill. The × lies over the end of the name, which fades under it. The strip
+  scrolls with fades and only as far as the chosen tab needs.
+- **What gets a tab:** every file, its changes, a Drive file, a thread and a browser page, each
+  once. A file opens in the one italic tab that the next file replaces, until a double click, a
+  drag or "Keep open" keeps it. Closing goes to the neighbour. Rules: `panel-tab-moves.ts`.
+- **One tree for files** (`packages/views/files/file-tree.tsx`): Files, Drive and every place that
+  picks a folder use it. `28px` rows (`38px` on phones), `14px` icons, `16px` steps with a `1px`
+  guide line, folders first, muted size and time at the end. Only the rows in view are drawn.
+  What can be done with a row is in its menu (right click, long press or ⋯ on hover); a name is
+  typed in its row. A wide panel (`620px`) shows the tree beside the open file.
+- **One row above a document** (`files/document-header.tsx`): `36px`, the path as a trail, quiet
+  icon actions, the rest behind ⋯.
+- **Page behind +:** the tools in one row, always in the same place, then Recent, then More.
 - **Inline search & status pills:** keep search rows borderless (`Search files` + quiet `⌘P`
   or `/` keycap) with no focus ring or shadow; show runtime context in a quiet hairline pill
   (`border-[0.5px] border-border-2 bg-card` with a crisp `6px` status dot).

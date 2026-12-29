@@ -61,7 +61,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/projects/{id}/cloud-snapshots/rebuild", s.handleRebuildCloudSnapshot)
 }
 
-// mountCloudAdminRoutes: inside /api/admin (requireAdmin), each handler also requires the operator.
+// mountCloudAdminRoutes: inside /api/admin, for the operator only (requireOperator).
 func (s *Server) mountCloudAdminRoutes(r chi.Router) {
 	r.Get("/cloud", s.handleAdminCloud)
 	r.Post("/cloud/services", s.handleAdminCloudSaveService)
@@ -474,6 +474,18 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "only the sandbox's owner or a workspace admin can do this")
 			return
 		}
+		if isCaptainAgent(r.Context()) {
+			// Its threads are asked, not its owner: a captain's agent on that person's computer has their sign-in.
+			theirs, err := s.onEverySandboxThread(r.Context(), row, func(th protocol.Thread) bool { return !s.readsOnly(r.Context(), th) })
+			if err != nil {
+				handleDBError(w, err, "could not verify thread access")
+				return
+			}
+			if !theirs {
+				writePersonThread(w)
+				return
+			}
+		}
 		actor := s.askedBy(r, c)
 		ctx := r.Context()
 		var out db.CloudSandboxRow
@@ -637,26 +649,12 @@ func (s *Server) handleProjectCloudSnapshots(w http.ResponseWriter, r *http.Requ
 			Enabled: repo.Enabled, Snapshots: []protocol.CloudSnapshot{}})
 		return
 	}
-	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, proj.WorkspaceID, repo)
+	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, repo)
 	if err != nil {
 		handleDBError(w, err, "could not list snapshots")
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// GET /api/projects/{id}/cloud-snapshots/{snapshotId}/log
-func (s *Server) handleCloudSnapshotLog(w http.ResponseWriter, r *http.Request) {
-	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
-	if !ok {
-		return
-	}
-	snap, err := s.db.GetCloudSnapshot(r.Context(), strings.TrimSpace(chi.URLParam(r, "snapshotId")))
-	if err != nil || snap.WorkspaceID != proj.WorkspaceID || snap.Repo != protocol.NormalizeRepoRemote(proj.RepoURL) {
-		writeError(w, http.StatusNotFound, "not_found", "snapshot not found")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"log": snap.BuildLog})
 }
 
 // POST /api/projects/{id}/cloud-snapshots/rebuild {branch?}
@@ -683,7 +681,7 @@ func (s *Server) handleRebuildCloudSnapshot(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	s.SyncSetupFile(s.withGitPerson(r), proj)
-	snap, err := s.cloud.RebuildSnapshot(s.withGitPerson(r), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
+	snap, err := s.cloud.RebuildSnapshot(auth.WithCauseOf(s.withGitPerson(r), s.cause(r)), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
 	if err != nil {
 		writeError(w, http.StatusConflict, "rebuild_failed", err.Error())
 		return

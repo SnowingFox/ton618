@@ -62,12 +62,12 @@ func pushRefusal(res cloudsync.PushResult, err error) error {
 		return fmt.Errorf("%w: %s", sandbox.ErrNotPushed, strings.TrimSpace(m[1]))
 	}
 	if signInRefusedRe.MatchString(text) {
-		return noAccess("the Git host refused the sign-in twice. The person this thread works for has to reconnect their account: Settings → Account → Integrations")
+		return noAccess("the Git host refused the sign-in twice. The person this thread works for has to reconnect their account: Settings → Integrations")
 	}
 	if noWriteRe.MatchString(text) {
 		why := "the Git account this thread works with can't push to this repository. It needs write access there"
 		if (config.Config{}).CodeProvider() == githost.ProviderGitHub {
-			why += ", and on GitHub the ton618 GitHub App has to be installed for it: Settings → Account → Integrations"
+			why += ", and on GitHub the ton618 GitHub App has to be installed for it: Settings → Integrations"
 		}
 		return noAccess(why)
 	}

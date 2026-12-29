@@ -20,12 +20,15 @@ type StartRequest struct {
 	TurnID      string
 	Kind        protocol.CloudSandboxKind
 	Size        string // "" = project's or default
-	// Repo / Branch / DefaultBranch drive the snapshot lookup (thread branch, then default).
+	// Repo and DefaultBranch are what the project's snapshot has to be of. Branch is the thread's own.
 	Repo          string
 	Branch        string
 	DefaultBranch string
 	// NoSnapshot forces a start from the template (prebuilds, broken-snapshot fallback).
 	NoSnapshot bool
+	// MayRead asks whether the person this starts for may read Repo with their own account. A snapshot holds its code, and a
+	// whole workspace shares it: without this question, or without a clear yes, the sandbox starts from the template.
+	MayRead func(ctx context.Context) error
 	// snapshot pins the snapshot to start from (the smoke; normal starts look it up by git key).
 	snapshot *db.CloudSnapshotRow
 	// image is the project's own base image, looked up for each create.
@@ -37,6 +40,8 @@ type StartRequest struct {
 	SkipAgentBootstrap bool
 	// Waits: the caller waits for a place and asks again (place_queue.go).
 	Waits bool
+	// WaitThread is the thread of the turn that waits ("" = ThreadID): a side thread waits by itself for its parent's sandbox.
+	WaitThread string
 	// OnlyKept: the thread goes on in the sandbox that it has. Without one it gets ErrNoneKept and never a new one.
 	OnlyKept bool
 }
@@ -53,6 +58,8 @@ type Started struct {
 	Snapshot *db.CloudSnapshotRow // the snapshot it started from (nil = template)
 	// SnapshotUnavailable: a snapshot existed but could not be used (evicted/broken).
 	SnapshotUnavailable bool
+	// SnapshotNotTheirs: there is one at its service, and MayRead didn't say yes.
+	SnapshotNotTheirs bool
 	// Image is the project's own base image that a new sandbox started from. ImageLeftOut: the project has one, and no service
 	// could use it, so the sandbox has the default one.
 	Image        string
@@ -76,6 +83,15 @@ func (r *StartRequest) progress(stage, msg string, sb *db.CloudSandboxRow) {
 	if r.Progress != nil {
 		r.Progress(stage, msg, sb)
 	}
+}
+
+// gateCode is the code of a refusal.
+func gateCode(err error) string {
+	var ge *GateError
+	if errors.As(err, &ge) && ge.Code != "" {
+		return ge.Code
+	}
+	return protocol.CloudErrUnavailable
 }
 
 func gateErr(code string, r db.CloudSandboxRow, err error) error {

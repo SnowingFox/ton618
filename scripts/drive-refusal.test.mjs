@@ -36,18 +36,19 @@ async function open() {
     return route.fulfill({ contentType: "text/plain", body: "The secret plan" });
   });
   await page.goto("https://fixture.invalid/");
-  await page.getByTitle("plan.md", { exact: true }).waitFor();
+  await row(page, "plan.md").waitFor();
   return { page, server };
 }
+const row = (page, name) => page.locator(`[data-slot="file-tree-row"][data-path="${name}"]`);
 const text = (page) => page.locator("body").innerText();
 
 describe.skipIf(!hasChromium())("a captain's Drive that is no longer yours", () => {
   test("a refused search: clearing it brings back no name and no text", async () => {
     const { page, server } = await open();
     try {
-      await page.getByTitle("plan.md", { exact: true }).click();
+      await row(page, "plan.md").click();
       await page.getByText("The secret plan").waitFor();
-      await page.getByRole("button", { name: "Back to Drive" }).click();
+      await page.evaluate(() => window.showDrive());
       server.refused = true;
       await page.getByRole("textbox", { name: "Search drive" }).fill("offer");
       await page.getByText("captain not found").first().waitFor();
@@ -56,7 +57,7 @@ describe.skipIf(!hasChromium())("a captain's Drive that is no longer yours", () 
       expect(await text(page)).not.toMatch(/plan\.md|offer\.pdf|secret/);
       server.refused = false;
       await page.evaluate(() => window.readAgain());
-      await page.getByTitle("plan.md", { exact: true }).waitFor();
+      await row(page, "plan.md").waitFor();
     } finally {
       await page.close();
     }
@@ -66,7 +67,7 @@ describe.skipIf(!hasChromium())("a captain's Drive that is no longer yours", () 
     test(`an open ${name} closes`, async () => {
       const { page, server } = await open();
       try {
-        await page.getByTitle(name, { exact: true }).click();
+        await row(page, name).click();
         await page.locator('[data-slot="drive-preview-pane"]').waitFor();
         await (name === "plan.md" ? page.getByText("The secret plan") : page.locator("iframe")).waitFor();
         server.refused = true;

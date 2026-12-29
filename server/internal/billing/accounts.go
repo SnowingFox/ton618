@@ -186,12 +186,6 @@ func (l *Ledger) current(ctx context.Context, workspaceID string) (db.BillingAcc
 // Enforced reports whether credits gate billed work on this server.
 func (l *Ledger) Enforced() bool { return l.enforce }
 
-// mayOverdraw reports whether a account may spend past its credits: always on a server that
-// doesn't enforce billing, else when the workspace chose allow_overdraft.
-func (l *Ledger) mayOverdraw(a db.BillingAccount) bool {
-	return !l.enforce || a.OutOfCreditsPolicy == PolicyAllowOverdraft
-}
-
 func remainingMinutes(a db.BillingAccount, p db.BillingPlan) int64 {
 	return max(0, p.IncludedMachineMinutes-a.MachineMinutesUsed)
 }
@@ -220,7 +214,6 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 		ModelMicrosUsed:        a.ModelMicrosUsed,
 		ModelMicrosIncluded:    p.IncludedModelMicros,
 		BalanceMicros:          a.BalanceMicros,
-		OutOfCreditsPolicy:     a.OutOfCreditsPolicy,
 		BillingInterval:        interval,
 		StripeConfigured:       l.stripeConfigured,
 		HasStripeCustomer:      a.StripeCustomerID != "",
@@ -230,9 +223,8 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 		BillingEnforced:        l.enforce,
 		DefaultPlan:            l.defaultPlan,
 		OfficialRoutes:         l.officialRoutes,
-		OutOfCredits: !l.mayOverdraw(a) &&
-			remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0,
-		UpdatedAt: a.UpdatedAt,
+		OutOfCredits:           l.nothingPaid(a, p),
+		UpdatedAt:              a.UpdatedAt,
 	}
 }
 

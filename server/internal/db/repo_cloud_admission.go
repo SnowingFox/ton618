@@ -24,6 +24,8 @@ type CloudServiceAdmission struct {
 	MaxMemoryMB int
 	// VCPU, MemoryMB, DiskMB are the size of the sandbox there. The row has it from the start, so it counts at once.
 	VCPU, MemoryMB, DiskMB int
+	// Own: a service of the workspace's own. Nothing there counts in its plan.
+	Own bool
 }
 
 // CloudPlace says what is full when a sandbox may not run now. It has room again when another one pauses (PauseHelps), or ends.
@@ -38,10 +40,12 @@ type CloudPlace struct {
 	Kept []string
 	// Account: the provider's disk or our balance there is too low.
 	Account bool
+	// Pause: the workspace has no credits left, or a spending cap is reached (...Credits).
+	Pause *protocol.WorkPause
 }
 
 // PauseHelps: another sandbox that pauses makes room.
-func (p CloudPlace) PauseHelps() bool { return len(p.Kept) == 0 && !p.Account }
+func (p CloudPlace) PauseHelps() bool { return len(p.Kept) == 0 && !p.Account && p.Pause == nil }
 
 // CloudWakeClaim is how long a server has for a wake before another one may take it over: longer than its
 // own wait for the provider.
@@ -199,6 +203,14 @@ func (d *DB) AdmitCreateCloudSandbox(
 		if err := tx.QueryRow(ctx, `SELECT s.id FROM cloud_sandboxes s WHERE s.kind = 'thread' AND s.state NOT IN ('killed','failed') AND NOT s.spare AND `+cloudWorksIn+` LIMIT 1`, s.ThreadID).Scan(&shared); err == nil {
 			return CloudAdmissionOutcome{}, ErrCloudThreadBusy
 		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return CloudAdmissionOutcome{}, err
+		}
+	} else if s.WorkspaceID != "" {
+		// A deletion of the workspace holds it, and then it is gone. A sandbox without a thread, such as a snapshot build, has nothing
+		// else that says so. A connection test is for no workspace.
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, s.WorkspaceID).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
+			return CloudAdmissionOutcome{}, fmt.Errorf("%w: the workspace was deleted", ErrNotFound)
+		} else if err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
 	}
@@ -360,6 +372,10 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 		claim, copyMark = CloudCopyClaim, cloudCopyBegins+", "
 	}
 
+	planOf := cur.ws
+	if svc.Own || person == "" {
+		planOf = ""
+	}
 	others := func(where, value string) (n, mb int, err error) {
 		err = tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(memory_mb), 0) FROM cloud_sandboxes
 			WHERE `+where+` = $1 AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, value, id).Scan(&n, &mb)
@@ -371,6 +387,7 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 	}{
 		{protocol.CloudPlacePerson, cloudOwnRuns + " AND owner_user_id", person, limits.PersonRunning, limits.PersonMemoryMB},
 		{protocol.CloudPlaceWorkspace, "workspace_id", cur.ws, limits.WorkspaceRunning, 0},
+		{protocol.CloudPlaceWorkspace, cloudPlanRuns + " AND workspace_id", planOf, 0, limits.PlanMemoryMB},
 		{protocol.CloudPlaceService, "service_id", cur.service, svc.MaxRunning, svc.MaxMemoryMB},
 	} {
 		if l.value == "" || (l.running <= 0 && l.memoryMB <= 0) {
@@ -380,7 +397,11 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 		if err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
-		full := fullPlace(l.scope, n, l.running, mb, l.memoryMB, cur.memory)
+		need := cur.memory
+		if l.scope == protocol.CloudPlaceWorkspace {
+			need = min(need, l.memoryMB) // planPlace
+		}
+		full := fullPlace(l.scope, n, l.running, mb, l.memoryMB, need)
 		if full == nil {
 			continue
 		}

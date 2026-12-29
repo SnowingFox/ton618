@@ -224,6 +224,15 @@ func namedFolder(thread protocol.Thread) string {
 	return firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), strings.TrimSpace(thread.Cwd))
 }
 
+// ownCheckout is the checkout that a thread has for its branch: its worktree, and in the cloud also the main checkout of its sandbox
+// (TON-614). "" = it works in a folder that isn't its alone.
+func ownCheckout(thread protocol.Thread) string {
+	if wt := strings.TrimSpace(thread.WorktreePath); wt != "" || !db.IsCloudTargetID(thread.TargetID) {
+		return wt
+	}
+	return strings.TrimSpace(thread.Cwd)
+}
+
 // folderWithoutProject is where a thread works that has no project, or a folder of its own.
 func folderWithoutProject(thread protocol.Thread, tgtCfg protocol.ExecutionTarget) string {
 	return firstNonEmptyStr(namedFolder(thread), strings.TrimSpace(thread.BotHome), strings.TrimSpace(tgtCfg.DefaultCwd))

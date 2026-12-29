@@ -208,8 +208,9 @@ type PauseResult struct {
 
 // SnapshotSpec captures a sandbox as a reusable start point.
 type SnapshotSpec struct {
-	Name   string
-	Memory bool
+	Name        string
+	Description string // for whoever looks at the provider's own list
+	Memory      bool
 }
 
 // SnapshotRef is a saved snapshot.
@@ -287,6 +288,12 @@ type Snapshotter interface {
 	DeleteSnapshot(ctx context.Context, meta CallMeta, ref string) error
 }
 
+// SnapshotNamer is implemented by a Snapshotter whose snapshots have a name that we choose: SnapshotRefFor is the
+// SnapshotRef.Ref that CreateSnapshot with this Name gives. So one that nobody heard of again can be deleted.
+type SnapshotNamer interface {
+	SnapshotRefFor(name string) string
+}
+
 // MetricsReader is implemented by drivers with Capabilities.Metrics.
 type MetricsReader interface {
 	Metrics(ctx context.Context, meta CallMeta, ref string, from, to time.Time) ([]Metric, error)
@@ -329,6 +336,8 @@ var (
 	ErrNoRoom = errors.New("no room at the provider")
 	// ErrImage: the provider works, but it can't start the image that was asked for.
 	ErrImage = errors.New("the provider can't start this image")
+	// ErrSnapshot: the snapshot is there, but this sandbox can't start from it (it needs a larger disk, for example).
+	ErrSnapshot = errors.New("the sandbox can't start from this snapshot")
 	// ErrConflict: the sandbox is changing state (409); retry shortly.
 	ErrConflict = errors.New("sandbox is changing state")
 )

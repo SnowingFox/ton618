@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -164,7 +165,12 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	}
 	// The provider's own timeout trails ExpiresAt by idleGrace, so ton618 acts first, with time to save.
 	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
-	if !tooLong && !idle {
+	unpaid := false
+	if !tooLong && !idle && !busy && r.UseCount > 0 && s.canPause(r) {
+		why, _ := s.unpaid(ctx, r)
+		unpaid = why != "" // it goes on after a top-up, or a higher cap
+	}
+	if !tooLong && !idle && !unpaid {
 		return
 	}
 	if r.ThreadID != "" && !r.Spare && r.Kind == string(protocol.CloudSandboxKindThread) && !busy {
@@ -191,6 +197,8 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		s.lastSave(ctx, r)
 	case tooLong:
 		s.rest(ctx, r, protocol.CloudEndMaxRun)
+	case unpaid && !idle:
+		s.rest(ctx, r, protocol.CloudEndOutOfCredits)
 	default:
 		s.rest(ctx, r, protocol.CloudEndIdle)
 	}
@@ -264,14 +272,23 @@ func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
 // Snapshots (git-keyed)
 // ---------------------------------------------------------------------------
 
+// withoutOutput leaves out what the scripts printed: it can be about the code. The log has it, for those who may read the repository.
+func withoutOutput(steps []protocol.CheckoutStep) []protocol.CheckoutStep {
+	steps = slices.Clone(steps)
+	for i := range steps {
+		steps[i].Output = ""
+	}
+	return steps
+}
+
 // SnapshotView renders a snapshot row.
 func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 	v := protocol.CloudSnapshot{ID: c.ID, Repo: c.Repo, Branch: c.Branch, IsDefaultBranch: c.IsDefaultBranch, Status: protocol.CloudSnapshotStatus(c.Status),
 		SourceCommit: c.SourceCommit, OtherRepoCommits: c.OtherRepoCommits, SizeBytes: c.SnapshotBytes, SnapshotAt: rfcPtr(c.SnapshotAt),
 		LastUsedAt: rfcPtr(c.LastUsedAt), Provider: c.Provider, ServiceID: c.ServiceID, ServiceName: c.ServiceName, Size: c.Size,
 		Trigger: c.Trigger, BuildSandboxID: c.BuildSandboxID, BuildStartedAt: rfcPtr(c.BuildStartedAt), BuildFinishedAt: rfcPtr(c.BuildFinishedAt),
-		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: c.BuildSteps, BuildRequestID: c.BuildRequestID,
-		Name: SnapshotName(c.WorkspaceID, c.Repo, c.Branch)}
+		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: withoutOutput(c.BuildSteps), BuildRequestID: c.BuildRequestID,
+		Name: SnapshotName(c.ProjectID, c.Repo, c.Branch)}
 	base := c.LastUsedAt
 	if base == nil {
 		base = c.SnapshotAt
@@ -287,7 +304,7 @@ func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 	return v
 }
 
-// snapshotChanged broadcasts a snapshot to every project on its repo.
+// snapshotChanged broadcasts the snapshot of a project.
 func (s *Service) snapshotChanged(ctx context.Context, id string, deleted bool) {
 	if s.onSnapshot == nil {
 		return
@@ -296,15 +313,14 @@ func (s *Service) snapshotChanged(ctx context.Context, id string, deleted bool) 
 	if err != nil {
 		return
 	}
-	s.emitSnapshot(ctx, c, deleted)
+	s.emitSnapshot(c, deleted)
 }
 
-func (s *Service) emitSnapshot(ctx context.Context, c db.CloudSnapshotRow, deleted bool) {
+func (s *Service) emitSnapshot(c db.CloudSnapshotRow, deleted bool) {
 	if s.onSnapshot == nil {
 		return
 	}
-	ids, _ := s.db.ProjectIDsForRepo(ctx, c.WorkspaceID, c.Repo)
-	s.onSnapshot(s.SnapshotView(c), ids, deleted)
+	s.onSnapshot(s.SnapshotView(c), []string{c.ProjectID}, deleted)
 }
 
 // reconcileSnapshots retries replaced-snapshot deletes and expires unused snapshots.
@@ -314,6 +330,10 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 		for _, c := range rows {
 			var keep []db.CloudSnapshotDelete
 			for _, d := range c.PendingDeletes {
+				if d.NotBefore != nil && now.Before(*d.NotBefore) { // a build is making it
+					keep = append(keep, d)
+					continue
+				}
 				if err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref); err != nil {
 					d.Attempts++
 					d.LastError = err.Error()
@@ -339,7 +359,7 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 					_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: c.BuildSandboxID, Type: protocol.CloudEventSnapshotExpired, ActorKind: protocol.CloudActorPolicy,
 						ServiceID: c.ServiceID, Data: map[string]any{"snapshot_id": c.ID, "snapshot_ref": c.SnapshotRef, "repo": c.Repo, "branch": c.Branch}})
 				}
-				s.emitSnapshot(ctx, row, true)
+				s.emitSnapshot(row, true)
 			}
 		}
 	}

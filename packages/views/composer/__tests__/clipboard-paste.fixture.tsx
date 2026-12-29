@@ -89,8 +89,7 @@ function ThreadView({ threadId, running }: { threadId: string; running: boolean 
   });
   const actions = useThreadWorkspaceActions({
     threadId, thread: detail.thread, isBot: false, readOnly: false, effectiveCwd: "/repo", filesCwd: "/repo",
-    panelDefaults: {}, attachments: [], subagentPanelActive: false, openWorkspacePanel: noop, closeRightPanel: noop,
-  });
+    panelDefaults: {}, attachments: [], openWorkspacePanel: noop, });
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const attachments = useComposerStore((s) => s.attachmentsByThread[threadId]);
   const addAttachment = useComposerStore((s) => s.addAttachment);

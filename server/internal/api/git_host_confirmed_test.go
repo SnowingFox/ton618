@@ -163,7 +163,7 @@ func TestTheNoteForAgentsIsAboutTheirHost(t *testing.T) {
 	}
 	id := f.srv.pushIdentityFor(f.ctx, turn.PushIdentityInput{Thread: protocol.Thread{WorkspaceID: f.ws, ProjectID: f.project(madeUpRepo)}, Target: cloud, PersonID: f.ada, Turn: turn.GitTurn{ID: "t1"}})
 	note := turn.PushIdentityNote(id)
-	if strings.Contains(note, "GitHub") || !strings.Contains(note, "reconnect Example Code in Settings → Account → Integrations → Example Code.") {
+	if strings.Contains(note, "GitHub") || !strings.Contains(note, "reconnect Example Code in Settings → Integrations → Example Code.") {
 		t.Errorf("an added host: %s", note)
 	}
 	other, _ := githost.AboutAddress("https://git.example.com/team/app.git")
@@ -171,7 +171,7 @@ func TestTheNoteForAgentsIsAboutTheirHost(t *testing.T) {
 		t.Errorf("a host that isn't the server's: %s", help)
 	}
 	gitHub, _ := githost.AboutAddress("https://github.com/team/app.git")
-	const before = "GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push. If GitHub refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect GitHub in Settings → Account → Integrations → GitHub. If it says permission denied (403), don't try again: the user needs write access to the repository, and the ton618 GitHub App has to be installed for it (same page)."
+	const before = "GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push. If GitHub refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect GitHub in Settings → Integrations → GitHub. If it says permission denied (403), don't try again: the user needs write access to the repository, and the ton618 GitHub App has to be installed for it (same page)."
 	if help := gitHub.PushHelp(); help != before {
 		t.Errorf("GitHub: %s", help)
 	}

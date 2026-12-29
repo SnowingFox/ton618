@@ -36,7 +36,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}
-		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || isPublicPreviewStatusPath(r.Method, r.URL.Path) || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
+		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || isPublicPreviewStatusPath(r.Method, r.URL.Path) || isPublicPicturePath(r.Method, r.URL.Path) || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -69,6 +69,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
+		r = s.withCaptainAgent(r, p)
 		if p.Kind == auth.PrincipalTurn {
 			// Reject unconditionally forbidden route shapes before DB lookup so auditDenied runs
 			// and callers get 403 instead of 404. Otherwise resolve codes first so TurnTokenMayCall
@@ -77,6 +78,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
 					return
 				}
+			}
+			if s.refusePersonThread(w, r, p) {
+				return
 			}
 			if p, ok = s.authorizeAPI(w, r, p); !ok {
 				return
@@ -96,6 +100,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		if p.Kind != auth.PrincipalTurn {
 			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
+			if s.refusePersonThread(w, r, p) {
 				return
 			}
 		}
@@ -385,7 +392,7 @@ type Access struct {
 }
 
 // RequiredAccess maps an /api route to the scope an API key needs:
-//   - admin: /admin/* (including the operator's billing grants), billing checkout/policy/portal,
+//   - admin: /admin/* (including the operator's billing grants), billing checkout/caps/portal,
 //     grant writes, connector discovery (and the admin flag);
 //   - whoami and api-keys: every key (a key manages its own keys, minting only its scopes);
 //   - workspaces and invitations: read to list; admin to change a workspace's settings,
@@ -402,7 +409,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || p == "/server/reload":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
+	case p == "/billing/caps" && !read || strings.HasPrefix(p, "/billing/caps/") || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case strings.HasPrefix(p, "/grants") && p != "/grants/check" && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
@@ -416,7 +423,7 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeRead}
 	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
 		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") || strings.HasPrefix(p, "/invite-links/") ||
-		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
+		p == "/auth/me/picture" || p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
 		// Sessions (TON-118) are refused to every API key in the handler as well.
 		// The person's own account: mint a `ton login` session, create a workspace, switch,
 		// accept or decline invitations, open or accept an invite link (TON-197). A key does
@@ -682,8 +689,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 // the operations its preamble lists, on itself and its crew only (TON-140). On a jwt server or a
 // paired device the turn token is the captain's only credential, so without these a captain
 // could not run `ton bots recruit|release|update` or `ton issues delete|unlink`:
-//   - POST /bots|captains/{self}/crew: recruit a thread (the handler also needs write access to
-//     that thread: an agent's scope, so only its own crew or itself, never a stranger);
+//   - POST /bots|captains/{self}/crew: take its own crew back (the handler also needs write access
+//     to that thread: an agent's scope, so never a stranger or a thread that a person opened);
 //   - DELETE /bots|captains/{self}/crew/{crew}: release its own crew (archived, kept as crew);
 //   - PATCH /bots|captains/{self}: its own settings (`ton bots update`; the handler re-checks
 //     targets, machines, projects and routes like for its owner);

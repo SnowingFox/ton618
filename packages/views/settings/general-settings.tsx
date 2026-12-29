@@ -30,7 +30,7 @@ import {
 } from "@ton618/ui";
 import { AnswerAdsSetting } from "../ads/answer-ads-setting";
 import { getEffortLabel, HARNESS_META, HARNESS_ORDER } from "../common/format";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
 const EFFORTS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
@@ -53,143 +53,113 @@ export function GeneralSettings(): React.JSX.Element {
   const setWelcomeDismissed = useShellStore((s) => s.setWelcomeDismissed);
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="General"
-        description="Default agent harness, composer behavior, and Home preferences."
-      />
-
-      <SettingsSection title="Composer Defaults">
-        <SettingsCard>
-          <SettingsRow
-            title="Default harness"
-            description="Pre-selected coding agent for new threads."
-            control={
-              <Select
-                value={harness}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  const next = v as HarnessId;
-                  setHarness(next);
-                  updatePrefs.mutate({ defaultHarness: next });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-40">
-                  <SelectValue>{HARNESS_META[harness].label}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {HARNESS_ORDER.map((id) => (
-                    <SelectItem key={id} value={id}>
-                      {HARNESS_META[id].label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            }
-          />
-
-          <SettingsRow
-            title="Default reasoning effort"
-            description="Initial depth for models supporting stepped reasoning."
-            control={
-              <Select
-                value={effort}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  const next = v as EffortLevel;
-                  setEffort(next);
-                  updatePrefs.mutate({ defaultEffort: next });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-40">
-                  <SelectValue>{getEffortLabel(effort)}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {EFFORTS.map((e) => (
-                    <SelectItem key={e} value={e}>
-                      {getEffortLabel(e)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            }
-          />
-
-          <SettingsRow
-            title="Send message with Enter"
-            description="When enabled, Enter submits and Shift+Enter inserts a newline. Otherwise use Cmd/Ctrl+Enter."
-            control={
-              <Switch
-                checked={enterToSend}
-                onCheckedChange={(checked) => {
-                  const next = Boolean(checked);
-                  setEnterToSend(next);
-                  updatePrefs.mutate({ enterToSend: next });
-                }}
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Model picker grouping"
-            description="Group models by delivery route (Magpie, Codex plan, BYOK) or by model family."
-            control={
-              <Select
-                value={modelGrouping}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  const next = v as ModelGroupingMode;
-                  setModelGrouping(next);
-                  updatePrefs.mutate({ modelGrouping: next });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-40">
-                  <SelectValue>
-                    {modelGrouping === "route" ? "By route" : "By provider"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="route">By route</SelectItem>
-                  <SelectItem value="provider">By provider</SelectItem>
-                </SelectContent>
-              </Select>
-            }
-          />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title="Home">
-        <SettingsCard>
-          <SettingsRow
-            title="Welcome quick-start pills"
-            description="Show quick-start project and onboarding pills on the Home screen."
-            control={
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  setWelcomeDismissed(!welcomeDismissed);
-                  toast.success(
-                    welcomeDismissed
-                      ? "Restored Home welcome pills"
-                      : "Hidden Home welcome pills",
-                  );
-                }}
-              >
-                {welcomeDismissed ? "Restore pills" : "Hide pills"}
-              </Button>
-            }
-          />
-        </SettingsCard>
-      </SettingsSection>
+    <SettingsPage title="General">
+      <SettingsCard>
+        <SettingsRow
+          title="Harness"
+          description="For new threads"
+          control={
+            <Select
+              value={harness}
+              onValueChange={(v) => {
+                if (!v) return;
+                const next = v as HarnessId;
+                setHarness(next);
+                updatePrefs.mutate({ defaultHarness: next });
+              }}
+            >
+              <SelectTrigger size="sm" variant="quiet" aria-label="Harness" className="-mr-2">
+                <SelectValue>{HARNESS_META[harness].label}</SelectValue>
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                {HARNESS_ORDER.map((id) => (
+                  <SelectItem key={id} value={id}>{HARNESS_META[id].label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title="Reasoning"
+          description="How long a model thinks"
+          control={
+            <Select
+              value={effort}
+              onValueChange={(v) => {
+                if (!v) return;
+                const next = v as EffortLevel;
+                setEffort(next);
+                updatePrefs.mutate({ defaultEffort: next });
+              }}
+            >
+              <SelectTrigger size="sm" variant="quiet" aria-label="Reasoning" className="-mr-2">
+                <SelectValue>{getEffortLabel(effort)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                {EFFORTS.map((e) => (
+                  <SelectItem key={e} value={e}>{getEffortLabel(e)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title="Model list"
+          description="How the picker groups models"
+          control={
+            <Select
+              value={modelGrouping}
+              onValueChange={(v) => {
+                if (!v) return;
+                const next = v as ModelGroupingMode;
+                setModelGrouping(next);
+                updatePrefs.mutate({ modelGrouping: next });
+              }}
+            >
+              <SelectTrigger size="sm" variant="quiet" aria-label="Model list" className="-mr-2">
+                <SelectValue>{modelGrouping === "route" ? "By route" : "By provider"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectItem value="route">By route</SelectItem>
+                <SelectItem value="provider">By provider</SelectItem>
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title="Send with Enter"
+          description={enterToSend ? "Shift Enter for a new line" : "Send with ⌘ Enter"}
+          control={
+            <Switch
+              aria-label="Send with Enter"
+              checked={enterToSend}
+              onCheckedChange={(checked) => {
+                const next = Boolean(checked);
+                setEnterToSend(next);
+                updatePrefs.mutate({ enterToSend: next });
+              }}
+            />
+          }
+        />
+        <SettingsRow
+          title="Welcome suggestions"
+          description="On the start page"
+          control={
+            <Switch
+              aria-label="Welcome suggestions"
+              checked={!welcomeDismissed}
+              onCheckedChange={(checked) => setWelcomeDismissed(!checked)}
+            />
+          }
+        />
+      </SettingsCard>
 
       <AnswerAdsSetting />
 
       {platform.desktopAuth && (
         <DesktopServerConnectionSection desktopAuth={platform.desktopAuth} />
       )}
-    </div>
+    </SettingsPage>
   );
 }
 
@@ -240,19 +210,14 @@ function DesktopServerConnectionSection({
 
   return (
     <SettingsSection
-      title="Desktop Server & Magpie Relay"
-      description="Connect TON 618 Desktop to your remote workspace to relay your local Magpie gateway and subscriptions strictly for your account."
+      title="Desktop"
     >
       <SettingsCard>
         <SettingsRow
-          title="Connection mode"
-          description={
-            mode === "remote"
-              ? "Signed in to a remote TON 618 server with personal Desktop relay."
-              : "Running standalone against the local server on this computer."
-          }
+          title="Server"
+          description={mode === "remote" ? "Elsewhere, with your sign-in" : "On this computer"}
           control={
-            <SegmentedControl aria-label="Connection mode">
+            <SegmentedControl aria-label="Server">
               {(["local", "remote"] as const).map((m) => (
                 <SegmentedControlItem
                   key={m}
@@ -270,19 +235,19 @@ function DesktopServerConnectionSection({
 
         {mode === "remote" && (
           <SettingsRow
-            title="Server URL"
-            description="Remote TON 618 control plane (e.g. https://ton618.ai-skills.sh or http://127.0.0.1:8618)."
+            title="Address"
             control={
               <div className="flex items-center gap-1.5">
                 <Input
                   value={remoteUrl}
                   onChange={(e) => setRemoteUrl(e.target.value)}
                   placeholder={DEFAULT_REMOTE_URL}
-                  className="h-7 w-56 text-caption"
+                  aria-label="Address of the server"
+                  className="h-7 w-40 sm:w-56"
                 />
                 <Button variant="outline"
                   type="button"
-                  size="xs"
+                  size="sm"
                   disabled={busy}
                   onClick={() => void applyConnection("remote", remoteUrl)}
                 >
@@ -295,13 +260,12 @@ function DesktopServerConnectionSection({
 
         {mode === "local" && conn?.mode === "remote" && (
           <SettingsRow
-            title="Switch back to local"
-            description="Disconnect from the remote server and return to your local server."
+            title="Back to this computer"
             control={
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={busy}
                 onClick={() => void applyConnection("local")}
               >
@@ -313,13 +277,13 @@ function DesktopServerConnectionSection({
 
         {conn?.mode === "remote" && (
           <SettingsRow
-            title="Desktop Magpie relay"
+            title="Magpie relay"
             description={
               conn.signedIn
                 ? conn.relayOnline
-                  ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your Cloud sandboxes.`
-                  : "Signed in; enroll or reconnect to relay your local Magpie."
-                : "Sign in in your browser to link this Desktop app."
+                  ? "Your sandboxes use this computer's Magpie"
+                  : "Not connected"
+                : "Sign in first"
             }
             control={
               <div className="flex items-center gap-1.5">
@@ -328,7 +292,7 @@ function DesktopServerConnectionSection({
                     <Button
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
@@ -350,7 +314,7 @@ function DesktopServerConnectionSection({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="xs"
+                      size="sm"
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
@@ -363,7 +327,7 @@ function DesktopServerConnectionSection({
                           if (res && !res.revoked) {
                             // Signed out here, but the server did not confirm the session ended.
                             toast.warning("Signed out on this computer", {
-                              description: `${res.error ?? "The session may still be active."} End it in Settings → Account.`,
+                              description: `${res.error ?? "The session may still be active."} End it in Settings → Profile.`,
                             });
                           } else {
                             toast.success("Signed out of Desktop");
@@ -379,7 +343,7 @@ function DesktopServerConnectionSection({
                 ) : (
                   <Button variant="outline"
                     type="button"
-                    size="xs"
+                    size="sm"
                     disabled={busy}
                     onClick={() => void desktopAuth.startBrowserSignIn()}
                   >

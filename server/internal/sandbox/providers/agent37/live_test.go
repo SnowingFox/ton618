@@ -2,6 +2,7 @@ package agent37
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestLiveAgent37(t *testing.T) {
 			if info, err := d.Info(ctx, meta, c.Ref); err != nil || info.State != sandbox.ProviderGone {
 				t.Errorf("after the deletion: %+v %v", info, err)
 			}
-			if list, err := d.List(ctx, meta, scope); err != nil || len(list) != 0 {
+			if list, err := d.List(ctx, meta, scope); err != nil || len(list) != 0 { // the one from the snapshot is deleted before
 				t.Errorf("left over: %+v %v", list, err)
 			}
 			step("delete, gone, not listed")
@@ -91,4 +92,47 @@ func TestLiveAgent37(t *testing.T) {
 		t.Errorf("after the wake: %q", got)
 	}
 	step("files and program are there")
+	sh("", "mkdir -p web && head -c 20000000 /dev/urandom > web/big")
+	name := d.SnapshotRefFor("ton618-test-" + scope[len(scope)-8:] + ":main")
+	t.Cleanup(func() {
+		if err := d.DeleteSnapshot(ctx, meta, name); err != nil {
+			t.Errorf("NOT DELETED %s: %v", name, err)
+		}
+		if _, err := d.template(ctx, meta, "check", name); !errors.Is(err, sandbox.ErrNotFound) {
+			t.Errorf("after the deletion: %v", err)
+		}
+	})
+	snap, _, err := d.CreateSnapshot(ctx, meta, c, sandbox.SnapshotSpec{Name: name, Description: "ton618 live test"})
+	if err != nil || snap.Ref != name || snap.SizeBytes < 20000000 {
+		t.Fatalf("snapshot: %+v %v", snap, err)
+	}
+	step(fmt.Sprintf("snapshot, %d MB", snap.SizeBytes>>20))
+	start := func(size sandbox.Size, ref string) (sandbox.Conn, error) {
+		n, _, _, err := d.Create(ctx, meta, sandbox.CreateSpec{Key: sandbox.NewSandboxID() + "-1", Size: size, FromSnapshot: ref, Metadata: map[string]string{"ton618.scope": scope, "ton618.thread": ""}})
+		if n.Ref != "" {
+			t.Cleanup(func() {
+				if _, err := d.Kill(ctx, meta, permitOn(n.Ref)); err != nil {
+					t.Errorf("NOT DELETED %s: %v", n.Ref, err)
+				}
+			})
+		}
+		return n, err
+	}
+	less := small
+	less.DiskMB = 6144
+	if _, err := start(less, name); !errors.Is(err, sandbox.ErrSnapshot) {
+		t.Errorf("a smaller disk: %v", err)
+	}
+	if _, err := start(small, name+"-none"); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("a snapshot that isn't there: %v", err)
+	}
+	first := c
+	defer func() { c = first }() // for the cleanup above
+	if c, err = start(small, name); err != nil {
+		t.Fatalf("from the snapshot: %v", err)
+	}
+	if got := sh("", `cat f.txt ~/h.txt; wc -c < web/big; pgrep -x sleep | wc -l; echo "$AGENT37_MANAGED_TOKEN"`); strings.Join(strings.Fields(got), " ") != "kept home 20000000 0 off" {
+		t.Errorf("in the one from the snapshot: %q", got)
+	}
+	step("started from it, files are there")
 }

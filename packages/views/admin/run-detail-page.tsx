@@ -14,6 +14,7 @@ import {
   SeverityDot,
   type AdminColumn,
 } from "./admin-shared";
+import { MachineLink, useAdminLinks } from "./run-links";
 import { eventMessage } from "./overview-page";
 import { layoutWaterfall, type WaterfallRow } from "./trace-layout";
 
@@ -211,6 +212,7 @@ const EVENT_COLUMNS: AdminColumn<TelemetryEvent>[] = [
 
 export function AdminRunDetailPage(): React.JSX.Element {
   const { turnId = "" } = useParams<{ turnId: string }>();
+  const { runs } = useAdminLinks();
   const query = useAdminTrace(turnId);
   const trace = query.data;
   const layout = React.useMemo(() => layoutWaterfall(trace?.spans ?? []), [trace?.spans]);
@@ -222,7 +224,7 @@ export function AdminRunDetailPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
         <AppLink
-          to="/admin/runs"
+          to={runs}
           className="inline-flex w-fit items-center gap-1 text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
         >
           <ArrowLeft className="size-3.5" />
@@ -257,9 +259,9 @@ export function AdminRunDetailPage(): React.JSX.Element {
                 {machineId && (
                   <>
                     <span>·</span>
-                    <CellLink to={`/admin/machines/${machineId}`}>
+                    <MachineLink id={machineId}>
                       Machine <IdText id={machineId} />
-                    </CellLink>
+                    </MachineLink>
                   </>
                 )}
                 {trace?.traceId && (

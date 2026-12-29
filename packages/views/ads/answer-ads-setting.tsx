@@ -18,7 +18,6 @@ function AnswerAdsSection(): React.JSX.Element {
       <SettingsCard>
         <SettingsRow
           title="Ads above the message box"
-          description="Off hides every ad on this site, sample ads too, on all your devices."
           control={
             saved !== undefined ? (
               <Switch
@@ -31,7 +30,7 @@ function AnswerAdsSection(): React.JSX.Element {
                 }}
               />
             ) : prefs.isError ? (
-              <Button type="button" variant="outline" size="xs" onClick={() => void prefs.refetch()}>
+              <Button type="button" variant="outline" size="sm" onClick={() => void prefs.refetch()}>
                 Retry
               </Button>
             ) : (

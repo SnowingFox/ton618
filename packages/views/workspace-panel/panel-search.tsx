@@ -75,7 +75,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
   return (
     <>
       <div className="relative flex h-9 items-center text-muted-foreground-2">
-        <Search aria-hidden strokeWidth={1.75} className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
+        <Search aria-hidden strokeWidth={1.6} className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
         <Input
           ref={input}
           role="combobox"
@@ -88,7 +88,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
           placeholder={placeholder}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          className="h-9 rounded-[8px] border-[0.5px] border-border-2 bg-card/70 pr-8 pl-8 text-[13px] font-normal text-foreground shadow-none placeholder:text-muted-foreground-2 focus-visible:border-border-2 focus-visible:ring-0 focus-visible:shadow-none max-sm:text-base"
+          className="h-9 rounded-[8px] border-[0.5px] border-border-2 bg-card/70 pr-8 pl-8 text-[12.5px] font-normal text-foreground shadow-none placeholder:text-muted-foreground-2 focus-visible:border-border-2 focus-visible:ring-0 focus-visible:shadow-none max-sm:text-base"
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === "Escape" && searching) {
@@ -108,7 +108,7 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
         />
         {searching ? (
           <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={clear} className="absolute right-1.5 text-muted-foreground-2 hover:text-foreground">
-            <X className="size-3.5" strokeWidth={1.75} />
+            <X className="size-3.5" strokeWidth={1.6} />
           </Button>
         ) : (
           <kbd className="pointer-events-none absolute right-2.5 grid size-[18px] place-items-center rounded-[4px] bg-secondary text-[11px] font-medium text-muted-foreground-2">/</kbd>
@@ -127,13 +127,13 @@ export function PanelSearch({ threadId, autoFocus, views, prs, scope, onScope, c
                 tabIndex={-1}
                 aria-selected={active === item}
                 className={cn(
-                  "flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover",
+                  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] font-normal text-foreground transition-colors duration-100 hover:bg-row-hover",
                   active === item && "bg-secondary",
                 )}
                 onPointerMove={() => cursor.setActive(i)}
                 onClick={() => choose(item)}
               >
-                <Icon aria-hidden strokeWidth={1.75} className="size-[15px] shrink-0 text-muted-foreground-2" />
+                <Icon aria-hidden strokeWidth={1.6} className="size-[15px] shrink-0 text-muted-foreground-2" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
                 <span className="max-w-1/3 truncate text-micro text-muted-foreground-3">{item.detail}</span>
               </Pressable>

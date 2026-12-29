@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"math"
 	"strings"
 )
 
@@ -43,8 +44,20 @@ func (c Config) BillingInstantTopUpError() error {
 }
 
 // BillingOperatorUserID is the operator's user id (TON618_OFFICIAL_OWNER_USER_ID): the only
-// signed-in user who may grant credits or plans by hand or allow overdraft in jwt mode. Empty
+// signed-in user who may grant credits or plans by hand in jwt mode. Empty
 // means nobody may.
 func (c Config) BillingOperatorUserID() string {
 	return strings.TrimSpace(c.OfficialGateway.OwnerUserID)
+}
+
+// DefaultBillingFloorUSD is how far below zero a balance may go while a turn that began with credits finishes.
+const DefaultBillingFloorUSD = -10.0
+
+// BillingFloorUSD reads TON618_BILLING_FLOOR_USD, an amount at or below zero. At the floor a running turn stops at its next
+// model call. A value above zero, or one that is no number, is the default.
+func BillingFloorUSD() float64 {
+	if v := envFloat("TON618_BILLING_FLOOR_USD", DefaultBillingFloorUSD); v <= 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
+		return v
+	}
+	return DefaultBillingFloorUSD
 }

@@ -164,6 +164,16 @@ export function asArray<T>(value: unknown): T[] {
   return [];
 }
 
+const PICTURE_ADDRESS_RE = /"(\/api\/pictures\/[0-9a-f]{32}\.(?:png|jpg))"/g;
+
+/**
+ * The server names pictures of people and organizations by a path of its own (TON-622). The desktop app runs from the disk,
+ * so there they need the whole address. Text that somebody wrote can't match: a quote in it is escaped.
+ */
+export function withPictureAddresses(json: string, baseUrl: string): string {
+  return baseUrl && json.includes("/api/pictures/") ? json.replace(PICTURE_ADDRESS_RE, (_, path: string) => `"${baseUrl}${path}"`) : json;
+}
+
 export class Ton618ApiTransport {
   readonly baseUrl: string;
   /** @internal */
@@ -367,7 +377,7 @@ export class Ton618ApiTransport {
       return undefined as T;
     }
     try {
-      return JSON.parse(text) as T;
+      return JSON.parse(withPictureAddresses(text, this.baseUrl)) as T;
     } catch {
       // A 2xx that isn't JSON (an HTML fallback page behind a proxy) used to escape as a raw
       // SyntaxError, past every `instanceof Ton618ApiError` handler (TON-38).

@@ -15,7 +15,6 @@ import {
   useUpdaterStore,
 } from "@ton618/core";
 import {
-  Badge,
   Button,
   SettingsCard,
   SettingsRow,
@@ -24,7 +23,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
 export function UpdatesSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -98,34 +97,22 @@ export function UpdatesSettings(): React.JSX.Element {
       : undefined;
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="Updates"
-        description="Check for new TON 618 releases and control automatic background updates."
-      />
-
-      <SettingsSection title="Application Updates">
+    <SettingsPage title="Updates">
         <SettingsCard>
           <SettingsRow
-            title="Current version"
+            title="Version"
             description={
               showServerVersionSeparately
-                ? `Connected ton618-server is running v${serverVersion}.`
-                : platform.isDesktop
-                  ? canInstall
-                    ? "Packaged Electron desktop build."
-                    : "Development desktop build (checks GitHub Releases only)."
-                  : "Web client connected to ton618-server."
+                ? `The server runs v${serverVersion}`
+                : undefined
             }
             control={
               <div className="flex items-center gap-2">
-                <Badge variant="outline" className="font-mono">
-                  v{appVersion}
-                </Badge>
+                <span className="text-label text-muted-foreground-1 tabular-nums">v{appVersion}</span>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onClick={() =>
                     void platform.openExternal(getReleaseNotesUrl())
                   }
@@ -139,11 +126,7 @@ export function UpdatesSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Automatic updates"
-            description={
-              canInstall
-                ? "Automatically check for and download updates in the background, then install on next restart."
-                : "Automatically check for new TON 618 releases on startup and every hour."
-            }
+            description={canInstall ? "Installed at the next restart" : "Looks once an hour"}
             control={
               <Switch
                 checked={preferences.automaticUpdates}
@@ -158,14 +141,8 @@ export function UpdatesSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Check for updates"
-            description={
+            description={status.state === "idle" || status.state === "checking" ? undefined :
               <div className="flex flex-col gap-2">
-                <span>
-                  {preferences.automaticUpdates
-                    ? "Updates are checked automatically shortly after launch and once per hour."
-                    : "Automatic checks are paused. Run a manual check anytime."}
-                </span>
-
                 {status.state === "not-available" && (
                   <p className="inline-flex items-center gap-1.5 text-caption text-foreground">
                     <Check className="size-3.5 shrink-0 text-success" />
@@ -186,13 +163,15 @@ export function UpdatesSettings(): React.JSX.Element {
                         ? `Version v${status.version} is available.`
                         : `Version v${status.version} is available and downloading…`}
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => void platform.openExternal(releaseUrl)}
-                      className="cursor-pointer underline underline-offset-2 text-muted-foreground-1 hover:text-foreground"
+                      className="h-auto p-0 md:p-0"
                     >
                       Release notes
-                    </button>
+                    </Button>
                   </div>
                 )}
 
@@ -229,13 +208,15 @@ export function UpdatesSettings(): React.JSX.Element {
                         ? `Restarting to install v${status.version}…`
                         : `Version v${status.version} is ready to install.`}
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => void platform.openExternal(releaseUrl)}
-                      className="cursor-pointer underline underline-offset-2 text-muted-foreground-1 hover:text-foreground"
+                      className="h-auto p-0 md:p-0"
                     >
                       Release notes
-                    </button>
+                    </Button>
                   </div>
                 )}
 
@@ -320,7 +301,6 @@ export function UpdatesSettings(): React.JSX.Element {
             }
           />
         </SettingsCard>
-      </SettingsSection>
 
       {releaseNotes && releaseNotesVersion && (
         <SettingsSection
@@ -332,7 +312,7 @@ export function UpdatesSettings(): React.JSX.Element {
               size="xs"
               onClick={() => void platform.openExternal(releaseUrl)}
             >
-              <span>Full release notes</span>
+              <span>All of them</span>
               <ArrowUpRight className="size-3" />
             </Button>
           }
@@ -344,6 +324,6 @@ export function UpdatesSettings(): React.JSX.Element {
           </SettingsCard>
         </SettingsSection>
       )}
-    </div>
+    </SettingsPage>
   );
 }

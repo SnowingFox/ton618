@@ -5,6 +5,7 @@ import { createTurnHoldApi } from "./turn-hold";
 import { createSandboxPreviewsApi } from "./previews";
 import { Ton618ApiError, Ton618ApiTransport } from "./client-transport";
 import { authWorkspaceClientMethods, type AuthWorkspaceClientMethods } from "./client-auth-workspaces";
+import { billingLimitsClientMethods, type BillingLimitsClientMethods } from "./client-billing-limits";
 import { billingAdminClientMethods, type BillingAdminClientMethods } from "./client-billing-admin";
 import { captainClientMethods, type CaptainClientMethods } from "./client-captains";
 import { cloudClientMethods, type CloudClientMethods } from "./client-cloud";
@@ -182,6 +183,7 @@ export interface Ton618ApiClient
     CloudClientMethods,
     DriveClientMethods,
     BillingAdminClientMethods,
+    BillingLimitsClientMethods,
     ConnectorClientMethods {}
 
 Object.assign(
@@ -198,5 +200,6 @@ Object.assign(
   cloudClientMethods,
   driveClientMethods,
   billingAdminClientMethods,
+  billingLimitsClientMethods,
   connectorClientMethods,
 );

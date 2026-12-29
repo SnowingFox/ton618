@@ -106,6 +106,24 @@ export {
   type SideTabId,
 };
 
+import {
+  documentTabId,
+  type BrowserTabId,
+  type DocumentKind,
+  type DocumentTabId,
+} from "./document-tab-ids";
+import {
+  keepTabState,
+  moveDocumentsState,
+  moveTabState,
+  openDocumentTabState,
+  placeTabState,
+  rememberClosedState,
+  reopenTabState,
+  syncBrowserTabsState,
+  type OpenDocumentOptions,
+} from "./panel-tab-moves";
+
 export type WorkspacePanelTab = (typeof WORKSPACE_PANEL_TABS)[number];
 
 export type WorkspacePanelTabId =
@@ -115,7 +133,9 @@ export type WorkspacePanelTabId =
   | FlowTabId
   | ShellTabId
   | DesktopTabId
-  | PreviewTabId;
+  | PreviewTabId
+  | DocumentTabId
+  | BrowserTabId;
 
 import {
   DEFAULT_WORKSPACE_PANEL_CAPTAIN,
@@ -141,9 +161,15 @@ export interface WorkspacePanelThreadState {
   openTabs: WorkspacePanelTabId[];
   activeSubagentTaskId?: string | null;
   focusedIssueId?: string | null;
-  focusedBotFilePath?: string | null;
+  /** A folder that the Drive tab, or Files, should show next. */
   focusedDrivePath?: string | null;
   focusedWorkspaceDir?: string | null;
+  /** The tab that the next document replaces, until somebody keeps it (TON-623). */
+  previewTab?: WorkspacePanelTabId | null;
+  /** Documents opened lately, newest first. */
+  recentDocuments?: readonly DocumentTabId[];
+  /** Tabs that can come back, the last one last. Never saved. */
+  closedTabs?: readonly { tab: WorkspacePanelTabId; at: number }[];
   /** Set for bot pages: all their tabs are saved, of other threads only the thread tabs. */
   isBot?: boolean;
   /** Tabs opened from a link to a thread, newest first; the saved ones are limited (TON-219). */
@@ -165,13 +191,7 @@ export function openWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  const hasTab = prev.openTabs.includes(tab);
-  if (hasTab && prev.activeTab === tab) return prev;
-  return {
-    ...prev,
-    activeTab: tab,
-    openTabs: hasTab ? prev.openTabs : [...prev.openTabs, tab],
-  };
+  return placeTabState(prev, tab);
 }
 
 export function setActiveWorkspacePanelTabState(
@@ -206,15 +226,15 @@ export function closeWorkspacePanelTabState(
     const fallbackIdx = Math.max(0, Math.min(idx - 1, nextTabs.length - 1));
     nextActive = nextTabs[fallbackIdx] ?? "overview";
   }
-  return {
+  const next: WorkspacePanelThreadState = {
     ...prev,
     openTabs: nextTabs,
     activeTab: nextActive,
     ...(tab === "subagent" ? { activeSubagentTaskId: null } : {}),
     ...(tab === "issues" ? { focusedIssueId: null } : {}),
-    ...(tab === "files" ? { focusedBotFilePath: null } : {}),
     ...(tab === "drive" ? { focusedDrivePath: null } : {}),
   };
+  return rememberClosedState(prev, next, tab);
 }
 
 /**
@@ -327,7 +347,7 @@ export function openSideTabState(
 export function openThreadTabState(prev: WorkspacePanelThreadState, openThreadId: string): WorkspacePanelThreadState {
   if (!openThreadId.trim()) return prev;
   const tab = sideTabId(openThreadId);
-  const rest = prev.openTabs.filter((t) => t !== tab);
+  const rest = prev.openTabs.filter((t) => t !== tab && (t !== "new" || prev.activeTab !== "new"));
   rest.splice(rest.indexOf("overview") + 1, 0, tab);
   return {
     ...prev,
@@ -495,48 +515,14 @@ export function setFocusedIssueState(
   return { ...prev, focusedIssueId: clean };
 }
 
-export function openBotFilePanelState(
+/** Opens Drive on a folder, or Files on one of the thread's own folder. */
+export function openFolderState(
   prev: WorkspacePanelThreadState,
-  path: string | null,
+  root: "files" | "drive",
+  path: string,
 ): WorkspacePanelThreadState {
-  const clean = path?.trim().replace(/\\/g, "/").replace(/^\.\/+/, "") || null;
-  const next = openWorkspacePanelTabState(prev, "files");
-  if (next === prev && prev.focusedBotFilePath === clean) return prev;
-  return {
-    ...next,
-    focusedBotFilePath: clean,
-  };
-}
-
-export function setFocusedBotFileState(
-  prev: WorkspacePanelThreadState,
-  path: string | null,
-): WorkspacePanelThreadState {
-  const clean = path?.trim().replace(/\\/g, "/").replace(/^\.\/+/, "") || null;
-  if (prev.focusedBotFilePath === clean) return prev;
-  return { ...prev, focusedBotFilePath: clean };
-}
-
-export function openDriveFilePanelState(
-  prev: WorkspacePanelThreadState,
-  path: string | null,
-): WorkspacePanelThreadState {
-  const clean = path?.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || null;
-  const next = openWorkspacePanelTabState(prev, "drive");
-  if (next === prev && prev.focusedDrivePath === clean) return prev;
-  return {
-    ...next,
-    focusedDrivePath: clean,
-  };
-}
-
-export function setFocusedDrivePathState(
-  prev: WorkspacePanelThreadState,
-  path: string | null,
-): WorkspacePanelThreadState {
-  const clean = path?.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || null;
-  if (prev.focusedDrivePath === clean) return prev;
-  return { ...prev, focusedDrivePath: clean };
+  const clean = path.trim().replace(/\\/g, "/").replace(/^(?:\.?\/+)+|\/+$/g, "") || null;
+  return { ...placeTabState(prev, root), [root === "drive" ? "focusedDrivePath" : "focusedWorkspaceDir"]: clean };
 }
 
 export function openSubagentPanelState(
@@ -550,15 +536,6 @@ export function openSubagentPanelState(
     ...next,
     activeSubagentTaskId: clean,
   };
-}
-
-export function setFocusedWorkspaceDirState(
-  prev: WorkspacePanelThreadState,
-  dir: string | null,
-): WorkspacePanelThreadState {
-  const clean = dir?.trim() || null;
-  if (prev.focusedWorkspaceDir === clean) return prev;
-  return { ...prev, focusedWorkspaceDir: clean };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -669,34 +646,20 @@ export interface WorkspacePanelStore {
     issueIdOrCode: string | null,
     defaults?: WorkspacePanelDefaults,
   ) => void;
-  openBotFile: (
-    threadId: string,
-    path: string | null,
-    defaults?: WorkspacePanelDefaults,
-  ) => void;
-  setFocusedBotFile: (
-    threadId: string,
-    path: string | null,
-    defaults?: WorkspacePanelDefaults,
-  ) => void;
-  openDriveFile: (
-    threadId: string,
-    path: string | null,
-    defaults?: WorkspacePanelDefaults,
-  ) => void;
-  setFocusedDrivePath: (
-    threadId: string,
-    path: string | null,
-    defaults?: WorkspacePanelDefaults,
-  ) => void;
+  /** Opens a file, its changes or a Drive or home file in a tab of its own (TON-623). */
+  openDocument: (threadId: string, kind: DocumentKind, path: string, options?: OpenDocumentOptions, defaults?: WorkspacePanelDefaults) => void;
+  openFolder: (threadId: string, root: "files" | "drive", path: string, defaults?: WorkspacePanelDefaults) => void;
+  /** The tab took the folder it was asked to show. */
+  folderShown: (threadId: string, root: "files" | "drive") => void;
+  /** Files that were renamed, moved, deleted or refused; see `moveDocumentsState`. */
+  moveDocuments: (threadId: string, kind: DocumentKind, from: string, to: string | null) => void;
+  keepTab: (threadId: string, tab: WorkspacePanelTabId) => void;
+  moveTab: (threadId: string, tab: WorkspacePanelTabId, over: WorkspacePanelTabId, defaults?: WorkspacePanelDefaults) => void;
+  reopenTab: (threadId: string) => void;
+  syncBrowserTabs: (threadId: string, live: readonly BrowserTabId[], defaults?: WorkspacePanelDefaults) => void;
   openSubagent: (
     threadId: string,
     taskId: string | null,
-    defaults?: WorkspacePanelDefaults,
-  ) => void;
-  setFocusedWorkspaceDir: (
-    threadId: string,
-    dir: string | null,
     defaults?: WorkspacePanelDefaults,
   ) => void;
   resetThread: (threadId: string) => void;
@@ -796,18 +759,27 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => closeDesktopTabState(cur, sandboxId, defaults), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
-        openBotFile: (threadId, path, defaults) =>
-          updateThread(threadId, (cur) => openBotFilePanelState(cur, path), defaults),
-        setFocusedBotFile: (threadId, path, defaults) =>
-          updateThread(threadId, (cur) => setFocusedBotFileState(cur, path), defaults),
-        openDriveFile: (threadId, path, defaults) =>
-          updateThread(threadId, (cur) => openDriveFilePanelState(cur, path), defaults),
-        setFocusedDrivePath: (threadId, path, defaults) =>
-          updateThread(threadId, (cur) => setFocusedDrivePathState(cur, path), defaults),
+        openDocument: (threadId, kind, path, options, defaults) => {
+          const tab = documentTabId(kind, path);
+          if (tab) updateThread(threadId, (cur) => openDocumentTabState(cur, tab, options), defaults);
+        },
+        openFolder: (threadId, root, path, defaults) =>
+          updateThread(threadId, (cur) => openFolderState(cur, root, path), defaults),
+        folderShown: (threadId, root) =>
+          updateThread(threadId, (cur) => {
+            const field = root === "drive" ? "focusedDrivePath" : "focusedWorkspaceDir";
+            return cur[field] ? { ...cur, [field]: null } : cur;
+          }),
+        moveDocuments: (threadId, kind, from, to) =>
+          updateThread(threadId, (cur) => moveDocumentsState(cur, kind, from, to)),
+        keepTab: (threadId, tab) => updateThread(threadId, (cur) => keepTabState(cur, tab)),
+        moveTab: (threadId, tab, over, defaults) =>
+          updateThread(threadId, (cur) => moveTabState(cur, tab, over), defaults),
+        reopenTab: (threadId) => updateThread(threadId, reopenTabState),
+        syncBrowserTabs: (threadId, live, defaults) =>
+          updateThread(threadId, (cur) => syncBrowserTabsState(cur, live), defaults),
         openSubagent: (threadId, taskId, defaults) =>
           updateThread(threadId, (cur) => openSubagentPanelState(cur, taskId), defaults),
-        setFocusedWorkspaceDir: (threadId, dir, defaults) =>
-          updateThread(threadId, (cur) => setFocusedWorkspaceDirState(cur, dir), defaults),
         resetThread: (threadId) => {
           const byThread = get().byThread;
           if (!threadId || !(threadId in byThread)) return;

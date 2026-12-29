@@ -15,7 +15,6 @@ import {
   deriveWorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
 import {
-  hasActiveCrewInChat,
   messageOrigin,
   resolveChatPerson,
   stripConnectorMetadata,
@@ -58,7 +57,7 @@ import { useTurnRetry } from "./use-turn-retry";
 import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
 import { segmentContent } from "./chat-segment-content";
-import { ShownTextsContext } from "./chat-trace-steps";
+import { ShownTextsContext, TurnSubagentsContext } from "./chat-trace-steps";
 import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
@@ -396,9 +395,6 @@ export const TurnView = React.memo(function TurnView({
     hasPreStreamStatus: hasSetupPreStream || hasRetryingPreStream,
     canRetry,
   });
-  const chatFolded = Boolean(
-    room && isSettled && turn.status === "completed" && chatHasAnswer,
-  );
   const chatMeta = deriveWorkstreamTurnMeta({
     room,
     turn,
@@ -407,7 +403,6 @@ export const TurnView = React.memo(function TurnView({
     machineWaking,
     retrying: Boolean(retrying) || chatReconnecting,
     hasAnyErrorBlock,
-    hasActiveCrew: hasActiveCrewInChat(room, segments),
   });
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
@@ -421,7 +416,7 @@ export const TurnView = React.memo(function TurnView({
   const hasTurnLevelFailure = turn.status === "failed" && !hasAnyErrorBlock;
 
   const contents = segments.map((seg, i) =>
-    segmentContent(seg, i, segments.length, { room, chatFolded, tailWaiting, chatMeta, hasSetupPreStream, hasRetryingPreStream, hasTurnLevelFailure, cancelledNote, canRetry }),
+    segmentContent(seg, i, segments.length, { room, tailWaiting, chatMeta, hasSetupPreStream, hasRetryingPreStream, hasTurnLevelFailure, cancelledNote, canRetry }),
   );
   const places = room
     ? chatTurnPlaces({
@@ -496,7 +491,6 @@ export const TurnView = React.memo(function TurnView({
       tailWaiting={tailWaiting}
       room={room}
       chatSender={chatSender}
-      chatFolded={chatFolded}
       silentChatTurn={silentChatTurn}
       chatMeta={chatMeta}
       settledAbnormally={settledAbnormally}
@@ -565,6 +559,8 @@ export const TurnView = React.memo(function TurnView({
   );
   return (
     <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : cn("gap-2.5", rowPadding(messageRow.place)))}>
+      {/* Inside the article, which a turn that goes quiet keeps. Around the person's message too: without an answer the trace opens there. */}
+      <TurnSubagentsContext.Provider value={partition.subagentTasks}>
       {room && <EarlierUpdates updates={places?.prompt?.updates} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
@@ -585,6 +581,6 @@ export const TurnView = React.memo(function TurnView({
       )}
       {/* A turn without a row of its own stands for its neighbours */}
       {places && <ChatRowsPublisher turnId={turn.id} head={places.head} tail={places.tail} above={places.tail ? undefined : prevTurnId} below={places.head ? undefined : nextTurnId} keptFirst={places.head ? places.keptFirst : places.keptLast} keptLast={places.keptLast} />}
-    </TurnArticle>
+    </TurnSubagentsContext.Provider></TurnArticle>
   );
 });

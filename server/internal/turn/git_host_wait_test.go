@@ -44,6 +44,9 @@ var (
 
 const waitingLine = "Waiting for github.com to answer"
 
+// waitBilling is the billing of the next newGitWaitEnv (nil = none).
+var waitBilling sandbox.Billing
+
 func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutate ...func(*sandbox.Config)) *gitWaitEnv {
 	t.Helper()
 	remote := bareRemote(t)
@@ -71,7 +74,7 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutat
 	for _, fn := range mutate {
 		fn(&cfg)
 	}
-	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Scope: "wait-test",
+	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Billing: waitBilling, Scope: "wait-test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != id {
 				return nil, errors.New("not this test's service")
@@ -167,7 +170,7 @@ func (e *gitWaitEnv) waits() { e.t.Helper(); e.waitsFor(waitingLine) }
 
 func (e *gitWaitEnv) waitsFor(line string) {
 	e.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(startLimit); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if e.line() == line {
 			return
 		}
@@ -178,7 +181,7 @@ func (e *gitWaitEnv) waitsFor(line string) {
 // ends returns the turn once it is over, with what the thread shows then.
 func (e *gitWaitEnv) ends(c *turn.Coordinator, id string) (protocol.TurnRecord, *protocol.ThreadCheckoutStatus) {
 	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), startLimit)
 	defer cancel()
 	if err := c.WaitThreadIdle(ctx, e.th.ID); err != nil {
 		e.t.Fatal(err)
@@ -375,7 +378,7 @@ func TestAMessageBeforeTheFirstQuestion(t *testing.T) {
 	tr := e.start(c)
 	select {
 	case <-s.reached:
-	case <-time.After(5 * time.Second):
+	case <-time.After(startLimit):
 		t.Fatal("the turn doesn't look at its project")
 	}
 	if len(e.persons()) != 0 {

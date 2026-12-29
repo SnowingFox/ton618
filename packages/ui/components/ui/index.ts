@@ -187,6 +187,9 @@ export {
   SettingsCard,
   CARD_CLASS,
   SettingsRow,
+  SettingsLookProvider,
+  useSettingsLook,
+  type SettingsLook,
   type SettingsSectionProps,
   type SettingsRowProps,
 } from "./settings-card"
@@ -206,3 +209,4 @@ export {
   type SideSheetPresentation,
 } from "./side-sheet"
 export { PropertyChip, MetaLine, PROPERTY_CHIP, PROPERTY_CHIP_STATIC, SEGMENT_CHIP, FIELD_CHIP } from "./property-chip"
+export { Checkbox } from "./checkbox"

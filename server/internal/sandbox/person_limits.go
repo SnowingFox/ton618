@@ -36,6 +36,9 @@ func (s *Service) isOwner(userID string) bool {
 func (s *Service) limitsFor(userID string) db.CloudLimits {
 	l := db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, ServiceKept: s.cfg.MaxKeptService,
 		PersonRunning: s.cfg.Person.Running, PersonMemoryMB: s.cfg.Person.MemoryMB, PersonKept: s.cfg.MaxKeptPerson}
+	if s.plans() != nil { // the memory of the plan instead (limitsIn). How many are kept stays limited
+		l.WorkspaceRunning, l.PersonRunning, l.PersonMemoryMB = 0, 0, 0
+	}
 	if s.isOwner(userID) {
 		if l.PersonRunning > 0 {
 			l.PersonRunning = max(l.PersonRunning, s.cfg.Person.OwnerRunning)
@@ -94,7 +97,7 @@ func (s *Service) balanceFor(ctx context.Context, e *svcEntry, userID string) bo
 // keptDays is for how many days the balance has to pay for the disks that are there when nothing new starts any more.
 const keptDays = 3
 
-// balanceStop is the setting, or what the kept disks cost in keptDays when that is more.
+// balanceStop is the setting, or what the kept disks and the snapshots cost in keptDays when that is more.
 func (s *Service) balanceStop(ctx context.Context, e *svcEntry, b Balance) float64 {
 	stop := s.cfg.Person.BalanceStop
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
@@ -108,7 +111,11 @@ func (s *Service) balanceStop(ctx context.Context, e *svcEntry, b Balance) float
 			diskMB += r.DiskMB
 		}
 	}
-	return max(stop, float64(diskMB)/1024*b.DiskGBDayUSD*keptDays)
+	_, snapshots, err := s.db.CloudSnapshotStorage(ctx, e.row.ID)
+	if err != nil {
+		s.logf("cloud: what the snapshots cost: %v", err)
+	}
+	return max(stop, (float64(diskMB)/1024+float64(snapshots)/(1<<30))*b.DiskGBDayUSD*keptDays)
 }
 
 func (s *Service) watchBalance(ctx context.Context, e *svcEntry) { _, _, _, _ = s.readBalance(ctx, e) }

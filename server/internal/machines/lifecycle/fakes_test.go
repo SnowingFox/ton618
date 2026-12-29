@@ -686,7 +686,7 @@ func (b *fakeBilling) AdmitMachine(_ context.Context, _, size string, _ int) bil
 	}
 	return billing.Admission{Allowed: true}
 }
-func (b *fakeBilling) AdmitModel(context.Context, string) billing.Admission {
+func (b *fakeBilling) AdmitModel(context.Context, string, string, string) billing.Admission {
 	return billing.Admission{Allowed: true}
 }
 func (b *fakeBilling) setAdmit(f func(string) billing.Admission) {

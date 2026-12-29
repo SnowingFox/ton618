@@ -409,7 +409,7 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 	var st integrationState
 	if state == "" || err != nil || !ok || json.Unmarshal(raw, &st) != nil || st.WorkspaceID == "" || st.UserID == "" {
 		writeCalmPage(w, http.StatusBadRequest, "This GitHub link expired",
-			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Account → Integrations → GitHub in TON 618.")
+			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in TON 618.")
 		return
 	}
 	uid := s.browserUserID(r)
@@ -421,13 +421,13 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 			return
 		}
 		writeCalmPage(w, http.StatusUnauthorized, "Sign in to TON 618 in this browser",
-			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Account → Integrations → GitHub.")
+			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Integrations → GitHub.")
 		return
 	}
 	if uid != st.UserID {
 		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_handoff", "denied", map[string]any{"reason": "different user", "browserUser": uid})
 		writeCalmPage(w, http.StatusForbidden, "This GitHub link belongs to someone else",
-			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Account → Integrations → GitHub while signed in as yourself.")
+			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
 		return
 	}
 	target, err := s.integrationGitHubURL(ctx, state, st)
@@ -706,11 +706,11 @@ func githubErrorMessage(err error) string {
 	case errors.Is(err, githubapp.ErrOutcomeUnknown):
 		return "GitHub didn't say whether this worked. Look at the pull request on GitHub before you try again"
 	case errors.Is(err, githubapp.ErrReauthorize):
-		return "GitHub ended this connection. Reconnect it: Settings → Account → Integrations → GitHub"
+		return "GitHub ended this connection. Reconnect it: Settings → Integrations → GitHub"
 	case errors.Is(err, githubapp.ErrRepoUnreachable):
-		return "The connected GitHub account can't use this repository any more: Settings → Account → Integrations → GitHub shows why"
+		return "The connected GitHub account can't use this repository any more: Settings → Integrations → GitHub shows why"
 	case errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(ae.Message, "not accessible by integration"):
-		return "GitHub refused this. The ton618 GitHub App has to be installed for this repository, with the permission for it: Settings → Account → Integrations → GitHub"
+		return "GitHub refused this. The ton618 GitHub App has to be installed for this repository, with the permission for it: Settings → Integrations → GitHub"
 	case errors.As(err, &ae):
 		return ae.Error()
 	}

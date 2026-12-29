@@ -6,68 +6,45 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@ton618/ui";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
 const GLOBAL_SHORTCUTS = [
-  { title: "Open Command Palette", description: "Search threads, switch themes, and jump anywhere.", keys: ["⌘", "K"] },
-  { title: "New Thread", description: "Jump straight to the Home composer.", keys: ["⌘", "N"] },
-  { title: "Toggle Sidebar", description: "Collapse or expand the thread sidebar.", keys: ["⌘", "B"] },
-  { title: "Open Settings", description: "Open searchable workbench preferences.", keys: ["⌘", ","] },
+  { title: "Command palette", keys: ["⌘", "K"] },
+  { title: "New thread", keys: ["⌘", "N"] },
+  { title: "Toggle sidebar", keys: ["⌘", "B"] },
+  { title: "Open settings", keys: ["⌘", ","] },
 ];
 
 const COMPOSER_SHORTCUTS = [
-  { title: "Submit Prompt", description: "Send prompt (or steer when running).", keys: ["Enter"] },
-  { title: "Insert Newline", description: "Add a line break inside the composer.", keys: ["⇧", "Enter"] },
-  { title: "Force Submit", description: "Submit regardless of Enter-to-send setting.", keys: ["⌘", "Enter"] },
-  { title: "Slash Commands", description: "Toggle /plan, /fast, /compact, or /clear.", keys: ["/"] },
-  { title: "File Mentions", description: "Fuzzy-search files on the selected Devbox target.", keys: ["@"] },
+  { title: "Send", keys: ["Enter"] },
+  { title: "New line", keys: ["⇧", "Enter"] },
+  { title: "Always send", keys: ["⌘", "Enter"] },
+  { title: "Commands", keys: ["/"] },
+  { title: "Files", keys: ["@"] },
 ];
+
+function Shortcuts({ items }: { items: typeof GLOBAL_SHORTCUTS }): React.JSX.Element {
+  return (
+    <SettingsCard>
+      {items.map((item) => (
+        <SettingsRow
+          key={item.title}
+          title={item.title}
+          className="min-h-12 py-2"
+          control={<KbdGroup>{item.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}</KbdGroup>}
+        />
+      ))}
+    </SettingsCard>
+  );
+}
 
 export function ShortcutsSettings(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="Shortcuts"
-        description="Keyboard bindings for fast navigation across web and desktop."
-      />
-
-      <SettingsSection title="Global">
-        <SettingsCard>
-          {GLOBAL_SHORTCUTS.map((item) => (
-            <SettingsRow
-              key={item.title}
-              title={item.title}
-              description={item.description}
-              control={
-                <KbdGroup>
-                  {item.keys.map((k) => (
-                    <Kbd key={k}>{k}</Kbd>
-                  ))}
-                </KbdGroup>
-              }
-            />
-          ))}
-        </SettingsCard>
-      </SettingsSection>
-
+    <SettingsPage title="Shortcuts">
+      <Shortcuts items={GLOBAL_SHORTCUTS} />
       <SettingsSection title="Composer">
-        <SettingsCard>
-          {COMPOSER_SHORTCUTS.map((item) => (
-            <SettingsRow
-              key={item.title}
-              title={item.title}
-              description={item.description}
-              control={
-                <KbdGroup>
-                  {item.keys.map((k) => (
-                    <Kbd key={k}>{k}</Kbd>
-                  ))}
-                </KbdGroup>
-              }
-            />
-          ))}
-        </SettingsCard>
+        <Shortcuts items={COMPOSER_SHORTCUTS} />
       </SettingsSection>
-    </div>
+    </SettingsPage>
   );
 }

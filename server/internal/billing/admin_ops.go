@@ -71,6 +71,7 @@ func (l *Ledger) TopUp(ctx context.Context, workspaceID string, amountMicros int
 	if added {
 		l.audit(workspaceID, actor, "billing.topup", "workspace:"+workspaceID, map[string]any{"amountMicros": amountMicros, "note": note})
 		l.notify(workspaceID)
+		l.allowsMore(workspaceID)
 	}
 	return l.GetAccount(ctx, workspaceID)
 }
@@ -101,34 +102,7 @@ func (l *Ledger) ChangePlan(ctx context.Context, workspaceID, planID string, act
 	if from != "" {
 		l.audit(workspaceID, actor, "billing.plan_change", "workspace:"+workspaceID, map[string]any{"from": from, "to": newPlan.ID})
 		l.notify(workspaceID)
-	}
-	return l.GetAccount(ctx, workspaceID)
-}
-
-// SetOutOfCreditsPolicy updates how a workspace behaves when its credits are exhausted:
-// PolicyBlock ("block") or PolicyAllowOverdraft ("allow_overdraft").
-func (l *Ledger) SetOutOfCreditsPolicy(ctx context.Context, workspaceID, policy string, actor Actor) (AccountView, error) {
-	policy = strings.TrimSpace(policy)
-	if policy != PolicyBlock && policy != PolicyAllowOverdraft {
-		return AccountView{}, fmt.Errorf("%w: %q (use %q or %q)", ErrInvalidPolicy, policy, PolicyBlock, PolicyAllowOverdraft)
-	}
-	var prev string
-	var changed bool
-	err := l.withAccount(ctx, workspaceID, func(_ *db.BillingTx, a *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
-		if a.OutOfCreditsPolicy == policy {
-			return nil
-		}
-		prev = a.OutOfCreditsPolicy
-		a.OutOfCreditsPolicy = policy
-		changed = true
-		return nil
-	})
-	if err != nil {
-		return AccountView{}, err
-	}
-	if changed {
-		l.audit(workspaceID, actor, "billing.policy_change", "workspace:"+workspaceID, map[string]any{"from": prev, "to": policy})
-		l.notify(workspaceID)
+		l.allowsMore(workspaceID)
 	}
 	return l.GetAccount(ctx, workspaceID)
 }

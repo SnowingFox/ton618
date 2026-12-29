@@ -147,7 +147,7 @@ func TestARefusedPullRequestSaysWhatToDo(t *testing.T) {
 	}{
 		"not permitted": {http.StatusForbidden, `{"message":"Resource not accessible by integration"}`, "Ada's GitHub account (@ada-gh) can't change acme/api: it needs write access there, and the ton618 GitHub App has to be allowed to write", http.StatusConflict},
 		"limited":       {http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`, "GitHub is limiting requests right now. Try again in a few minutes", http.StatusBadGateway},
-		"refused twice": {http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Reconnect it to use acme/api: Settings → Account → Integrations → GitHub", http.StatusConflict},
+		"refused twice": {http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Reconnect it to use acme/api: Settings → Integrations → GitHub", http.StatusConflict},
 		"GitHub failed": {http.StatusBadGateway, `{"message":"Server Error"}`, "Look at the pull request on GitHub before you try again", http.StatusBadGateway},
 	} {
 		f.gh.Answer("POST /repos/acme/api/pulls", c.status, c.body)

@@ -49,6 +49,8 @@ type managedTurn struct {
 	storesMessages atomic.Bool
 	// runLimit is set when its cloud sandbox has run for as long as it may (cloud_run_limit.go).
 	runLimit atomic.Pointer[sandbox.RunLimit]
+	// unpaid says who can help when that was for money (TON-626). Set before runLimit.
+	unpaid atomic.Pointer[protocol.WorkPause]
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
 	runNode string

@@ -79,12 +79,12 @@ func TestSandboxUsageDrawdown(t *testing.T) {
 	}
 
 	// Two included minutes left: a 60 s window needs 4; half its cost comes from model credits.
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 29998 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 11998 WHERE workspace_id = $1`, ws)
 	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_b", end.Add(time.Minute), 60, 8_000)); err != nil {
 		t.Fatalf("record split window: %v", err)
 	}
 	a = account(t, l, ws)
-	if a.MachineMinutesUsed != 30_000 || a.ModelMicrosUsed != 4_000 {
+	if a.MachineMinutesUsed != 12_000 || a.ModelMicrosUsed != 4_000 {
 		t.Fatalf("split window: minutes=%d model=%d", a.MachineMinutesUsed, a.ModelMicrosUsed)
 	}
 	var sawIncluded, sawModel bool
@@ -104,8 +104,8 @@ func TestSandboxUsageDrawdown(t *testing.T) {
 		t.Fatalf("split window rows: %+v", sandboxEntries(t, l, ws))
 	}
 
-	// Out of included model credits and balance: block policy clamps, overdraft goes negative.
-	exec(t, store, `UPDATE billing_accounts SET model_micros_used = 20000000 WHERE workspace_id = $1`, ws)
+	// Out of included model credits, and the balance ends within the window: it goes below zero, and nothing starts any more.
+	exec(t, store, `UPDATE billing_accounts SET model_micros_used = 10000000 WHERE workspace_id = $1`, ws)
 	if _, err := l.TopUp(ctx, ws, 3_000, "test", billing.Actor{Kind: "user", ID: "admin"}, "topup-sbx"); err != nil {
 		t.Fatalf("TopUp: %v", err)
 	}
@@ -113,24 +113,14 @@ func TestSandboxUsageDrawdown(t *testing.T) {
 		t.Fatalf("record balance window: %v", err)
 	}
 	a = account(t, l, ws)
-	if a.BalanceMicros != 0 || !a.OutOfCredits {
-		t.Fatalf("block policy: %+v", a)
+	if a.BalanceMicros != -2_000 || !a.OutOfCredits {
+		t.Fatalf("below zero: %+v", a)
 	}
 	if got := balanceFromLedger(ledger(t, l, ws)); got != a.BalanceMicros {
 		t.Fatalf("ledger balance %d != account %d", got, a.BalanceMicros)
 	}
 	if ok, code, _ := cb.AdmitSandbox(ctx, ws, ""); ok || code != protocol.CloudErrOutOfCredits {
 		t.Fatalf("admit when out of credits: ok=%v code=%q", ok, code)
-	}
-	exec(t, store, `UPDATE billing_accounts SET out_of_credits_policy = 'allow_overdraft' WHERE workspace_id = $1`, ws)
-	if ok, _, _ := cb.AdmitSandbox(ctx, ws, ""); !ok {
-		t.Fatal("overdraft account refused")
-	}
-	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_c", end.Add(3*time.Minute), 60, 5_000)); err != nil {
-		t.Fatalf("record overdraft window: %v", err)
-	}
-	if a = account(t, l, ws); a.BalanceMicros != -5_000 {
-		t.Fatalf("overdraft balance = %d", a.BalanceMicros)
 	}
 }
 
@@ -193,7 +183,7 @@ func TestUsageSummaryCloudBlock(t *testing.T) {
 	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_s1-"+ws, now.Add(-10*time.Minute), 60, 2_000)); err != nil {
 		t.Fatalf("record 1: %v", err)
 	}
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 29998 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 11998 WHERE workspace_id = $1`, ws)
 	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_s2-"+ws, now.Add(-5*time.Minute), 60, 8_000)); err != nil {
 		t.Fatalf("record 2: %v", err)
 	}
@@ -243,7 +233,7 @@ func TestUsageSummaryCloudBlock(t *testing.T) {
 	if sumS != 120 || sumM != 10_000 {
 		t.Fatalf("series sums: %d %d", sumS, sumM)
 	}
-	if c.IncludedSeconds != 30_000*60 || c.IncludedRemaining != 0 {
+	if c.IncludedSeconds != 12_000*60 || c.IncludedRemaining != 0 {
 		t.Fatalf("included: %+v", c)
 	}
 	// A range before any usage: zero block, still present.

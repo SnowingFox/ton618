@@ -41,7 +41,7 @@ export const credentialRepo = (path: string | undefined): string | undefined => 
 /** git waits for this helper, so it must not wait forever for a server that doesn't answer. */
 const CREDENTIAL_TIMEOUT_MS = 45_000;
 
-const ACCOUNT_PAGE = 'Settings → Account → Integrations';
+const ACCOUNT_PAGE = 'Settings → Integrations';
 
 /** Server error codes git may show the agent, each with a fixed, token-free explanation. */
 const REASONS: Record<string, string> = {

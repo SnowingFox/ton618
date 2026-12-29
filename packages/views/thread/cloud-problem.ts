@@ -27,6 +27,9 @@ const PROBLEMS: Record<string, Entry> = {
   kept_limit_reached: { text: "You keep too many cloud sandboxes. End one to start this thread.", server: true, fix: "show_sandboxes" },
   run_limit_reached: { text: "Paused after the longest run", hint: "A sandbox runs only so long without a pause. The files are kept.", fix: "continue" },
   out_of_credits: { text: "There are no credits left for Cloud. Add some to go on.", server: true, fix: "add_credits" },
+  // A higher cap helps, not credits. A message sent before that waits and starts by itself.
+  member_cap: { text: "A personal spending cap is reached, so the agent stopped.", server: true, fix: "continue" },
+  organization_cap: { text: "The workspace's spending cap is reached, so the agent stopped.", server: true, fix: "continue" },
   harness_missing: { text: "This agent isn't available in Cloud.", error: true, server: true, fix: "switch_harness" },
   cloud_no_route: { text: "This thread has no model that runs in Cloud. Pick one below.", fix: "add_key" },
   // Also on a computer: the project runs only on another one (TON-576).

@@ -13,7 +13,7 @@ import { connectionNotices } from "./models/connection-notices";
 import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 import { useNavigation } from "../navigation";
 import type { ModelConnectTarget } from "@ton618/core";
 
@@ -76,11 +76,9 @@ function ReaderModelsSettings(): React.JSX.Element {
   };
 
   return (
-    <div className="flex flex-col gap-8">
-      <SettingsPageHeader
-        title="Models"
-        description={<span className="block text-balance max-sm:max-w-[calc(100vw-96px)]">Your models are private. Workspace models are shared.</span>}
-        actions={
+    <SettingsPage
+      title="Models"
+      actions={
           <Button
             variant="ghost"
             size="sm"
@@ -97,13 +95,13 @@ function ReaderModelsSettings(): React.JSX.Element {
             <span className="max-sm:sr-only">{refreshing ? "Refreshing…" : "Refresh"}</span>
           </Button>
         }
-      />
+    >
       <ConnectionsSection
         connectTarget={connectTarget === "codex" || connectTarget === "claude" ? connectTarget : null}
         onConnectHandled={clearConnectParam}
       />
       <GatewaySection ref={gatewayRef} />
       <ModelCatalogSection />
-    </div>
+    </SettingsPage>
   );
 }

@@ -106,10 +106,11 @@ Gates (approvals, questions, plans) on crew threads can only be decided by a hum
 ```bash
 ton bots crew                      # inside a bot: your crew threads
 ton bots crew --archived --json
-ton bots recruit 2e12067d          # bring an existing thread into the crew
 ton bots release 2e12067d          # let it go
 ton prs list --bot me              # your crew's pull requests
 ton prs stack --bot me             # your crew's stacked layers: parent, ahead/behind, needs restack
 ```
+
+A captain and its crew only read the threads that people opened themselves: they can't message, steer, stop, rename, archive or take over such a thread, and start crew of their own to follow it up. You can still add one of your threads to a crew: open the captain's **Overview** and choose **Recruit a thread**, or run `ton bots recruit <threadId>` in your own terminal.
 
 `ton bots crew` adds a **LAYER** column when any crew branch is stacked, for example `on batch/auth +3/-0 1 child` or `on ton618/ton-12-auth +1/-2 RESTACK`.

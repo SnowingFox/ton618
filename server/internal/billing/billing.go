@@ -59,7 +59,7 @@ type Service interface {
 	// AdmitMachine checks plan size eligibility, org memory cap (awake machines) and credits.
 	AdmitMachine(ctx context.Context, workspaceID, size string, awakeMemoryGB int) Admission
 	// AdmitModel checks credits before a billed (non-BYOK) gateway call.
-	AdmitModel(ctx context.Context, workspaceID string) Admission
+	AdmitModel(ctx context.Context, workspaceID, userID, turnID string) Admission
 }
 
 // NoopService admits everything and records nothing.
@@ -70,4 +70,6 @@ func (NoopService) RecordModelUsage(context.Context, ModelUsage) error     { ret
 func (NoopService) AdmitMachine(context.Context, string, string, int) Admission {
 	return Admission{Allowed: true}
 }
-func (NoopService) AdmitModel(context.Context, string) Admission { return Admission{Allowed: true} }
+func (NoopService) AdmitModel(context.Context, string, string, string) Admission {
+	return Admission{Allowed: true}
+}

@@ -5,7 +5,7 @@ import { gitAddressView } from "./project-git-address-model";
 const WEB = "https://git.example.org/acme/web.git";
 const NEXT = "https://git.example.org/acme/next.git";
 const ok = { ok: true, status: "ok", message: "The cloud can clone it with your account" } as const;
-const refused = { ok: false, status: "no_access", message: "Connect GitHub to use acme/web: Settings → Account → Integrations → GitHub", fix: "connect_github" } as const;
+const refused = { ok: false, status: "no_access", message: "Connect GitHub to use acme/web: Settings → Integrations → GitHub", fix: "connect_github" } as const;
 const state = (s: Partial<ProjectGitAddress>): ProjectGitAddress => ({ address: "", check: ok, canEdit: true, ...s });
 
 describe("Git address row (TON-368)", () => {

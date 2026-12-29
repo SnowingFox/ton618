@@ -145,7 +145,10 @@ export interface Workspace {
   kind?: "personal" | "team";
   defaultThreadVisibility?: "workspace" | "private";
   allowPrivateThreads?: boolean;
-  creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
+  /** Its picture, or "" / left out (TON-622). */
+  logoUrl?: string;
+  /** Before the numbers of issues without a project; left out: the default, ISS. */
+  issuePrefix?: string;
   role?: "owner" | "admin" | "member";
   createdAt: string;
   updatedAt: string;

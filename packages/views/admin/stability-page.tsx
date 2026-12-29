@@ -15,12 +15,12 @@ import {
   AdminCard,
   AdminPageHeader,
   AdminTable,
-  CellLink,
   KpiGrid,
   Pill,
   Segmented,
   type AdminColumn,
 } from "./admin-shared";
+import { MachineLink } from "./run-links";
 import { BarList, ChartLegend, SERIES_COLOR, SeriesChart, type ChartBucket, type ChartSeries } from "./charts";
 
 type MachineErrorRow = AdminStability["machineErrors"][number];
@@ -39,9 +39,7 @@ const MACHINE_ERROR_COLUMNS: AdminColumn<MachineErrorRow>[] = [
     header: "Machine",
     className: "w-[220px]",
     cell: (r) => (
-      <CellLink to={`/admin/machines/${r.machineId}`} title={r.machineId}>
-        {r.name || r.machineId.slice(0, 8)}
-      </CellLink>
+      <MachineLink id={r.machineId} title={r.machineId}>{r.name || r.machineId.slice(0, 8)}</MachineLink>
     ),
   },
   {

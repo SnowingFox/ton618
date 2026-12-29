@@ -18,7 +18,7 @@ import {
   SettingsSection,
   Slider,
 } from "@ton618/ui";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
 const MODE_OPTIONS: readonly {
   id: ThemeMode;
@@ -70,18 +70,10 @@ export function AppearanceSettings(): React.JSX.Element {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="Appearance"
-        description="Customize light/dark mode, code typography, diff presentation, and surface effects."
-      />
-
-      {/* Theme Mode */}
-      <SettingsSection title="Theme">
+    <SettingsPage title="Appearance">
         <SettingsCard>
           <SettingsRow
-            title="Mode"
-            description="Choose light, dark, or match your operating system."
+            title="Theme"
             control={
               <SegmentedControl aria-label="Theme mode">
                 {MODE_OPTIONS.map((opt) => {
@@ -100,15 +92,34 @@ export function AppearanceSettings(): React.JSX.Element {
               </SegmentedControl>
             }
           />
+          <SettingsRow
+            title="Background"
+            control={
+              <SegmentedControl aria-label="Background effect">
+                {(
+                  [
+                    { id: "none", label: "None" },
+                    { id: "grain", label: "Grain" },
+                  ] as const
+                ).map((opt) => (
+                  <SegmentedControlItem
+                    key={opt.id}
+                    active={bgEffect === opt.id}
+                    onClick={() => handleBgEffectChange(opt.id)}
+                  >
+                    {opt.label}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+            }
+          />
         </SettingsCard>
-      </SettingsSection>
 
-      {/* Typography & Surface */}
-      <SettingsSection title="Editor & Surface">
+      <SettingsSection title="Code">
         <SettingsCard>
           <SettingsRow
-            title="Code font size"
-            description="Controls monospace font size in code blocks, diffs, and terminal output."
+            title="Code size"
+            description="In code, diffs and the terminal"
             stacked
             control={
               <div className="flex flex-col gap-2.5">
@@ -142,7 +153,6 @@ export function AppearanceSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Diff layout"
-            description="Choose unified or side-by-side split view in the Git Diff Drawer."
             control={
               <SegmentedControl aria-label="Diff layout">
                 {(["unified", "split"] as const).map((opt) => (
@@ -161,13 +171,12 @@ export function AppearanceSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Diff colors"
-            description="Switch to a colorblind-friendly blue/orange diff palette."
             control={
               <SegmentedControl aria-label="Diff colors">
                 {(
                   [
-                    { id: "red-green", label: "Red / Green" },
-                    { id: "blue-orange", label: "Blue / Orange" },
+                    { id: "red-green", label: "Red, green" },
+                    { id: "blue-orange", label: "Blue, orange" },
                   ] as const
                 ).map((opt) => (
                   <SegmentedControlItem
@@ -181,31 +190,8 @@ export function AppearanceSettings(): React.JSX.Element {
               </SegmentedControl>
             }
           />
-
-          <SettingsRow
-            title="Background effect"
-            description="Adds subtle atmospheric film grain inside the main workspace panel."
-            control={
-              <SegmentedControl aria-label="Background effect">
-                {(
-                  [
-                    { id: "none", label: "None" },
-                    { id: "grain", label: "Grain" },
-                  ] as const
-                ).map((opt) => (
-                  <SegmentedControlItem
-                    key={opt.id}
-                    active={bgEffect === opt.id}
-                    onClick={() => handleBgEffectChange(opt.id)}
-                  >
-                    {opt.label}
-                  </SegmentedControlItem>
-                ))}
-              </SegmentedControl>
-            }
-          />
         </SettingsCard>
       </SettingsSection>
-    </div>
+    </SettingsPage>
   );
 }

@@ -14,6 +14,7 @@ import { CaptainSettingsHost } from "../captains/captain-settings";
 import { GrainOverlay } from "../common/grain-overlay";
 import { FloatingJobsIndicator } from "../jobs/jobs-indicator";
 import { botIdFromPathname, useNavigation } from "../navigation";
+import { SettingsNavigation } from "../settings/settings-navigation";
 import { UpdateNotification } from "../updates/update-notification";
 import { LinkedAccountNoticesHost } from "../settings/connectors/linked-account-notices-host";
 import { AddThisComputerPromptHost } from "../machines/add-this-computer-prompt";
@@ -127,10 +128,16 @@ export function Ton618Shell({
     [],
   );
 
-  // Hide main sidebar on Settings and Admin routes (each has its own left nav)
-  const isSettingsRoute =
-    nav.pathname.startsWith("/settings") || nav.pathname.startsWith("/admin");
-  const showDesktopSidebar = sidebarOpen && !isSettingsRoute;
+  // In Settings the list of settings stands where the sidebar is, also when that is collapsed (TON-622).
+  // Admin has its own left nav.
+  const inSettings = /^\/settings(\/|$)/i.test(nav.pathname);
+  const showDesktopSidebar = inSettings || (sidebarOpen && !nav.pathname.startsWith("/admin"));
+
+  // The arrow in Settings leads back to where the person was.
+  const [beforeSettings, setBeforeSettings] = React.useState("/new");
+  const search = nav.searchParams.toString();
+  const here = `${nav.pathname}${search ? `?${search}` : ""}${nav.hash}`;
+  if (!inSettings && beforeSettings !== here) setBeforeSettings(here);
 
   return (
     <TooltipProvider>
@@ -150,7 +157,11 @@ export function Ton618Shell({
             style={{ width: `${sidebarWidth}px` }}
           >
             <SectionErrorBoundary>
-              <MainSidebar className="w-full" />
+              {inSettings ? (
+                <SettingsNavigation backTo={beforeSettings} className="w-full" />
+              ) : (
+                <MainSidebar className="w-full" />
+              )}
             </SectionErrorBoundary>
 
             {/* Resize handle */}

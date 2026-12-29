@@ -557,6 +557,11 @@ func (s *Server) handleRevokePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if th, err := s.db.GetThread(r.Context(), preview.ThreadID); err == nil && s.readsOnly(r.Context(), th) {
+		writePersonThread(w)
+		return
+	}
+
 	revoked, err := s.db.RevokeSandboxPreview(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to revoke preview")

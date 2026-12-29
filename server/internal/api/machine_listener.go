@@ -178,7 +178,7 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 			auth.WriteRateLimited(w, retry)
 			return
 		}
-		ctx := auth.WithPrincipal(r.Context(), p)
+		ctx := auth.WithPrincipal(s.withCaptainAgent(r, p).Context(), p)
 		ctx = realtime.WithScope(ctx, p.WorkspaceID, p.UserID)
 		// The socket's commands name the signed-in person as their cause (TON-499). An agent that uses a person's sign-in
 		// names its thread. Its turn can end while the socket stays open, so then nobody is confirmed.

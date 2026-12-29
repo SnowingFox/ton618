@@ -105,13 +105,21 @@ for(const [name,options,yes,no] of [
   }finally{await t.close()}
  });
 }
-for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[false,"America/Los_Angeles"]])test("operator "+op+" "+zone,async()=>{
- const t=await open("/admin/billing",{role:"owner",operator:op,workspaceKind:"team",answers:scenario({op}),timezoneId:zone});
+for(const zone of ["Asia/Singapore","America/Los_Angeles"])test("operator "+zone,async()=>{
+ const t=await open("/admin/billing",{role:"owner",operator:true,workspaceKind:"team",answers:scenario({op:true}),timezoneId:zone});
  try{
   await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
   const card=t.page.locator('[data-slot="free-models-service"]');
-  expect(t.errors).toEqual([]);expect(await card.count()).toBe(op?1:0);
-  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097")}
+  expect(t.errors).toEqual([]);expect(await card.count()).toBe(1);
+  const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097");
+ }finally{await t.close()}
+});
+// The numbers of the whole service are the operator's: a workspace owner doesn't get to the page (TON-620).
+test("a workspace owner who isn't the operator is sent to /new",async()=>{
+ const t=await open("/admin/billing",{role:"owner",operator:false,workspaceKind:"team",answers:scenario({op:false})});
+ try{
+  await t.page.waitForURL((url)=>url.pathname==="/new");await t.page.waitForTimeout(300);
+  expect(t.errors).toEqual([]);expect(await t.page.locator('[data-slot="admin-layout"], [data-slot="free-models-service"]').count()).toBe(0);
  }finally{await t.close()}
 });
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
@@ -290,12 +298,12 @@ for(const width of [390,1440])for(const [name,models,none] of [["none for this p
 });
 for(const width of [390,1440])for(const [name,models,status,yes,no] of [
  ["models for this person",[flash,own],{},["Connected"],["No models yet"]],
- ["none for this person",[own],{},["No models yet","It has no models for you yet.","Add an API key under Your models."],["Connected","billed to"]],
+ ["none for this person",[own],{},["No models yet","It has no models for you yet.","Add an API key under Your models."],["Connected","at list price"]],
  ["the gateway is away",[{...flash,unavailable:true},own],{officialAvailable:false},["Unavailable"],["Connected","No models yet"]],
 ])test("Settings > Models, "+name+" "+width,async()=>{
  const t=await open("/settings/models",{answers:{...scenario({models}),...gateway(status)},width});
  try{
-  const card=t.page.locator("section",{has:t.page.getByText("TON 618 Official Gateway",{exact:true})}).last();await card.waitFor();await t.page.waitForTimeout(400);
+  const card=t.page.locator("section",{has:t.page.getByText("Official models",{exact:true})}).last();await card.waitFor();await t.page.waitForTimeout(400);
   const text=await card.innerText();
   for(const x of yes)expect(text).toContain(x);for(const x of no)expect(text).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}

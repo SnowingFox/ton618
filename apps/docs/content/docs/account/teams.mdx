@@ -26,7 +26,7 @@ In `jwt` mode people sign in with **GitHub**, **Google**, a configured **SSO (OI
 
 The sign-in page shows only the methods the server offers. When it offers none, it says so and links here.
 
-With [generic SSO](/docs/get-started/self-host#generic-sso), your avatar syncs at sign-in when the provider returns a valid picture. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
+With [generic SSO](/docs/get-started/self-host#generic-sso), your avatar syncs at sign-in when the provider returns a valid picture, until you choose a picture of your own under **Settings → Profile**. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
 
 ### One account across GitHub and Google
 
@@ -42,14 +42,14 @@ A GitHub account without a verified primary email gets an account of its own. To
 | Role | Can |
 | --- | --- |
 | **Owner** | Everything, including granting or removing the owner role. The last owner cannot be demoted or removed. |
-| **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices, workspace models, skills and MCP servers, `admin` API keys, billing changes, the observability console. |
+| **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices, workspace models, skills and MCP servers, `admin` API keys, billing changes, and reports on the workspace with `ton admin`. |
 | **Member** | Work: threads, captains, issues, projects, personal devices, model connections and keys. |
 
 Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Their open app windows, desktop app and `ton` sessions stop receiving the workspace's live updates at once.
 
 ## Invite links
 
-In **Settings**, select the workspace and open **Workspace & Members → Invite link**. Admins can create a link to share with teammates.
+Open **Settings → Members → Invite link**. Admins can create a link to share with teammates.
 
 - Pick the role (*Member* or *Admin*), when it expires (1, 7 or 30 days; 7 by default) and, optionally, how many people may use it.
 - **Create link** copies it. The list shows each live link with its role, uses and expiry; **Copy** copies it again and **Revoke** stops it at once.
@@ -60,22 +60,23 @@ In **Settings**, select the workspace and open **Workspace & Members → Invite 
 
 ## Invitations
 
-In **Settings**, select the workspace and open **Workspace & Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`).
+Open **Settings → Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`).
 
 ## Private threads
 
-Each workspace can **allow private threads** and set the **default thread visibility** to *Workspace* or *Private*. A private thread is visible to its creator and anyone granted editor access. A workspace owner or admin role alone does not grant access. Change a thread’s visibility from its menu.
+Under **Settings → Organization → General → Sharing**, **Private work** allows private threads and **New work starts as** sets who sees new threads and captains. A private thread is visible to its creator and anyone granted editor access. A workspace owner or admin role alone does not grant access. Change a thread’s visibility from its menu.
 
 ## Workspace settings
 
-Open **Settings**. At the top, **Account** appears next to the active workspace’s badge and name.
+In **Settings**, a workspace is called an organization. The list on the left starts with your own settings. The pages under **Organization** belong to the workspace that is open.
 
-- Choose **Account** to edit your profile, appearance, shortcuts or composer defaults.
-- From **Account**, select the workspace name to open its settings.
-- To switch workspaces, select the arrow beside the name and choose **Personal** or a team workspace.
+- To switch, select your name at the bottom of the list and choose another workspace. The page stays open.
+- **Profile** has your picture, your name, how you sign in, and where you are signed in. A name and a picture that you choose stay when you sign in again.
+- **Organization → General** has the logo, the name, the ID, and the prefix of issues without a project (*ISS* unless you set one).
+- An owner can delete a workspace there, for everyone and with all its work. First stop its agents, end its sandboxes and its paid plan. You need another workspace to go to, and nobody loses their account.
 
-The Lark / Feishu integration, [models](/docs/get-started/models), harnesses, members and [billing](/docs/account/billing) apply to the selected workspace, so check its name before you change them. Your GitHub account is yours alone: connect it under **Account → Integrations**. Your role determines what you can change. Open **Workspace & Members** to manage the name, privacy defaults, members and invitations.
+[Models](/docs/get-started/models), harnesses, MCP servers, devices and [billing](/docs/account/billing) apply to the workspace that is open, so check its name before you change them. Your GitHub account is yours alone: connect it under **Integrations** in the first group. Your role determines what you can change.
 
-**Search all settings** finds options in both your account and the selected workspace. On desktop, press `/` to focus the search field.
+Owners and admins also find reports about the whole workspace: **People** on Usage, **Spending** on Billing, **Requests** on API, **Permissions** on Integrations, **Audit log** on General, and **Executions** and **Stability** on Diagnostics.
 
-<Screenshot src="workspace-switcher.webp" alt="The top of Settings with the workspace menu open: Acme is selected, Side projects is the other workspace, and Create workspace is below" narrow />
+**Search settings** finds pages and single settings. On desktop, press `/` to focus it.

@@ -21,7 +21,7 @@ func TestFreeModelsOnTwoServersWithTheirOwnPools(t *testing.T) {
 	if code != "" || h.FreeMicros != 100_000 {
 		t.Fatalf("first reserve %+v %s", h, code)
 	}
-	b, adm := other.ReserveModel(ctx, ws, u, "two-servers-B", 150_000, 1)
+	b, adm := other.ReserveModel(ctx, ws, u, "", "two-servers-B", 150_000, 1)
 	if !adm.Allowed || b.FreeMicros != 0 || b.Micros != 150_000 {
 		t.Fatalf("second reserve %+v %+v", b, adm)
 	}
@@ -79,7 +79,7 @@ func TestFreeModelsMonthCrashAndDeletion(t *testing.T) {
 	r.clk.Add(billing.HoldTTL + time.Minute)
 	other := newLedger(openTestDB(t), billing.Options{Now: r.clk.Now})
 	other.SetModelFree(m)
-	h, adm := other.ReserveModel(ctx, r.ws, u, "two-servers-old", 90_000, 1)
+	h, adm := other.ReserveModel(ctx, r.ws, u, "", "two-servers-old", 90_000, 1)
 	if !adm.Allowed || h.FreeMicros != 90_000 {
 		t.Fatalf("crash hold %+v %+v", h, adm)
 	}

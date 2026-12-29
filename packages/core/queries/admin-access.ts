@@ -22,18 +22,8 @@ export function isOperatorPrincipal(who: WhoAmI | undefined | null): boolean {
   return who.kind === "local_owner";
 }
 
-/**
- * True when the caller may open the /admin area:
- * - server operators (including local owner in local mode)
- * - workspace owners/admins of a team workspace or any multi-member workspace
- * False for ordinary members and for non-operator users in a 1-person personal workspace.
- */
-export function canOpenAdmin(who: WhoAmI | undefined | null): boolean {
-  if (!who) return false;
-  if (isOperatorPrincipal(who)) return true;
-  if (!isAdminRole(who.role)) return false;
-  return who.workspaceKind === "team" || (who.workspaceMemberCount ?? 0) > 1;
-}
+/** /admin is the platform's: only its operator opens it, whatever their role in a workspace is (TON-620). */
+export const canOpenAdmin = isOperatorPrincipal;
 
 const OPERATOR_CLOUD_QUERY_KEYS: ReadonlySet<unknown> = new Set([
   "admin",
@@ -154,7 +144,7 @@ export type AdminRefusalEffect = "none" | "operator_revoked" | "admin_revoked";
 /**
  * React to an authorization refusal (401/403) from an admin endpoint without
  * treating transient 5xx/network errors as permission loss.
- * - 403 `operator_only`: drop operator-only reports and revalidate `whoami`, keeping workspace admin access.
+ * - 403 `operator_only`: close the Admin gate, drop operator-only reports and revalidate `whoami`.
  * - Any other 401/403: close the Admin gate immediately, cancel & wipe every admin report across ranges/scopes, and revalidate `whoami`.
  */
 export function handleAdminAccessRefusal(

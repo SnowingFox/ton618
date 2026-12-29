@@ -109,6 +109,9 @@ func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, o
 	if cw == "" || !cloudGitCheckoutExists(ctx, cl.exec, cw) {
 		return false
 	}
+	if worksInCheckout(ctx, cl.exec, cw, owner.ID) {
+		return true
+	}
 	if br := strings.TrimSpace(owner.Branch); br != "" {
 		// Main checkout (WorktreePath == "") is valid to attach when its HEAD already sits on owner.Branch.
 		return cloudGitBranchMatches(ctx, cl.exec, cw, br)

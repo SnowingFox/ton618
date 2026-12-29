@@ -27,7 +27,7 @@ export function GitHubAccountSection({ data }: { data: GitHubIntegration }): Rea
   const stale = Boolean(account && !account.connected);
   const connecting = pending && intent === "connect";
   return (
-    <SettingsSection title="Your account" description="Clone, push, and open pull requests as you">
+    <SettingsSection title="Your account">
       <SettingsCard>
         <div className="flex min-h-16 items-center gap-3 px-4 py-3" data-slot="github-account">
           {account?.avatarUrl ? (

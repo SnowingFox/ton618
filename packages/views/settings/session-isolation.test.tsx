@@ -26,7 +26,7 @@ import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-rea
 import { useSettingsWorkspace } from "./settings-workspace";
 import { useMonthlyBudget } from "./usage/budget-store";
 import { clearRecentMentions, loadRecentMentions, rememberMention } from "../composer/recent-mentions";
-import { useThreadWorkspaceStore } from "../thread/workspace-tabs";
+import { useWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
 import {
   appendCachedShellBytes,
   shellCacheKey,
@@ -144,7 +144,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
     const queryClient = createDefaultQueryClient();
     seedUserAState(queryClient);
 
-    let pathname = "/settings/account";
+    let pathname = "/settings/profile";
     let triggerSignOut: (() => Promise<void>) | null = null;
     let tabsAfter: Record<string, unknown> = {};
 
@@ -152,11 +152,11 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
       pathname = useLocation().pathname;
       const navigate = useNavigate();
       const logout = useLogout();
-      const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
-      tabsAfter = useThreadWorkspaceStore((s) => s.byThread);
+      const openDocument = useWorkspacePanelStore((s) => s.openDocument);
+      tabsAfter = useWorkspacePanelStore((s) => s.byThread);
       React.useEffect(() => {
-        openFileTab("th-alice", "src/secret.ts");
-      }, [openFileTab]);
+        openDocument("th-alice", "file", "src/secret.ts");
+      }, [openDocument]);
       triggerSignOut = async () => {
         await logout.mutateAsync();
         navigate("/signin", { replace: true });
@@ -171,7 +171,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
         queryClient={queryClient}
         autoConnectWorkspaceEvents={false}
       >
-        <MemoryRouter initialEntries={["/settings/account"]}>
+        <MemoryRouter initialEntries={["/settings/profile"]}>
           <Harness />
         </MemoryRouter>
       </CoreProvider>,

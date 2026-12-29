@@ -153,13 +153,13 @@ func TestNoSnapshotForAHostThatWantsNone(t *testing.T) {
 	e.svc.SetSetupRunner(&scrubRunner{})
 	ctx := gitperson.With(context.Background(), "usr-owner")
 	repo := sandbox.RepoInfo{Repo: "code.example.test/team/" + e.ws, DefaultBranch: "main", Enabled: true, NoSnapshots: true}
-	if plan := e.svc.PlanSnapshots(ctx, "", e.ws, repo, "main"); plan.ID != "" {
+	if plan := e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}); plan.ID != "" {
 		t.Error("one is planned")
 	}
-	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, ""); !errors.Is(err, sandbox.ErrNoSnapshotsHere) {
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo.Repo), e.ws, repo, ""); !errors.Is(err, sandbox.ErrNoSnapshotsHere) {
 		t.Errorf("rebuild: %v", err)
 	}
-	if _, err := e.store.GetCloudSnapshotByKey(ctx, e.ws, repo.Repo, "main"); !errors.Is(err, db.ErrNotFound) {
+	if _, err := e.store.GetProjectCloudSnapshot(ctx, projectOf(t, e, repo.Repo)); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("a record of one: %v", err)
 	}
 }

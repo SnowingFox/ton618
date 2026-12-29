@@ -20,24 +20,41 @@ import (
 func (s *Server) mountAdminRoutes(api chi.Router) {
 	api.Route("/admin", func(r chi.Router) {
 		r.Use(s.requireAdmin)
+		// Reports on the caller's own workspace, also for its owners and admins: Settings shows them there (TON-622).
+		// The /admin page itself is the operator's only.
 		r.Get("/overview", s.handleAdminOverview)
-		r.Get("/usage-overview", s.handleAdminUsageOverview)
-		r.Get("/machines", s.handleAdminMachines)
-		r.Get("/machines/{id}/metrics", s.handleAdminMachineMetrics)
+		r.Get("/usage-overview", s.handleAdminUsageOverview) // scope=all: the operator
 		r.Get("/events", s.handleAdminEvents)
 		r.Get("/runs", s.handleAdminRuns)
 		r.Get("/runs/{turnId}/trace", s.handleAdminTrace)
 		r.Get("/stability", s.handleAdminStability)
 		r.Get("/gateway", s.handleAdminGateway)
 		r.Get("/audit", s.handleAdminAudit)
-		r.Get("/storage", s.handleAdminStorage)
-		// Operator-only manual grants (handlers check requireBillingOperator on top of
-		// requireAdmin: a workspace admin is not the operator).
-		r.Post("/billing/topup", s.handleBillingTopUp)
-		r.Post("/billing/plan", s.handleChangeBillingPlan)
-		// TON-203: cloud services and every workspace's sandboxes (operator only).
-		s.mountCloudAdminRoutes(r)
-		s.mountTurnHoldRoutes(r)
+		// The platform: its operator only.
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/machines", s.handleAdminMachines)
+			r.Get("/machines/{id}/metrics", s.handleAdminMachineMetrics)
+			r.Get("/storage", s.handleAdminStorage)
+			r.Post("/billing/topup", s.handleBillingTopUp)
+			r.Post("/billing/plan", s.handleChangeBillingPlan)
+			r.Get("/enterprise-requests", s.handleListEnterpriseRequests)
+			// TON-203: cloud services and every workspace's sandboxes.
+			s.mountCloudAdminRoutes(r)
+			s.mountTurnHoldRoutes(r)
+			// Workspace owners and admins manage people with /workspaces/{id}/members.
+			r.Get("/users", s.handleAdminUsers)
+			r.Patch("/users/{id}", s.handleAdminSetUserRole)
+		})
+	})
+}
+
+// requireOperator admits only the server's operator (isBillingOperator), whatever somebody is in a workspace.
+func (s *Server) requireOperator(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.requireBillingOperator(w, r) {
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

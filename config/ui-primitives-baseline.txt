@@ -16,7 +16,6 @@ apps/site/components/site/open-source.tsx 1
 apps/site/components/site/theme-toggle.tsx 1
 packages/views/admin/billing-page.tsx 3
 packages/views/admin/charts.tsx 1
-packages/views/admin/gateway-page.tsx 1
 packages/views/admin/permissions-page.tsx 1
 packages/views/automations/automation-detail-page.tsx 16
 packages/views/automations/automations-page.tsx 9
@@ -49,7 +48,6 @@ packages/views/outcomes/budget-tier-grid.tsx 1
 packages/views/outcomes/captains-page.tsx 1
 packages/views/outcomes/outcome-detail.tsx 1
 packages/views/projects/branch-combobox.tsx 1
-packages/views/projects/cloud-snapshots-list.tsx 1
 packages/views/projects/combobox.tsx 1
 packages/views/projects/path-combobox.tsx 2
 packages/views/projects/project-environment-tab.tsx 1
@@ -58,10 +56,8 @@ packages/views/projects/project-hover-card.tsx 3
 packages/views/settings/api-keys-settings.tsx 1
 packages/views/settings/connectors/lark-integration-page.tsx 1
 packages/views/settings/local-dev-skip.tsx 1
-packages/views/settings/mcp-settings.tsx 4
 packages/views/settings/models/model-catalog-section.tsx 1
 packages/views/settings/signin-page.tsx 2
-packages/views/settings/updates-settings.tsx 2
 packages/views/settings/usage/budget-card.tsx 1
 packages/views/setup/magpie-guide.tsx 4
 packages/views/setup/setup-checklist.tsx 1

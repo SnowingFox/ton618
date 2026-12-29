@@ -1,14 +1,14 @@
 import type * as React from "react";
 import { useGitHubIntegration, useSyncGitHubIntegration } from "@ton618/core";
-import { GitHubLogo, SettingsCard, SettingsSection, Skeleton, toast } from "@ton618/ui";
+import { SettingsCard, SettingsSection, Skeleton, toast } from "@ton618/ui";
 import { GitHubAccountSection } from "./github-account-section";
 import { GitHubNotConfigured } from "./github-app-setup";
 import { GitHubConnectionsSection } from "./github-connections-section";
 import { RepositoriesSection } from "./github-repositories-section";
-import { IntegrationIconTile } from "./integration-row";
+import { SettingsPage } from "../settings-page";
 import { useGitHubReturn } from "./use-github-return";
 
-/** Settings → Account → Integrations → GitHub: the person's own account and what it reaches. */
+/** Settings → Integrations → GitHub: the person's own account and what it reaches. */
 export function GitHubIntegrationPage(): React.JSX.Element {
   const query = useGitHubIntegration();
   const sync = useSyncGitHubIntegration();
@@ -16,18 +16,7 @@ export function GitHubIntegrationPage(): React.JSX.Element {
 
   const data = query.data;
   return (
-    <div className="flex flex-col gap-6">
-      {/* The pane's top bar carries "Integrations" (TON-171). */}
-      <div className="flex items-center gap-3">
-        <IntegrationIconTile>
-          <GitHubLogo />
-        </IntegrationIconTile>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">GitHub</h2>
-          <p className="text-caption text-muted-foreground-2">Repositories, pull requests, and your account</p>
-        </div>
-      </div>
-
+    <SettingsPage title="GitHub">
       {query.isLoading ? (
         <GitHubIntegrationSkeleton />
       ) : query.isError || !data ? (
@@ -49,14 +38,14 @@ export function GitHubIntegrationPage(): React.JSX.Element {
           <RepositoriesSection data={data} />
         </>
       )}
-    </div>
+    </SettingsPage>
   );
 }
 
 function GitHubIntegrationSkeleton(): React.JSX.Element {
   return (
     <>
-      <SettingsSection title="Your account" description="Clone, push, and open pull requests as you">
+      <SettingsSection title="Your account">
         <SettingsCard>
           <div className="flex min-h-16 items-center gap-3 px-4 py-3" aria-hidden="true">
             <Skeleton className="size-8 shrink-0 rounded-full" />
@@ -69,7 +58,7 @@ function GitHubIntegrationSkeleton(): React.JSX.Element {
           </div>
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title="Connections" description="Where the ton618 GitHub App is installed for you">
+      <SettingsSection title="Connections">
         <SettingsCard>
           <div className="h-8" aria-hidden="true" />
           <div className="flex min-h-14 items-center gap-3 px-4 py-2.5" aria-hidden="true">

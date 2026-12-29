@@ -57,7 +57,7 @@ func (r *freeRig) user(email string) string {
 
 func (r *freeRig) reserve(ws, user, req string, want, need int64) (billing.ModelHold, string) {
 	r.Helper()
-	h, adm := r.l.ReserveModel(context.Background(), ws, user, req, want, need)
+	h, adm := r.l.ReserveModel(context.Background(), ws, user, "", req, want, need)
 	if adm.Allowed != (adm.Code == "") {
 		r.Fatalf("%s: %+v", req, adm)
 	}
@@ -147,7 +147,7 @@ func TestFreeModelsAreHeldOnceUnderParallelCalls(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				l, ws, req := []*billing.Ledger{r.l, other}[i%2], spaces[i/2%2], fmt.Sprintf("%d-%d", p, i)
-				h, adm := l.ReserveModel(context.Background(), ws, u, req, 30_000, 1)
+				h, adm := l.ReserveModel(context.Background(), ws, u, "", req, 30_000, 1)
 				if !adm.Allowed {
 					return
 				}
@@ -183,7 +183,7 @@ func TestFreeModelsCapOfTheService(t *testing.T) {
 	mine, all := r.left(b)
 	r.want("left of theirs", mine, int64(20_000))
 	r.want("the cost of all calls", all, int64(180_000))
-	_, adm := r.l.ReserveModel(context.Background(), r.ws, b, "c", 10, 1)
+	_, adm := r.l.ReserveModel(context.Background(), r.ws, b, "", "c", 10, 1)
 	if adm.Code != billing.CodeFreeModelsUsedUp || adm.Message != "Free models are used up for this month" {
 		r.Errorf("at the cap: %+v", adm)
 	}
@@ -291,7 +291,7 @@ func TestFreeModelsAgainstAbuse(t *testing.T) {
 func TestFreeModelsSayWhenACallDoesNotFit(t *testing.T) {
 	r := newFreeRig(t, billing.ModelFreeLimits{PersonMicros: 100_000, ServiceMicros: 1_000_000})
 	u := r.user("lee@example.com")
-	_, adm := r.l.ReserveModel(context.Background(), r.ws, u, "big", 400_000, 200_000)
+	_, adm := r.l.ReserveModel(context.Background(), r.ws, u, "", "big", 400_000, 200_000)
 	r.want("an expensive call", adm.Code, billing.CodeFreeModelsTooLittle)
 	// A few credits don't open the door to a call that is far bigger than what there is.
 	few := newWorkspace(t, r.store)
@@ -314,7 +314,7 @@ func TestFreeModelsOff(t *testing.T) {
 	for name, m := range map[string]billing.ModelFreeLimits{"person": {ServiceMicros: 100_000}, "service": {PersonMicros: 1}} {
 		r := newFreeRig(t, m)
 		u := r.user(name + "@example.com")
-		_, adm := r.l.ReserveModel(context.Background(), r.ws, u, "off-"+name, 10, 1)
+		_, adm := r.l.ReserveModel(context.Background(), r.ws, u, "", "off-"+name, 10, 1)
 		if adm.Code != billing.CodeOutOfCredits || adm.Message != "Out of credits" {
 			r.Errorf("%s: %+v", name, adm)
 		}

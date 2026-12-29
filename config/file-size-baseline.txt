@@ -25,7 +25,6 @@ packages/ui/icons/file-type-icons.tsx 676
 packages/ui/markdown/ChartBlock.tsx 624
 packages/ui/markdown/svg-sanitizer.ts 675
 packages/ui/styles/motion.css 648
-packages/views/admin/billing-page.tsx 758
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979
 packages/views/automations/automations-page.tsx 669
@@ -38,7 +37,6 @@ packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 814
 packages/views/projects/project-environment-tab.tsx 935
-packages/views/settings/mcp-settings.tsx 868
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/question-tray.tsx 763
 packages/views/thread/transcript-list.tsx 680
@@ -53,7 +51,6 @@ packages/views/workspace-panel/issue-model.ts 709
 packages/views/workspace-panel/issue-primitives.tsx 757
 packages/views/workspace-panel/shell-tab.tsx 727
 packages/views/workspace-panel/workspace-panel-store.ts 794
-packages/views/workspace-panel/workspace-panel.tsx 609
 server/internal/api/auth_middleware.go 653
 server/internal/api/handlers_attachments.go 827
 server/internal/api/handlers_auth_providers.go 691

@@ -23,6 +23,9 @@ const projectSelectCols = `id, workspace_id, COALESCE(target_id, '') AS target_i
 	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url, created_by_user_id, share_creator_git_token, only_user_id,
 	EXISTS (SELECT 1 FROM execution_targets t JOIN nodes n ON n.id = t.node_id WHERE t.id = projects.target_id AND n.revoked_at IS NOT NULL)`
 
+// DefaultIssuePrefix is that of issues without a project, while the workspace has none of its own.
+const DefaultIssuePrefix = "ISS"
+
 // ValidateIssuePrefix normalizes and validates a project issue prefix against ^[A-Z][A-Z0-9]{1,7}$.
 func ValidateIssuePrefix(prefix string) (string, error) {
 	norm := strings.ToUpper(strings.TrimSpace(prefix))
@@ -336,7 +339,7 @@ func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *Checked
 		if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, id, p.RepoURL); err != nil {
 			return protocol.Project{}, fmt.Errorf("edit project: git address: %w", err)
 		}
-		if err := releaseCloudSnapshotsTx(ctx, tx, p.WorkspaceID, old, p.RepoURL); err != nil {
+		if err := releaseCloudSnapshotsTx(ctx, tx, id, old, p.RepoURL); err != nil {
 			return protocol.Project{}, fmt.Errorf("edit project: release cloud snapshots: %w", err)
 		}
 	}

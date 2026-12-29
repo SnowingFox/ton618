@@ -62,6 +62,7 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
       { cause: error }
     );
   }
+  if (error.code === 'person_thread') return new SilentError(error.message, { cause: error });
   if (error.status === 403) {
     return new SilentError(
       `Permission denied: ${error.message}. Check your role and scopes with \`ton whoami\`; this needs an owner/admin key.`,

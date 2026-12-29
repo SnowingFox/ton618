@@ -163,64 +163,51 @@ async function openApp(urlPath, { whoami, respond, width = 1440, dark = false } 
   return { page, data, errors, asked, close: () => context.close() };
 }
 
-describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601)", () => {
-  test("1-person personal non-operator user does not see Admin in account menu and is gated on /admin", async () => {
-    const soloWho = { kind: "user", userId: "u-solo", workspaceId: "ws-solo", role: "owner", operator: false, workspaceKind: "personal", workspaceMemberCount: 1 };
-    const t = await openApp("/new", { whoami: soloWho });
+const op = { kind: "user", userId: "u-op", workspaceId: "ws-team", role: "owner", operator: true, workspaceKind: "team", workspaceMemberCount: 5 };
+const elsewhere = async (t) => {
+  await t.page.waitForFunction(() => location.pathname === "/new");
+  await t.page.locator('[data-slot="home-page"]').waitFor();
+  expect((await t.page.locator("body").innerText())).not.toContain("Admin");
+};
+
+describe.skipIf(!hasChromium())("the admin area is the platform operator's (TON-601, TON-620)", () => {
+  test("everybody else ends where unknown addresses end, and nothing of it is asked for", async () => {
+    const people = [
+      ["owner of a team", { ...op, operator: false }, 1440],
+      ["admin of a team, on a phone", { ...op, role: "admin", operator: false }, 390],
+      ["member", { ...op, role: "member", operator: false }, 1440],
+      ["owner of a personal workspace", { ...op, operator: false, workspaceKind: "personal", workspaceMemberCount: 1 }, 1440],
+    ];
+    await Promise.all(people.flatMap(([, whoami, width]) => ["/admin", "/admin/cloud"].map(async (address) => {
+      const t = await openApp(address, { whoami, width });
+      try {
+        await elsewhere(t);
+        expect(t.asked.filter((p) => p.startsWith("/api/admin/"))).toEqual([]);
+        expect(t.errors).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    })));
+  }, 60_000);
+
+  test("no menu, no command and no link leads to it, also for the operator", async () => {
+    const t = await openApp("/new", { whoami: op });
     try {
       await t.page.locator('[data-slot="sidebar-account-footer"] button').first().click();
-      await t.page.locator('[data-slot="sidebar-account-menu"]').waitFor();
-      const menuText = await t.page.locator('[data-slot="sidebar-account-menu"]').innerText();
-      expect(menuText).toContain("Settings");
-      expect(menuText).toContain("Usage");
-      expect(menuText).not.toContain("Admin");
+      const menu = t.page.locator('[data-slot="sidebar-account-menu"]');
+      await menu.waitFor();
+      expect(await menu.innerText()).toContain("Usage");
+      expect(await menu.innerText()).not.toContain("Admin");
+      await t.page.keyboard.press("Escape");
+      await t.page.keyboard.press("ControlOrMeta+k");
+      const search = t.page.getByPlaceholder("Type a command or search threads…");
+      await search.fill("admin");
+      await t.page.waitForTimeout(200);
+      expect(await t.page.locator("[cmdk-item]").allInnerTexts()).toEqual([]);
+      expect(await t.page.locator('a[href*="/admin"]').count()).toBe(0);
       expect(t.errors).toEqual([]);
     } finally {
       await t.close();
-    }
-
-    const gated = await openApp("/admin/overview", { whoami: soloWho });
-    try {
-      await gated.page.getByText("Admin access required").waitFor();
-      expect(gated.asked.filter((p) => p.startsWith("/api/admin/usage-overview"))).toEqual([]);
-      expect(gated.errors).toEqual([]);
-    } finally {
-      await gated.close();
-    }
-  }, 30_000);
-
-  test("team workspace admin sees workspace Admin pages only, no operator pages, no All workspaces toggle", async () => {
-    const wsAdmin = { kind: "user", userId: "u-admin", workspaceId: "ws-team", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 5 };
-    const t = await openApp("/admin/overview", { whoami: wsAdmin });
-    try {
-      await t.page.getByText("Usage by person").waitFor();
-      await t.page.getByText("Alice Chen").waitFor();
-      const aside = await t.page.locator("aside").innerText();
-      expect(aside).toContain("Overview");
-      expect(aside).toContain("Executions");
-      expect(aside).toContain("Billing");
-      expect(aside).toContain("Permissions");
-      expect(aside).not.toContain("Cloud providers");
-      expect(aside).not.toContain("Updates");
-      expect(aside).not.toContain("Machines");
-      expect(aside).not.toContain("Infrastructure");
-      expect(await t.page.getByRole("tab", { name: "All workspaces" }).count()).toBe(0);
-      const body = await t.page.locator("body").innerText();
-      expect(body).not.toContain("Awake machines");
-      expect(body).not.toContain("Prebuild hit rate");
-      expect(body).not.toContain("Checkpoints");
-      expect(t.asked.some((p) => p.includes("/api/admin/usage-overview") && p.includes("scope=workspace"))).toBe(true);
-      expect(t.errors).toEqual([]);
-    } finally {
-      await t.close();
-    }
-
-    const blockedCloud = await openApp("/admin/cloud", { whoami: wsAdmin });
-    try {
-      await blockedCloud.page.getByText("Operator access required").waitFor();
-      expect(blockedCloud.errors).toEqual([]);
-    } finally {
-      await blockedCloud.close();
     }
   }, 30_000);
 
@@ -253,32 +240,19 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
     }, 30_000);
   }
 
-  test("demotion, 403 refusal, 503 unavailable state, and /admin index gate work cleanly", async () => {
-    const wsAdmin = { kind: "user", userId: "u-1", workspaceId: "ws-1", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 5 };
-    const wsMember = { ...wsAdmin, role: "member" };
+  test("losing the right, a 403 and a 503 while the page is open", async () => {
+    const member = { ...op, role: "member", operator: false };
 
-    // 1. Direct /admin visit by member shows no admin nav links on both 1440 and 390.
-    for (const width of [1440, 390]) {
-      const gated = await openApp("/admin", { whoami: wsMember, width });
-      try {
-        await gated.page.getByText("Admin access required").waitFor();
-        expect(await gated.page.locator('a[href*="/admin/"]').count()).toBe(0);
-        expect(gated.asked.filter((p) => p.startsWith("/api/admin/usage-overview"))).toEqual([]);
-      } finally {
-        await gated.close();
-      }
-    }
-
-    // 2. Role demotion via auth/me recheck clears cached & in-flight people immediately.
+    // 1. Role demotion via auth/me recheck clears cached & in-flight people immediately.
     const wait7d = Promise.withResolvers();
     let denied = false;
     const t = await openApp("/admin/overview", {
-      whoami: wsAdmin,
+      whoami: op,
       respond: async (url) => {
         if (url.pathname !== "/api/admin/usage-overview") return;
         if (denied) return { status: 403, json: { code: "forbidden", message: "admin access required" } };
         if (url.searchParams.get("range") === "7d") {
-          const j = makeUsageOverview("workspace", "7d");
+          const j = makeUsageOverview("all", "7d");
           j.people[1].name = "Delayed Name";
           await wait7d.promise;
           return { json: j };
@@ -290,16 +264,16 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
       await t.page.getByRole("tab", { name: "7d", exact: true }).click();
       await t.page.waitForTimeout(100);
       denied = true;
-      t.data["/api/auth/whoami"] = wsMember;
+      t.data["/api/auth/whoami"] = member;
       Object.assign(t.data["/api/auth/me"], {
         role: "member",
-        workspaces: [{ id: "ws-1", name: "Core Engineering", role: "member", kind: "team" }],
+        workspaces: [{ id: "ws-team", name: "Core Engineering", role: "member", kind: "team" }],
       });
       const meReply = t.page.waitForResponse((r) => r.url().includes("/api/auth/me"));
       await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
       await (await meReply).finished();
       wait7d.resolve();
-      await t.page.getByText("Admin access required").waitFor();
+      await elsewhere(t);
       const body = await t.page.locator("body").innerText();
       expect(body).not.toContain("Ben Rivera");
       expect(body).not.toContain("Delayed Name");
@@ -308,9 +282,9 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
       await t.close();
     }
 
-    // 3. 503 error shows distinct unavailable state with Try again (never "No failed turns").
+    // 2. 503 error shows distinct unavailable state with Try again (never "No failed turns").
     const failed = await openApp("/admin/overview", {
-      whoami: wsAdmin,
+      whoami: op,
       respond: (url) =>
         url.pathname === "/api/admin/usage-overview"
           ? { status: 503, json: { code: "server_error", message: "report unavailable" } }
@@ -326,10 +300,10 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
       await failed.close();
     }
 
-    // 4. Cross-page 403 on Executions retires cached Overview immediately on return.
+    // 3. A 403 on Executions closes the area.
     let runsDenied = false;
     const cross = await openApp("/admin/overview", {
-      whoami: wsAdmin,
+      whoami: op,
       respond: (url) => {
         if (runsDenied && (url.pathname === "/api/admin/runs" || url.pathname === "/api/admin/usage-overview")) {
           return { status: 403, json: { code: "forbidden", message: "admin access required" } };
@@ -339,13 +313,11 @@ describe.skipIf(!hasChromium())("Admin visibility & real Usage Overview (TON-601
     try {
       await cross.page.getByText("Ben Rivera").waitFor();
       runsDenied = true;
-      cross.data["/api/auth/whoami"] = wsMember;
+      cross.data["/api/auth/whoami"] = member;
       const refused = cross.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/runs" && r.status() === 403);
       await cross.page.locator('aside a[href="/admin/runs"]').click();
       await (await refused).finished();
-      await cross.page.getByText("Admin access required").waitFor();
-      await cross.page.goBack();
-      await cross.page.getByText("Admin access required").waitFor();
+      await elsewhere(cross);
       expect((await cross.page.locator("body").innerText()).includes("Ben Rivera")).toBe(false);
     } finally {
       await cross.close();

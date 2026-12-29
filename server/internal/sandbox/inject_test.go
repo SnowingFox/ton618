@@ -220,7 +220,7 @@ func TestPrebuildScrubFailureMeansNoSnapshot(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,9 @@ func TestPrebuildScrubFailureMeansNoSnapshot(t *testing.T) {
 	}
 }
 
-func TestSnapshotLookupOrderAndExpiry(t *testing.T) {
+func mayRead(context.Context) error { return nil }
+
+func TestSnapshotLookupAndExpiry(t *testing.T) {
 	e := newEnv(t, nil, "a")
 	ctx := context.Background()
 	runner := &scrubRunner{}
@@ -245,7 +247,7 @@ func TestSnapshotLookupOrderAndExpiry(t *testing.T) {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
 	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
-	main, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "")
+	main, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +256,7 @@ func TestSnapshotLookupOrderAndExpiry(t *testing.T) {
 		t.Fatalf("named snapshot ref: %q", mainRow.SnapshotRef)
 	}
 	// A thread on a branch with no snapshot starts from the default-branch snapshot.
-	st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo, Branch: "ton/feature", DefaultBranch: "main"})
+	st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: projectOf(t, e, repo), Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,37 +268,30 @@ func TestSnapshotLookupOrderAndExpiry(t *testing.T) {
 	if used.LastUsedAt == nil || time.Since(*used.LastUsedAt) > 5*time.Second {
 		t.Fatalf("last_used_at not refreshed: %+v", used.LastUsedAt)
 	}
-	// A branch snapshot, once it exists, wins for that branch.
-	br, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "ton/feature")
-	if err != nil {
-		t.Fatal(err)
+	// A project has one snapshot: a thread's branch never gets one.
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, "ton/feature"); err == nil {
+		t.Fatal("a snapshot of a thread's branch was built")
 	}
-	waitSnapshot(t, e, br.ID, "ready")
-	e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
-	st2, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo, Branch: "ton/feature", DefaultBranch: "main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st2.Snapshot == nil || st2.Snapshot.ID != br.ID {
-		t.Fatalf("the branch snapshot must win: %+v", st2.Snapshot)
+	if row, err := e.store.GetProjectCloudSnapshot(ctx, projectOf(t, e, repo)); err != nil || row.ID != main.ID || row.Branch != "main" {
+		t.Fatalf("the project's: %+v %v", row, err)
 	}
 	// Evicted at the service: fall back and mark missing.
 	for _, d := range e.drivers {
 		for _, ref := range d.Snapshots() {
-			if ref == st2.Snapshot.SnapshotRef {
+			if ref == st.Snapshot.SnapshotRef {
 				_ = d.DeleteSnapshot(ctx, sandbox.CallMeta{}, ref)
 			}
 		}
 	}
 	e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
-	st3, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo, Branch: "ton/feature", DefaultBranch: "main"})
+	st3, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: projectOf(t, e, repo), Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
 	if err != nil {
 		t.Fatalf("an evicted snapshot must fall back: %v", err)
 	}
 	if !st3.SnapshotUnavailable || st3.Row.StartedFrom != "template" {
 		t.Fatalf("fallback: unavailable=%v from=%s", st3.SnapshotUnavailable, st3.Row.StartedFrom)
 	}
-	if got, _ := e.store.GetCloudSnapshot(ctx, br.ID); got.Status != "missing" {
+	if got, _ := e.store.GetCloudSnapshot(ctx, main.ID); got.Status != "missing" {
 		t.Fatalf("evicted snapshot must be marked missing: %+v", got)
 	}
 	// Expiry: unused longer than SnapshotExpireAfter (500ms in tests) → deleted at the service,

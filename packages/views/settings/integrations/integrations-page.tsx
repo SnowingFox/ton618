@@ -1,8 +1,10 @@
 import * as React from "react";
 import { useIntegrations, type IntegrationSummary } from "@ton618/core";
 import { SettingsCard, Skeleton } from "@ton618/ui";
-import { SettingsPageHeader } from "../settings-page-header";
+import { SettingsLinkRow } from "../settings-link-row";
+import { SettingsPage } from "../settings-page";
 import type { SettingsScope } from "../settings-registry";
+import { settingsRole, useSettingsWorkspace } from "../settings-workspace";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
 import { integrationPath, integrationsOf, useShownIntegrations } from "./settings-integrations";
 
@@ -61,22 +63,23 @@ export function IntegrationPagePlaceholder(): React.JSX.Element {
   );
 }
 
-/** Settings → Account → Integrations: the person's own accounts, in every workspace (TON-371). */
+/** Settings → Integrations: the person's own accounts, in every workspace (TON-371). */
 export function AccountIntegrationsPage(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader title="Integrations" />
+    <SettingsPage title="Integrations">
       <IntegrationList scope="account" />
-    </div>
+    </SettingsPage>
   );
 }
 
-/** Settings → Workspace → Integrations: what the workspace shares. */
+/** Settings → Organization → Integrations: what the organization shares. */
 export function IntegrationsPage(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader title="Integrations" />
+    <SettingsPage title="Integrations">
       <IntegrationList scope="workspace" />
-    </div>
+      {settingsRole(useSettingsWorkspace()).canAdmin && (
+        <SettingsCard><SettingsLinkRow to="/settings/integrations/permissions" title="Permissions" description="Who may use which account" /></SettingsCard>
+      )}
+    </SettingsPage>
   );
 }

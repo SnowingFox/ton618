@@ -97,9 +97,14 @@ var ErrCloudAwakeAfterCopy = fmt.Errorf("%w: a copy left the sandbox running, an
 // Any other sandbox stays as it is.
 func (d *DB) TakeOverCloudCopy(ctx context.Context, id string, limits CloudLimits) (r CloudSandboxRow, full *CloudPlace, err error) {
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		var person string // it never changes
-		if err := tx.QueryRow(ctx, `SELECT CASE WHEN kind = 'thread' THEN owner_user_id ELSE '' END FROM cloud_sandboxes WHERE id = $1`, id).Scan(&person); err != nil {
+		var person, workspace string // they never change
+		if err := tx.QueryRow(ctx, `SELECT CASE WHEN kind = 'thread' THEN owner_user_id ELSE '' END, workspace_id FROM cloud_sandboxes WHERE id = $1`, id).Scan(&person, &workspace); err != nil {
 			return mapNotFound(err)
+		}
+		if limits.PlanMemoryMB > 0 {
+			if err := lockCloudWorkspaceTx(ctx, tx, workspace); err != nil {
+				return err
+			}
 		}
 		limited := person != "" && (limits.PersonRunning > 0 || limits.PersonMemoryMB > 0)
 		if limited { // before the row, like every admission
@@ -121,6 +126,15 @@ func (d *DB) TakeOverCloudCopy(ctx context.Context, id string, limits CloudLimit
 				return err
 			}
 			if full = fullPlace(protocol.CloudPlacePerson, n, limits.PersonRunning, mb, limits.PersonMemoryMB, memory); full != nil {
+				return nil
+			}
+		}
+		if limits.PlanMemoryMB > 0 {
+			var mb int
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(memory_mb), 0) FROM cloud_sandboxes WHERE workspace_id = $1 AND id <> $2 AND `+cloudPlanRuns, workspace, id).Scan(&mb); err != nil {
+				return err
+			}
+			if full = planPlace(mb, limits.PlanMemoryMB, memory); full != nil {
 				return nil
 			}
 		}

@@ -95,7 +95,10 @@ export const LEDGER_SOURCE_LABEL: Record<string, string> = {
  * Returns null for anything that isn't a plain non-negative amount with at most six decimals.
  */
 export function parseUsdToMicros(input: string): number | null {
-  const cleaned = input.trim().replace(/^\$/, "").replace(/,/g, "");
+  const typed = input.trim().replace(/^\$/, "");
+  // A comma only between groups of three digits. "12,50" is twelve and a half in many languages, never 1,250.
+  if (typed.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(typed)) return null;
+  const cleaned = typed.replace(/,/g, "");
   const match = /^(\d+)(?:\.(\d{0,6}))?$/.exec(cleaned);
   if (!match) return null;
   const whole = Number(match[1]);

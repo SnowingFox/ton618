@@ -609,17 +609,15 @@ export interface CloudSandboxLogPage {
 }
 
 // ---------------------------------------------------------------------------
-// Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
-// One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
-// that started no sandbox for 7 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
-// named snapshots: one template per build, tag from the branch.
-// Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
+// The cloud snapshot of a project (TON-614): one, of the default branch of its repository, for everybody in the workspace. No
+// history: the next build replaces it. Another project of the same repo has its own. Without use for 7 days
+// (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) it is deleted.
 // ---------------------------------------------------------------------------
 
 /** "missing": the service evicted it on its own; lookups fall back. */
 export type CloudSnapshotStatus = "none" | "queued" | "building" | "ready" | "failed" | "missing";
 
-export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "branch";
+export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "moved" | "branch";
 
 export interface CloudSnapshot {
   /** snp_… */
@@ -664,6 +662,8 @@ export interface CloudProjectSnapshots {
   projectId: string;
   /** A service supports snapshots. */
   supported: boolean;
+  /** The project's Git host wants none of its code in a snapshot; `supported` is false then. */
+  hostAllowsNone?: boolean;
   /** "Use cloud snapshots" (on by default). */
   enabled: boolean;
   repo?: string;
@@ -749,7 +749,9 @@ export type CloudTurnErrorCode =
   /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
   | "harness_missing"
   /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */
-  | "run_limit_reached";
+  | "run_limit_reached"
+  /** The turn was stopped: a spending cap was passed by far. The message says who can raise it. */
+  | "member_cap" | "organization_cap";
 
 /** GET /api/usage/sandboxes (TON-431): what the caller's own sandboxes used in this workspace in a range. A unit is 1 vCPU / 4 GB. */
 export interface CloudSandboxUsage {

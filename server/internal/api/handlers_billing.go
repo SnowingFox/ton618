@@ -10,7 +10,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
-	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
 func readLimitedBody(r *http.Request, limit int64) ([]byte, error) {
@@ -40,8 +39,8 @@ func (s *Server) requireBillingAdmin(w http.ResponseWriter, r *http.Request) boo
 }
 
 // requireBillingOperator allows only the server operator: the one who pays for Official model
-// supply and cloud machines. It gates everything that adds credits, changes a plan or lifts the
-// out-of-credits stop without a payment (manual grants, allow_overdraft). Never a workspace
+// supply and cloud machines. It gates everything that adds credits, changes a plan
+// without a payment (manual grants). Never a workspace
 // owner or admin as such: every sign-up owns a personal workspace.
 //   - local auth mode: the local owner (loopback, local secret), or the local owner's own
 //     admin API key;
@@ -174,7 +173,7 @@ func writeBillingError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, billing.ErrInvalidAmount), errors.Is(err, billing.ErrUnknownPlan),
 		errors.Is(err, billing.ErrInvalidRange), errors.Is(err, billing.ErrInvalidGroup),
-		errors.Is(err, billing.ErrInvalidPolicy), errors.Is(err, billing.ErrInvalidInterval),
+		errors.Is(err, billing.ErrInvalidCap), errors.Is(err, billing.ErrInvalidInterval),
 		errors.Is(err, billing.ErrPlanNotPurchasable):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	default:
@@ -354,47 +353,6 @@ func (s *Server) handleChangeBillingPlan(w http.ResponseWriter, r *http.Request)
 	}
 	kind, id := s.requestActor(r)
 	acct, err := s.ledger.ChangePlan(r.Context(), wsID, in.PlanID, billing.Actor{Kind: kind, ID: id})
-	if err != nil {
-		writeBillingError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, s.accountResponse(r, acct))
-}
-
-// PATCH /api/billing/policy { outOfCreditsPolicy?, creditsFallback? } (workspace admin)
-func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) || !s.requirePerson(w, r, changeCreditsPolicy) {
-		return
-	}
-	var in struct {
-		OutOfCreditsPolicy string `json:"outOfCreditsPolicy"`
-		CreditsFallback    string `json:"creditsFallback"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
-		return
-	}
-	wsID := s.requestWorkspaceID(r)
-	kind, id := s.requestActor(r)
-	// Overdraft lets Official calls and cloud machines run past $0 on credit nobody collects
-	// (there is no invoicing), so only the operator may turn it on. Anyone may turn it off.
-	if strings.TrimSpace(in.OutOfCreditsPolicy) == billing.PolicyAllowOverdraft && !s.requireBillingOperator(w, r) {
-		return
-	}
-	if p := strings.TrimSpace(in.OutOfCreditsPolicy); p != "" {
-		if _, err := s.ledger.SetOutOfCreditsPolicy(r.Context(), wsID, p, billing.Actor{Kind: kind, ID: id}); err != nil {
-			writeBillingError(w, err)
-			return
-		}
-	}
-	if fb := strings.TrimSpace(in.CreditsFallback); fb != "" && s.db != nil {
-		if fb != "ask_before_credits" && fb != "auto_credits" && fb != "block" {
-			writeError(w, http.StatusBadRequest, "validation_error", "creditsFallback must be ask_before_credits, auto_credits, or block")
-			return
-		}
-		_, _ = s.db.UpdateWorkspace(r.Context(), wsID, db.WorkspacePatch{CreditsFallback: &fb})
-	}
-	acct, err := s.ledger.GetAccount(r.Context(), wsID)
 	if err != nil {
 		writeBillingError(w, err)
 		return

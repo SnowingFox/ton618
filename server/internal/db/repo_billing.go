@@ -19,8 +19,13 @@ type BillingPlan struct {
 	IncludedModelMicros    int64  `json:"includedModelMicros"`
 	MemoryCapGB            int    `json:"memoryCapGb"`
 	MaxSize                string `json:"maxSize"`
-	APIRPM                 int    `json:"apiRpm"`
-	SortOrder              int    `json:"sortOrder"`
+	// MaxVCPU and MaxMemoryGB are the largest sandbox (0 = any), DriveGB and SnapshotGB the included storage.
+	MaxVCPU     int `json:"maxVcpu"`
+	MaxMemoryGB int `json:"maxMemoryGb"`
+	DriveGB     int `json:"driveGb"`
+	SnapshotGB  int `json:"snapshotGb"`
+	APIRPM      int `json:"apiRpm"`
+	SortOrder   int `json:"sortOrder"`
 }
 
 // BillingAccount mirrors a billing_accounts row (one per workspace).
@@ -32,7 +37,6 @@ type BillingAccount struct {
 	MachineMinutesUsed   int64
 	ModelMicrosUsed      int64
 	BalanceMicros        int64
-	OutOfCreditsPolicy   string
 	StripeCustomerID     string
 	StripeSubscriptionID string
 	StripePriceID        string
@@ -76,13 +80,13 @@ type BillingUsageRow struct {
 }
 
 const billingAccountColumns = `workspace_id, plan_id, period_start, period_end, machine_minutes_used,
-	model_micros_used, balance_micros, out_of_credits_policy,
+	model_micros_used, balance_micros,
 	stripe_customer_id, stripe_subscription_id, stripe_price_id, billing_interval, updated_at`
 
 func scanBillingAccount(row pgx.Row) (BillingAccount, error) {
 	var a BillingAccount
 	err := row.Scan(&a.WorkspaceID, &a.PlanID, &a.PeriodStart, &a.PeriodEnd, &a.MachineMinutesUsed,
-		&a.ModelMicrosUsed, &a.BalanceMicros, &a.OutOfCreditsPolicy,
+		&a.ModelMicrosUsed, &a.BalanceMicros,
 		&a.StripeCustomerID, &a.StripeSubscriptionID, &a.StripePriceID, &a.BillingInterval, &a.UpdatedAt)
 	if err != nil {
 		return BillingAccount{}, err
@@ -97,12 +101,12 @@ func scanBillingAccount(row pgx.Row) (BillingAccount, error) {
 }
 
 const billingPlanColumns = `id, name, monthly_price_micros, included_machine_minutes, included_model_micros,
-	memory_cap_gb, max_size, api_rpm, sort_order`
+	memory_cap_gb, max_size, max_vcpu, max_memory_gb, drive_gb, snapshot_gb, api_rpm, sort_order`
 
 func scanBillingPlan(row pgx.Row) (BillingPlan, error) {
 	var p BillingPlan
 	err := row.Scan(&p.ID, &p.Name, &p.MonthlyPriceMicros, &p.IncludedMachineMinutes, &p.IncludedModelMicros,
-		&p.MemoryCapGB, &p.MaxSize, &p.APIRPM, &p.SortOrder)
+		&p.MemoryCapGB, &p.MaxSize, &p.MaxVCPU, &p.MaxMemoryGB, &p.DriveGB, &p.SnapshotGB, &p.APIRPM, &p.SortOrder)
 	return p, err
 }
 
@@ -204,12 +208,12 @@ func (b *BillingTx) SaveAccount(ctx context.Context, a BillingAccount) error {
 	if _, err := b.tx.Exec(ctx, `
 		UPDATE billing_accounts SET
 			plan_id = $2, period_start = $3, period_end = $4, machine_minutes_used = $5,
-			model_micros_used = $6, balance_micros = $7, out_of_credits_policy = $8,
-			stripe_customer_id = $9, stripe_subscription_id = $10, stripe_price_id = $11,
-			billing_interval = $12, updated_at = $13
+			model_micros_used = $6, balance_micros = $7,
+			stripe_customer_id = $8, stripe_subscription_id = $9, stripe_price_id = $10,
+			billing_interval = $11, updated_at = $12
 		WHERE workspace_id = $1
 	`, b.workspaceID, a.PlanID, a.PeriodStart.UTC(), a.PeriodEnd.UTC(), a.MachineMinutesUsed,
-		a.ModelMicrosUsed, a.BalanceMicros, a.OutOfCreditsPolicy,
+		a.ModelMicrosUsed, a.BalanceMicros,
 		a.StripeCustomerID, a.StripeSubscriptionID, a.StripePriceID, a.BillingInterval, a.UpdatedAt.UTC()); err != nil {
 		return fmt.Errorf("save billing account: %w", err)
 	}

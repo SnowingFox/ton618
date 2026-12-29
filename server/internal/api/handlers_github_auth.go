@@ -29,8 +29,8 @@ const (
 	kvOAuthPrefix    = "github_auth:state:"
 )
 
-// mountGitHubAppRoutes registers /api/github-app/*, /api/auth/github/*, /api/auth/logout and
-// /api/admin/users (called from Router).
+// mountGitHubAppRoutes registers /api/github-app/*, /api/auth/github/* and /api/auth/logout
+// (called from Router).
 func (s *Server) mountGitHubAppRoutes(api chi.Router) {
 	api.Post("/github-app/manifest", s.handleGitHubAppManifest)
 	api.Post("/github-app/conversions", s.handleGitHubAppConversion)
@@ -46,9 +46,6 @@ func (s *Server) mountGitHubAppRoutes(api chi.Router) {
 	api.Post("/auth/logout", s.handleLogout)
 	api.Post("/auth/clear-cache", s.handleClearBrowserCache)
 	api.Get("/auth/me", s.handleAuthMe)
-
-	api.Get("/admin/users", s.handleAdminUsers)
-	api.Patch("/admin/users/{id}", s.handleAdminSetUserRole)
 }
 
 func (s *Server) githubReady(w http.ResponseWriter) bool {

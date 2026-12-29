@@ -309,6 +309,8 @@ type CloudService struct {
 	Priority int `json:"priority"`
 	// MaxRunning caps live sandboxes on this service across all workspaces (0 = no cap).
 	MaxRunning int `json:"maxRunning"`
+	// WorkspaceID: only this workspace runs here, outside the limits and the bill of its plan ("" = everybody).
+	WorkspaceID string `json:"workspaceId,omitempty"`
 	// Source: "db" (added in admin) | "env" (seeded from E2B_* env; read-only endpoint + key).
 	Source string                  `json:"source"`
 	E2B    *CloudServiceE2BConfig  `json:"e2b,omitempty"`
@@ -337,15 +339,17 @@ type CloudService struct {
 // CloudServiceInput creates or patches a service (POST/PATCH /api/admin/cloud/services).
 // APIKey is write-only: "" on PATCH keeps the stored key.
 type CloudServiceInput struct {
-	Name       *string                 `json:"name,omitempty"`
-	Provider   string                  `json:"provider,omitempty"`
-	Enabled    *bool                   `json:"enabled,omitempty"`
-	Priority   *int                    `json:"priority,omitempty"`
-	MaxRunning *int                    `json:"maxRunning,omitempty"`
-	E2B        *CloudServiceE2BConfig  `json:"e2b,omitempty"`
-	Open       *CloudServiceOpenConfig `json:"open,omitempty"`
-	APIKey     string                  `json:"apiKey,omitempty"`
-	Sizes      *[]CloudSize            `json:"sizes,omitempty"`
+	Name       *string `json:"name,omitempty"`
+	Provider   string  `json:"provider,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Priority   *int    `json:"priority,omitempty"`
+	MaxRunning *int    `json:"maxRunning,omitempty"`
+	// WorkspaceID can be set only when the service is made.
+	WorkspaceID string                  `json:"workspaceId,omitempty"`
+	E2B         *CloudServiceE2BConfig  `json:"e2b,omitempty"`
+	Open        *CloudServiceOpenConfig `json:"open,omitempty"`
+	APIKey      string                  `json:"apiKey,omitempty"`
+	Sizes       *[]CloudSize            `json:"sizes,omitempty"`
 }
 
 // CloudServiceReorderInput is POST /api/admin/cloud/services/reorder: ids in the new priority
@@ -670,9 +674,9 @@ type CloudSandboxLogPage struct {
 	Next  string                `json:"next,omitempty"`
 }
 
-// Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
-// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them.
-// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
+// A project has one snapshot (TON-614), of its repository's default branch: no history, no checkpoints. Another project of the same
+// repository has its own.
+// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 7 days)
 // expires: deleted at its service and its row removed.
 type CloudSnapshotStatus string
 
@@ -693,7 +697,8 @@ const (
 	CloudTriggerLockfile = "lockfile"
 	CloudTriggerManual   = "manual"
 	CloudTriggerBroken   = "broken"
-	CloudTriggerBranch   = "branch" // first cloud use of a branch whose setup inputs differ from the default branch
+	CloudTriggerMoved    = "moved"  // the default branch has new commits, and the snapshot is a day old
+	CloudTriggerBranch   = "branch" // only in rows from before TON-614
 )
 
 // NormalizeRepoRemote turns a git remote into a stable key: "host/owner/repo", lowercase host,
@@ -778,9 +783,12 @@ const (
 // CloudProjectSnapshots is GET /api/projects/{id}/cloud-snapshots: the snapshots of the
 // project's primary repo, default branch first.
 type CloudProjectSnapshots struct {
-	ProjectID     string          `json:"projectId"`
-	Supported     bool            `json:"supported"` // a service supports snapshots
-	Enabled       bool            `json:"enabled"`   // "Use cloud snapshots" (environment toggle)
+	ProjectID string `json:"projectId"`
+	Supported bool   `json:"supported"` // a service supports snapshots
+	// HostAllowsNone: the project's Git host wants none of its code in a snapshot. Supported is false then.
+	HostAllowsNone bool `json:"hostAllowsNone,omitempty"`
+
+	Enabled       bool            `json:"enabled"` // "Use cloud snapshots" (environment toggle)
 	Repo          string          `json:"repo,omitempty"`
 	DefaultBranch string          `json:"defaultBranch,omitempty"`
 	Snapshots     []CloudSnapshot `json:"snapshots"`
@@ -798,22 +806,15 @@ const (
 	// CloudErrKeptLimitReached: too many sandboxes are kept, running or paused. No kept one is deleted for a new one.
 	CloudErrKeptLimitReached = "kept_limit_reached"
 	// CloudErrFull: the services have no place left for anybody. The person can do nothing about it.
-	CloudErrFull        = "cloud_full"
+	CloudErrFull = "cloud_full"
+	// CloudErrPlanSize: the size is above the largest of the workspace's plan.
+	CloudErrPlanSize    = "plan_size"
 	CloudErrUnavailable = "cloud_unavailable"
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
 	CloudErrHarnessMissing = "harness_missing"
 	// CloudErrRunLimit: the sandbox ran for as long as it may without a pause, so its turn ended.
 	CloudErrRunLimit = "run_limit_reached"
-)
-
-// What is full when a sandbox may not run now (CheckoutPlace, TON-424).
-const (
-	CloudPlacePerson    = "person"
-	CloudPlaceWorkspace = "workspace"
-	CloudPlaceService   = "service"
-	CloudPlaceMemory    = "memory"
-	CloudPlaceCount     = "count"
 )
 
 // CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox

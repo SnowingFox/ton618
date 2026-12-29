@@ -100,7 +100,7 @@ func TestTheCapCountsEveryHoldWhole(t *testing.T) {
 				case n < 45 || pick < 0:
 					c := capCall{id: fmt.Sprintf("cap-%s-%d", r.ws, step), ws: r.spaces[rnd.IntN(len(r.spaces))], user: r.users[rnd.IntN(len(r.users))]}
 					want := 1 + rnd.Int64N(150_000)
-					h, a := l.ReserveModel(t.Context(), c.ws, c.user, c.id, want, 1+rnd.Int64N(want))
+					h, a := l.ReserveModel(t.Context(), c.ws, c.user, "", c.id, want, 1+rnd.Int64N(want))
 					what = fmt.Sprintf("reserve %d: held %d %s", want, h.Micros, a.Code)
 					if !a.Allowed {
 						refused++
@@ -224,7 +224,7 @@ func TestTheCapHoldsUnderParallelCalls(t *testing.T) {
 					for i := range 25 {
 						l := r.servers[(w+i)%2]
 						c := capCall{id: fmt.Sprintf("par-%s-%d-%d", r.ws, w, i), ws: r.spaces[rnd.IntN(len(r.spaces))], user: r.users[rnd.IntN(len(r.users))]}
-						h, a := l.ReserveModel(t.Context(), c.ws, c.user, c.id, 1+rnd.Int64N(150_000), 1)
+						h, a := l.ReserveModel(t.Context(), c.ws, c.user, "", c.id, 1+rnd.Int64N(150_000), 1)
 						if !a.Allowed {
 							continue
 						}

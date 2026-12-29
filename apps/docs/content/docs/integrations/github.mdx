@@ -8,7 +8,7 @@ GitHub is the Git host of a ton618 server, unless its operator [chose another se
 
 | Piece | What it does | Set up in |
 | --- | --- | --- |
-| **Your GitHub account** | The repository list in **New project**, clone, push, pull requests (list, open, merge, retarget) and issue import, as you | **Settings → Account → Integrations → GitHub** |
+| **Your GitHub account** | The repository list in **New project**, clone, push, pull requests (list, open, merge, retarget) and issue import, as you | **Settings → Integrations → GitHub** |
 | **The GitHub App** | What you authorize and install, and sign-in. One per ton618 server | `ton github-app` (self-hosting) |
 | **`gh` on your own computer** (optional) | Used for you there while no account is connected | Your `gh auth login` |
 | **Issue & PR triggers** | Bring `@ton618` mentions on issues and PRs to an agent, on single-user servers | [Issue and PR mentions](#issue-and-pr-mentions) |
@@ -29,7 +29,7 @@ A hosted ton618 ships with its own app. When you self-host, register one through
 ton github-app create                 # or: --org acme
 ```
 
-The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. Owners and admins can do the same in **Settings → Account → Integrations → GitHub**: open **Advanced (self-hosting)** and select **Create GitHub App**. The private key and client secret stay on the server, encrypted, and are never printed.
+The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. Owners and admins can do the same in **Settings → Integrations → GitHub**: open **Advanced (self-hosting)** and select **Create GitHub App**. The private key and client secret stay on the server, encrypted, and are never printed.
 
 Default permissions: contents, pull requests, issues, statuses and workflows (write); metadata, actions, checks, members and email addresses (read). Locally there is no public webhook URL, so installations are re-listed on demand.
 
@@ -37,7 +37,7 @@ A deployment can instead pin its own app with `TON618_GITHUB_APP_ID`, `TON618_GI
 
 ### Connecting your account and repositories
 
-**Settings → Account → Integrations → GitHub** is about you alone. Other members don't see it, and nothing is shared with the workspace:
+**Settings → Integrations → GitHub** is about you alone. Other members don't see it, and nothing is shared with the workspace:
 
 - **Your account**: connect, reconnect, use another account, or disconnect. Disconnecting ends the access of runs that are going on too.
 - **Connections**: the accounts and organizations where the App is installed, as your GitHub account sees them, with the number of repositories you can use. **Install on another account** adds one; **Manage on GitHub** changes its repositories. An organization may need one of its owners to approve the install: the page shows the request until then.

@@ -7,7 +7,6 @@ import type { TurnSegment } from "./transcript-model";
 /** What the turn as a whole adds to its first and last segment. */
 export interface SegmentTurnState {
   room: ChatRoom | null;
-  chatFolded: boolean;
   tailWaiting: boolean;
   chatMeta: WorkstreamTurnMeta;
   hasSetupPreStream: boolean;
@@ -54,7 +53,7 @@ export function segmentContent(seg: TurnSegment, index: number, count: number, t
     working ||
     hasText ||
     Boolean(seg.finalTextBlock && visible(seg.finalTextBlock)) ||
-    seg.chunks.some((c) => (c.kind === "work" ? !room : !turn.chatFolded)) ||
+    (!room && seg.chunks.length > 0) ||
     seg.actionCardBlocks.length > 0 ||
     seg.endDiffBlocks.length > 0 ||
     seg.errorBlocks.length > 0 ||

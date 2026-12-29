@@ -33,14 +33,17 @@ type Workspace struct {
 	Kind                    string `json:"kind,omitempty"`                    // "personal" | "team"
 	DefaultThreadVisibility string `json:"defaultThreadVisibility,omitempty"` // "workspace" | "private"
 	AllowPrivateThreads     bool   `json:"allowPrivateThreads"`
-	CreditsFallback         string `json:"creditsFallback,omitempty"` // "ask_before_credits" | "auto_credits" | "block"
 	// PRIdentity is who agents push and open pull requests as (TON-348): "app" (the workspace
 	// GitHub App's bot), "device" (the computer's own git/gh login) or "" (auto: the App when an
 	// installation covers the repository, else the device).
 	PRIdentity string `json:"prIdentity"`
-	Role       string `json:"role,omitempty"` // caller's role when returned per-user
-	CreatedAt  string `json:"createdAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	// LogoURL is a path on this server (/api/pictures/…) or "" (TON-622).
+	LogoURL string `json:"logoUrl,omitempty"`
+	// IssuePrefix stands before the numbers of issues without a project; "" is the default.
+	IssuePrefix string `json:"issuePrefix,omitempty"`
+	Role        string `json:"role,omitempty"` // caller's role when returned per-user
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 // User matches @ton618/core/protocol User.

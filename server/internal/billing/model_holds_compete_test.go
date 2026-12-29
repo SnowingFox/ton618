@@ -34,7 +34,7 @@ func TestCreditsThatOtherCallsHold(t *testing.T) {
 					}
 				}
 				const need = 41_000
-				second, a := other.ReserveModel(ctx, r.ws, u, "second", 150_000, need)
+				second, a := other.ReserveModel(ctx, r.ws, u, "", "second", 150_000, need)
 				t.Logf("code=%s held=%d message=%s", a.Code, second.Micros, a.Message)
 				if busy > 0 {
 					if a.Allowed || a.Code != billing.CodeRateLimited {
@@ -43,7 +43,7 @@ func TestCreditsThatOtherCallsHold(t *testing.T) {
 					if err := r.l.ReleaseModel(ctx, r.ws, "first"); err != nil {
 						t.Fatal(err)
 					}
-					second, a = other.ReserveModel(ctx, r.ws, u, "second", 150_000, need)
+					second, a = other.ReserveModel(ctx, r.ws, u, "", "second", 150_000, need)
 				}
 				if !a.Allowed || second.Micros != 50_000 {
 					t.Fatalf("after release: %+v %+v", second, a)
@@ -51,7 +51,7 @@ func TestCreditsThatOtherCallsHold(t *testing.T) {
 				if charged := r.settle(r.ws, u, "second", 45_000); charged != 45_000 {
 					t.Fatalf("paid %d", charged)
 				}
-				if _, last := other.ReserveModel(ctx, r.ws, u, "third", 150_000, need); last.Allowed || last.Code != billing.CodeOutOfCredits {
+				if _, last := other.ReserveModel(ctx, r.ws, u, "", "third", 150_000, need); last.Allowed || last.Code != billing.CodeOutOfCredits {
 					t.Fatalf("true shortage: %+v", last)
 				}
 			})

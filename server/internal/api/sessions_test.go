@@ -194,7 +194,7 @@ func TestBearerLogoutRevokesSession(t *testing.T) {
 	}
 }
 
-// TestSessionsListAndRevoke: Settings > Account > Sessions lists where you are signed in, ends
+// TestSessionsListAndRevoke: Settings > Profile > Sessions lists where you are signed in, ends
 // one, or all but the current one; other people's sessions and API keys are refused.
 func TestSessionsListAndRevoke(t *testing.T) {
 	f := newSessionFixture(t)

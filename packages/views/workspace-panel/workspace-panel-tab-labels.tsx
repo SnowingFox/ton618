@@ -6,7 +6,7 @@ import {
   useSandboxPreview,
   type Flow,
 } from "@ton618/core";
-import { DotGridLoader, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { DotGridLoader, Tooltip, TooltipContent, TooltipTrigger } from "@ton618/ui";
 import { useWorkingSteps } from "./flow-live";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { IssueStatusIcon } from "./issue-primitives";
@@ -173,10 +173,7 @@ export function PreviewTabLabel({ previewId }: { previewId: string }): React.JSX
             <Icon strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
             <span
               data-slot="wtab-label"
-              className={cn(
-                "max-w-[140px] truncate whitespace-nowrap",
-                preview.kind === "html" && "italic",
-              )}
+              className="max-w-[140px] truncate whitespace-nowrap"
             >
               {label}
             </span>

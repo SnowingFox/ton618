@@ -43,6 +43,7 @@ const quietThread = `GREATEST(t.last_activity_at, t.updated_at) < $1 AND NOT t.p
 	AND NOT EXISTS (SELECT 1 FROM connectors x WHERE x.bot_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM external_conversations x WHERE x.archived_bot_id = t.id OR x.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = t.id)
+	AND NOT EXISTS (SELECT 1 FROM cloud_place_queue l WHERE l.thread_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = t.id AND n.read_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM thread_reads r WHERE r.thread_id = t.id AND r.marked_unread)
 	AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.assigned_thread_id = t.id AND (t.visibility = 'private' OR i.status NOT IN ('done', 'cancelled')))

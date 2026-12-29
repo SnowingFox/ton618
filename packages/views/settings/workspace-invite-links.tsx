@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Link2, X } from "lucide-react";
+import { Link2 } from "lucide-react";
 import {
   useCreateWorkspaceInviteLink,
   useRevokeWorkspaceInviteLink,
@@ -9,8 +9,6 @@ import {
 import {
   Button,
   DotGridLoader,
-  IconTile,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -31,7 +29,7 @@ import {
 } from "./invite-links-model";
 
 /**
- * Settings → Workspace & Members → Invite link (TON-197). Admins create a link (role, expiry,
+ * Settings → Members → Invite link (TON-197). Admins create a link (role, expiry,
  * optional max uses), copy it, and revoke it; the list shows live links with uses and expiry.
  * Whoever opens a link signs in and decides on the invite page.
  */
@@ -87,19 +85,15 @@ export function WorkspaceInviteLinks({
   };
 
   return (
-    <SettingsSection
-      title="Invite link"
-      description="Anyone with the link can sign in and request access."
-    >
+    <SettingsSection title="Invite link">
       <SettingsCard>
         <form
           onSubmit={onCreate}
-          className="grid grid-cols-2 items-end gap-2 px-4 py-3.5 sm:flex sm:flex-wrap"
+          className="flex min-h-16 flex-wrap items-center gap-x-1 gap-y-2 px-2 py-3"
           aria-label="Create an invite link"
         >
-          <Field id="ws-link-role" label="Role">
             <Select value={role} onValueChange={(v) => (v === "member" || v === "admin") && setRole(v)}>
-              <SelectTrigger size="sm" id="ws-link-role" className="w-full capitalize sm:w-28">
+              <SelectTrigger size="sm" variant="quiet" aria-label="Role" className="capitalize">
                 <SelectValue>{role}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -107,10 +101,8 @@ export function WorkspaceInviteLinks({
                 <SelectItem value="admin">Admin</SelectItem>
               </SelectContent>
             </Select>
-          </Field>
-          <Field id="ws-link-expiry" label="Expires after">
             <Select value={days} onValueChange={(v) => typeof v === "string" && setDays(v)}>
-              <SelectTrigger size="sm" id="ws-link-expiry" className="w-full sm:w-28">
+              <SelectTrigger size="sm" variant="quiet" aria-label="Expires after">
                 <SelectValue>{INVITE_LINK_EXPIRY_OPTIONS.find((o) => o.value === days)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -121,10 +113,8 @@ export function WorkspaceInviteLinks({
                 ))}
               </SelectContent>
             </Select>
-          </Field>
-          <Field id="ws-link-uses" label="Uses">
             <Select value={uses} onValueChange={(v) => typeof v === "string" && setUses(v)}>
-              <SelectTrigger size="sm" id="ws-link-uses" className="w-full sm:w-28">
+              <SelectTrigger size="sm" variant="quiet" aria-label="Uses">
                 <SelectValue>{INVITE_LINK_USES_OPTIONS.find((o) => o.value === uses)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -135,19 +125,14 @@ export function WorkspaceInviteLinks({
                 ))}
               </SelectContent>
             </Select>
-          </Field>
           <Button
             type="submit"
             size="sm"
-            variant="plate"
-            className="sm:ml-auto"
+            variant="outline"
+            className="mr-2 ml-auto"
             disabled={createLink.isPending || !workspaceId}
           >
-            {createLink.isPending ? (
-              <DotGridLoader size={12} label="Creating link" />
-            ) : (
-              <Link2 className="size-3.5" />
-            )}
+            {createLink.isPending && <DotGridLoader size={12} label="Creating link" />}
             <span>Create link</span>
           </Button>
         </form>
@@ -158,11 +143,7 @@ export function WorkspaceInviteLinks({
           <div className="px-4 py-6 text-caption text-destructive">
             {linksQuery.error?.message || "Could not load invite links."}
           </div>
-        ) : links.length === 0 ? (
-          <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
-            No active invite links.
-          </div>
-        ) : (
+        ) : links.length === 0 ? null : (
           links.map((link) => (
             <div
               key={link.id}
@@ -170,14 +151,12 @@ export function WorkspaceInviteLinks({
               className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
-                <IconTile className="rounded-full text-muted-foreground-1">
-                  <Link2 className="size-3.5" />
-                </IconTile>
+                <Link2 className="size-4 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
                 <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate font-mono text-caption text-foreground">
+                  <span className="truncate text-label font-medium text-foreground">
                     {link.url ? maskInviteLinkUrl(link.url) : "Link hidden"}
                   </span>
-                  <span className="truncate text-micro text-muted-foreground-2 tabular-nums">
+                  <span className="truncate text-label text-muted-foreground-2 tabular-nums">
                     {inviteLinkMeta(link)}
                   </span>
                 </div>
@@ -187,13 +166,12 @@ export function WorkspaceInviteLinks({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   disabled={revokingId === link.id}
                   onClick={() => onRevoke(link)}
                   aria-label="Revoke invite link"
                 >
-                  <X className="size-3.5" />
-                  <span>Revoke</span>
+                  Revoke
                 </Button>
               </div>
             </div>
@@ -204,30 +182,11 @@ export function WorkspaceInviteLinks({
   );
 }
 
-function Field({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: string;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id} className="text-micro text-muted-foreground-2">
-        {label}
-      </Label>
-      {children}
-    </div>
-  );
-}
-
 function LinkRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-4 px-4 py-3" aria-hidden="true">
+    <div className="flex items-center justify-between gap-4 px-4 min-h-16 py-3" aria-hidden="true">
       <div className="flex items-center gap-3">
-        <Skeleton className="size-8 rounded-full" />
+        <Skeleton className="size-4 rounded-[3px]" />
         <div className="flex flex-col gap-1.5">
           <Skeleton className="h-3.5 w-52 rounded-[3px]" />
           <Skeleton className="h-3 w-40 rounded-[3px]" />

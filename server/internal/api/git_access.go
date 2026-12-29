@@ -51,6 +51,7 @@ type gitAccessRequest struct {
 	// CausedBy is who is confirmed to have caused this, "" = not known. Without it the one in the context counts.
 	CausedBy string
 	TurnID   string // "" = it is for no turn
+	BuildID  string // the build of a snapshot that it is for
 	RepoURL  string
 	Write    bool
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
@@ -97,7 +98,7 @@ func (s *Server) gitAuth(ctx context.Context, in gitAccessRequest) githost.AuthC
 	if in.CausedBy != "" {
 		cause = protocol.Cause{By: in.CausedBy}
 	}
-	return githost.AuthContext{WorkspaceID: in.WorkspaceID, ActingUserID: person, Confirmed: person != "" && person == cause.By, SignIn: signInOf(person, cause), TurnID: in.TurnID, Write: in.Write, ForSandbox: in.Shared}
+	return githost.AuthContext{WorkspaceID: in.WorkspaceID, ActingUserID: person, Confirmed: person != "" && person == cause.By, SignIn: signInOf(person, cause), TurnID: in.TurnID, BuildID: in.BuildID, Write: in.Write, ForSandbox: in.Shared}
 }
 
 // signInOf is how person was signed in when cause is their own request, and not known otherwise.
@@ -106,6 +107,22 @@ func signInOf(person string, cause protocol.Cause) protocol.SignIn {
 		return protocol.SignInUnknown
 	}
 	return cause.Via
+}
+
+// readsRepository reports whether whoever asks may read the project's repository with their own account. It has answered when it
+// is false.
+func (s *Server) readsRepository(w http.ResponseWriter, r *http.Request, proj protocol.Project) bool {
+	a, err := s.gitAccessFor(s.causeOf(r), gitAccessRequest{WorkspaceID: proj.WorkspaceID, PersonID: s.requestGitPerson(r), RepoURL: proj.RepoURL, API: true})
+	switch {
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "git_host_failed", gitHostProblem(a.Ref.Host, err))
+		return false
+	case !a.Usable():
+		msg, _ := s.gitAccessHelp(r.Context(), a)
+		writeError(w, http.StatusForbidden, "no_repository_access", msg)
+		return false
+	}
+	return true
 }
 
 // causeOf is r's context with who is confirmed to have caused it, and how. A Git host may insist on that.
@@ -127,7 +144,7 @@ func gitHostProblem(host string, err error) string {
 	case gitHostLimits(err):
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
-		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
+		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Integrations → GitHub"
 	}
 	return host + " didn't answer. Try again"
 }

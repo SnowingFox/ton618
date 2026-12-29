@@ -80,8 +80,7 @@ func (s *Server) draftingCaptain(r *http.Request) string {
 	return ""
 }
 
-// changeCreditsPolicy: what happens when the credits are used up.
-var changeCreditsPolicy = appAction{"change what happens without credits", "Change it", "/settings/billing"}
+var changeSpendingCaps = appAction{"change a spending cap", "Change it", "/settings/billing"}
 
 // raisesCrewLimit: a config that leaves the limit out has the highest one.
 func raisesCrewLimit(bot protocol.Thread, next *protocol.BotConfig) bool {

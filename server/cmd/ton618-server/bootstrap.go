@@ -146,7 +146,9 @@ func setupBillingLedger(
 	// states plus provisioning and stopping.
 	awakeStates := []string{string(machines.StateProvisioning), string(machines.StateBooting), string(machines.StateReady),
 		string(machines.StateCheckpointing), string(machines.StateStopping), string(machines.StateWaking)}
+	billingFloor := int64(config.BillingFloorUSD() * float64(billing.MicrosPerUSD))
 	billingLedger := billing.NewLedger(store, billing.Options{
+		FloorMicros:       &billingFloor,
 		Sizes:             billingSizes,
 		AwakeMemory:       billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
 		Broadcast:         realtimeHub.BroadcastWorkspaceEvent,

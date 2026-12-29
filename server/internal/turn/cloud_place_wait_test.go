@@ -47,13 +47,13 @@ func newPlaceWaitEnv(t *testing.T, most time.Duration, mutate ...func(*sandbox.C
 // waitsForPlace returns what the stored thread says while its turn waits: a page that is opened now reads the same.
 func (e *placeWaitEnv) waitsForPlace() protocol.CheckoutPlace {
 	e.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(startLimit); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		th, err := e.store.GetThread(context.Background(), e.th.ID)
 		if err != nil {
 			e.t.Fatal(err)
 		}
 		if st := th.CheckoutStatus; st != nil && st.Place != nil {
-			if st.Phase != protocol.CheckoutPhasePreparing || st.Error != "" || !strings.Contains(st.Step, "one of your cloud threads") || th.Status != protocol.ThreadStatusRunning {
+			if st.Phase != protocol.CheckoutPhasePreparing || st.Error != "" || !strings.HasPrefix(st.Step, "Waiting for a machine") || th.Status != protocol.ThreadStatusRunning {
 				e.t.Errorf("while it waits: thread %s, %+v", th.Status, st)
 			}
 			return *st.Place
@@ -110,7 +110,7 @@ func TestCloudTurnWaitsForOneOfSoManySandboxes(t *testing.T) {
 	if p := e.waitsForPlace(); p.Scope != "person" || p.Unit != "count" || p.Used != 1 || p.Limit != 1 || p.LimitMB != 0 {
 		t.Errorf("place %+v", p)
 	}
-	if line := e.line(); line != "1 of 1 sandboxes running. Waiting for one of your cloud threads to finish" {
+	if line := e.line(); line != "Waiting for a machine" {
 		t.Errorf("the thread says %q", line)
 	}
 	if r, err := e.store.GetLiveThreadSandbox(context.Background(), e.other.ID); err != nil || r.State != protocol.CloudSandboxRunning {
@@ -158,7 +158,7 @@ func TestWhatEndsTheWaitForAPlace(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		e.c.SetCrewWakeForwarder(func(string, string, *protocol.MessageSource) {})
 		e.cutWithRetry(e.c, tr.ID)
-		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		wctx, cancel := context.WithTimeout(ctx, startLimit)
 		defer cancel()
 		_ = e.c.WaitThreadIdle(wctx, third.ID)
 		if got, err := e.store.GetTurn(ctx, behind.ID); err != nil || got.Status != protocol.TurnStatusCancelled || got.ErrorCode != turn.ServerRestartedCode {
@@ -223,7 +223,7 @@ func TestAMessageWhileTheProviderIsFull(t *testing.T) {
 			e.drv.FailNext(op, full...)
 			c := e.server()
 			tr := e.start(c)
-			e.waitsFor("Cloud is busy. Waiting for a place")
+			e.waitsFor("Waiting for a machine")
 			res, err := c.SendOrSteer(ctx, e.th.ID, turn.StartTurnInput{UserID: db.DefaultUserID, Message: "keep this too"})
 			if err != nil || res.Queued == nil {
 				t.Errorf("send = %+v, %v, want it stored", res, err)
@@ -263,7 +263,7 @@ func TestATurnWaitsWhileCloudIsFull(t *testing.T) {
 			e.drv.FailNext(op, full...)
 			c := e.server()
 			tr := e.start(c)
-			e.waitsFor("Cloud is busy. Waiting for a place")
+			e.waitsFor("Waiting for a machine")
 			if id := e.waitStarted(); id != tr.ID {
 				t.Errorf("turn %s started, want %s", id, tr.ID)
 			}

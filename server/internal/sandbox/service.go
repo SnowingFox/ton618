@@ -87,14 +87,13 @@ type Store interface {
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
 	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
 
-	EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string, isDefault bool) (db.CloudSnapshotRow, error)
+	EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string) (db.CloudSnapshotRow, error)
 	GetCloudSnapshot(ctx context.Context, id string) (db.CloudSnapshotRow, error)
-	GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (db.CloudSnapshotRow, error)
-	ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]db.CloudSnapshotRow, error)
+	GetProjectCloudSnapshot(ctx context.Context, projectID string) (db.CloudSnapshotRow, error)
 	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListBuildingCloudSnapshots(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
-	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string) (db.CloudSnapshotRow, bool, error)
+	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, trigger, userID string, cause protocol.Cause) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
 	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
@@ -103,7 +102,9 @@ type Store interface {
 	GetCloudSnapshotByBuildRequest(ctx context.Context, requestID string) (db.CloudSnapshotRow, error)
 	FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r db.CloudSnapshotResult) (string, error)
 	TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error
-	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error
+	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, ref, reason string) (bool, error)
+	NoteCloudSnapshotInMaking(ctx context.Context, snapshotID, serviceID, ref string, until time.Time) error
+	CloudSnapshotStorage(ctx context.Context, serviceID string) (count int, bytes int64, err error)
 	SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, before, pend []db.CloudSnapshotDelete) error
 	ExpireCloudSnapshot(ctx context.Context, snapshotID string) (db.CloudSnapshotRow, error)
 	ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]db.OrphanSnapshotDelete, error)
@@ -111,7 +112,6 @@ type Store interface {
 	QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error
 	CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error)
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
-	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 
 	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration, l db.CloudCopyLimits) (db.CloudSandboxRow, error)
 	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits, copies db.CloudCopyLimits) (db.CloudAdmissionOutcome, error)
@@ -122,6 +122,11 @@ type Store interface {
 	LastClaimOfCopy(ctx context.Context, id string, op int64) (bool, error)
 	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error
 	PauseWithCloudSave(ctx context.Context, s db.CloudSave, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, []string, error)
+
+	// The line of the turns that wait for a place (place_line.go).
+	PutCloudPlaceWait(ctx context.Context, w db.CloudPlaceWait) error
+	LeaveCloudPlaceQueue(ctx context.Context, threadID, turnID string) error
+	ListCloudPlaceWaits(ctx context.Context) ([]db.CloudPlaceWait, error)
 
 	GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error)
 	SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error
@@ -262,6 +267,7 @@ type Service struct {
 	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
 	building       map[string]bool        // snapshot ids being built in this process
+	buildTurn      sync.Mutex             // see buildAlone
 	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
 	wokenToSave    map[string]time.Time   // sandboxes woken for a last save, and when
 	oldSavesSeen   bool                   // LookAgainAfterOlderServers has run
@@ -503,6 +509,9 @@ func (s *Service) Start() {
 	}
 	ctx := s.loopCtx
 	s.wg.Add(2)
+	s.mu.Unlock()
+	s.storePlace("read the line", s.RestorePlaces) // before anybody new comes
+	s.mu.Lock()
 	if s.sweepCopies != nil {
 		s.wg.Add(1)
 		go func() {

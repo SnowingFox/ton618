@@ -127,7 +127,7 @@ func (c *Coordinator) NotifyQueueChanged(ctx context.Context, threadID string) {
 }
 
 // QueuedMessages lists a thread's queued messages (nil when the store can't queue). Held is set only
-// while turns are held.
+// while turns are held, Paused while the thread waits for credits or a cap.
 func (c *Coordinator) QueuedMessages(ctx context.Context, threadID string) []protocol.QueuedMessage {
 	qs, ok := c.queueStore()
 	if !ok {
@@ -138,6 +138,7 @@ func (c *Coordinator) QueuedMessages(ctx context.Context, threadID string) []pro
 		return nil
 	}
 	if slices.ContainsFunc(list, func(q protocol.QueuedMessage) bool { return q.Held }) && !c.TurnsHeld(ctx) {
+		c.showPause(ctx, threadID, list)
 		for i := range list {
 			list[i].Held = false
 		}
