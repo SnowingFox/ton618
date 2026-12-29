@@ -18,10 +18,10 @@ const SHOWCASES: Showcase[] = [
   {
     id: "captains",
     label: "Captains and crew",
-    title: "Hand over a goal. Get reviewed pull requests back.",
-    lead: "A captain splits the goal into steps and starts an agent on each. It reviews their pull requests before it reports to you.",
+    title: "Hand over a goal. Get pull requests back.",
+    lead: "A captain splits the goal into steps and starts a crew of agents. It checks what comes back and brings you the decisions.",
     window: "crew",
-    caption: "One captain, one agent per step.",
+    caption: "One captain, a whole crew.",
     note: "It merges only when you tell it to.",
     link: { href: "/features/captains", label: "Captains & crew" },
   },
