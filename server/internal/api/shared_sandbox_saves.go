@@ -53,6 +53,15 @@ func (x sharedSaves) BindWork(ctx context.Context, sandboxID string, th protocol
 	return err
 }
 
+func (x sharedSaves) MoveWork(ctx context.Context, sandboxID string, th protocol.Thread, from string) error {
+	if b, _, err := x.s.workBinding(ctx, th); err != nil {
+		return err
+	} else if err := x.s.db.MoveCloudWork(ctx, sandboxID, th.ID, b, from); err != nil {
+		return err
+	}
+	return x.BindWork(ctx, sandboxID, th) // it had no branch before
+}
+
 // bindEverybody notes it for all who work in a sandbox that has just become a shared one.
 func (s *Server) bindEverybody(ctx context.Context, sandboxID string) error {
 	members, err := s.db.CloudSandboxMembers(ctx, sandboxID)

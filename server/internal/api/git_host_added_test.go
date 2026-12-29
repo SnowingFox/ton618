@@ -265,7 +265,7 @@ func TestSnapshotsOfAnAddedHost(t *testing.T) {
 
 	proj := f.project(madeUpRepo)
 	repo := protocol.NormalizeRepoRemote(madeUpRepo)
-	row, err := f.store.EnsureProjectCloudSnapshot(f.ctx, "snp_"+proj[:8], f.ws, proj, repo, "main", true)
+	row, err := f.store.EnsureProjectCloudSnapshot(f.ctx, "snp_"+proj[:8], f.ws, proj, repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

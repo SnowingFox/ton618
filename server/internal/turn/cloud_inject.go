@@ -227,8 +227,16 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			return errors.New(safeErr)
 		}
 		wt, detail := place.Dir, ""
-		if place.How == "new" {
+		switch place.How {
+		case "new":
 			detail = "new from " + firstNonEmptyStr(cl.repo.DefaultBranch, "main")
+		case "stay":
+			if place.On != branch {
+				rep.cloudStep(protocol.CheckoutStepGitCheckout, "Stay on "+firstNonEmptyStr(place.On, "the checked out commit"), protocol.CheckoutStepRunning, "", "", "Checking branch")
+			}
+			if !in.isSide {
+				*owner = c.followCheckout(ctx, cl.exec, *owner, cl.started.Row.ID, firstNonEmptyStr(wt, in.repoPath), firstNonEmptyStr(cl.repo.DefaultBranch, "main"))
+			}
 		}
 		if wt != "" {
 			in.worktree = wt

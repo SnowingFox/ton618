@@ -61,18 +61,15 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 	}
 	var made template
 	res, _, err := d.once(ctx, meta, call{op: op, method: http.MethodPost, url: d.url(c.Ref, "snapshot"), body: body, out: &made})
-	for wait := d.retryGap; err != nil && passing(err) && ctx.Err() == nil; wait = min(2*wait, 8*time.Second) {
-		// The same name again would be saved, and paid for, a second time. So look first whether it was made.
-		if _, gerr := d.template(ctx, meta, op, name); gerr == nil {
+	for err != nil && passing(err) && ctx.Err() == nil {
+		// It may have been made all the same, and the same name again would be saved, and paid for, a second time.
+		there, sure := d.appears(ctx, meta, op, name)
+		if there {
 			err = nil
 			break
-		} else if !errors.Is(gerr, sandbox.ErrNotFound) {
-			break
 		}
-		select {
-		case <-ctx.Done():
-			return sandbox.SnapshotRef{}, res, d.explain(op, res, err)
-		case <-time.After(wait):
+		if !sure { // whoever asked has written the name down, and has it deleted
+			break
 		}
 		res, _, err = d.once(ctx, meta, call{op: op, method: http.MethodPost, url: d.url(c.Ref, "snapshot"), body: body, out: &made})
 	}
@@ -99,6 +96,28 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 		case <-ctx.Done():
 			return sandbox.SnapshotRef{}, res, &sandbox.ProviderError{Op: op, Message: "it was not ready in time", ProviderRequestID: res.ProviderRequestID, Kind: sandbox.ErrRetryable}
 		case <-time.After(2 * d.retryGap):
+		}
+	}
+}
+
+// appearLooks is how often a template is looked for that may have been made without an answer: about 40 seconds in all.
+const appearLooks = 8
+
+// appears waits for a template that may just have been made: their list can be behind. sure: Agent37 said to the end that there is
+// none.
+func (d *Driver) appears(ctx context.Context, meta sandbox.CallMeta, op, name string) (there, sure bool) {
+	for look, wait := 1, d.retryGap; ; look, wait = look+1, min(2*wait, 8*time.Second) {
+		_, err := d.template(ctx, meta, op, name)
+		if err == nil {
+			return true, true
+		}
+		if look == appearLooks {
+			return false, errors.Is(err, sandbox.ErrNotFound)
+		}
+		select {
+		case <-ctx.Done():
+			return false, false
+		case <-time.After(wait):
 		}
 	}
 }

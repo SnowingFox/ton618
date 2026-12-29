@@ -30,6 +30,12 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if strings.TrimSpace(thread.ParentThreadID) != "" || cl.isSide {
 		return // side threads are strictly read-only (TON-163 / TON-217): never push or capture
 	}
+	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
+	if !cl.folderMode {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		thread = c.followCheckout(ctx, cl.exec, thread, cl.started.Row.ID, cwd, def)
+		cancel()
+	}
 	if cl.folderMode || cl.gitImported {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -43,7 +49,6 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		return
 	}
 	branch := strings.TrimSpace(thread.Branch)
-	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
 	if branch == "" || branch == def {
 		return
 	}
@@ -219,6 +224,8 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	if noRepository {
 		return sandbox.SavedWork{}, errNoRepository
 	}
+	thread = c.followCheckout(ctx, tgt, thread, st.Row.ID, cwd, def)
+	branch = strings.TrimSpace(thread.Branch)
 	if branch == "" || branch == def {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
 	}

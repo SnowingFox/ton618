@@ -610,7 +610,7 @@ export interface CloudSandboxLogPage {
 
 // ---------------------------------------------------------------------------
 // The cloud snapshot of a project (TON-614): one, of the default branch of its repository, for everybody in the workspace. No
-// history: the next build replaces it. Projects on the same repo share it. Without use for 7 days
+// history: the next build replaces it. Another project of the same repo has its own. Without use for 7 days
 // (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) it is deleted.
 // ---------------------------------------------------------------------------
 

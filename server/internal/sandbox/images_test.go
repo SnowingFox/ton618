@@ -99,7 +99,7 @@ func TestAProjectsOwnImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:8], e.ws, proj.ID, repo, "main", true)
+	snap, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:8], e.ws, proj.ID, repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

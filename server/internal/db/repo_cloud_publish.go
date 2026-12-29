@@ -40,6 +40,19 @@ func (d *DB) BindCloudWork(ctx context.Context, sandboxID, threadID string, b Cl
 	return now, nil
 }
 
+// MoveCloudWork notes the new branch of a member's work, when it was noted for from in the same project and repository. What stays on
+// from still counts as unsaved while the remote doesn't have it.
+func (d *DB) MoveCloudWork(ctx context.Context, sandboxID, threadID string, to CloudWorkBinding, from string) error {
+	if to.Branch == "" || from == "" {
+		return nil
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE cloud_sandbox_members SET branch = $5 WHERE sandbox_id = $1 AND thread_id = $2 AND left_at IS NULL AND project_id = $3 AND repo = $4 AND branch = $6`,
+		sandboxID, threadID, to.ProjectID, to.Repo, to.Branch, from); err != nil {
+		return fmt.Errorf("move the work of a cloud thread: %w", err)
+	}
+	return nil
+}
+
 // CloudWorkBindingOf is what BindCloudWork noted, also for a thread that left. ok is false when its work may not be saved for
 // it: it is no member, or it was deleted.
 func (d *DB) CloudWorkBindingOf(ctx context.Context, sandboxID, threadID string) (b CloudWorkBinding, ok bool, err error) {

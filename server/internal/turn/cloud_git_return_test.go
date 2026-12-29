@@ -300,6 +300,33 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("the device's file has %q", got)
 		}
 	})
+	t.Run("its agent went on on a branch of its own", func(t *testing.T) { // the folder it left stays on its own branch
+		e, dev, _ := start(t)
+		e.onTurn = func(req harness.TurnRequest) {
+			runGit(t, req.Cwd, "checkout", "-qb", "own")
+			writeFile(t, req.Cwd, "later.txt", "later\n")
+		}
+		e.send()
+		th := back(t, e)
+		if th.Branch != "own" || th.WorktreePath == "" || runGit(t, th.WorktreePath, "symbolic-ref", "--short", "HEAD") != "own" || readFileStr(t, th.WorktreePath, "later.txt") != "later\n" {
+			t.Fatalf("the thread is on %q in %q: %+v", th.Branch, th.WorktreePath, th.CheckoutStatus)
+		}
+		has(t, th.WorktreePath)
+		if on := runGit(t, dev, "symbolic-ref", "--short", "HEAD"); on != "feature" || readFileStr(t, dev, "mine.txt") != "mine\n" {
+			t.Errorf("the folder it left is on %q", on)
+		}
+	})
+	t.Run("on a detached commit", func(t *testing.T) {
+		e, _, _ := start(t)
+		e.onTurn = func(req harness.TurnRequest) {
+			runGit(t, req.Cwd, "checkout", "-q", "--detach")
+			writeFile(t, req.Cwd, "later.txt", "later\n")
+		}
+		e.send()
+		if th := back(t, e); th.WorktreePath == "" || readFileStr(t, th.WorktreePath, "later.txt") != "later\n" || th.Branch != e.th.Branch {
+			t.Errorf("the thread is on %q in %q: %+v", th.Branch, th.WorktreePath, th.CheckoutStatus)
+		}
+	})
 	t.Run("no time was left to save the newest work", func(t *testing.T) {
 		e, dev, _ := start(t)
 		th, node := saveAgain(t, e, "")

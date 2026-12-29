@@ -87,14 +87,13 @@ type Store interface {
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
 	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
 
-	EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string, isDefault bool) (db.CloudSnapshotRow, error)
+	EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string) (db.CloudSnapshotRow, error)
 	GetCloudSnapshot(ctx context.Context, id string) (db.CloudSnapshotRow, error)
-	GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (db.CloudSnapshotRow, error)
-	ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]db.CloudSnapshotRow, error)
+	GetProjectCloudSnapshot(ctx context.Context, projectID string) (db.CloudSnapshotRow, error)
 	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListBuildingCloudSnapshots(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
-	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string, cause protocol.Cause) (db.CloudSnapshotRow, bool, error)
+	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, trigger, userID string, cause protocol.Cause) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
 	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
@@ -113,7 +112,6 @@ type Store interface {
 	QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error
 	CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error)
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
-	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 
 	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration, l db.CloudCopyLimits) (db.CloudSandboxRow, error)
 	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits, copies db.CloudCopyLimits) (db.CloudAdmissionOutcome, error)

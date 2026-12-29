@@ -670,10 +670,9 @@ type CloudSandboxLogPage struct {
 	Next  string                `json:"next,omitempty"`
 }
 
-// Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
-// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them. Only the default branch has
-// one (TON-614).
-// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
+// A project has one snapshot (TON-614), of its repository's default branch: no history, no checkpoints. Another project of the same
+// repository has its own.
+// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 7 days)
 // expires: deleted at its service and its row removed.
 type CloudSnapshotStatus string
 

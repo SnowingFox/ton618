@@ -637,7 +637,7 @@ func (s *Server) handleProjectCloudSnapshots(w http.ResponseWriter, r *http.Requ
 			Enabled: repo.Enabled, Snapshots: []protocol.CloudSnapshot{}})
 		return
 	}
-	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, proj.WorkspaceID, repo)
+	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, repo)
 	if err != nil {
 		handleDBError(w, err, "could not list snapshots")
 		return
@@ -652,7 +652,7 @@ func (s *Server) handleCloudSnapshotLog(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	snap, err := s.db.GetCloudSnapshot(r.Context(), strings.TrimSpace(chi.URLParam(r, "snapshotId")))
-	if err != nil || snap.WorkspaceID != proj.WorkspaceID || snap.Repo != protocol.NormalizeRepoRemote(proj.RepoURL) {
+	if err != nil || snap.ProjectID != proj.ID || snap.Repo != protocol.NormalizeRepoRemote(proj.RepoURL) {
 		writeError(w, http.StatusNotFound, "not_found", "snapshot not found")
 		return
 	}

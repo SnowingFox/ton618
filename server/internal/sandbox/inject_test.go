@@ -220,7 +220,7 @@ func TestPrebuildScrubFailureMeansNoSnapshot(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestSnapshotLookupAndExpiry(t *testing.T) {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
 	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
-	main, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "")
+	main, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestSnapshotLookupAndExpiry(t *testing.T) {
 		t.Fatalf("named snapshot ref: %q", mainRow.SnapshotRef)
 	}
 	// A thread on a branch with no snapshot starts from the default-branch snapshot.
-	st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
+	st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: projectOf(t, e, repo), Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,11 +269,11 @@ func TestSnapshotLookupAndExpiry(t *testing.T) {
 		t.Fatalf("last_used_at not refreshed: %+v", used.LastUsedAt)
 	}
 	// A project has one snapshot: a thread's branch never gets one.
-	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "ton/feature"); err == nil {
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, "ton/feature"); err == nil {
 		t.Fatal("a snapshot of a thread's branch was built")
 	}
-	if all, err := e.store.ListCloudSnapshotsForRepo(ctx, e.ws, repo); err != nil || len(all) != 1 {
-		t.Fatalf("rows: %+v %v", all, err)
+	if row, err := e.store.GetProjectCloudSnapshot(ctx, projectOf(t, e, repo)); err != nil || row.ID != main.ID || row.Branch != "main" {
+		t.Fatalf("the project's: %+v %v", row, err)
 	}
 	// Evicted at the service: fall back and mark missing.
 	for _, d := range e.drivers {
@@ -284,7 +284,7 @@ func TestSnapshotLookupAndExpiry(t *testing.T) {
 		}
 	}
 	e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
-	st3, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
+	st3, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: projectOf(t, e, repo), Repo: repo, Branch: "ton/feature", DefaultBranch: "main", MayRead: mayRead})
 	if err != nil {
 		t.Fatalf("an evicted snapshot must fall back: %v", err)
 	}

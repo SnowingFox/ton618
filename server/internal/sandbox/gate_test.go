@@ -128,7 +128,7 @@ func TestGateOnEveryStart(t *testing.T) {
 	}
 	e.svc.SetSetupRunner(&scrubRunner{})
 	repo := sandbox.RepoInfo{Repo: "github.com/acme/web", DefaultBranch: "main", Enabled: true}
-	if snap, err := e.svc.RebuildSnapshot(gitperson.With(ctx, "usr-other"), "", e.ws, repo, ""); err == nil && snap.Status == string(protocol.CloudSnapshotQueued) {
+	if snap, err := e.svc.RebuildSnapshot(gitperson.With(ctx, "usr-other"), projectOf(t, e, repo.Repo), e.ws, repo, ""); err == nil && snap.Status == string(protocol.CloudSnapshotQueued) {
 		t.Error("a build was queued for somebody else")
 	}
 	// The list can change while the server runs. A file that is missing, empty or unreadable changes nothing.

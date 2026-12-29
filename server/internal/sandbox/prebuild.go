@@ -102,16 +102,16 @@ func (s *Service) SnapshotsSupported() bool {
 
 // QueuePrebuild queues a build of snapshotID and starts it in the background (single-flight per
 // snapshot; a trigger during a build runs after it). It clones as ctx's gitperson, confirmed when that person caused it.
-func (s *Service) QueuePrebuild(ctx context.Context, projectID, snapshotID, trigger string) {
+func (s *Service) QueuePrebuild(ctx context.Context, snapshotID, trigger string) {
 	if !s.Allows(gitperson.From(ctx)) {
 		return
 	}
-	row, queued, err := s.db.QueueCloudSnapshotBuild(ctx, snapshotID, projectID, trigger, gitperson.From(ctx), auth.CauseOf(ctx).Follows())
+	row, queued, err := s.db.QueueCloudSnapshotBuild(ctx, snapshotID, trigger, gitperson.From(ctx), auth.CauseOf(ctx).Follows())
 	if err != nil {
 		s.logf("cloud: queue prebuild %s: %v", snapshotID, err)
 		return
 	}
-	s.emitSnapshot(ctx, row, false)
+	s.emitSnapshot(row, false)
 	if !queued {
 		return
 	}
@@ -319,6 +319,9 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	if ok, err := s.db.StartCloudSnapshotBuild(ctx, snapshotID, "", s.now()); err != nil || !ok {
 		return ""
 	}
+	if snap, err = s.db.GetCloudSnapshot(ctx, snapshotID); err != nil { // read now: until it started, a newer request took its place
+		return ""
+	}
 	logs := &buildLog{}
 	steps := newBuildSteps(s, snapshotID, logs)
 	_ = s.db.SetCloudSnapshotBuildSteps(ctx, snapshotID, steps.list(), "")
@@ -361,7 +364,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	if !s.anySnapshotRoom(ctx, snap) {
 		return fail(noSnapshotRoom, noSnapshotRoom)
 	}
-	st, err := s.Ensure(ctx, StartRequest{WorkspaceID: snap.WorkspaceID, ProjectID: snap.BuildProjectID, Kind: protocol.CloudSandboxKindPrebuild,
+	st, err := s.Ensure(ctx, StartRequest{WorkspaceID: snap.WorkspaceID, ProjectID: snap.ProjectID, Kind: protocol.CloudSandboxKindPrebuild,
 		OwnerUserID: snap.BuildUserID, // whose thread asked for it: without a person there is no free time to build it with
 		Size:        s.buildSize(ctx, runner, snap), NoSnapshot: true,
 		Progress: func(stage, message string, sb *db.CloudSandboxRow) {
@@ -425,7 +428,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupStarted, Data: map[string]any{"repo": snap.Repo, "branch": snap.Branch}})
 	t0 := s.now()
 	steps.set(protocol.SnapshotStepClone, "Clone "+repoShortName(snap.Repo), protocol.CheckoutStepRunning, snap.Branch)
-	res, err := runner.RunSetup(auth.WithCauseOf(gitperson.With(ctx, snap.BuildUserID), snap.BuildCause), st, SetupJob{ProjectID: snap.BuildProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch,
+	res, err := runner.RunSetup(auth.WithCauseOf(gitperson.With(ctx, snap.BuildUserID), snap.BuildCause), st, SetupJob{ProjectID: snap.ProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch,
 		Step: func(id, status, detail string) { steps.set(id, "", status, detail) }}, logs.Line)
 	_ = s.db.UpdateCloudSnapshotLog(ctx, snapshotID, logs.String())
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupFinished,
@@ -445,7 +448,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepSkipped, "skipped: no snapshot to take")
 		return fail("this service can't take snapshots", "this service can't take snapshots")
 	}
-	name := SnapshotName(snap.WorkspaceID, snap.Repo, snap.Branch)
+	name := SnapshotName(snap.ProjectID, snap.Repo, snap.Branch)
 	logs.Line("scrubbing secrets")
 	steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepRunning, "")
 	if err := runner.Scrub(ctx, st, logs.Line); err != nil {
@@ -469,7 +472,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 			return fail("couldn't write down the snapshot", "couldn't write down the snapshot: "+err.Error())
 		}
 	}
-	if why := s.snapshotRoom(ctx, e, ownSnapshots(snap)+min(len(making), 1)); why != "" { // the one written down counts already, for others too
+	if why := s.snapshotRoom(ctx, e, ownSnapshots(snap, e)+min(len(making), 1)); why != "" { // the one written down counts already, for others too
 		s.logf("cloud: no snapshot %s on %s: %s", snapshotID, e.row.ID, why)
 		killBuild()
 		return fail(noSnapshotRoom, noSnapshotRoom)
@@ -498,8 +501,8 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 // buildSize is the size a build runs at: the project's override, else the workspace default,
 // else the deployment's. Never the previous build's size, so a changed default rebuilds at it.
 func (s *Service) buildSize(ctx context.Context, runner SetupRunner, snap db.CloudSnapshotRow) string {
-	if bs, ok := runner.(BuildSizer); ok && snap.BuildProjectID != "" {
-		if sz := strings.TrimSpace(bs.ProjectSize(ctx, snap.BuildProjectID)); sz != "" {
+	if bs, ok := runner.(BuildSizer); ok && snap.ProjectID != "" {
+		if sz := strings.TrimSpace(bs.ProjectSize(ctx, snap.ProjectID)); sz != "" {
 			if _, ok := s.cfg.SizeByID(sz); ok {
 				return sz
 			}
@@ -533,18 +536,17 @@ func formatBytes(n int64) string {
 
 func newSnapshotID() string { return randomID("snp_", 20) }
 
-// SnapshotName is the stable display name for a key: "ton618-<repo-slug>:<branch-slug>".
+// SnapshotName is the stable display name of a project's snapshot: "ton618-<repo-slug>-<hash>:<branch-slug>".
 // Name and tag keep [a-z0-9_-] (lowercased, other runs → "-"); long parts are cut and get a
-// short hash so different keys never collide. The workspace is part of the hash so two
-// workspaces on the same endpoint never share a name.
-func SnapshotName(workspaceID, repo, branch string) string {
+// short hash so different keys never collide. The hash is of the project, so two projects of a repository never share a name.
+func SnapshotName(projectID, repo, branch string) string {
 	repoPart := repo
 	if i := strings.Index(repoPart, "/"); i >= 0 && strings.Contains(repoPart[:i], ".") {
 		repoPart = repoPart[i+1:] // drop the host: github.com/acme/web → acme/web
 	}
 	name := slugPart(repoPart, 48)
 	tag := slugPart(branch, 48)
-	h := shortHash(workspaceID + "|" + repo)[:6]
+	h := shortHash(projectID + "|" + repo)[:6]
 	return "ton618-" + name + "-" + h + ":" + tag
 }
 
@@ -576,23 +578,18 @@ func shortHash(s string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// ProjectSnapshots lists the snapshots of a repo for a project page.
-func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo) (protocol.CloudProjectSnapshots, error) {
+// ProjectSnapshots is the project's snapshot for its page.
+func (s *Service) ProjectSnapshots(ctx context.Context, projectID string, repo RepoInfo) (protocol.CloudProjectSnapshots, error) {
 	out := protocol.CloudProjectSnapshots{ProjectID: projectID, Supported: s.SnapshotsSupported() && s.setupRunner() != nil && !repo.NoSnapshots, HostAllowsNone: repo.NoSnapshots, Enabled: repo.Enabled,
 		Repo: repo.Repo, DefaultBranch: repo.DefaultBranch, Snapshots: []protocol.CloudSnapshot{}, ExpireAfterSeconds: int64(s.cfg.SnapshotExpireAfter / time.Second)}
-	if repo.Repo == "" {
+	row, err := s.db.GetProjectCloudSnapshot(ctx, projectID)
+	if errors.Is(err, db.ErrNotFound) || err == nil && !snapshotOf(row, repo.Repo, repo.DefaultBranch) {
 		return out, nil
 	}
-	rows, err := s.db.ListCloudSnapshotsForRepo(ctx, workspaceID, repo.Repo)
 	if err != nil {
 		return out, err
 	}
-	for _, r := range rows {
-		if r.Branch != repo.DefaultBranch { // from before TON-614, or before the default branch had another name: it goes away unused
-			continue
-		}
-		out.Snapshots = append(out.Snapshots, s.SnapshotView(r))
-	}
+	out.Snapshots = append(out.Snapshots, s.SnapshotView(row))
 	return out, nil
 }
 
@@ -607,7 +604,7 @@ func (s *Service) RecoverBuilds(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
-		if r.Status == string(protocol.CloudSnapshotQueued) && r.BuildProjectID != "" {
+		if r.Status == string(protocol.CloudSnapshotQueued) && r.ProjectID != "" {
 			s.startBuild(r.ID)
 		}
 	}

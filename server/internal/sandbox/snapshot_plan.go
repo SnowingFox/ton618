@@ -12,7 +12,8 @@ import (
 )
 
 // A project has one snapshot, for everybody in its workspace (TON-614): built from the default branch as it is on the Git
-// host, and replaced by the next build. No thread's branch or folder ever gets into one.
+// host, and replaced by the next build. No thread's branch or folder ever gets into one, and no other project starts from it,
+// also not one of the same repository: its setup is another.
 
 const (
 	// snapshotGap is the least time between two builds that nobody asked for. Until then a thread whose setup inputs differ
@@ -41,7 +42,7 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	if !repo.Enabled || repo.NoSnapshots || repo.Repo == "" || repo.DefaultBranch == "" || s.setupRunner() == nil || !s.SnapshotsSupported() {
 		return PlannedBuild{}
 	}
-	row, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, repo.DefaultBranch, true)
+	row, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, repo.DefaultBranch)
 	if err != nil {
 		s.logf("cloud: ensure the snapshot of project %s: %v", projectID, err)
 		return PlannedBuild{}
@@ -57,7 +58,7 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	if trigger == "" || !s.anySnapshotRoom(ctx, row) {
 		return PlannedBuild{}
 	}
-	s.QueuePrebuild(ctx, projectID, row.ID, trigger)
+	s.QueuePrebuild(ctx, row.ID, trigger)
 	return planned
 }
 
@@ -95,19 +96,19 @@ func (s *Service) RebuildSnapshot(ctx context.Context, projectID, workspaceID st
 	case s.setupRunner() == nil || !s.SnapshotsSupported():
 		return db.CloudSnapshotRow{}, errors.New("cloud snapshots aren't available on this server")
 	}
-	row, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, repo.DefaultBranch, true)
+	row, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, repo.DefaultBranch)
 	if err != nil {
 		return row, err
 	}
 	if !s.anySnapshotRoom(ctx, row) {
 		return db.CloudSnapshotRow{}, errors.New(noSnapshotRoom)
 	}
-	s.QueuePrebuild(ctx, projectID, row.ID, protocol.CloudTriggerManual)
+	s.QueuePrebuild(ctx, row.ID, protocol.CloudTriggerManual)
 	return s.db.GetCloudSnapshot(ctx, row.ID)
 }
 
 // WhyNoSnapshot says in a few words why st did not start from the project's snapshot.
-func (s *Service) WhyNoSnapshot(ctx context.Context, st *Started, workspaceID string, repo RepoInfo) string {
+func (s *Service) WhyNoSnapshot(ctx context.Context, st *Started, projectID string, repo RepoInfo) string {
 	switch {
 	case repo.Repo == "":
 		return "no git remote to key a snapshot on"
@@ -120,7 +121,10 @@ func (s *Service) WhyNoSnapshot(ctx context.Context, st *Started, workspaceID st
 	case st.SnapshotNotTheirs:
 		return "access to the repository isn't confirmed for this thread"
 	}
-	row, err := s.db.GetCloudSnapshotByKey(ctx, workspaceID, repo.Repo, repo.DefaultBranch)
+	row, err := s.db.GetProjectCloudSnapshot(ctx, projectID)
+	if err == nil && !snapshotOf(row, repo.Repo, repo.DefaultBranch) {
+		return "there is none of its default branch yet"
+	}
 	switch {
 	case err == nil && row.SnapshotRef != "":
 		return "the one there is doesn't fit this sandbox"
@@ -134,12 +138,17 @@ func (s *Service) WhyNoSnapshot(ctx context.Context, st *Started, workspaceID st
 	return "there is none yet"
 }
 
+// snapshotOf reports whether row is still about the project's repository and default branch: either can have changed since.
+func snapshotOf(row db.CloudSnapshotRow, repo, branch string) bool {
+	return row.Repo == repo && row.Branch == branch
+}
+
 // lookupSnapshot finds the project's snapshot for a new sandbox. notTheirs: there is one, and nobody said yes to MayRead.
 func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) (snap *db.CloudSnapshotRow, notTheirs bool) {
 	if req.snapshot != nil {
 		return req.snapshot, false
 	}
-	if req.NoSnapshot || req.Repo == "" || req.DefaultBranch == "" {
+	if req.NoSnapshot || req.ProjectID == "" || req.Repo == "" || req.DefaultBranch == "" {
 		return nil, false
 	}
 	if req.ThreadID != "" {
@@ -148,8 +157,8 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) (snap *d
 			return nil, false
 		}
 	}
-	row, err := s.db.GetCloudSnapshotByKey(ctx, req.WorkspaceID, req.Repo, req.DefaultBranch)
-	if err != nil || row.SnapshotRef == "" || row.Image != s.ImageHere(req.image) {
+	row, err := s.db.GetProjectCloudSnapshot(ctx, req.ProjectID)
+	if err != nil || row.WorkspaceID != req.WorkspaceID || !snapshotOf(row, req.Repo, req.DefaultBranch) || row.SnapshotRef == "" || row.Image != s.ImageHere(req.image) {
 		return nil, false
 	}
 	if e := s.entry(row.ServiceID); e == nil || e.driver == nil {
@@ -188,9 +197,9 @@ func (s *Service) snapshotRoom(ctx context.Context, e *svcEntry, own int) string
 	return ""
 }
 
-// ownSnapshots is 1 when a new one takes the place of row's.
-func ownSnapshots(row db.CloudSnapshotRow) int {
-	if row.SnapshotRef != "" {
+// ownSnapshots is 1 when a new one at e takes the place of row's. One at another service gives e no room.
+func ownSnapshots(row db.CloudSnapshotRow, e *svcEntry) int {
+	if row.SnapshotRef != "" && row.ServiceID == e.row.ID {
 		return 1
 	}
 	return 0
@@ -202,7 +211,7 @@ func (s *Service) anySnapshotRoom(ctx context.Context, row db.CloudSnapshotRow) 
 		if e == nil || !e.row.Enabled || e.driver == nil || !e.driver.Capabilities().Snapshots {
 			continue
 		}
-		no := s.snapshotRoom(ctx, e, ownSnapshots(row))
+		no := s.snapshotRoom(ctx, e, ownSnapshots(row, e))
 		if no == "" {
 			return true
 		}

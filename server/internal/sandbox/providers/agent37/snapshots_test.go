@@ -109,3 +109,34 @@ func TestASnapshotThatFails(t *testing.T) {
 		t.Error("an empty wallet")
 	}
 }
+
+// Its answer got lost, and their list doesn't have it yet (found by TH-2784). Only when it stays away it is asked for again.
+func TestALostAnswerAndAListThatIsBehind(t *testing.T) {
+	for _, tc := range []struct{ behind, made, posts int }{{3, 1, 1}, {appearLooks, 0, 2}} {
+		d, s, _ := newDriver(t)
+		c := create(t, d, "sbx_1-1")
+		lost, looks := false, 0
+		s.Fail = func(c agent37test.Call) (int, string) {
+			switch {
+			case strings.HasSuffix(c.Path, "/snapshot") && !lost && tc.made == 0: // it never got there
+				lost = true
+				return 503, agent37test.Refusal("try_again")
+			case c.Method == "GET" && strings.Contains(c.Path, "/templates/") && lost && looks < tc.behind:
+				looks++
+				return 404, agent37test.Refusal("not_found")
+			}
+			return 0, ""
+		}
+		s.After = func(c agent37test.Call) (int, string) {
+			if strings.HasSuffix(c.Path, "/snapshot") && !lost {
+				lost = true
+				return 503, agent37test.Refusal("try_again")
+			}
+			return 0, ""
+		}
+		ref, _, err := d.CreateSnapshot(ctx, meta, c, sandbox.SnapshotSpec{Name: buildName})
+		if posts := len(s.Calls("POST", "/snapshot")); err != nil || ref.SizeBytes != 1000 || posts != tc.posts || looks != tc.behind {
+			t.Errorf("%+v: %+v %v, asked %d times, looked %d times too early", tc, ref, err, posts, looks)
+		}
+	}
+}

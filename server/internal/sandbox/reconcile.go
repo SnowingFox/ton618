@@ -281,7 +281,7 @@ func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 		LastUsedAt: rfcPtr(c.LastUsedAt), Provider: c.Provider, ServiceID: c.ServiceID, ServiceName: c.ServiceName, Size: c.Size,
 		Trigger: c.Trigger, BuildSandboxID: c.BuildSandboxID, BuildStartedAt: rfcPtr(c.BuildStartedAt), BuildFinishedAt: rfcPtr(c.BuildFinishedAt),
 		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: withoutOutput(c.BuildSteps), BuildRequestID: c.BuildRequestID,
-		Name: SnapshotName(c.WorkspaceID, c.Repo, c.Branch)}
+		Name: SnapshotName(c.ProjectID, c.Repo, c.Branch)}
 	base := c.LastUsedAt
 	if base == nil {
 		base = c.SnapshotAt
@@ -297,7 +297,7 @@ func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 	return v
 }
 
-// snapshotChanged broadcasts a snapshot to every project on its repo.
+// snapshotChanged broadcasts the snapshot of a project.
 func (s *Service) snapshotChanged(ctx context.Context, id string, deleted bool) {
 	if s.onSnapshot == nil {
 		return
@@ -306,15 +306,14 @@ func (s *Service) snapshotChanged(ctx context.Context, id string, deleted bool) 
 	if err != nil {
 		return
 	}
-	s.emitSnapshot(ctx, c, deleted)
+	s.emitSnapshot(c, deleted)
 }
 
-func (s *Service) emitSnapshot(ctx context.Context, c db.CloudSnapshotRow, deleted bool) {
+func (s *Service) emitSnapshot(c db.CloudSnapshotRow, deleted bool) {
 	if s.onSnapshot == nil {
 		return
 	}
-	ids, _ := s.db.ProjectIDsForRepo(ctx, c.WorkspaceID, c.Repo)
-	s.onSnapshot(s.SnapshotView(c), ids, deleted)
+	s.onSnapshot(s.SnapshotView(c), []string{c.ProjectID}, deleted)
 }
 
 // reconcileSnapshots retries replaced-snapshot deletes and expires unused snapshots.
@@ -353,7 +352,7 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 					_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: c.BuildSandboxID, Type: protocol.CloudEventSnapshotExpired, ActorKind: protocol.CloudActorPolicy,
 						ServiceID: c.ServiceID, Data: map[string]any{"snapshot_id": c.ID, "snapshot_ref": c.SnapshotRef, "repo": c.Repo, "branch": c.Branch}})
 				}
-				s.emitSnapshot(ctx, row, true)
+				s.emitSnapshot(row, true)
 			}
 		}
 	}

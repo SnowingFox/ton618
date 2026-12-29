@@ -26,13 +26,37 @@ const setupPending = "ton618-setup-pending"
 // branchPlace is where the thread's branch is. Dir is "" for the main checkout.
 type branchPlace struct {
 	Dir string
-	How string // "new" from the default branch, "remote" from the branch on the remote, "here" already
+	How string // "new" from the default branch, "remote" from the branch on the remote, "here" already, "stay" (see On)
+	On  string // with "stay": what is checked out where the thread works, "" = no branch
 }
 
-// branchScript makes the branch when it is nowhere: from the remote's, else from the newest default branch, never from what is
+// branchScript first looks where the thread works already: there it stays, on whatever is checked out, and nothing is switched or
+// reset. checkoutOf says it, with the branch that the thread had then: when a person has given it another one since, on their
+// computer for example, that one gets its place. A worktree from before checkoutOf is the thread's when the thread names it.
+//
+// Else it makes the branch when it is nowhere: from the remote's, else from the newest default branch, never from what is
 // checked out. Then it says where the branch is checked out, or checks it out in the main checkout when mine allows that.
 const branchScript = `set -u
 has() { git show-ref --verify --quiet "$1"; }
+common() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2> /dev/null; }
+top=$(git rev-parse --show-toplevel) && gd=$(git rev-parse --absolute-git-dir) || exit 1
+note() { printf '%s\n%s\n' "$me" "$b" > "$1/` + checkoutOf + `" || exit 1; }
+whose() { who=; had=; if [ -e "$1/` + checkoutOf + `" ]; then { read -r who; read -r had; } < "$1/` + checkoutOf + `"; fi; }
+stay() { # place, folder, its git folder
+  note "$3"
+  echo "place=$1"; echo how=stay
+  echo "on=$(git -C "$2" symbolic-ref -q --short HEAD || :)"
+  exit 0
+}
+if [ -n "$wt" ] && [ -d "$wt" ] && wg=$(git -C "$wt" rev-parse --absolute-git-dir 2> /dev/null) && [ "$wg" != "$gd" ] &&
+  [ "$(common "$wt")" = "$(common "$top")" ] && [ "$(git -C "$wt" rev-parse --show-toplevel)" = "$(cd "$wt" && pwd -P)" ]; then
+  whose "$wg"
+  if [ -z "$who" ] || { [ "$who" = "$me" ] && [ "$had" = "$b" ]; }; then stay there "$wt" "$wg"; fi
+fi
+pending=$gd/` + setupPending + `
+whose "$gd"
+on=$(git symbolic-ref -q --short HEAD || :)
+if [ "$who" = "$me" ] && [ "$had" = "$b" ]; then stay main "$top" "$gd"; fi
 how=here
 if ! has "refs/heads/$b"; then
   if has "refs/remotes/origin/$b"; then from="refs/remotes/origin/$b"; how=remote
@@ -40,12 +64,10 @@ if ! has "refs/heads/$b"; then
   else from=HEAD; how=new; fi
   git branch --no-track -- "$b" "$from" >&2 || exit 1
 fi
+if [ "$b" != "$d" ]; then git config --local "branch.$b.` + branchOf + `" "$me" || :; fi # another thread can hold git's lock now
 echo "how=$how"
 at=$(git worktree list --porcelain | awk -v want="branch refs/heads/$b" '/^worktree /{ dir = substr($0, 10) } $0 == want { print dir; exit }')
-top=$(git rev-parse --show-toplevel) || exit 1
-pending=$(git rev-parse --absolute-git-dir)/` + setupPending + `
-on=$(git symbolic-ref -q --short HEAD || echo)
-if [ "$mine" = yes ] && [ -e "$pending" ] && { [ "$on" = "$d" ] || [ "$on" = "$b" ]; } && { [ -z "$at" ] || [ "$at" = "$top" ]; }; then
+if [ "$mine" = yes ] && [ -z "$who" ] && [ -e "$pending" ] && { [ "$on" = "$d" ] || [ "$on" = "$b" ]; } && { [ -z "$at" ] || [ "$at" = "$top" ]; }; then
   force=
   if [ "$new" = yes ]; then
     force=-f # nobody has worked here: what differs was left by the setup of the snapshot
@@ -54,8 +76,11 @@ if [ "$mine" = yes ] && [ -e "$pending" ] && { [ "$on" = "$d" ] || [ "$on" = "$b
     fi
   fi
   if [ "$on" != "$b" ] || [ -n "$force" ]; then git checkout -q $force "$b" -- >&2 || exit 1; fi
+  note "$gd"
   echo place=main
-elif [ "$at" = "$top" ]; then echo place=main
+elif [ "$at" = "$top" ]; then
+  if [ -z "$who" ] || [ "$who" = "$me" ]; then note "$gd"; fi
+  echo place=main
 elif [ -n "$at" ]; then echo place=there
 else echo place=none; fi`
 
@@ -67,6 +92,7 @@ func (c *Coordinator) placeBranch(ctx context.Context, in *cloudInjector, branch
 	}
 	yes := map[bool]string{true: "yes", false: "no"}
 	head := "b=" + target.ShellQuote(branch) + "; d=" + target.ShellQuote(firstNonEmptyStr(cl.repo.DefaultBranch, "main")) +
+		"; me=" + target.ShellQuote(owner.ID) + "; wt=" + target.ShellQuote(strings.TrimSpace(owner.WorktreePath)) +
 		"; mine=" + yes[cl.started.Row.ThreadID == owner.ID] +
 		"; new=" + yes[cl.started.Snapshot != nil && !cl.started.Reused && !cl.started.Resumed] + "\n"
 	run := func() (map[string]string, error) {
@@ -86,8 +112,12 @@ func (c *Coordinator) placeBranch(ctx context.Context, in *cloudInjector, branch
 	if err != nil {
 		return branchPlace{}, err
 	}
-	place := branchPlace{How: got["how"]}
-	if got["place"] == "main" {
+	place := branchPlace{How: got["how"], On: got["on"]}
+	switch {
+	case got["place"] == "main":
+		return place, nil
+	case place.How == "stay":
+		place.Dir = strings.TrimSpace(owner.WorktreePath)
 		return place, nil
 	}
 	wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
@@ -97,21 +127,25 @@ func (c *Coordinator) placeBranch(ctx context.Context, in *cloudInjector, branch
 	if err != nil {
 		return branchPlace{}, err
 	}
-	if place.Dir = wt; wt != "" && got["place"] == "none" {
-		if err := noteSetupPending(ctx, cl.exec, wt); err != nil {
-			return branchPlace{}, err
+	if place.Dir = wt; wt != "" {
+		if err = noteInGitFolder(ctx, cl.exec, wt, checkoutOf, owner.ID+"\n"+branch+"\n"); err == nil && got["place"] == "none" {
+			err = noteSetupPending(ctx, cl.exec, wt)
 		}
 	}
-	return place, nil
+	return place, err
 }
 
 func noteSetupPending(ctx context.Context, tgt target.ExecutionTarget, dir string) error {
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: `: > "$(git rev-parse --absolute-git-dir)/` + setupPending + `"`, Shell: true, Cwd: dir, Timeout: 20 * time.Second})
+	return noteInGitFolder(ctx, tgt, dir, setupPending, "")
+}
+
+func noteInGitFolder(ctx context.Context, tgt target.ExecutionTarget, dir, name, text string) error {
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "printf '%s' " + target.ShellQuote(text) + ` > "$(git rev-parse --absolute-git-dir)/` + name + `"`, Shell: true, Cwd: dir, Timeout: 20 * time.Second})
 	if err == nil && res.ExitCode != 0 {
 		err = errors.New(execFailure(res))
 	}
 	if err != nil {
-		return fmt.Errorf("note that the setup is due: %w", err)
+		return fmt.Errorf("note %s in the checkout: %w", name, err)
 	}
 	return nil
 }

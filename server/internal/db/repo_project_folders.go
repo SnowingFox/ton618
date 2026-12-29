@@ -415,7 +415,7 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, was protocol.Project, folder
 		projectID, homeTarget, homePath, newRepo, now); err != nil {
 		return fmt.Errorf("move project home: %w", err)
 	}
-	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, oldRepo, newRepo); err != nil {
+	if err := releaseCloudSnapshotsTx(ctx, tx, projectID, oldRepo, newRepo); err != nil {
 		return fmt.Errorf("release cloud snapshots: %w", err)
 	}
 	return tx.Commit(ctx)

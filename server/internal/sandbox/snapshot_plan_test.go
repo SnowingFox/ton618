@@ -52,7 +52,7 @@ func TestWhenASnapshotIsBuiltAgain(t *testing.T) {
 	e, _, repo := planEnv(t, nil)
 	ctx := context.Background()
 	plan := func(commit, inputs string) string {
-		return e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{Commit: commit, InputsHash: inputs}).ID
+		return e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{Commit: commit, InputsHash: inputs}).ID
 	}
 	id := plan("abc123", "h1")
 	if id == "" {
@@ -114,29 +114,29 @@ func TestWhenASnapshotIsBuiltAgain(t *testing.T) {
 func TestSnapshotsKeepTheBalanceForSandboxes(t *testing.T) {
 	e, drv, repo := planEnv(t, func(c *sandbox.Config) { c.SnapshotsMax = 1 })
 	ctx := context.Background()
-	why := func() string { return e.svc.WhyNoSnapshot(ctx, &sandbox.Started{}, e.ws, repo) }
+	why := func() string { return e.svc.WhyNoSnapshot(ctx, &sandbox.Started{}, projectOf(t, e, repo.Repo), repo) }
 	const noRoom = "there is no room for a snapshot right now"
 	for _, b := range []struct {
 		usd float64
 		err error
 	}{{1.49, nil}, {5, errors.New("away")}} {
 		drv.set(b.usd, b.err)
-		if p := e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{}); p.ID != "" || why() != noRoom {
+		if p := e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}); p.ID != "" || why() != noRoom {
 			t.Errorf("balance %v %v: planned %q, says %q", b.usd, b.err, p.ID, why())
 		}
-		if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, ""); err == nil || err.Error() != noRoom {
+		if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo.Repo), e.ws, repo, ""); err == nil || err.Error() != noRoom {
 			t.Errorf("balance %v %v: a person builds one: %v", b.usd, b.err, err)
 		}
 	}
 	drv.set(5, nil)
-	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
 	other := repo
 	other.Repo += "-other"
 	t.Cleanup(func() { _, _ = e.store.Pool().Exec(ctx, `DELETE FROM cloud_snapshots WHERE repo = $1`, other.Repo) })
-	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, other, ""); err == nil || len(allSnapshots(e)) != 1 {
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, other.Repo), e.ws, other, ""); err == nil || len(allSnapshots(e)) != 1 {
 		t.Errorf("more than TON618_CLOUD_SNAPSHOTS_MAX: %v, %v", err, allSnapshots(e))
 	}
-	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, ""); err != nil {
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo.Repo), e.ws, repo, ""); err != nil {
 		t.Errorf("the one that is there can't be replaced: %v", err)
 	}
 	waitSnapshot(t, e, row.ID, "ready")
@@ -146,7 +146,7 @@ func TestSnapshotsKeepTheBalanceForSandboxes(t *testing.T) {
 		t.Errorf("stored: %d %v", bytes, err)
 	}
 	e.sql(`UPDATE cloud_snapshots SET build_finished_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, row.ID)
-	if p := e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{InputsHash: "h2"}); p.ID != "" {
+	if p := e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{InputsHash: "h2"}); p.ID != "" {
 		t.Error("more than TON618_CLOUD_SNAPSHOTS_MAX_GB")
 	}
 }
@@ -155,19 +155,19 @@ func TestSnapshotsKeepTheBalanceForSandboxes(t *testing.T) {
 func TestASnapshotNeedsAYes(t *testing.T) {
 	e, _, repo := planEnv(t, nil)
 	ctx := context.Background()
-	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
 	for name, tc := range map[string]struct {
 		ask  func(context.Context) error
 		from string
 	}{"nobody asks": {nil, "template"}, "no": {func(context.Context) error { return errors.New("no access") }, "template"}, "yes": {mayRead, "snapshot"}} {
-		st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, Repo: repo.Repo, DefaultBranch: "main", MayRead: tc.ask})
+		st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: projectOf(t, e, repo.Repo), Repo: repo.Repo, DefaultBranch: "main", MayRead: tc.ask})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if st.Row.StartedFrom != tc.from || st.SnapshotNotTheirs != (tc.from == "template") {
 			t.Errorf("%s: from %s, not theirs %v", name, st.Row.StartedFrom, st.SnapshotNotTheirs)
 		}
-		if why := e.svc.WhyNoSnapshot(ctx, st, e.ws, repo); tc.from == "template" && !strings.Contains(why, "access to the repository isn't confirmed") {
+		if why := e.svc.WhyNoSnapshot(ctx, st, projectOf(t, e, repo.Repo), repo); tc.from == "template" && !strings.Contains(why, "access to the repository isn't confirmed") {
 			t.Errorf("%s: says %q", name, why)
 		}
 		e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
@@ -183,7 +183,7 @@ func TestWhyThereIsNoSnapshot(t *testing.T) {
 	off, host, none := repo, repo, repo
 	off.Enabled, host.NoSnapshots, none.Repo = false, true, ""
 	for want, r := range map[string]sandbox.RepoInfo{"turned off in this project's environment": off, "its Git host allows no snapshots of its code": host, "no git remote to key a snapshot on": none, "there is none yet": repo} {
-		if got := e.svc.WhyNoSnapshot(ctx, &sandbox.Started{}, e.ws, r); got != want {
+		if got := e.svc.WhyNoSnapshot(ctx, &sandbox.Started{}, projectOf(t, e, repo.Repo), r); got != want {
 			t.Errorf("says %q, want %q", got, want)
 		}
 	}
@@ -193,7 +193,7 @@ func TestWhyThereIsNoSnapshot(t *testing.T) {
 func TestASnapshotInTheMakingIsNotForgotten(t *testing.T) {
 	e, _, repo := planEnv(t, nil)
 	ctx := context.Background()
-	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, "", e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	row := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestAPersonsFreeTimeBuildsTheSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.SetSetupRunner(&scrubRunner{})
-	row, err := svc.RebuildSnapshot(gitperson.With(ctx, "usr-ada"), "", e.ws, repo, "")
+	row, err := svc.RebuildSnapshot(gitperson.With(ctx, "usr-ada"), projectOf(t, e, repo.Repo), e.ws, repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestABuildKnowsWhoCausedIt(t *testing.T) {
 	runner := &causeRunner{store: e.store}
 	e.svc.SetSetupRunner(runner)
 	ctx := auth.WithCauseOf(gitperson.With(context.Background(), "usr-ada"), protocol.Cause{By: "usr-ada", Via: protocol.SignInWeb, Directly: true})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo.Repo), e.ws, repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,5 +287,62 @@ func TestABuildKnowsWhoCausedIt(t *testing.T) {
 	}
 	if _, err := e.store.GetCloudSnapshotBuiltIn(ctx, runner.row.BuildSandboxID); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("after the build: %v", err)
+	}
+}
+
+// Two projects of one repository, with different setups: neither starts from the other's snapshot, and neither lists it.
+func TestAProjectNeverUsesTheSnapshotOfAnother(t *testing.T) {
+	e, _, repo := planEnv(t, nil)
+	ctx := context.Background()
+	a, b := repoProject(t, e, "https://"+repo.Repo).ID, repoProject(t, e, "git@github.com:"+strings.TrimPrefix(repo.Repo, "github.com/")+".git").ID
+	first := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, a, e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	from := func(project string) string {
+		t.Helper()
+		st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, ProjectID: project, Repo: repo.Repo, DefaultBranch: "main", MayRead: mayRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
+		return st.Row.SnapshotRef
+	}
+	if got := from(b); got != "" {
+		t.Errorf("the second project starts from %q", got)
+	}
+	if list, err := e.svc.ProjectSnapshots(ctx, b, repo); err != nil || len(list.Snapshots) != 0 {
+		t.Errorf("the second project lists %+v, %v", list.Snapshots, err)
+	}
+	second := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, b, e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	if from(a) != first.SnapshotRef || from(b) != second.SnapshotRef || first.SnapshotRef == second.SnapshotRef {
+		t.Errorf("each has its own: %s, %s", first.SnapshotRef, second.SnapshotRef)
+	}
+	renamed := repo
+	renamed.DefaultBranch = "trunk"
+	if list, err := e.svc.ProjectSnapshots(ctx, a, renamed); err != nil || len(list.Snapshots) != 0 {
+		t.Errorf("a snapshot of the former default branch is listed: %+v %v", list.Snapshots, err)
+	}
+	waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, a, e.ws, renamed, sandbox.DefaultBranchNow{}).ID, "ready")
+	e.svc.Reconcile(ctx)
+	if left := allSnapshots(e); len(left) != 2 || slices.Contains(left, first.SnapshotRef) {
+		t.Errorf("stored: %v, %s is of the former default branch", left, first.SnapshotRef)
+	}
+}
+
+// Found by TH-2784: a snapshot that is stored elsewhere makes no room here when it is replaced.
+func TestAReplacementFromAnotherServiceNeedsRoom(t *testing.T) {
+	e, _, repo := planEnv(t, func(c *sandbox.Config) { c.SnapshotsMax = 1 })
+	ctx := context.Background()
+	full := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, projectOf(t, e, repo.Repo), e.ws, repo, sandbox.DefaultBranchNow{}).ID, "ready")
+	other := repo
+	other.Repo += "-move"
+	row, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_mv_"+e.thread.ID[:6], e.ws, projectOf(t, e, other.Repo), other.Repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sql(`UPDATE cloud_snapshots SET status = 'ready', service_id = 'svc_previous', snapshot_ref = 'old-elsewhere', snapshot_bytes = 200 WHERE id = $1`, row.ID)
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, other.Repo), e.ws, other, ""); err == nil {
+		t.Error("it is built")
+	}
+	if n, _, err := e.store.CloudSnapshotStorage(ctx, full.ServiceID); err != nil || n != 1 {
+		t.Errorf("%d are stored, %v", n, err)
 	}
 }

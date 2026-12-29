@@ -88,7 +88,7 @@ A **Cloud snapshot** is a copy of a sandbox in which the repository is cloned an
 - **What a new sandbox does.** It starts from the snapshot, fetches the newest commits and switches to the thread's branch. A new branch begins at the newest commit of the default branch. The sandbox also gets the project's variables. `refresh` runs only when the setup or a lockfile differs from the snapshot's.
 - **Who can start from it.** The person a thread works for needs access to the repository with their own account. Otherwise their sandbox starts without the snapshot.
 - **What isn't in it.** Project variables, sign-ins and shell histories are removed before the snapshot is taken. If something that looks like a token is left in the home folder, there is no snapshot. `initialize` runs without project variables and without a Git sign-in, so submodules and private packages that need one can't be part of it.
-- **How long it stays.** A new build replaces it, and the old one is deleted after that. If no sandbox used it for 7 days, it is deleted. Projects of a workspace with the same repository share it.
+- **How long it stays.** A new build replaces it, and the old one is deleted after that. If no sandbox used it for 7 days, it is deleted. Two projects of the same repository have one each, because their setups can differ.
 
 **Cloud snapshot** in the **Dev environment** tab shows its commit, its size, when it was last used and when it expires. **View log** shows the steps and the output of the last build, to people with access to the repository. Admins can choose **Build now** or **Rebuild**. When a build fails, the earlier snapshot stays in use.
 

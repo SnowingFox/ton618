@@ -51,7 +51,7 @@ func TestPrebuildRecordsSteps(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPrebuildFailureKeepsFailedStepAndLogTail(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestPrebuildCloneFailureStaysOnTheCloneStep(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestPrebuildUsesTheCurrentDefaultSize(t *testing.T) {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
 	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestPrebuildUsesTheCurrentDefaultSize(t *testing.T) {
 	if err := e.svc.SetWorkspaceDefaultSize(ctx, e.ws, "xlarge"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, ""); err != nil {
+	if _, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, info.Repo), e.ws, info, ""); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -266,11 +266,11 @@ func TestInterruptedBuildSettlesItsSteps(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.store.EnsureCloudSnapshot(ctx, "snp_int_"+e.thread.ID[:6], e.ws, repo, "main", true)
+	row, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_int_"+e.thread.ID[:6], e.ws, projectOf(t, e, repo), repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual, "", protocol.Cause{}); err != nil {
+	if _, _, err := e.store.QueueCloudSnapshotBuild(ctx, row.ID, protocol.CloudTriggerManual, "", protocol.Cause{}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := e.store.StartCloudSnapshotBuild(ctx, row.ID, "", time.Now().Add(-time.Hour)); err != nil || !ok {

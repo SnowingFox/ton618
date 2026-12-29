@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -20,10 +22,19 @@ import (
 // right away and then by the reconciler until the service confirms; a build that finishes after
 // its row went doesn't leave its fresh snapshot behind.
 
-// onBranch is repo after its default branch was renamed to branch: the only way to a second row.
-func onBranch(repo sandbox.RepoInfo, branch string) sandbox.RepoInfo {
-	repo.DefaultBranch = branch
-	return repo
+// projectOf is the test's project on a repository, always the same one.
+func projectOf(t *testing.T, e *env, repo string) string {
+	t.Helper()
+	ctx := context.Background()
+	var id string
+	if err := e.store.Pool().QueryRow(ctx, `SELECT id FROM projects WHERE workspace_id = $1 AND repo_url = $2`, e.ws, "https://"+repo).Scan(&id); err == nil {
+		return id
+	}
+	p, err := e.store.CreateProject(ctx, protocol.Project{WorkspaceID: e.ws, Name: "p-" + uuid.NewString()[:8], RepoURL: "https://" + repo, DefaultBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.ID // it goes with the workspace
 }
 
 func allSnapshots(e *env) []string {
@@ -68,7 +79,8 @@ func TestDeletedProjectSnapshotsAreDeletedAtTheService(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSnapshot(t, e, mainRow.ID, "ready")
-	br, err := e.svc.RebuildSnapshot(ctx, proj.ID, e.ws, onBranch(info, "feature"), "")
+	second := repoProject(t, e, "https://"+repo) // the same repository, and a snapshot of its own
+	br, err := e.svc.RebuildSnapshot(ctx, second.ID, e.ws, info, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +93,10 @@ func TestDeletedProjectSnapshotsAreDeletedAtTheService(t *testing.T) {
 	for _, d := range e.drivers {
 		d.FailNext("deleteSnapshot", &sandbox.ProviderError{Op: "delete snapshot", Status: 503, Kind: sandbox.ErrRetryable, Message: "unavailable"})
 	}
-	if err := e.store.DeleteProject(ctx, proj.ID); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{proj.ID, second.ID} {
+		if err := e.store.DeleteProject(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := e.store.GetCloudSnapshot(ctx, mainRow.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("the row must go with the project: %v", err)
@@ -203,7 +217,7 @@ func TestBuildFinishingAfterItsProjectWasDeletedLeavesNoSnapshot(t *testing.T) {
 }
 
 // Exercise the real driver against an endpoint that can only delete whole templates. New builds
-// must be independently deletable, even across a delete/re-add or similarly named branches.
+// must be independently deletable, even across a delete/re-add or another project of the same repository.
 func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 	e := newEnv(t, func(c *sandbox.Config) { c.SnapshotExpireAfter = time.Hour }, "a")
 	ctx := context.Background()
@@ -228,19 +242,19 @@ func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 	e.svc.SetSetupRunner(&stepRunner{})
 	info := sandbox.RepoInfo{Repo: "github.com/acme/recreate", DefaultBranch: "main", Enabled: true}
 	p := repoProject(t, e, "https://"+info.Repo)
-	build := func(branch string) db.CloudSnapshotRow {
-		row, err := e.svc.RebuildSnapshot(ctx, p.ID, e.ws, onBranch(info, branch), "")
+	build := func(project string) db.CloudSnapshotRow {
+		row, err := e.svc.RebuildSnapshot(ctx, project, e.ws, info, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		return waitSnapshot(t, e, row.ID, "ready")
 	}
-	old := build("main")
+	old := build(p.ID)
 	if err := e.store.DeleteProject(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	p = repoProject(t, e, "https://"+info.Repo)
-	current, sibling := build("main"), build("feature")
+	current, sibling := build(p.ID), build(repoProject(t, e, "https://"+info.Repo).ID)
 	if old.SnapshotRef == current.SnapshotRef {
 		t.Fatal("a delayed delete of the old generation could destroy its replacement")
 	}
@@ -257,7 +271,7 @@ func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 	}
 	e.svc.Reconcile(ctx)
 	if left := srv.Snapshots(); len(left) != 1 || left[0] != current.SnapshotRef {
-		t.Fatalf("deleting a sibling took the new main snapshot: %v", left)
+		t.Fatalf("deleting a sibling took the new snapshot: %v", left)
 	}
 	if err := e.store.SetProjectRepoURL(ctx, p.ID, ""); err != nil {
 		t.Fatal(err)
@@ -277,10 +291,9 @@ func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 	}
 }
 
-// Multiple projects sharing one repo with multiple branch snapshots: deleting one project
-// preserves every branch snapshot at the service; deleting the last project deletes all of them.
+// Two projects of one repository have a snapshot each: deleting a project takes its own with it, and leaves the other's.
 // Also confirms an orphan delete targeting a permanently deleted service row clears cleanly.
-func TestSharedRepoMultiBranchSnapshotsAndDeletedServiceCleanup(t *testing.T) {
+func TestTwoProjectsOfARepositoryAndDeletedServiceCleanup(t *testing.T) {
 	e := newEnv(t, func(c *sandbox.Config) { c.SnapshotExpireAfter = time.Hour }, "a")
 	ctx := context.Background()
 	srv := e2btest.New(e2btest.Options{APIKey: "k", NoTagDelete: true, Exec: e2btest.ExecRecord})
@@ -323,7 +336,7 @@ func TestSharedRepoMultiBranchSnapshotsAndDeletedServiceCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSnapshot(t, e, mainRow.ID, "ready")
-	featRow, err := e.svc.RebuildSnapshot(ctx, p2.ID, e.ws, onBranch(info, "feature"), "")
+	featRow, err := e.svc.RebuildSnapshot(ctx, p2.ID, e.ws, info, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,21 +345,17 @@ func TestSharedRepoMultiBranchSnapshotsAndDeletedServiceCleanup(t *testing.T) {
 		t.Fatalf("snapshots at service = %v, want 2", srv.Snapshots())
 	}
 
-	// Deleting p1 leaves p2 on the same repo: both branch rows and provider templates stay.
+	if mainRow.ID == featRow.ID || mainRow.ProjectID != p1.ID || featRow.ProjectID != p2.ID {
+		t.Fatalf("rows: %+v %+v", mainRow, featRow)
+	}
 	if err := e.store.DeleteProject(ctx, p1.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.svc.Reconcile(ctx)
-	if len(srv.Snapshots()) != 2 {
-		t.Fatalf("deleting first shared project dropped provider snapshots: %v", srv.Snapshots())
-	}
-	for _, id := range []string{mainRow.ID, featRow.ID} {
-		if _, err := e.store.GetCloudSnapshot(ctx, id); err != nil {
-			t.Fatalf("snapshot %s disappeared while p2 still owns the repo: %v", id, err)
-		}
+	if now, err := e.store.GetCloudSnapshot(ctx, featRow.ID); err != nil || len(srv.Snapshots()) != 1 || srv.Snapshots()[0] != now.SnapshotRef {
+		t.Fatalf("after the first project went: %v, %v", srv.Snapshots(), err)
 	}
 
-	// Deleting p2 removes the last owner: both rows and both provider templates go.
 	if err := e.store.DeleteProject(ctx, p2.ID); err != nil {
 		t.Fatal(err)
 	}

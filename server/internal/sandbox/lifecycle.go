@@ -20,7 +20,7 @@ type StartRequest struct {
 	TurnID      string
 	Kind        protocol.CloudSandboxKind
 	Size        string // "" = project's or default
-	// Repo and DefaultBranch are the key of the project's snapshot. Branch is the thread's own.
+	// Repo and DefaultBranch are what the project's snapshot has to be of. Branch is the thread's own.
 	Repo          string
 	Branch        string
 	DefaultBranch string

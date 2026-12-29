@@ -14,13 +14,14 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Snapshots: one row per (workspace, repo, branch), shared across projects on that repo
+// Snapshots: one row per project, of its repository's default branch
 // ---------------------------------------------------------------------------
 
-// CloudSnapshotRow is a git-keyed snapshot row.
+// CloudSnapshotRow is the snapshot of a project.
 type CloudSnapshotRow struct {
 	ID               string
 	WorkspaceID      string
+	ProjectID        string
 	Repo             string
 	Branch           string
 	IsDefaultBranch  bool
@@ -60,7 +61,7 @@ type CloudSnapshotRow struct {
 	ServiceName string // joined
 }
 
-const cloudSnapshotCols = `c.id, c.workspace_id, c.repo, c.branch, c.is_default_branch, c.provider, c.service_id, c.size,
+const cloudSnapshotCols = `c.id, c.workspace_id, c.project_id, c.repo, c.branch, c.is_default_branch, c.provider, c.service_id, c.size,
 	c.snapshot_ref, c.snapshot_at, c.snapshot_bytes, c.last_used_at, c.source_commit, c.other_repo_commits, c.inputs_hash,
 	c.status, c.trigger, c.pending_trigger, c.build_project_id, c.build_sandbox_id, c.build_started_at, c.build_finished_at,
 	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, c.build_steps, c.build_request_id, c.build_user_id, c.build_caused_by, c.build_caused_via, c.image, COALESCE(cs.name, '')`
@@ -70,7 +71,7 @@ const cloudSnapshotFrom = ` FROM cloud_snapshots c LEFT JOIN cloud_services cs O
 func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	var c CloudSnapshotRow
 	var pend, other, steps []byte
-	if err := row.Scan(&c.ID, &c.WorkspaceID, &c.Repo, &c.Branch, &c.IsDefaultBranch, &c.Provider, &c.ServiceID, &c.Size,
+	if err := row.Scan(&c.ID, &c.WorkspaceID, &c.ProjectID, &c.Repo, &c.Branch, &c.IsDefaultBranch, &c.Provider, &c.ServiceID, &c.Size,
 		&c.SnapshotRef, &c.SnapshotAt, &c.SnapshotBytes, &c.LastUsedAt, &c.SourceCommit, &other, &c.InputsHash,
 		&c.Status, &c.Trigger, &c.PendingTrigger, &c.BuildProjectID, &c.BuildSandboxID, &c.BuildStartedAt, &c.BuildFinishedAt,
 		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &steps, &c.BuildRequestID, &c.BuildUserID, &c.BuildCause.By, &c.BuildCause.Via, &c.Image, &c.ServiceName); err != nil {
@@ -113,15 +114,9 @@ func (d *DB) GetCloudSnapshot(ctx context.Context, id string) (CloudSnapshotRow,
 	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.id = $1`, id))
 }
 
-// GetCloudSnapshotByKey returns the snapshot for (workspace, repo, branch), or ErrNotFound.
-func (d *DB) GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (CloudSnapshotRow, error) {
-	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+`
-		WHERE c.workspace_id = $1 AND c.repo = $2 AND c.branch = $3`, workspaceID, repo, branch))
-}
-
-// ListCloudSnapshotsForRepo returns a repo's snapshots, default branch first, then by branch.
-func (d *DB) ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]CloudSnapshotRow, error) {
-	return d.querySnapshots(ctx, `c.workspace_id = $1 AND c.repo = $2 ORDER BY c.is_default_branch DESC, c.branch`, workspaceID, repo)
+// GetProjectCloudSnapshot returns the snapshot of a project, or ErrNotFound.
+func (d *DB) GetProjectCloudSnapshot(ctx context.Context, projectID string) (CloudSnapshotRow, error) {
+	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.project_id = $1 AND $1 <> ''`, projectID))
 }
 
 // ListCloudSnapshotsWithPendingDeletes returns rows that still owe provider deletes.
@@ -135,55 +130,41 @@ func (d *DB) ListBuildingCloudSnapshots(ctx context.Context) ([]CloudSnapshotRow
 }
 
 // ListExpiredCloudSnapshots returns snapshots unused since before cutoff (last_used_at, else
-// snapshot_at, else created_at) that are not building, and those of a branch from before TON-614: nothing starts from them.
+// snapshot_at, else created_at) that are not building.
 func (d *DB) ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]CloudSnapshotRow, error) {
 	return d.querySnapshots(ctx, `c.status NOT IN ('queued','building')
-		AND (NOT c.is_default_branch OR COALESCE(c.last_used_at, c.snapshot_at, c.created_at) < $1)`, cutoff.UTC())
+		AND COALESCE(c.last_used_at, c.snapshot_at, c.created_at) < $1`, cutoff.UTC())
 }
 
-// EnsureCloudSnapshot returns the row for a key, creating it (status none) when missing.
-func (d *DB) EnsureCloudSnapshot(ctx context.Context, id, workspaceID, repo, branch string, isDefault bool) (CloudSnapshotRow, error) {
-	return d.EnsureProjectCloudSnapshot(ctx, id, workspaceID, "", repo, branch, isDefault)
-}
-
-// EnsureProjectCloudSnapshot fences asynchronous planning against project deletion and repo
-// changes. FOR SHARE holds the requesting project's URL stable until the snapshot row exists;
-// a later project mutation will see the row. Projectless callers only supply the git key.
-func (d *DB) EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string, isDefault bool) (CloudSnapshotRow, error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return CloudSnapshotRow{}, err
-	}
-	defer tx.Rollback(ctx)
-	if projectID != "" {
+// EnsureProjectCloudSnapshot returns the project's row, and makes one (status none) when there is none. repo and branch are the
+// project's repository and its default branch: a row of others is retired. It is fenced against a deletion of the project and a
+// change of its repository, which release the row after they have locked the project. ErrNotFound: it is gone, or has another one.
+func (d *DB) EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string) (CloudSnapshotRow, error) {
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var remote string
 		if err := tx.QueryRow(ctx, `SELECT repo_url FROM projects WHERE workspace_id = $1 AND id = $2 FOR SHARE`, workspaceID, projectID).Scan(&remote); err != nil {
-			return CloudSnapshotRow{}, mapNotFound(err)
+			return mapNotFound(err)
 		}
-		if protocol.NormalizeRepoRemote(remote) != repo {
-			return CloudSnapshotRow{}, ErrNotFound
+		if repo == "" || protocol.NormalizeRepoRemote(remote) != repo {
+			return ErrNotFound
 		}
-	}
-	if err := lockSnapshotRepo(ctx, tx, workspaceID, repo); err != nil {
-		return CloudSnapshotRow{}, err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, repo, branch, is_default_branch)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, repo, branch) DO UPDATE SET is_default_branch = EXCLUDED.is_default_branch
-		WHERE cloud_snapshots.is_default_branch <> EXCLUDED.is_default_branch`, id, workspaceID, repo, branch, isDefault)
+		if err := retireCloudSnapshotsTx(ctx, tx, `project_id = $1 AND (repo <> $2 OR branch <> $3)`, projectID, repo, branch); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, project_id, repo, branch, is_default_branch)
+			VALUES ($1, $2, $3, $4, $5, TRUE) ON CONFLICT (project_id) DO NOTHING`, id, workspaceID, projectID, repo, branch)
+		return err
+	})
 	if err != nil {
 		return CloudSnapshotRow{}, fmt.Errorf("ensure cloud snapshot: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return CloudSnapshotRow{}, err
-	}
-	return d.GetCloudSnapshotByKey(ctx, workspaceID, repo, branch)
+	return d.GetProjectCloudSnapshot(ctx, projectID)
 }
 
-// QueueCloudSnapshotBuild marks a snapshot queued for trigger. While queued it only updates the
-// trigger; while building it records pending_trigger (newest wins) and returns queued=false. userID is
-// whose Git access the build clones with, and cause who is confirmed to have caused it; a build that follows a running one
-// keeps the newest.
-func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string, cause protocol.Cause) (row CloudSnapshotRow, queued bool, err error) {
+// QueueCloudSnapshotBuild marks a snapshot queued for trigger. While queued, the newest request counts. While building, it is kept
+// apart from the running build (pending_*, newest wins) until that one has ended, and returns queued=false. userID is whose Git
+// access the build clones with, and cause who is confirmed to have caused it.
+func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, snapshotID, trigger, userID string, cause protocol.Cause) (row CloudSnapshotRow, queued bool, err error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudSnapshotRow{}, false, err
@@ -197,16 +178,16 @@ func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID,
 		}
 		return CloudSnapshotRow{}, false, err
 	}
+	set := `trigger = $2, build_user_id = $3, build_caused_by = $4, build_caused_via = $5`
 	switch status {
 	case string(protocol.CloudSnapshotBuilding):
-		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET pending_trigger = $2, build_user_id = $3, build_caused_by = $4, build_caused_via = $5, updated_at = NOW() WHERE id = $1`, snapshotID, trigger, userID, cause.By, string(cause.Via))
+		set = `pending_trigger = $2, pending_user_id = $3, pending_caused_by = $4, pending_caused_via = $5`
 	case string(protocol.CloudSnapshotQueued):
-		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET trigger = $2, build_project_id = $3, build_user_id = $4, build_caused_by = $5, build_caused_via = $6, updated_at = NOW() WHERE id = $1`, snapshotID, trigger, projectID, userID, cause.By, string(cause.Via))
 	default:
 		queued = true
-		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = 'queued', trigger = $2, pending_trigger = '', build_project_id = $3,
-			build_user_id = $4, build_caused_by = $5, build_caused_via = $6, error = '', updated_at = NOW() WHERE id = $1`, snapshotID, trigger, projectID, userID, cause.By, string(cause.Via))
+		set += `, status = 'queued', error = '', pending_trigger = '', pending_user_id = '', pending_caused_by = '', pending_caused_via = ''`
 	}
+	_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET `+set+`, updated_at = NOW() WHERE id = $1`, snapshotID, trigger, userID, cause.By, string(cause.Via))
 	if err != nil {
 		return CloudSnapshotRow{}, false, err
 	}
@@ -296,7 +277,7 @@ type CloudSnapshotResult struct {
 // FinishCloudSnapshotBuild records a build's end. On success the new ref replaces the old one,
 // which (when different) is queued in pending_deletes; last_used_at restarts from now so a fresh
 // snapshot doesn't expire at once. On failure the previous snapshot stays. Returns the pending
-// trigger that arrived during the build (already re-queued) or "".
+// trigger that arrived during the build (already re-queued, with its own person and cause) or "".
 func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r CloudSnapshotResult) (pending string, err error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -348,16 +329,19 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
 			snapshot_ref = $6, snapshot_at = $7, snapshot_bytes = $8, source_commit = $9, other_repo_commits = $10, inputs_hash = $11,
 			build_log = $12, error = '', build_finished_at = $13, pending_deletes = $14, build_sandbox_id = '', last_used_at = $13,
-			trigger = CASE WHEN $15 <> '' THEN $15 ELSE trigger END, pending_trigger = '', image = $16, updated_at = NOW()
+			image = $15, updated_at = NOW()
 			WHERE id = $1`,
 			snapshotID, next, r.Provider, r.ServiceID, r.Size, r.SnapshotRef, r.SnapshotAt.UTC(), r.Bytes, r.SourceCommit,
-			other, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, pendingTrigger, r.Image)
+			other, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, r.Image)
 	} else {
 		// A failed build keeps a usable previous snapshot: status reflects the last build, the ref stays.
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, build_log = $3, error = $4,
-			build_finished_at = $5, build_sandbox_id = '', pending_deletes = $7,
-			trigger = CASE WHEN $6 <> '' THEN $6 ELSE trigger END, pending_trigger = '', updated_at = NOW()
-			WHERE id = $1`, snapshotID, next, r.Log, r.Error, r.FinishedAt.UTC(), pendingTrigger, pendJSON)
+			build_finished_at = $5, build_sandbox_id = '', pending_deletes = $6, updated_at = NOW()
+			WHERE id = $1`, snapshotID, next, r.Log, r.Error, r.FinishedAt.UTC(), pendJSON)
+	}
+	if err == nil && pendingTrigger != "" {
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET trigger = pending_trigger, build_user_id = pending_user_id, build_caused_by = pending_caused_by,
+			build_caused_via = pending_caused_via, pending_trigger = '', pending_user_id = '', pending_caused_by = '', pending_caused_via = '' WHERE id = $1`, snapshotID)
 	}
 	if err != nil {
 		return "", err

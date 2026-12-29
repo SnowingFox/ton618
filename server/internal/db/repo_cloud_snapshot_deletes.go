@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -103,43 +104,33 @@ func queueSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, workspaceID string, 
 	return nil
 }
 
-// Always take the project row lock first, then the lock for its snapshot keys.
-func lockSnapshotRepo(ctx context.Context, tx pgx.Tx, workspaceID, repo string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, "snapshot:"+workspaceID, repo)
-	return err
-}
-
-// releaseCloudSnapshotsTx runs after a project leaves its primary repo. Serialize the last-owner
-// check so concurrent removals cannot both see the other project and keep the snapshots.
-func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, oldURL, newURL string) error {
-	repo := protocol.NormalizeRepoRemote(oldURL)
-	if repo == "" || repo == protocol.NormalizeRepoRemote(newURL) {
+// releaseCloudSnapshotsTx retires the snapshot of a project that was deleted, or has another repository now. The caller holds the
+// project's row, so no build is planned beside it (EnsureProjectCloudSnapshot).
+func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, projectID, oldURL, newURL string) error {
+	if repo := protocol.NormalizeRepoRemote(oldURL); repo == "" || repo == protocol.NormalizeRepoRemote(newURL) {
 		return nil
 	}
-	if err := lockSnapshotRepo(ctx, tx, workspaceID, repo); err != nil {
-		return err
-	}
-	owners, err := projectIDsForRepo(ctx, tx, workspaceID, repo)
-	if err != nil || len(owners) != 0 {
-		return err
-	}
-	// Return exactly the refs removed, including any undispatched deletes from prior builds.
-	rows, err := tx.Query(ctx, `DELETE FROM cloud_snapshots WHERE workspace_id = $1 AND repo = $2
-		RETURNING service_id, snapshot_ref, pending_deletes`, workspaceID, repo)
+	return retireCloudSnapshotsTx(ctx, tx, `project_id = $1`, projectID)
+}
+
+// retireCloudSnapshotsTx removes rows, and queues every provider snapshot they hold for deletion, also those that were not deleted
+// yet after earlier builds. A build that still runs for one finds its row gone, and its snapshot goes too.
+func retireCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, where string, args ...any) error {
+	rows, err := tx.Query(ctx, `DELETE FROM cloud_snapshots WHERE `+where+` RETURNING workspace_id, service_id, snapshot_ref, pending_deletes`, args...)
 	if err != nil {
 		return err
 	}
 	var row CloudSnapshotRow
-	var refs []CloudSnapshotDelete
-	_, err = pgx.ForEachRow(rows, []any{&row.ServiceID, &row.SnapshotRef, &row.PendingDeletes}, func() error {
-		refs = append(refs, snapshotRefs(row)...)
+	var gone []CloudSnapshotRow
+	_, err = pgx.ForEachRow(rows, []any{&row.WorkspaceID, &row.ServiceID, &row.SnapshotRef, &row.PendingDeletes}, func() error {
+		gone = append(gone, row)
 		row = CloudSnapshotRow{}
 		return nil
 	})
-	if err != nil {
-		return err
+	for _, r := range gone {
+		err = errors.Join(err, queueSnapshotDeletesTx(ctx, tx, r.WorkspaceID, snapshotRefs(r)))
 	}
-	return queueSnapshotDeletesTx(ctx, tx, workspaceID, refs)
+	return err
 }
 
 // QueueOrphanSnapshotDelete records one provider snapshot owed a delete whose row is already gone
@@ -177,7 +168,7 @@ func sqlCanonicalSnapshotRef(expr string) string {
 		`ELSE lower(btrim(split_part(btrim(` + expr + `), ':', 1))) || ':default' END`
 }
 
-// CloudSnapshotRefUsage checks all branches before deleting a provider ref. With legacy E2B
+// CloudSnapshotRefUsage checks all projects before deleting a provider ref. With legacy E2B
 // names, different tags share the same template; deleting the template removes every tag.
 // Refs are normalized (trimmed, lowercased, implicit ":default" tag) so spelling differences
 // never destroy a live snapshot.
@@ -231,30 +222,4 @@ func (d *DB) ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done boo
 	}
 	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshot_deletes SET id = DEFAULT, attempts = attempts + 1, last_error = $2 WHERE id = $1`, id, lastErr)
 	return err
-}
-
-// ProjectIDsForRepo returns the projects of a workspace whose primary repo normalizes to repo.
-func (d *DB) ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error) {
-	return projectIDsForRepo(ctx, d.pool, workspaceID, repo)
-}
-
-func projectIDsForRepo(ctx context.Context, q interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, workspaceID, repo string) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT id, repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id, url string
-		if err := rows.Scan(&id, &url); err != nil {
-			return nil, err
-		}
-		if protocol.NormalizeRepoRemote(url) == repo {
-			out = append(out, id)
-		}
-	}
-	return out, rows.Err()
 }

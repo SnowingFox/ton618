@@ -67,6 +67,12 @@ func (d *dirDriver) Create(ctx context.Context, meta sandbox.CallMeta, spec sand
 	return c, i, r, err
 }
 
+// homeOf is the home folder of the sandbox that dir is in.
+func (d *dirDriver) homeOf(dir string) string {
+	in, _ := filepath.Rel(d.root, dir)
+	return filepath.Join(d.root, strings.Split(in, string(filepath.Separator))[0])
+}
+
 func (d *dirDriver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, spec sandbox.SnapshotSpec) (sandbox.SnapshotRef, sandbox.CallResult, error) {
 	ref, r, err := d.Driver.CreateSnapshot(ctx, meta, c, spec)
 	if err != nil {
@@ -113,6 +119,8 @@ type snapEnv struct {
 	drv     *dirDriver
 	mu      sync.Mutex
 	refused map[string]bool
+	agent   string // what the agent of the thread that send runs does in its folder, a shell script
+	sending string // that thread. Others, like a captain that is told about its crew, run beside it
 	cwd     string
 	seen    string
 }
@@ -172,7 +180,19 @@ func newSnapEnv(t *testing.T) *snapEnv {
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if req.ExtraEnv["TON618_THREAD_ID"] != e.sending {
+			return &harness.TurnOutcome{FinalText: "done"}, nil
+		}
 		e.cwd = req.Cwd
+		if e.agent != "" {
+			cmd := exec.Command("sh", "-ec", e.agent)
+			cmd.Dir = req.Cwd
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+filepath.Join(e.drv.homeOf(req.Cwd), ".gitconfig"), "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.com", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.com")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				e.t.Errorf("the agent: %v %s", err, out)
+			}
+			e.agent = ""
+		}
 		out, _ := exec.Command("sh", "-c", `cd "$1"; printf 'dir=%s installed=%s commit=%s' "$(basename "$(dirname "$PWD")")/$(basename "$PWD")" "$(cat node_modules/installed 2>/dev/null || echo NO)" "$(git log -1 --format=%s)"`, "sh", req.Cwd).CombinedOutput()
 		e.seen = string(out)
 		return &harness.TurnOutcome{FinalText: "done"}, nil
@@ -193,6 +213,10 @@ func newSnapEnv(t *testing.T) *snapEnv {
 	})
 	e.coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo { return cloudBYOK })
 	e.coord.SetTurnTokenIssuer(&senderIssuer{})
+	t.Cleanup(func() { // before the folders go: a captain may be about to hear about its crew, and a snapshot may be built
+		e.coord.Shutdown(ctx)
+		e.svc.Stop()
+	})
 	return e
 }
 
@@ -235,7 +259,9 @@ func (e *snapEnv) onBranch(branch string) ran {
 func (e *snapEnv) send(th protocol.Thread) ran {
 	e.t.Helper()
 	ctx := context.Background()
-	e.seen = "THE AGENT DID NOT START"
+	e.mu.Lock()
+	e.seen, e.sending = "THE AGENT DID NOT START", th.ID
+	e.mu.Unlock()
 	if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "go"}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -250,7 +276,11 @@ func (e *snapEnv) send(th protocol.Thread) ran {
 		e.t.Fatalf("turn %s: %s %+v", ts[len(ts)-1].Status, ts[len(ts)-1].ErrorMessage, now.CheckoutStatus)
 	}
 	out := ran{th: now, seen: e.seen}
-	if out.row, err = e.pg.GetLiveThreadSandbox(ctx, th.ID); err != nil {
+	works := th.ID
+	if th.ParentThreadID != "" {
+		works = th.ParentThreadID
+	}
+	if out.row, err = e.pg.GetLiveThreadSandbox(ctx, works); err != nil {
 		e.t.Fatal(err)
 	}
 	out.from = out.row.StartedFrom
@@ -274,7 +304,7 @@ func (e *snapEnv) onRemote(branch string) bool {
 }
 
 func (e *snapEnv) row() db.CloudSnapshotRow {
-	row, _ := e.pg.GetCloudSnapshotByKey(context.Background(), e.ws, "github.com/acme/web", "main")
+	row, _ := e.pg.GetProjectCloudSnapshot(context.Background(), e.proj.ID)
 	return row
 }
 
@@ -330,10 +360,6 @@ func TestABranchThreadFromTheProjectsSnapshotWorks(t *testing.T) {
 	}
 	again := e.send(r.th)
 	e.wants("the next turn", again, "snapshot", "installed=lock one", "skipped skipped: the sandbox is already set up")
-	all, err := e.pg.ListCloudSnapshotsForRepo(context.Background(), e.ws, "github.com/acme/web")
-	if err != nil || len(all) != 1 {
-		t.Errorf("a project has one snapshot: %d %v", len(all), err)
-	}
 }
 
 // Main's lockfiles changed: the snapshot is replaced by one of the newest main, and the old one is deleted after that.
@@ -443,5 +469,30 @@ func TestAThreadThatJoinsASandboxIsSetUp(t *testing.T) {
 	e.wants("its next turn", e.send(r.th), "template", "installed=lock one", "skipped skipped: the sandbox is already set up")
 	if back := e.send(one.th); back.th.WorktreePath != "" || !strings.Contains(back.seen, "installed=lock one") {
 		t.Errorf("the first thread afterwards: %q in %q", back.seen, back.th.WorktreePath)
+	}
+}
+
+// Two people's projects of one repository, whose setups install different things (found by TH-2784): the second one never sees the
+// first one's.
+func TestTwoProjectsOfARepositoryHaveTheirOwnSetup(t *testing.T) {
+	e, ctx := newSnapEnv(t), context.Background()
+	e.onBranch("ton618/first")
+	first := e.built("")
+	other, err := e.pg.CreateProject(ctx, protocol.Project{WorkspaceID: e.ws, Name: "web-desktop", RepoURL: snapRepo, DefaultBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := machines.EnvironmentSpec{Repositories: []machines.EnvironmentRepo{{URL: snapRepo, Scripts: machines.SetupScripts{Initialize: "mkdir -p node_modules && printf desktop > node_modules/installed"}}}}
+	spec.Prebuild.Enabled = true
+	if _, err := e.pg.CreateEnvironment(ctx, machines.Environment{WorkspaceID: e.ws, ProjectID: other.ID, Name: "web-desktop", Spec: spec}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.proj = other
+	e.wants("the second project", e.onBranch("ton618/other"), "template", "installed=desktop", "completed")
+	second := e.built("")
+	r := e.onBranch("ton618/again")
+	e.wants("the second project again", r, "snapshot", "installed=desktop", "skipped skipped: inputs unchanged")
+	if second.ID == first.ID || second.SnapshotRef == first.SnapshotRef || r.row.SnapshotRef != second.SnapshotRef || r.log != "" {
+		t.Errorf("it started from %s, its own is %s, the first one's is %s; the first one's setup left %q", r.row.SnapshotRef, second.SnapshotRef, first.SnapshotRef, r.log)
 	}
 }

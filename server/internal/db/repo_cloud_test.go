@@ -3,7 +3,6 @@ package db_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -179,42 +178,32 @@ func TestCloudSandboxLifecycleRows(t *testing.T) {
 	}
 }
 
-func TestCloudSnapshotsGitKeyed(t *testing.T) {
+func TestCloudSnapshotOfAProject(t *testing.T) {
 	store := openIssuesTestStore(t)
 	ctx := context.Background()
 	suffix := uuid.NewString()[:8]
 	repo := "github.com/acme/web-" + suffix
-	// Two projects on the same repo share snapshots.
-	var projects []string
-	for i, url := range []string{"https://github.com/acme/web-" + suffix + ".git", "git@github.com:acme/web-" + suffix + ".git"} {
-		p, err := store.CreateProject(ctx, protocol.Project{WorkspaceID: db.DefaultWorkspaceID, Name: fmt.Sprintf("snap-%s-%d", suffix, i),
-			TargetID: db.DefaultLocalTargetID, Cwd: fmt.Sprintf("/tmp/snap-%s-%d", suffix, i), RepoURL: url})
-		if err != nil {
-			t.Fatalf("CreateProject: %v", err)
-		}
-		t.Cleanup(func() { _ = store.DeleteProject(context.Background(), p.ID) })
-		projects = append(projects, p.ID)
+	p, err := store.CreateProject(ctx, protocol.Project{WorkspaceID: db.DefaultWorkspaceID, Name: "snap-" + suffix, RepoURL: "https://" + repo + ".git"})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
 	}
-	ids, err := store.ProjectIDsForRepo(ctx, db.DefaultWorkspaceID, repo)
-	if err != nil || len(ids) != 2 {
-		t.Fatalf("ProjectIDsForRepo: %v %v (want both projects)", ids, err)
-	}
+	t.Cleanup(func() { _ = store.DeleteProject(context.Background(), p.ID) })
 
-	main, err := store.EnsureCloudSnapshot(ctx, "snp_main"+suffix, db.DefaultWorkspaceID, repo, "main", true)
-	if err != nil || main.Status != "none" || !main.IsDefaultBranch {
+	main, err := store.EnsureProjectCloudSnapshot(ctx, "snp_main"+suffix, db.DefaultWorkspaceID, p.ID, repo, "main")
+	if err != nil || main.Status != "none" || !main.IsDefaultBranch || main.ProjectID != p.ID {
 		t.Fatalf("ensure: %+v %v", main, err)
 	}
 	t.Cleanup(func() {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	if again, _ := store.EnsureCloudSnapshot(ctx, "snp_other"+suffix, db.DefaultWorkspaceID, repo, "main", true); again.ID != main.ID {
+	if again, _ := store.EnsureProjectCloudSnapshot(ctx, "snp_other"+suffix, db.DefaultWorkspaceID, p.ID, repo, "main"); again.ID != main.ID {
 		t.Fatal("ensure must return the existing row for the key")
 	}
-	row, queued, err := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerFirstUse, "ada", protocol.Cause{})
+	row, queued, err := store.QueueCloudSnapshotBuild(ctx, main.ID, protocol.CloudTriggerFirstUse, "ada", protocol.Cause{})
 	if err != nil || !queued || row.Status != "queued" {
 		t.Fatalf("queue: %+v %v %v", row, queued, err)
 	}
-	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[1], protocol.CloudTriggerManual, "", protocol.Cause{}); queued {
+	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, protocol.CloudTriggerManual, "", protocol.Cause{}); queued {
 		t.Fatal("second queue while queued must not report queued")
 	}
 	if ok, err := store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build1", time.Now()); err != nil || !ok {
@@ -223,7 +212,7 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 	if again, _ := store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build2", time.Now()); again {
 		t.Fatal("start must be single-flight")
 	}
-	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerLockfile, "", protocol.Cause{}); queued {
+	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, protocol.CloudTriggerLockfile, "", protocol.Cause{}); queued {
 		t.Fatal("queue while building must not report queued")
 	}
 	pending, err := store.FinishCloudSnapshotBuild(ctx, main.ID, db.CloudSnapshotResult{OK: true, Provider: "e2b", ServiceID: "svc_a", SnapshotRef: "ref-1",
@@ -245,7 +234,7 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 		t.Fatalf("after second build: %+v", row)
 	}
 	// A failed build keeps the previous snapshot.
-	_, _, _ = store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerManual, "", protocol.Cause{})
+	_, _, _ = store.QueueCloudSnapshotBuild(ctx, main.ID, protocol.CloudTriggerManual, "", protocol.Cause{})
 	_, _ = store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build4", time.Now())
 	if _, err := store.FinishCloudSnapshotBuild(ctx, main.ID, db.CloudSnapshotResult{OK: false, Error: "initialize failed", FinishedAt: time.Now()}); err != nil {
 		t.Fatalf("finish failed: %v", err)
@@ -255,18 +244,17 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 		t.Fatalf("after failed build: %+v", row)
 	}
 
-	// Branch snapshot + listing order (default first).
-	br, _ := store.EnsureCloudSnapshot(ctx, "snp_br"+suffix, db.DefaultWorkspaceID, repo, "feature", false)
-	list, err := store.ListCloudSnapshotsForRepo(ctx, db.DefaultWorkspaceID, repo)
-	if err != nil || len(list) != 2 || list[0].Branch != "main" {
-		t.Fatalf("list: %+v %v", list, err)
+	// Missing: the service evicted it. What it says about an older one changes nothing.
+	for ref, want := range map[string]string{"ref-1": "failed", "ref-2": "missing"} {
+		if marked, err := store.MarkCloudSnapshotMissing(ctx, main.ID, ref, "evicted"); err != nil || marked != (want == "missing") {
+			t.Fatal(marked, err)
+		}
 	}
-	// Missing: the service evicted it.
-	if _, err := store.MarkCloudSnapshotMissing(ctx, br.ID, br.SnapshotRef, "evicted"); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := store.GetCloudSnapshot(ctx, br.ID); got.Status != "missing" {
+	if got, _ := store.GetCloudSnapshot(ctx, main.ID); got.Status != "missing" || got.SnapshotRef != "" {
 		t.Fatalf("missing: %+v", got)
+	}
+	if _, err := store.Pool().Exec(ctx, `UPDATE cloud_snapshots SET snapshot_ref = 'ref-2', service_id = 'svc_b' WHERE id = $1`, main.ID); err != nil {
+		t.Fatal(err)
 	}
 	// Expiry: unused before the cutoff → removed, refs moved to the delete queue.
 	old := time.Now().Add(-15 * 24 * time.Hour)

@@ -135,8 +135,8 @@ func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := e.pg.EnsureCloudSnapshot(ctx, "snp_"+proj.ID[:8], e.wsID, repo, "main", true)
-	if err != nil {
+	snap := db.CloudSnapshotRow{ID: "snp_" + proj.ID[:8]}
+	if _, err := e.pg.Pool().Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, project_id, repo, branch, is_default_branch) VALUES ($1, $2, $3, $4, 'main', TRUE)`, snap.ID, e.wsID, proj.ID, repo); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.pg.FinishCloudSnapshotBuild(ctx, snap.ID, db.CloudSnapshotResult{OK: true, Provider: "fake", ServiceID: live.ServiceID,
