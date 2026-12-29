@@ -109,7 +109,7 @@ Also there:
 - **Fleet.** One page with every thread, grouped into working, waiting and idle. [Fleet →](https://docs-ton618.ai-skills.sh/docs/agent/fleet)
 - **Shell, desktop and previews.** Open a terminal on a device or in a sandbox, or a preview of an app that runs in one. Some Cloud services also offer a remote desktop. [Runtime tools →](https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs)
 
-Threads that nobody uses for 30 days are deleted unless you pin them; [the docs](https://docs-ton618.ai-skills.sh/docs/agent/threads#threads-nobody-uses) list what else is kept.
+Threads are kept for good. On your own server you can have unused ones [deleted after some days](https://docs-ton618.ai-skills.sh/docs/agent/threads#threads-nobody-uses).
 
 ## Quick start
 
@@ -166,7 +166,7 @@ make dev-desktop    # or the desktop app
 
 ### Cloud sandboxes on your own infrastructure
 
-A self-hosted server starts Cloud sandboxes on an E2B-compatible service, or on anything that answers a small [HTTP protocol](docs/cloud/PROVIDER-PROTOCOL.md): create, pause, resume, delete, run a command. [`sandbox/docker-provider`](sandbox/docker-provider/README.md) implements it for one Docker host, and [`sandbox/bare-metal`](sandbox/bare-metal/README.md) runs microVMs with E2B's open-source runtime. You add the service under **Admin → Cloud providers**. If it can start other images, each project can bring its own base image.
+A self-hosted server starts Cloud sandboxes on an E2B-compatible service, or on anything that answers a small [HTTP protocol](docs/cloud/PROVIDER-PROTOCOL.md): create, pause, resume, delete, run a command. [`sandbox/docker-provider`](sandbox/docker-provider/README.md) implements it for one Docker host, and [`sandbox/bare-metal`](sandbox/bare-metal/README.md) runs microVMs with E2B's open-source runtime. You add the service at `/admin/cloud`, as the server operator. If it can start other images, each project can bring its own base image.
 
 <a id="one-domain-for-the-site-the-app-and-the-api"></a>
 

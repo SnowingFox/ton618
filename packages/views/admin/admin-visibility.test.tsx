@@ -55,23 +55,11 @@ const sampleOverview: AdminUsageOverview = {
   errors: [{ code: "rate_limited", count: 4, lastSeenAt: "2026-12-28T07:45:00Z" }],
 };
 
-describe("admin navigation visibility", () => {
-  test("workspace admins see only workspace observability and settings pages", () => {
-    const slugs = visibleAdminPages({ operator: false, machines: false }).map((p) => p.slug);
-    expect(slugs).toEqual(["overview", "runs", "stability", "gateway", "billing", "permissions"]);
-    expect(slugs).not.toContain("cloud");
-    expect(slugs).not.toContain("updates");
-    expect(slugs).not.toContain("machines");
-  });
-
-  test("server operators see Cloud providers and Updates, and legacy Machines only when enabled", () => {
-    const withoutMachines = visibleAdminPages({ operator: true, machines: false }).map((p) => p.slug);
-    expect(withoutMachines).toContain("cloud");
-    expect(withoutMachines).toContain("updates");
-    expect(withoutMachines).not.toContain("machines");
-
-    const withMachines = visibleAdminPages({ operator: true, machines: true }).map((p) => p.slug);
-    expect(withMachines).toContain("machines");
+describe("admin navigation", () => {
+  test("the operator has every page, and legacy Machines only when enabled", () => {
+    const slugs = (machines: boolean) => visibleAdminPages({ machines }).map((p) => p.slug);
+    expect(slugs(false)).toEqual(["overview", "runs", "stability", "gateway", "cloud", "updates", "billing", "permissions"]);
+    expect(slugs(true)).toContain("machines");
   });
 });
 

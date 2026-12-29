@@ -88,13 +88,17 @@ func TestWhatOnlyAPersonDecides(t *testing.T) {
 		{"make a captain a plain thread, as a thread", func(c protocol.Thread) (string, string, any) {
 			return "PATCH", "/api/threads/" + c.ID, map[string]any{"isCaptain": false}
 		}},
-		{"delete a thread with a sandbox", func(protocol.Thread) (string, string, any) {
+		{"delete a thread with a sandbox", func(c protocol.Thread) (string, string, any) {
 			if _, err := f.store.GetThread(f.ctx, boxed.ID); err != nil { // a refused deletion leaves it for the next caller
 				boxed = f.thread("workspace", false)
 				_, err := cloud.Ensure(f.ctx, sandbox.StartRequest{WorkspaceID: ws, ThreadID: boxed.ID, OwnerUserID: f.creator.ID, Kind: protocol.CloudSandboxKindThread})
 				if _, rerr := f.store.GetLiveThreadSandbox(f.ctx, boxed.ID); rerr != nil {
 					t.Fatalf("no sandbox: %v, %v", err, rerr)
 				}
+			}
+			// Crew: a thread that a person opened is read-only for the captain anyway (TON-620).
+			if _, err := f.store.SetThreadCaptain(f.ctx, boxed.ID, c.ID); err != nil {
+				t.Fatal(err)
 			}
 			return "DELETE", "/api/threads/" + boxed.ID, nil
 		}},
@@ -222,12 +226,15 @@ func TestWhatTheCommandLineStillDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	captain, plain := f.thread("workspace", true), f.thread("workspace", false)
+	captain, crew := f.thread("workspace", true), f.thread("workspace", false)
+	if _, err := f.store.SetThreadCaptain(f.ctx, crew.ID, captain.ID); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name, method, path string
 		body               any
 	}{
-		{"delete a thread without a sandbox", "DELETE", "/api/threads/" + plain.ID, nil},
+		{"delete crew without a sandbox", "DELETE", "/api/threads/" + crew.ID, nil},
 		{"lower the crew limit", "PATCH", "/api/bots/" + captain.ID, map[string]any{"botConfig": protocol.BotConfig{MaxConcurrentCrew: 3}}},
 		{"keep the crew limit", "PATCH", "/api/bots/" + captain.ID, map[string]any{"botConfig": protocol.BotConfig{MaxConcurrentCrew: 3, BranchPrefix: "x"}}},
 		{"rename a captain", "PATCH", "/api/bots/" + captain.ID, map[string]any{"title": "New"}},

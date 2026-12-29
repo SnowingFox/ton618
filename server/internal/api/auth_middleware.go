@@ -69,6 +69,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
+		r = s.withCaptainAgent(r, p)
 		if p.Kind == auth.PrincipalTurn {
 			// Reject unconditionally forbidden route shapes before DB lookup so auditDenied runs
 			// and callers get 403 instead of 404. Otherwise resolve codes first so TurnTokenMayCall
@@ -77,6 +78,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
 					return
 				}
+			}
+			if s.refusePersonThread(w, r, p) {
+				return
 			}
 			if p, ok = s.authorizeAPI(w, r, p); !ok {
 				return
@@ -96,6 +100,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		if p.Kind != auth.PrincipalTurn {
 			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
+			if s.refusePersonThread(w, r, p) {
 				return
 			}
 		}
@@ -682,8 +689,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 // the operations its preamble lists, on itself and its crew only (TON-140). On a jwt server or a
 // paired device the turn token is the captain's only credential, so without these a captain
 // could not run `ton bots recruit|release|update` or `ton issues delete|unlink`:
-//   - POST /bots|captains/{self}/crew: recruit a thread (the handler also needs write access to
-//     that thread: an agent's scope, so only its own crew or itself, never a stranger);
+//   - POST /bots|captains/{self}/crew: take its own crew back (the handler also needs write access
+//     to that thread: an agent's scope, so never a stranger or a thread that a person opened);
 //   - DELETE /bots|captains/{self}/crew/{crew}: release its own crew (archived, kept as crew);
 //   - PATCH /bots|captains/{self}: its own settings (`ton bots update`; the handler re-checks
 //     targets, machines, projects and routes like for its owner);

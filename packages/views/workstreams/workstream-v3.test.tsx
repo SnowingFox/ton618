@@ -417,13 +417,13 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(settledHtml).toContain("opacity-0");
   });
 
-  test("live crew work suppresses the chat summary and streaming answers can still show progress", () => {
+  test("one live line while the captain works, also after a first answer", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
       captain: { id: "bot-ws-1", name: "Billing v2" },
     };
-    const crewMeta = deriveWorkstreamTurnMeta({
+    const startMeta = deriveWorkstreamTurnMeta({
       room,
       turn: {
         status: "running",
@@ -435,10 +435,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
       machineWaking: false,
       retrying: false,
       hasAnyErrorBlock: false,
-      hasActiveCrew: true,
     });
-    expect(crewMeta.showThinkingLine).toBe(false);
-    expect(crewMeta.showInlineThinking).toBe(false);
+    expect(startMeta.showThinkingLine).toBe(true);
+    expect(startMeta.showInlineThinking).toBe(false);
 
     const workMeta = deriveWorkstreamTurnMeta({
       room,

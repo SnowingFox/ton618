@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import {
   canOpenAdmin,
-  isOperatorPrincipal,
   useMachinesConfig,
   usePlatform,
   useWhoAmI,
@@ -68,78 +67,52 @@ export function AdminLayout(): React.JSX.Element {
   const activePage = findAdminPage(nav.pathname);
 
   const allowed = canOpenAdmin(whoami.data);
-  const isOperator = isOperatorPrincipal(whoami.data);
-  const machinesConfig = useMachinesConfig({ enabled: allowed && isOperator });
+  const machinesConfig = useMachinesConfig({ enabled: allowed });
   const pages = React.useMemo(
-    () =>
-      visibleAdminPages({
-        operator: isOperator,
-        machines: Boolean(machinesConfig.data?.enabled),
-      }),
-    [isOperator, machinesConfig.data?.enabled],
+    () => visibleAdminPages({ machines: Boolean(machinesConfig.data?.enabled) }),
+    [machinesConfig.data?.enabled],
   );
 
-  const gate = whoami.isLoading ? null : allowed ? null : (
-    <AdminNotice title="Admin access required">
-      {whoami.isError
-        ? `Couldn't check your role: ${whoami.error.message}`
-        : "Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas."}
-    </AdminNotice>
-  );
-
-  const operatorGate = (element: React.JSX.Element) =>
-    isOperator ? (
-      element
-    ) : (
-      <AdminNotice title="Operator access required">
-        Only the server operator can open this page.
-      </AdminNotice>
-    );
+  // Nothing here says that there is an admin area until the server has named the caller as its operator (TON-620).
+  if (!allowed) {
+    if (whoami.isLoading) return <div className="flex min-h-0 flex-1 bg-background p-6"><AdminPageSkeleton /></div>;
+    if (whoami.isError) {
+      return (
+        <div className="flex min-h-0 flex-1 bg-background p-6">
+          <AdminNotice title="This page didn't load">{whoami.error.message}</AdminNotice>
+        </div>
+      );
+    }
+    return <Navigate to="/new" replace />; // like every address that doesn't exist
+  }
 
   const navList = (
     <AdminNavList pages={pages} activePath={compact ? undefined : nav.pathname} touch={compact} />
   );
 
-  const routes = whoami.isLoading ? (
-    <AdminPageSkeleton />
-  ) : (
-    (gate ?? (
-      <SettingsErrorBoundary resetKey={nav.pathname}>
-        <Routes>
-          <Route index element={<Navigate to="overview" replace />} />
-          <Route path="overview" element={<AdminOverviewPage />} />
-          <Route path="machines" element={operatorGate(<AdminMachinesPage />)} />
-          <Route path="machines/:machineId" element={operatorGate(<AdminMachineDetailPage />)} />
-          <Route path="runs" element={<AdminRunsPage />} />
-          <Route path="runs/:turnId" element={<AdminRunDetailPage />} />
-          <Route path="stability" element={<AdminStabilityPage />} />
-          <Route path="gateway" element={<AdminGatewayPage />} />
-          <Route path="cloud" element={operatorGate(<AdminCloudProvidersPage />)} />
-          <Route path="updates" element={operatorGate(<AdminUpdatesPage />)} />
-          <Route path="billing" element={<AdminBillingPage />} />
-          <Route path="permissions" element={<AdminPermissionsPage />} />
-          {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
-          <Route path="*" element={<Navigate to={{ pathname: "/admin/overview", search, hash }} replace />} />
-        </Routes>
-      </SettingsErrorBoundary>
-    ))
+  const routes = (
+    <SettingsErrorBoundary resetKey={nav.pathname}>
+      <Routes>
+        <Route index element={<Navigate to="overview" replace />} />
+        <Route path="overview" element={<AdminOverviewPage />} />
+        <Route path="machines" element={<AdminMachinesPage />} />
+        <Route path="machines/:machineId" element={<AdminMachineDetailPage />} />
+        <Route path="runs" element={<AdminRunsPage />} />
+        <Route path="runs/:turnId" element={<AdminRunDetailPage />} />
+        <Route path="stability" element={<AdminStabilityPage />} />
+        <Route path="gateway" element={<AdminGatewayPage />} />
+        <Route path="cloud" element={<AdminCloudProvidersPage />} />
+        <Route path="updates" element={<AdminUpdatesPage />} />
+        <Route path="billing" element={<AdminBillingPage />} />
+        <Route path="permissions" element={<AdminPermissionsPage />} />
+        {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
+        <Route path="*" element={<Navigate to={{ pathname: "/admin/overview", search, hash }} replace />} />
+      </Routes>
+    </SettingsErrorBoundary>
   );
 
   // Phones and narrow windows: list → page push navigation, like Settings.
-  // Apply loading and eligibility gating before rendering any admin navigation.
   if (compact) {
-    if (whoami.isLoading || !allowed) {
-      return (
-        <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          <PageTopBar className={COMPACT_BAR} leading={<CompactBack to="/new" label="Back to app" />} title="Admin" />
-          <div className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
-            <div className="mx-auto w-full max-w-6xl min-w-0">
-              {whoami.isLoading ? <AdminPageSkeleton /> : gate}
-            </div>
-          </div>
-        </div>
-      );
-    }
     if (atIndex) {
       return (
         <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -176,15 +149,7 @@ export function AdminLayout(): React.JSX.Element {
           Admin
         </div>
         <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
-          {whoami.isLoading ? (
-            <div className="flex flex-col gap-2 px-2 py-1" aria-hidden="true">
-              <Skeleton className="h-5 w-28" />
-              <Skeleton className="h-5 w-24" />
-              <Skeleton className="h-5 w-20" />
-            </div>
-          ) : allowed ? (
-            navList
-          ) : null}
+          {navList}
         </div>
       </aside>
 

@@ -15,20 +15,17 @@ import (
 )
 
 const (
-	idleThreadDaysEnv     = "TON618_IDLE_THREAD_DAYS"
-	defaultIdleThreadDays = 30
-	idleThreadsEvery      = 6 * time.Hour
-	idleThreadsPerRound   = 200
+	idleThreadDaysEnv   = "TON618_IDLE_THREAD_DAYS"
+	idleThreadsEvery    = 6 * time.Hour
+	idleThreadsPerRound = 200
 )
 
-// idleThreadDays is how many days without activity a thread is kept. 0: for good. An unset setting means the default. One that
-// can't be read deletes nothing.
+// idleThreadDays is how many days without activity a thread is kept. 0: for good, also without a setting. One that can't be
+// read deletes nothing.
 func idleThreadDays(raw string) (int, error) {
 	raw = strings.ToLower(strings.TrimSpace(raw))
 	switch raw {
-	case "":
-		return defaultIdleThreadDays, nil
-	case "off", "0":
+	case "", "off", "0":
 		return 0, nil
 	}
 	days, err := strconv.Atoi(raw)
@@ -38,8 +35,8 @@ func idleThreadDays(raw string) (int, error) {
 	return days, nil
 }
 
-// StartIdleThreadSweep deletes threads that nobody used for 30 days (TON-610). TON618_IDLE_THREAD_DAYS changes the days, "off"
-// keeps every thread. db.ListIdleThreads says which threads never go.
+// StartIdleThreadSweep deletes threads that nobody used for TON618_IDLE_THREAD_DAYS days. Threads are kept for good unless that
+// is set (TON-620). db.ListIdleThreads says which threads never go.
 func (s *Server) StartIdleThreadSweep(ctx context.Context) {
 	if s.db == nil {
 		return
@@ -50,7 +47,7 @@ func (s *Server) StartIdleThreadSweep(ctx context.Context) {
 		return
 	}
 	if days == 0 {
-		log.Printf("idle threads: all are kept (%s is off)", idleThreadDaysEnv)
+		log.Printf("idle threads: all are kept (%s is not set)", idleThreadDaysEnv)
 		return
 	}
 	log.Printf("idle threads: deleted after %d days without activity (%s)", days, idleThreadDaysEnv)

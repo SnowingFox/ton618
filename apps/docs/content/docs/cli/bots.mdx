@@ -26,7 +26,7 @@ Aliases: `captains`, `captain`, `cap`.
 | `ton bots create --name <name> [options]` | Create a bot (its home is made on its runtime) |
 | `ton bots update <id> [options]` | Update a bot's name, description, model, pin, or archive |
 | `ton bots crew [botId]` | List a bot's crew threads: id, status, title, harness, branch or worktree, stacked layer (parent, +ahead/-behind, RESTACK), last activity (default: $TON618_BOT_ID) |
-| `ton bots recruit <threadId> [botId]` | Assign an existing thread to a bot |
+| `ton bots recruit <threadId> [botId]` | Add one of your own threads to a bot (people only: an agent takes back only its own crew) |
 | `ton bots release <threadId> [botId]` | Take a crew thread out of a bot's crew. A person: it goes back to their own threads. An agent: it is archived and stays in the crew (bots crew --archived) |
 
 **Flags**
@@ -66,8 +66,8 @@ ton bots crew
 # All crew threads, archived included, as JSON.
 ton bots crew --archived --json
 
-# Recruit thread 2e12067d into your crew.
-ton bots recruit 2e12067d
+# In your own terminal: add your thread 2e12067d to the crew of TH-74.
+ton bots recruit 2e12067d TH-74
 
 # Release thread 2e12067d from your crew.
 ton bots release 2e12067d

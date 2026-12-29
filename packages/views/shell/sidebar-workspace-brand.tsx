@@ -1,14 +1,12 @@
 import * as React from "react";
 import { Building2, Check, ChevronsUpDown, Plus, Users } from "lucide-react";
 import {
-  canOpenAdmin,
   useAuthMe,
   useBootstrap,
   useNodes,
   useProviders,
   useQuotas,
   useSwitchWorkspace,
-  useWhoAmI,
   useWorkspaceWsStatus,
 } from "@ton618/core";
 import {
@@ -40,8 +38,6 @@ export function SidebarAccountFooter({
   const providersQuery = useProviders();
   const quotasQuery = useQuotas();
   const wsStatus = useWorkspaceWsStatus();
-  const whoamiQuery = useWhoAmI();
-  const isAdmin = canOpenAdmin(whoamiQuery.data);
 
   const nodes = nodesQuery.data ?? [];
   const onlineNodeCount = nodes.filter((n) => n.status === "online").length;
@@ -77,7 +73,6 @@ export function SidebarAccountFooter({
     >
       <SidebarAccountMenu
         status={{ online, connecting, text, title, hasMagpie }}
-        isAdmin={isAdmin}
         onCloseMobile={onCloseMobile}
       />
       <SidebarFooterNav onNavigate={onCloseMobile} />
