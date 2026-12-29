@@ -39,7 +39,7 @@ func FillStored(b *protocol.ChatBlock) {
 		kind = Of(Evidence{Text: b.Message})
 	}
 	b.ErrorKind = string(kind)
-	if at, err := time.Parse(time.RFC3339Nano, b.CreatedAt); err == nil {
+	if at, err := time.Parse(time.RFC3339Nano, b.CreatedAt); err == nil && b.ResetsAt == "" {
 		b.ResetsAt = ResetsAt(kind, "", b.Message, at)
 	}
 }

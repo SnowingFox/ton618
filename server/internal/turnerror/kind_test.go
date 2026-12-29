@@ -109,6 +109,11 @@ func TestFillStored(t *testing.T) {
 	if FillStored(&known); known.ErrorKind != "auth" {
 		t.Errorf("a stored kind was changed to %q", known.ErrorKind)
 	}
+	// A turn that we stopped ourselves is stored without a kind, with the date of its limit.
+	stopped := protocol.ChatBlock{Kind: protocol.BlockKindError, Code: "member_cap", Message: "A personal spending cap is reached", CreatedAt: at, ResetsAt: "2027-01-01T00:00:00Z"}
+	if FillStored(&stopped); stopped.ResetsAt != "2027-01-01T00:00:00Z" || stopped.ErrorKind != "unknown" {
+		t.Errorf("a stopped turn became (%q, %q)", stopped.ErrorKind, stopped.ResetsAt)
+	}
 	text := protocol.ChatBlock{Kind: protocol.BlockKindText, Content: "API Error: 429"}
 	if FillStored(&text); text.ErrorKind != "" {
 		t.Errorf("a text block got kind %q", text.ErrorKind)

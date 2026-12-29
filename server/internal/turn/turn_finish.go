@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
+	"github.com/SnowingFox/ton618/server/internal/turnerror"
 )
 
 func (c *Coordinator) finishTurn(
@@ -281,7 +282,7 @@ func (c *Coordinator) finishTurn(
 			TurnID:      turnRecord.ID,
 			Code:        classified.Code,
 			Message:     classified.Message,
-			ErrorKind:   string(classified.Kind),
+			ErrorKind:   firstNonEmptyStr(string(classified.Kind), string(turnerror.OfCode(classified.Code))),
 			ResetsAt:    firstNonEmptyStr(money.resetsAt, classified.ResetsAt),
 			RaisedBy:    money.raisedBy,
 			CompletedAt: completedAt,
