@@ -120,7 +120,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
               {checking
                 ? "Checking"
                 : noneForMe
-                  ? "It has no models for you yet. Your own subscriptions and API keys work without it."
+                  ? "It has no models for you yet. Add an API key under Your models."
                   : listMissing
                     ? "Your models couldn't be loaded, so it isn't known what it has for you. Refresh to try again."
                   : officialActive
@@ -156,10 +156,10 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
         </div>
 
         {checking ? (
-          <div className="flex flex-col gap-2 px-4 py-3">
-            <Skeleton className="h-4 w-1/2" />
-            <Skeleton className="h-4 w-2/3" />
-          </div>
+          <>
+            <StatusLine label="Billing"><Skeleton className="h-4 w-36" /></StatusLine>
+            <StatusLine label="Models"><Skeleton className="h-4 w-56 max-sm:w-32" /></StatusLine>
+          </>
         ) : (
           <>
             <StatusLine label="Billing">
@@ -201,13 +201,6 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                       <span>{providerLabel(m.key)}</span>
                     </span>
                   ))}
-                </span>
-              </StatusLine>
-            )}
-            {!officialActive && !listMissing && (
-              <StatusLine label="Meanwhile">
-                <span className="text-caption text-muted-foreground-2">
-                  {noneForMe ? "Add an API key under Your models." : "Add an API key under Your models to use these models."}
                 </span>
               </StatusLine>
             )}

@@ -51,7 +51,7 @@ export function ModelCatalogSection(): React.JSX.Element {
 
   return (
     <SettingsSection title="All models">
-      <div className="flex flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+      <div className="flex flex-col overflow-hidden max-md:-mx-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         {/* Toolbar: search + provider rail */}
         <div className="flex flex-col gap-2 border-b-[0.5px] border-border-1 p-2">
           <div className="flex h-8 items-center gap-2 rounded-md bg-section px-2.5">

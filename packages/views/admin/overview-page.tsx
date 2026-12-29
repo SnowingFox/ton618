@@ -98,7 +98,7 @@ export function UsageOverview({ title, workspaceOnly = false }: { title: string;
   if (!allowed) {
     return (
       <AdminNotice title="Admin access required">
-        Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage.
+        Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas.
       </AdminNotice>
     );
   }

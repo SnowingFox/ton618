@@ -84,10 +84,18 @@ func (d *DB) DeleteWorkspace(ctx context.Context, id, person string) (out Worksp
 	}
 	// Threads and projects before their computers, which can't go while one of them names them. The others have no key to the
 	// workspace. Model connections stay: they are a person's, for all their organizations.
-	for _, table := range []string{"threads", "projects", "cloud_sandboxes", "device_setup_keys", "uploaded_attachments"} {
-		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, id); err != nil {
+	for _, table := range []string{"threads", "projects", "device_setup_keys", "uploaded_attachments", "cloud_sandboxes"} {
+		where := ` WHERE workspace_id = $1`
+		if table == "cloud_sandboxes" {
+			where += ` AND state IN ('killed', 'failed')`
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+where, id); err != nil {
 			return out, fmt.Errorf("delete the %s of a workspace: %w", table, err)
 		}
+	}
+	// A sandbox has no key to the workspace, so one can have come since the look above. Without its row nobody would end it.
+	if err := refuseLiveSandboxesTx(ctx, tx, id); err != nil {
+		return out, err
 	}
 	if err := movePeopleOutTx(ctx, tx, id); err != nil {
 		return out, err
@@ -101,14 +109,23 @@ func (d *DB) DeleteWorkspace(ctx context.Context, id, person string) (out Worksp
 	return out, nil
 }
 
+func refuseLiveSandboxesTx(ctx context.Context, tx pgx.Tx, id string) error {
+	var live bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_sandboxes WHERE workspace_id = $1 AND state NOT IN ('killed', 'failed'))
+		OR EXISTS (SELECT 1 FROM machines WHERE workspace_id = $1 AND state <> 'deleted')`, id).Scan(&live); err != nil {
+		return fmt.Errorf("which sandboxes a workspace has: %w", err)
+	}
+	if live {
+		return &WorkspaceInUseError{WorkspaceSandboxes}
+	}
+	return nil
+}
+
 func workspaceDeletable(ctx context.Context, tx pgx.Tx, id, person string) error {
 	for _, check := range []struct{ reason, sql string }{
 		{WorkspaceOnlyOne, `SELECT NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = $2 AND workspace_id <> $1)`},
 		{WorkspaceWorks, `SELECT $2::text IS NOT NULL AND EXISTS (SELECT 1 FROM turns r JOIN threads t ON t.id = r.thread_id
 			WHERE t.workspace_id = $1 AND r.status IN ('running', 'queued'))`},
-		{WorkspaceSandboxes, `SELECT $2::text IS NOT NULL AND (
-			EXISTS (SELECT 1 FROM cloud_sandboxes WHERE workspace_id = $1 AND state NOT IN ('killed', 'failed'))
-			OR EXISTS (SELECT 1 FROM machines WHERE workspace_id = $1 AND state <> 'deleted'))`},
 		{WorkspaceSubscription, `SELECT $2::text IS NOT NULL AND EXISTS (SELECT 1 FROM billing_accounts
 			WHERE workspace_id = $1 AND stripe_subscription_id <> '')`},
 	} {
@@ -120,7 +137,7 @@ func workspaceDeletable(ctx context.Context, tx pgx.Tx, id, person string) error
 			return &WorkspaceInUseError{check.reason}
 		}
 	}
-	return nil
+	return refuseLiveSandboxesTx(ctx, tx, id)
 }
 
 // queueWorkspaceSnapshotDeletesTx lets the reconciler delete the snapshots at their services.
