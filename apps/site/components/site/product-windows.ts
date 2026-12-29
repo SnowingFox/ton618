@@ -6,7 +6,7 @@ import filesDark from "./windows/desk-dark-files.avif"
 import fleetDark from "./windows/desk-dark-fleet.avif"
 import issuesDark from "./windows/desk-dark-issues.avif"
 import planDark from "./windows/desk-dark-plan.avif"
-import settingsDark from "./windows/desk-dark-settings.avif"
+import crewDark from "./windows/desk-dark-crew.avif"
 import snapshotDark from "./windows/desk-dark-snapshot.avif"
 import captainLight from "./windows/desk-light-captain.avif"
 import connectorsLight from "./windows/desk-light-connectors.avif"
@@ -14,7 +14,7 @@ import filesLight from "./windows/desk-light-files.avif"
 import fleetLight from "./windows/desk-light-fleet.avif"
 import issuesLight from "./windows/desk-light-issues.avif"
 import planLight from "./windows/desk-light-plan.avif"
-import settingsLight from "./windows/desk-light-settings.avif"
+import crewLight from "./windows/desk-light-crew.avif"
 import snapshotLight from "./windows/desk-light-snapshot.avif"
 import captainPhoneDark from "./windows/phone-dark-captain.avif"
 import connectorsPhoneDark from "./windows/phone-dark-connectors.avif"
@@ -22,7 +22,7 @@ import filesPhoneDark from "./windows/phone-dark-files.avif"
 import fleetPhoneDark from "./windows/phone-dark-fleet.avif"
 import issuesPhoneDark from "./windows/phone-dark-issues.avif"
 import planPhoneDark from "./windows/phone-dark-plan.avif"
-import settingsPhoneDark from "./windows/phone-dark-settings.avif"
+import crewPhoneDark from "./windows/phone-dark-crew.avif"
 import snapshotPhoneDark from "./windows/phone-dark-snapshot.avif"
 import captainPhoneLight from "./windows/phone-light-captain.avif"
 import connectorsPhoneLight from "./windows/phone-light-connectors.avif"
@@ -30,7 +30,7 @@ import filesPhoneLight from "./windows/phone-light-files.avif"
 import fleetPhoneLight from "./windows/phone-light-fleet.avif"
 import issuesPhoneLight from "./windows/phone-light-issues.avif"
 import planPhoneLight from "./windows/phone-light-plan.avif"
-import settingsPhoneLight from "./windows/phone-light-settings.avif"
+import crewPhoneLight from "./windows/phone-light-crew.avif"
 import snapshotPhoneLight from "./windows/phone-light-snapshot.avif"
 
 type Shots = { light: StaticImageData; dark: StaticImageData; phoneLight: StaticImageData; phoneDark: StaticImageData; alt: string }
@@ -53,9 +53,9 @@ export const WINDOWS = {
     light: connectorsLight, dark: connectorsDark, phoneLight: connectorsPhoneLight, phoneDark: connectorsPhoneDark,
     alt: "The Connectors tab on the Captains page with two connected Lark bots, each with an agent of its own",
   },
-  settings: {
-    light: settingsLight, dark: settingsDark, phoneLight: settingsPhoneLight, phoneDark: settingsPhoneDark,
-    alt: "Settings: all pages in one list, the Organization page open",
+  crew: {
+    light: crewLight, dark: crewDark, phoneLight: crewPhoneLight, phoneDark: crewPhoneDark,
+    alt: "The captain Release: the goal it was given, the three issues it made of it, its flow with a crew thread per step, and the pull requests that are ready",
   },
   plan: {
     light: planLight, dark: planDark, phoneLight: planPhoneLight, phoneDark: planPhoneDark,

@@ -16,6 +16,16 @@ type Showcase = {
 
 const SHOWCASES: Showcase[] = [
   {
+    id: "captains",
+    label: "Captains and crew",
+    title: "Hand over a goal. Get reviewed pull requests back.",
+    lead: "A captain splits the goal into steps and starts an agent on each. It reviews their pull requests before it reports to you.",
+    window: "crew",
+    caption: "One captain, one agent per step.",
+    note: "It merges only when you tell it to.",
+    link: { href: "/features/captains", label: "Captains & crew" },
+  },
+  {
     id: "review",
     label: "Files and changes",
     title: "The code, next to the conversation.",
@@ -44,16 +54,6 @@ const SHOWCASES: Showcase[] = [
     caption: "One bot, one agent.",
     note: "You find them under Captains → Connectors.",
     link: { href: docs("integrations/lark"), label: "Lark and Feishu" },
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    title: "One list, one word each.",
-    lead: "Models, devices, members and billing stand side by side. Yours come first, then your organization's.",
-    window: "settings",
-    caption: "Every page in one list.",
-    note: "Search finds a setting by its name.",
-    link: { href: docs("account/teams"), label: "Teams" },
   },
 ]
 

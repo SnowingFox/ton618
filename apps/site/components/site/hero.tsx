@@ -12,7 +12,7 @@ export function Hero() {
       rest="Give a captain the goal. It splits the work, checks what comes back and asks you only what is yours to decide."
       actions={<HeroActions />}
     >
-      <ProductWindow first name="captain" className="mt-14 sm:mt-20" caption="Hand over a goal. Decide what is yours." note="Three pull requests are ready, two questions wait." />
+      <ProductWindow first name="captain" className="mt-14 sm:mt-20" caption="One chat for the whole release." note="Three pull requests are ready, two questions wait." />
     </PageHero>
   )
 }
