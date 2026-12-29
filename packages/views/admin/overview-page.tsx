@@ -95,13 +95,7 @@ export function UsageOverview({ title, workspaceOnly = false }: { title: string;
     }));
   }, [data?.daily, displayRange]);
 
-  if (!allowed) {
-    return (
-      <AdminNotice title="Admin access required">
-        Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas.
-      </AdminNotice>
-    );
-  }
+  if (!allowed) return <></>; // the layout is leaving
 
   return (
     <div className="flex min-w-0 flex-col gap-6">

@@ -177,6 +177,10 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "thread "+ref+" not found")
 			return
 		}
+		if s.readsOnly(r.Context(), th) { // its cost would count toward the outcome's budget
+			writePersonThread(w)
+			return
+		}
 		threadID = th.ID
 		summary = firstNonEmpty(th.Code, th.ID)
 	}

@@ -109,7 +109,7 @@ function Transcript(): React.JSX.Element | null {
   if (!mounted) return <SendHook />;
   return (
     <ChatRoomContext.Provider value={inChat ? room : null}>
-      <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
+      <div data-slot="conversation-column" data-look={inChat ? "chat" : "thread"} style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
         <SendHook />
         <ThreadReadOnlyContext.Provider value={readOnly}><TranscriptList
           threadId={THREAD}

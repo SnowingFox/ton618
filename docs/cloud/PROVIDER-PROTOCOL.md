@@ -97,4 +97,4 @@ cd server
 TON618_OPEN_PROVIDER_URL=https://… TON618_OPEN_PROVIDER_KEY=… go test ./internal/sandbox/providers/open -run TestLiveProvider -v
 ```
 
-Then add it under **Admin → Cloud providers → Add service → Custom provider**, and press **Test connection**.
+Then open `/admin/cloud` in the app as the server operator, choose **Add service → Custom provider**, and press **Test connection**.

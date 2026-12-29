@@ -213,6 +213,18 @@
   background-color: color-mix(in oklab, var(--fg) 9.5%, transparent);
 }
 
+/* `antialiased` takes away what macOS adds to the stems of small text; Chinese loses most and looks thin (TON-620). What
+ * people read and write in a thread keeps the system's smoothing. Not in the dark theme, where it makes light text look
+ * bold, and not in code blocks. A weight between 400 and 500 is no way out: Chinese then jumps to Medium. */
+:root:not(.dark) [data-slot="conversation-column"][data-look="thread"]
+  :is([data-slot="transcript-scroll"], [data-slot="textarea"], [data-slot="composer-highlight-backdrop"]) {
+  -webkit-font-smoothing: auto;
+
+  & pre {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
 /* Keep the composer and transcript on the same measure as the workspace panel resizes.
  * Each child still fits its own gutter on phones and in narrow split panes. */
 [data-slot="conversation-column"] {

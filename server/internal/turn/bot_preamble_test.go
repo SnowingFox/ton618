@@ -115,6 +115,10 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	if len(got) > 8950 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
+	// Captains only read what people opened, and don't recruit it (TON-620).
+	if !strings.Contains(got, "Threads people opened are read-only: start crew of your own.") || strings.Contains(got, "recruit") {
+		t.Error("preamble has to say that people's threads are read-only, and nothing about recruiting")
+	}
 	// What the owner sees of a crew's turn, and the way to say more (TON-357).
 	for _, want := range []string{"only once a crew is done or failed", "run `ton threads for-owner`", "not progress"} {
 		if !strings.Contains(got, want) {

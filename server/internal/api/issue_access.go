@@ -348,6 +348,11 @@ func (s *Server) resolveWritableIssueThread(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		return "", false
 	}
+	if s.readsOnly(ctx, th) {
+		s.auditDenied(r, p, "a captain's agent gives a person's thread an issue "+th.ID)
+		writePersonThread(w)
+		return "", false
+	}
 	if !s.canWriteThread(ctx, writerPrincipal(r), th) {
 		s.auditDenied(r, p, "read-only issue thread "+th.ID)
 		writeReadOnly(w)
