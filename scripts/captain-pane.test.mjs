@@ -11,7 +11,7 @@ let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([
-    buildFixture("packages/views/workspace-panel/__tests__/captain-pane.fixture.tsx"),
+    buildFixture("packages/views/workspace-panel/__tests__/captain-pane.fixture.tsx", { profiling: true }),
     buildAppCss(),
   ]);
   browser = await chromium.launch();
@@ -205,4 +205,161 @@ describe.skipIf(!hasChromium())("linked captain tab in the right pane (TON-612)"
       }
     }, 20_000);
   }
+});
+
+describe.skipIf(!hasChromium())("the hint and the fades of a thread in the pane (TON-616)", () => {
+  const hint = (page) => page.locator('[data-slot="side-thread-hint"]');
+  const opened = async (page) => {
+    await page.locator('[data-slot="transcript-scroll"].opacity-100').waitFor();
+    await page.waitForTimeout(300);
+  };
+  /** Scrolls to `top` (when given) and reads what both fades show once they are settled. */
+  const fades = (page, top) => page.evaluate(async (y) => {
+    const scroller = document.querySelector('[data-slot="transcript-scroll"]');
+    const end = scroller.scrollHeight - scroller.clientHeight;
+    if (y !== undefined) scroller.scrollTop = y < 0 ? end + y : y;
+    await new Promise((done) => setTimeout(done, 200));
+    const opacity = (slot) => Number(getComputedStyle(document.querySelector(`[data-slot="${slot}"]`)).opacity);
+    return [opacity("side-thread-top-fade"), opacity("side-thread-bottom-fade")];
+  }, top);
+
+  test("one short line names the thread, starts where the messages do and draws no line", async () => {
+    const texts = {};
+    // A narrow pane, and one wide enough for the messages to stand in the middle.
+    for (const [kind, width] of [["crew", 560], ["side", 390], ["other", 1100]]) {
+      const { page, context, errors } = await open(`long-${kind}`, { width });
+      try {
+        await opened(page);
+        texts[kind] = (await hint(page).innerText()).replace(/\s+/g, " ").trim();
+        const at = await page.evaluate(() => {
+          const row = document.querySelector('[data-slot="side-thread-hint"]');
+          const word = document.createTreeWalker(row, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange();
+          range.selectNodeContents(word);
+          const answer = [...document.querySelectorAll('[data-slot="transcript-turns"] p')].find((el) => el.textContent.startsWith("The build")).getBoundingClientRect();
+          const lines = [...row.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().height <= 1 && el.getBoundingClientRect().width > 4);
+          const icon = row.querySelector("svg.lucide-git-fork");
+          return { left: (icon ?? range).getBoundingClientRect().left - answer.left, height: row.offsetHeight, lines: lines.length };
+        });
+        expect(Math.abs(at.left)).toBeLessThan(6); // the scrollbar takes its share of a centred column
+        expect(at).toMatchObject({ height: 28, lines: 0 });
+        if (kind !== "other") {
+          await hint(page).getByRole("button", { name: "Atlas" }).click();
+          expect(await page.evaluate(() => window.paneFixture.openedParent())).toBe(1);
+        }
+        expect(await hint(page).getByRole("link", { name: "Open full page" }).count()).toBe(kind === "side" ? 0 : 1);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    }
+    expect(texts).toEqual({ crew: "Crew of Atlas", side: "Side thread of Atlas", other: "TH-2832 Slow query on the billing page" });
+  }, 30_000);
+
+  test("each edge fades only while something is scrolled past it, without a React render", async () => {
+    const { page, context } = await open("long-live");
+    const count = () => page.evaluate(() => window.paneFixture.renders());
+    try {
+      await opened(page);
+      // The counter works: it counted the mount, and it counts an update.
+      const mounted = await count();
+      expect(mounted).toBeGreaterThan(0);
+      await page.evaluate(() => window.paneFixture.emitText("On it."));
+      await page.getByText("On it.").waitFor();
+      expect(await count()).toBeGreaterThan(mounted);
+
+      expect(await fades(page)).toEqual([1, 0]);
+      expect(await fades(page, 300)).toEqual([1, 1]);
+      const renders = await count();
+      expect(await fades(page, 400)).toEqual([1, 1]);
+      expect(await fades(page, 12)).toEqual([0.5, 1]);
+      expect(await fades(page, 0)).toEqual([0, 1]);
+      expect(await count()).toBe(renders);
+      expect(await fades(page, -12)).toEqual([1, 0.5]);
+      expect(await fades(page, -0.0001)).toEqual([1, 0]);
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
+
+  test("a chat that fits has no fade", async () => {
+    const { page, context } = await open("crew");
+    try {
+      await opened(page);
+      expect(await fades(page)).toEqual([0, 0]);
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
+
+  test("an answer that grows below the reader brings the bottom fade; one that is followed never does", async () => {
+    const { page, context } = await open("long-live");
+    try {
+      await opened(page);
+      const followed = await page.evaluate(async () => {
+        const fade = document.querySelector('[data-slot="side-thread-bottom-fade"]');
+        const scroller = document.querySelector('[data-slot="transcript-scroll"]');
+        const before = scroller.scrollHeight;
+        let most = 0;
+        for (let i = 0; i < 40; i += 1) {
+          window.paneFixture.emitText("More of the answer, long enough to wrap onto another line soon. ");
+          await new Promise((done) => requestAnimationFrame(done));
+          most = Math.max(most, Number(getComputedStyle(fade).opacity));
+        }
+        return { most, grew: scroller.scrollHeight - before };
+      });
+      expect(followed.grew).toBeGreaterThan(40);
+      expect(followed.most).toBe(0);
+
+      // The reader moves up a little, so the chat stops following: from there growth alone does it.
+      await page.locator('[data-slot="transcript-scroll"]').hover();
+      await page.mouse.wheel(0, -8);
+      const [, little] = await fades(page);
+      expect(little).toBeGreaterThan(0);
+      expect(little).toBeLessThan(1);
+      const top = () => page.locator('[data-slot="transcript-scroll"]').evaluate((el) => el.scrollTop);
+      const place = await top();
+      await page.evaluate(() => window.paneFixture.emitText("More of the answer, below the reader. ".repeat(20)));
+      expect(await fades(page)).toEqual([1, 1]);
+      expect(await top()).toBe(place);
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
+
+  test("streamed text that adds no line reads no layout for the fades", async () => {
+    const { page, context } = await open("long-live");
+    try {
+      await opened(page);
+      const reads = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        window.paneFixture.emitText("Go");
+        await wait(500);
+        const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+        const count = { fades: 0 };
+        Object.defineProperty(Element.prototype, "scrollHeight", {
+          ...own,
+          get() {
+            if (new Error().stack.includes("calculateEdgeFade")) count.fades += 1;
+            return own.get.call(this);
+          },
+        });
+        const scroller = document.querySelector('[data-slot="transcript-scroll"]');
+        for (let i = 0; i < 20; i += 1) {
+          window.paneFixture.emitText(".");
+          await wait(20);
+        }
+        await wait(200);
+        const streaming = count.fades;
+        // The counter does see the fades: a scroll reads once for each edge.
+        scroller.scrollTop -= 100;
+        await wait(100);
+        return { streaming, scrolled: count.fades - streaming };
+      });
+      expect(reads.streaming).toBe(0);
+      expect(reads.scrolled).toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  }, 20_000);
 });

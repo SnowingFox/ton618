@@ -16,13 +16,23 @@ export function hasChromium() {
   }
 }
 
-export async function buildFixture(fixture = "packages/views/thread/__tests__/chat-motion.fixture.tsx") {
+/**
+ * `profiling` builds with React's profiling renderer: the normal production one never calls
+ * `<Profiler onRender>`, so a render counter there stays at zero whatever happens.
+ */
+export async function buildFixture(fixture = "packages/views/thread/__tests__/chat-motion.fixture.tsx", { profiling = false } = {}) {
   const entry = path.join(ROOT, fixture);
   const out = await Bun.build({
     entrypoints: [entry],
     target: "browser",
     format: "esm",
     define: { "process.env.NODE_ENV": '"production"' },
+    plugins: profiling ? [{
+      name: "react-profiling",
+      setup(build) {
+        build.onResolve({ filter: /^react-dom\/client$/ }, ({ importer }) => ({ path: Bun.resolveSync("react-dom/profiling", path.dirname(importer)) }));
+      },
+    }] : [],
   });
   if (!out.success) throw new AggregateError(out.logs);
   return out.outputs.find((file) => file.path.endsWith(".js")).text();

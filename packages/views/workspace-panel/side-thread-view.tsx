@@ -23,6 +23,7 @@ import { useReadWhileOpen } from "../thread/keep-unread";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
 import { setupEnvironmentView } from "../thread/setup-environment-model";
+import { ScrollBottomFade, ScrollTopFade } from "../thread/scroll-top-fade";
 import { SteerQueue } from "../thread/steer-queue";
 import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
@@ -32,13 +33,15 @@ import { ThreadReadOnlyContext } from "../thread/thread-read-only";
 import { ThreadRunSettingsProvider } from "../thread/thread-run-settings";
 import { useFocusTurn } from "../thread/use-focus-turn";
 import { useRequestTrays } from "../thread/use-request-trays";
-import { SideThreadDivider } from "./side-thread-divider";
+import { SideThreadHint } from "./side-thread-hint";
 import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { sideThreadRelation } from "./side-thread-relation";
 import { ChatRoomContext, useWorkstreamChatRoom } from "../workstreams";
 import { ButtonSendContext } from "../thread/button-send";
 import { useSideThreadSend } from "./use-side-thread-send";
 import { useSideThreadSettings } from "./use-side-thread-settings";
+
+const TRANSCRIPT = '[data-slot="transcript-scroll"]';
 
 /**
  * A thread in the page's right pane: a side thread (TON-163), or any thread opened from a link on
@@ -195,61 +198,65 @@ export function SideThreadView({
         data-side-thread-id={sideThreadId}
         className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       >
-        <SideThreadDivider relation={relation} thread={thread} parent={parent} onOpenParent={onOpenParent} fullPageHref={own ? fullPageHref : undefined} />
-        {isLoading && !stream ? (
-          <TranscriptSkeleton />
-        ) : waitingForKind ? (
-          <TranscriptSkeleton />
-        ) : (stream?.turnOrder.length ?? 0) === 0 && !queuedMessages?.length ? (
-          <div
-            data-slot="side-thread-empty"
-            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
-          >
-            {own ? (
-              <>
-                <p className="text-caption text-muted-foreground-1">No messages yet</p>
-                {relation === "crew" && (
+        <SideThreadHint relation={relation} thread={thread} parent={parent} onOpenParent={onOpenParent} fullPageHref={own ? fullPageHref : undefined} />
+        <div data-slot="side-thread-transcript" className="relative flex min-h-0 flex-1 flex-col">
+          <ScrollTopFade data-slot="side-thread-top-fade" scroller={TRANSCRIPT} />
+          <ScrollBottomFade data-slot="side-thread-bottom-fade" scroller={TRANSCRIPT} />
+          {isLoading && !stream ? (
+            <TranscriptSkeleton />
+          ) : waitingForKind ? (
+            <TranscriptSkeleton />
+          ) : (stream?.turnOrder.length ?? 0) === 0 && !queuedMessages?.length ? (
+            <div
+              data-slot="side-thread-empty"
+              className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
+            >
+              {own ? (
+                <>
+                  <p className="text-caption text-muted-foreground-1">No messages yet</p>
+                  {relation === "crew" && (
+                    <p className="max-w-[30ch] text-micro text-muted-foreground-3">
+                      The captain's brief and this crew thread's work show here.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-caption text-muted-foreground-1">Ask about the main thread</p>
                   <p className="max-w-[30ch] text-micro text-muted-foreground-3">
-                    The captain's brief and this crew thread's work show here.
+                    Starts with its conversation and runs on the same machine. Read-only, so the main
+                    thread's files stay as they are.
                   </p>
-                )}
-              </>
-            ) : (
-              <>
-                <p className="text-caption text-muted-foreground-1">Ask about the main thread</p>
-                <p className="max-w-[30ch] text-micro text-muted-foreground-3">
-                  Starts with its conversation and runs on the same machine. Read-only, so the main
-                  thread's files stay as they are.
-                </p>
-              </>
-            )}
-          </div>
-        ) : (
-          <ButtonSendContext.Provider value={buttonSend}><ChatRoomContext.Provider value={chatRoom}>
-            <TranscriptList
-              key={sideThreadId}
-              threadId={sideThreadId}
-              targetId={thread?.targetId}
-              isCloud={onCloud || Boolean(target?.machineId)}
-              cwd={folder.cwd}
-              stream={stream}
-              activeTurnId={activeTurnId}
-              hasMoreTurns={hasMoreTurns}
-              loadingEarlier={loadingEarlier}
-              totalTurns={totalTurns}
-              onLoadEarlier={loadEarlier}
-              waitingForRepo={
-                isCheckoutPreparing(thread)
-                  ? thread?.checkoutStatus?.repo || "the repository"
-                  : undefined
-              }
-              setupView={setupView}
-              setupThread={thread}
-              queue={queuedMessages}
-              canModerate={chatRoom?.canModerate}
-            />
-          </ChatRoomContext.Provider></ButtonSendContext.Provider>
-        )}
+                </>
+              )}
+            </div>
+          ) : (
+            <ButtonSendContext.Provider value={buttonSend}><ChatRoomContext.Provider value={chatRoom}>
+              <TranscriptList
+                key={sideThreadId}
+                threadId={sideThreadId}
+                targetId={thread?.targetId}
+                isCloud={onCloud || Boolean(target?.machineId)}
+                cwd={folder.cwd}
+                stream={stream}
+                activeTurnId={activeTurnId}
+                hasMoreTurns={hasMoreTurns}
+                loadingEarlier={loadingEarlier}
+                totalTurns={totalTurns}
+                onLoadEarlier={loadEarlier}
+                waitingForRepo={
+                  isCheckoutPreparing(thread)
+                    ? thread?.checkoutStatus?.repo || "the repository"
+                    : undefined
+                }
+                setupView={setupView}
+                setupThread={thread}
+                queue={queuedMessages}
+                canModerate={chatRoom?.canModerate}
+              />
+            </ChatRoomContext.Provider></ButtonSendContext.Provider>
+          )}
+        </div>
 
         <div className="relative z-10 flex shrink-0 flex-col gap-2 bg-panel px-3 pt-1 pb-3">
           {dock.visible && activityTab && (
