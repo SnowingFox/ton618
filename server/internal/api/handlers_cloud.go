@@ -649,26 +649,12 @@ func (s *Server) handleProjectCloudSnapshots(w http.ResponseWriter, r *http.Requ
 			Enabled: repo.Enabled, Snapshots: []protocol.CloudSnapshot{}})
 		return
 	}
-	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, proj.WorkspaceID, repo)
+	out, err := s.cloud.ProjectSnapshots(r.Context(), proj.ID, repo)
 	if err != nil {
 		handleDBError(w, err, "could not list snapshots")
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// GET /api/projects/{id}/cloud-snapshots/{snapshotId}/log
-func (s *Server) handleCloudSnapshotLog(w http.ResponseWriter, r *http.Request) {
-	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
-	if !ok {
-		return
-	}
-	snap, err := s.db.GetCloudSnapshot(r.Context(), strings.TrimSpace(chi.URLParam(r, "snapshotId")))
-	if err != nil || snap.WorkspaceID != proj.WorkspaceID || snap.Repo != protocol.NormalizeRepoRemote(proj.RepoURL) {
-		writeError(w, http.StatusNotFound, "not_found", "snapshot not found")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"log": snap.BuildLog})
 }
 
 // POST /api/projects/{id}/cloud-snapshots/rebuild {branch?}
@@ -695,7 +681,7 @@ func (s *Server) handleRebuildCloudSnapshot(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	s.SyncSetupFile(s.withGitPerson(r), proj)
-	snap, err := s.cloud.RebuildSnapshot(s.withGitPerson(r), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
+	snap, err := s.cloud.RebuildSnapshot(auth.WithCauseOf(s.withGitPerson(r), s.cause(r)), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
 	if err != nil {
 		writeError(w, http.StatusConflict, "rebuild_failed", err.Error())
 		return

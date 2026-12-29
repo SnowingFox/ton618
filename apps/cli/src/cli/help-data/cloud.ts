@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const CLOUD_GROUP_COMMAND: HelpCommand = {
   name: 'cloud',
   description:
-    'Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended or paused when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project\'s snapshots',
+    'Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended or paused when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project\'s snapshot',
   usageText: 'ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot|size] [...args] [options]',
   subcommands: [
     ['cloud', 'Availability: provider and service ("E2B · default"), running count and limit, sizes, idle and snapshot policy'],
@@ -13,8 +13,8 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     ['cloud kill <sbx_id|req_id|TH-n> [--yes]', 'End a sandbox now, after its work is saved. The thread and anything pushed stay, the next message starts a fresh one. When something can\'t be saved, only a person can end it, in the web or the desktop app'],
     ['cloud extend <sbx_id|req_id|TH-n> [--minutes 60]', 'Restart a running sandbox\'s idle timer (1-240 minutes)'],
     ['cloud logs <sbx_id|req_id|TH-n> [-f] [--level warn]', 'The sandbox\'s logs; -f keeps printing until it ends'],
-    ['cloud snapshot [<project>] [--branch <b>]', 'A project\'s snapshots per branch: status, commit, last used, expiry, build log tail'],
-    ['cloud snapshot rebuild [<project>] [--branch <b>]', 'Rebuild a branch\'s snapshot (default: the default branch)'],
+    ['cloud snapshot [<project>]', 'The project\'s snapshot, of its default branch: status, commit, last used, expiry, build log tail'],
+    ['cloud snapshot rebuild [<project>]', 'Build it again from the default branch now'],
     ['cloud size [--set <id>]', 'The sizes and the workspace\'s default; owners and admins can change it'],
   ],
   optionGroups: [
@@ -35,7 +35,6 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
         ['--minutes <minutes>', 'Idle timer to restart, 1-240 minutes (extend, default 60)'],
         ['-f, --follow', 'Keep printing new log lines until the sandbox ends (logs)'],
         ['--level <level>', 'Lowest log level: debug, info, warn or error (logs)'],
-        ['--branch <branch>', 'Branch whose snapshot log to show or rebuild (snapshot)'],
         ['-y, --yes', 'Skip the confirmation (kill); required with --ai or without a TTY'],
       ],
     },
@@ -55,10 +54,10 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
-      title: 'Snapshots',
+      title: 'Snapshot',
       examples: [
-        ['ton cloud snapshot web', 'Snapshot status per branch for project web, with the build log tail.'],
-        ['ton cloud snapshot rebuild web --branch main', 'Rebuild the main branch snapshot now.'],
+        ['ton cloud snapshot web', 'The snapshot of project web, with the build log tail.'],
+        ['ton cloud snapshot rebuild web', 'Build it again now.'],
       ],
     },
   ],

@@ -73,7 +73,7 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
 	cloud := in.Target.Kind == protocol.TargetKindCloud || in.Target.MachineID != ""
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, Cloud: cloud, CausedBy: in.Turn.CausedBy, TurnID: in.Turn.ID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, Cloud: cloud, CausedBy: in.Turn.CausedBy, TurnID: in.Turn.ID, BuildID: in.Turn.BuildID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
 		Refused: in.After.Token, AccountID: in.After.AccountID})
 	if err != nil {
 		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err,

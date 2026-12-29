@@ -20,11 +20,11 @@ import (
 // Git work that a person brought into the cloud goes back to their device with the thread (TON-372): into the folder it left when
 // everything about it is certain, else into a new worktree, and then their folder stays exactly as it is.
 
-// keepLeft remembers what left the device, and on which branch. The bundle of the thread's newest work takes the place of
+// keepLeft remembers what left the device, on which branch, and which one it gets in the cloud. The bundle of the thread's newest work takes the place of
 // HandoffBlobKey later.
-func keepLeft(row *db.CloudThreadSyncRow, pull *cloudsync.PullResult, branch string) {
+func keepLeft(row *db.CloudThreadSyncRow, pull *cloudsync.PullResult, branch, inCloud string) {
 	row.BaseBlobKey, row.BaseSHA256, row.BaseSummary, row.BaseUploadedAt = pull.BlobKey, pull.ArchiveSHA256, pull.Summary, row.HandoffAt
-	row.BaseSummary.Branch = branch
+	row.BaseSummary.Branch, row.BaseSummary.CloudBranch = branch, inCloud
 	row.BaseSourceTargetID, row.BaseSourceDeviceName, row.BaseSourcePath = row.HandoffSourceTargetID, row.HandoffSourceDeviceName, row.HandoffSourcePath
 }
 
@@ -56,6 +56,8 @@ func (c *Coordinator) whyNotBackInto(ctx context.Context, device node.CloudSyncR
 		return "it isn't known what left it"
 	case len(left.Skipped)+left.Secrets+len(now.Skipped)+now.Secrets+now.LeftOutCount > 0:
 		return "some files weren't copied"
+	case now.Elsewhere:
+		return "the work in the cloud went on on another branch"
 	case !c.savedLast(ctx, thread.ID, row.HandoffAt):
 		return "the sandbox may have newer work than the last save"
 	case !c.nobodyWorksIn(ctx, thread, row.BaseSourceTargetID, row.BaseSourcePath):
@@ -278,7 +280,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 			return later("the saved work couldn't be read. Download it from the Cloud menu", fmt.Errorf("read the saved work: %w", err))
 		}
 		defer saved.Close()
-		if at, err = target.ReturnGitWork(ctx, live, target.GitWorkReturn{Repo: repo, Work: saved, Branch: thread.Branch}); err != nil {
+		if at, err = target.ReturnGitWork(ctx, live, target.GitWorkReturn{Repo: repo, Work: saved, Branch: firstNonEmptyStr(row.HandoffSummary.Branch, thread.Branch)}); err != nil {
 			return later("couldn't write the work on "+name+". Download it from the Cloud menu", err)
 		}
 	}
