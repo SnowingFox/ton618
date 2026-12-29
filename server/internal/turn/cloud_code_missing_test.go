@@ -245,7 +245,7 @@ func TestStartingWithoutCodeNeverUsesTheRepositorysSnapshot(t *testing.T) {
 	if err := e.pg.Pool().QueryRow(ctx, `SELECT id FROM cloud_services WHERE id LIKE 'svc_sync_%' ORDER BY id DESC LIMIT 1`).Scan(&service); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := e.pg.EnsureCloudSnapshot(ctx, "snp_"+e.proj.ID[:8], e.wsID, repo, "main", true)
+	snap, err := e.pg.EnsureProjectCloudSnapshot(ctx, "snp_"+e.proj.ID[:8], e.wsID, e.proj.ID, repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

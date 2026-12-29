@@ -13,21 +13,20 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// TON-212: a repository's cloud snapshots go with the last project that uses it (deleted, or
-// moved to another repository). The rows go at once and every ref they held (current and still
-// pending) is queued in cloud_snapshot_deletes for the reconciler. While another project still
-// uses the repository the snapshots stay: they are keyed by repository and shared.
+// TON-212, TON-614: a project's cloud snapshot goes with it (deleted, or moved to another repository). The row goes at once and
+// every ref it held (current and still pending) is queued in cloud_snapshot_deletes for the reconciler. Another project on the same
+// repository has its own.
 
 // readySnapshot makes a ready snapshot row with ref on svc (plus one replaced ref still owed).
-func readySnapshot(t *testing.T, store *db.DB, ws, repo, branch, svc, ref, replaced string) db.CloudSnapshotRow {
+func readySnapshot(t *testing.T, store *db.DB, p protocol.Project, svc, ref, replaced string) db.CloudSnapshotRow {
 	t.Helper()
 	ctx := context.Background()
-	row, err := store.EnsureCloudSnapshot(ctx, "snp_"+uuid.NewString()[:12], ws, repo, branch, branch == "main")
+	row, err := store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:12], p.WorkspaceID, p.ID, protocol.NormalizeRepoRemote(p.RepoURL), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
 	finish := func(r string) {
-		if _, _, err := store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual, ""); err != nil {
+		if _, _, err := store.QueueCloudSnapshotBuild(ctx, row.ID, protocol.CloudTriggerManual, "", protocol.Cause{}); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := store.StartCloudSnapshotBuild(ctx, row.ID, "", time.Now()); err != nil || !ok {
@@ -92,57 +91,77 @@ func newRepoProject(t *testing.T, store *db.DB, ws, name, repoURL string) protoc
 	return p
 }
 
-func TestDeletingTheLastProjectReleasesItsCloudSnapshots(t *testing.T) {
+func TestDeletingAProjectReleasesItsCloudSnapshot(t *testing.T) {
 	store := openIssuesTestStore(t)
 	ctx := context.Background()
 	ws, svc := newSnapshotWorkspace(t, store)
 	suffix := uuid.NewString()[:8]
-	repo := "github.com/acme/web-" + suffix
-	other := "github.com/acme/api-" + suffix
-
-	// Two projects on the same repository (different spellings of the remote), one on another.
 	a := newRepoProject(t, store, ws, "web-a", "https://github.com/acme/web-"+suffix+".git")
-	b := newRepoProject(t, store, ws, "web-b", "git@github.com:acme/web-"+suffix+".git")
-	newRepoProject(t, store, ws, "api", "https://github.com/acme/api-"+suffix)
-	mainRow := readySnapshot(t, store, ws, repo, "main", svc, "sandbox/web:main", "sandbox/web:main-old")
-	brRow := readySnapshot(t, store, ws, repo, "feature", svc, "sandbox/web:feature", "")
-	apiRow := readySnapshot(t, store, ws, other, "main", svc, "sandbox/api:main", "")
-
-	// Deleting one of the two projects on the repository keeps its snapshots.
+	b := newRepoProject(t, store, ws, "web-b", "git@github.com:acme/web-"+suffix+".git") // the same repository
+	aRow := readySnapshot(t, store, a, svc, "sandbox/web-a:main", "sandbox/web-a:old")
+	bRow := readySnapshot(t, store, b, svc, "sandbox/web-b:main", "")
+	if aRow.ID == bRow.ID || aRow.ProjectID != a.ID || bRow.ProjectID != b.ID || aRow.Repo != bRow.Repo {
+		t.Fatalf("rows: %+v %+v", aRow, bRow)
+	}
 	if err := store.DeleteProject(ctx, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.GetCloudSnapshot(ctx, mainRow.ID); err != nil {
-		t.Fatalf("another project still uses the repository: its snapshot must stay: %v", err)
+	if _, err := store.GetCloudSnapshot(ctx, aRow.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("its snapshot must go with the project: %v", err)
 	}
-	if got := orphanRefs(t, store, svc); len(got) != 0 {
-		t.Fatalf("nothing is owed a delete yet: %v", got)
+	if got := orphanRefs(t, store, svc); !got["sandbox/web-a:main"] || !got["sandbox/web-a:old"] || len(got) != 2 {
+		t.Fatalf("queued for deletion: %v", got)
 	}
-
-	// Deleting the last one removes every row of the repository and queues every ref it held.
-	if err := store.DeleteProject(ctx, b.ID); err != nil {
-		t.Fatal(err)
+	if now, err := store.GetProjectCloudSnapshot(ctx, b.ID); err != nil || now.SnapshotRef != bRow.SnapshotRef {
+		t.Fatalf("the other project's: %+v %v", now, err)
 	}
-	for _, id := range []string{mainRow.ID, brRow.ID} {
-		if _, err := store.GetCloudSnapshot(ctx, id); !errors.Is(err, db.ErrNotFound) {
-			t.Fatalf("snapshot %s must go with the last project: %v", id, err)
-		}
-	}
-	got := orphanRefs(t, store, svc)
-	for _, ref := range []string{"sandbox/web:main", "sandbox/web:main-old", "sandbox/web:feature"} {
-		if !got[ref] {
-			t.Fatalf("ref %s not queued for deletion at the service: %v", ref, got)
-		}
-	}
-	if got["sandbox/api:main"] {
-		t.Fatal("another repository's snapshot must not be touched")
-	}
-	if _, err := store.GetCloudSnapshot(ctx, apiRow.ID); err != nil {
-		t.Fatalf("another repository's snapshot row: %v", err)
+	if _, err := store.EnsureProjectCloudSnapshot(ctx, "snp_late_"+suffix, ws, a.ID, aRow.Repo, "main"); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("a delayed planner recreated a deleted project's snapshot: %v", err)
 	}
 	// Deleting a project twice is still a plain not found.
-	if err := store.DeleteProject(ctx, b.ID); !errors.Is(err, db.ErrNotFound) {
+	if err := store.DeleteProject(ctx, a.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
+	}
+}
+
+// A request during a build has its own person and cause. It changes nothing about the running one, and takes over when it starts.
+func TestARequestDuringABuildKeepsItsOwnPerson(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	ws, _ := newSnapshotWorkspace(t, store)
+	p := newRepoProject(t, store, ws, "web", "https://github.com/acme/"+ws)
+	row, err := store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:12], ws, p.ID, "github.com/acme/"+ws, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := func(trigger, person string) {
+		t.Helper()
+		if _, _, err := store.QueueCloudSnapshotBuild(ctx, row.ID, trigger, person, protocol.Cause{By: person, Via: protocol.SignInWeb, Directly: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ok := range []bool{true, false} {
+		queue("first_use", "ada")
+		if started, err := store.StartCloudSnapshotBuild(ctx, row.ID, "sbx-"+ws, time.Now()); !started || err != nil {
+			t.Fatal(started, err)
+		}
+		queue("manual", "bob")
+		if now, err := store.GetCloudSnapshotBuiltIn(ctx, "sbx-"+ws); err != nil || now.BuildUserID != "ada" || now.BuildCause.By != "ada" || now.Trigger != "first_use" {
+			t.Errorf("the running build is now %s's, caused by %+v, because of %s, %v", now.BuildUserID, now.BuildCause, now.Trigger, err)
+		}
+		if pending, err := store.FinishCloudSnapshotBuild(ctx, row.ID, db.CloudSnapshotResult{OK: ok, ServiceID: "svc-" + ws, SnapshotRef: "r-" + ws, SnapshotAt: time.Now(), FinishedAt: time.Now()}); err != nil || pending != "manual" {
+			t.Fatal(pending, err)
+		}
+		next, err := store.GetCloudSnapshot(ctx, row.ID)
+		if err != nil || next.Status != "queued" || next.BuildUserID != "bob" || next.BuildCause != (protocol.Cause{By: "bob", Via: protocol.SignInWeb}) || next.Trigger != "manual" || next.PendingTrigger != "" {
+			t.Errorf("the next build: %+v %v", next, err)
+		}
+		if _, err := store.StartCloudSnapshotBuild(ctx, row.ID, "sbx2-"+ws, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := store.FinishCloudSnapshotBuild(ctx, row.ID, db.CloudSnapshotResult{Error: "x", FinishedAt: time.Now()}); err != nil || pending != "" {
+			t.Fatal(pending, err)
+		}
 	}
 }
 
@@ -153,7 +172,7 @@ func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	oldRepo := "github.com/acme/old-" + suffix
 	p := newRepoProject(t, store, ws, "moving", "https://github.com/acme/old-"+suffix+".git")
-	row := readySnapshot(t, store, ws, oldRepo, "main", svc, "sandbox/old:main", "")
+	row := readySnapshot(t, store, p, svc, "sandbox/old:main", "")
 
 	// The same remote spelled differently is not a change.
 	if err := store.SetProjectRepoURL(ctx, p.ID, "git@github.com:acme/old-"+suffix+".git"); err != nil {
@@ -169,7 +188,7 @@ func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
 	if _, err := store.GetCloudSnapshot(ctx, row.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("the old repository's snapshot must go: %v", err)
 	}
-	if _, err := store.EnsureProjectCloudSnapshot(ctx, "snp_stale_"+suffix, ws, p.ID, oldRepo, "late", false); !errors.Is(err, db.ErrNotFound) {
+	if _, err := store.EnsureProjectCloudSnapshot(ctx, "snp_stale_"+suffix, ws, p.ID, oldRepo, "main"); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("a delayed planner recreated an old branch after a repo change: %v", err)
 	}
 	if !orphanRefs(t, store, svc)["sandbox/old:main"] {
@@ -181,7 +200,7 @@ func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
 
 	// Swapping the primary folder to one on another repository releases too.
 	q := newRepoProject(t, store, ws, "swap", "https://github.com/acme/first-"+suffix+".git")
-	first := readySnapshot(t, store, ws, "github.com/acme/first-"+suffix, "main", svc, "sandbox/first:main", "")
+	first := readySnapshot(t, store, q, svc, "sandbox/first:main", "")
 	ids, err := store.AddProjectFolders(ctx, q, []db.ProjectFolderInput{{Name: "second", RepoURL: "https://github.com/acme/second-" + suffix + ".git",
 		TargetID: db.DefaultLocalTargetID, Path: "/tmp/second-" + suffix}})
 	if err != nil {
@@ -205,18 +224,16 @@ func TestRebuiltRefIsNoLongerOwedADelete(t *testing.T) {
 	ctx := context.Background()
 	ws, svc := newSnapshotWorkspace(t, store)
 	suffix := uuid.NewString()[:8]
-	repo := "github.com/acme/back-" + suffix
 	url := "https://github.com/acme/back-" + suffix
 	p := newRepoProject(t, store, ws, "back", url)
-	readySnapshot(t, store, ws, repo, "main", svc, "sandbox/back:main", "")
+	readySnapshot(t, store, p, svc, "sandbox/back:main", "")
 	if err := store.DeleteProject(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !orphanRefs(t, store, svc)["sandbox/back:main"] {
 		t.Fatal("ref not queued")
 	}
-	newRepoProject(t, store, ws, "back-again", url)
-	readySnapshot(t, store, ws, repo, "main", svc, "sandbox/back:main", "")
+	readySnapshot(t, store, newRepoProject(t, store, ws, "back-again", url), svc, "sandbox/back:main", "")
 	if orphanRefs(t, store, svc)["sandbox/back:main"] {
 		t.Fatal("the rebuilt ref must not stay queued for deletion")
 	}
@@ -224,7 +241,7 @@ func TestRebuiltRefIsNoLongerOwedADelete(t *testing.T) {
 		t.Fatalf("ref in use: %v %v", used, err)
 	}
 	// Ref usage normalizes whitespace, case, and implicit :default tags.
-	readySnapshot(t, store, ws, repo, "default-check", svc, "sandbox/norm:default", "")
+	readySnapshot(t, store, newRepoProject(t, store, ws, "norm", url), svc, "sandbox/norm:default", "")
 	for _, probe := range []string{"sandbox/norm", "  Sandbox/Norm ", "SANDBOX/NORM:DEFAULT", "sandbox/norm:"} {
 		owned, shared, err := store.CloudSnapshotRefUsage(ctx, svc, probe)
 		if err != nil || !owned || !shared {
@@ -234,32 +251,6 @@ func TestRebuiltRefIsNoLongerOwedADelete(t *testing.T) {
 	owned, shared, err := store.CloudSnapshotRefUsage(ctx, svc, "SANDBOX/NORM:other")
 	if err != nil || owned || !shared {
 		t.Fatalf("sibling tag usage = (%v, %v, %v), want (false, true, nil)", owned, shared, err)
-	}
-}
-
-func TestConcurrentLastProjectDeletesReleaseOnce(t *testing.T) {
-	store := openIssuesTestStore(t)
-	ctx := context.Background()
-	ws, svc := newSnapshotWorkspace(t, store)
-	const repo = "github.com/acme/shared"
-	a := newRepoProject(t, store, ws, "first", "https://"+repo)
-	b := newRepoProject(t, store, ws, "last", "git@github.com:acme/shared.git")
-	row := readySnapshot(t, store, ws, repo, "main", svc, "shared:main", "")
-	start, done := make(chan struct{}), make(chan error, 2)
-	for _, id := range []string{a.ID, b.ID} {
-		go func() { <-start; done <- store.DeleteProject(ctx, id) }()
-	}
-	close(start)
-	for range 2 {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.GetCloudSnapshot(ctx, row.ID); !errors.Is(err, db.ErrNotFound) || !orphanRefs(t, store, svc)["shared:main"] {
-		t.Fatalf("concurrent removals left snapshot behind: %v", err)
-	}
-	if _, err := store.EnsureProjectCloudSnapshot(ctx, row.ID, ws, a.ID, repo, "late", false); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("a delayed planner recreated a deleted project's snapshot: %v", err)
 	}
 }
 

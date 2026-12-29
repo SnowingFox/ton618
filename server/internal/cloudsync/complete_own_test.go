@@ -101,6 +101,41 @@ func TestOwnWorkIsProvenBesideTheWorkOfOthers(t *testing.T) {
 	}
 }
 
+// The thread that a sandbox was made for works in the main checkout, and one that joined in a worktree (TON-614). Each is proven
+// beside the other, and never without its own commit.
+func TestWorkInTheMainCheckoutIsProvenBesideAWorktree(t *testing.T) {
+	r := newPushRig(t)
+	root := t.TempDir()
+	main := filepath.Join(root, "work")
+	if err := os.Rename(r.work, main); err != nil {
+		t.Fatal(err)
+	}
+	r.work = main
+	mine := cloudsync.Checkout{Dir: main, Branch: "ton/fix"}
+	other := cloudsync.Checkout{Dir: filepath.Join(root, "other"), Branch: "ton/other"}
+	r.git(main, "worktree", "add", "-q", "-b", "ton/other", other.Dir)
+	r.write("app.txt", "v2\n")
+	r.save()
+	commitIn(r, other.Dir, "other.txt", "x")
+	r.git(other.Dir, "push", "-q", "origin", "ton/other")
+	proven := func(what string, of, beside cloudsync.Checkout, want bool) {
+		t.Helper()
+		r.work = of.Dir
+		push := r.push()
+		push.Branch = of.Branch
+		if proof, err := push.CompleteOwn(context.Background(), root, []cloudsync.Checkout{beside}); err != nil || proof.Complete() != want {
+			t.Errorf("%s: %+v, %v, want proven %v", what, proof, err, want)
+		}
+	}
+	proven("the main checkout", mine, other, true)
+	proven("the worktree", other, mine, true)
+	commitIn(r, main, "app.txt", "v3\n")
+	proven("the worktree beside new work in the main checkout", other, mine, true)
+	proven("the main checkout with a new commit", mine, other, false)
+	commitIn(r, other.Dir, "other.txt", "y")
+	proven("the worktree with a new commit", other, mine, false)
+}
+
 func writeFile(t *testing.T, dir, name, text string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {

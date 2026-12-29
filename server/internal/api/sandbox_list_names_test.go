@@ -226,7 +226,7 @@ func TestOperatorReadsNoProjectNames(t *testing.T) {
 	if st.Row.ThreadID != "" || st.Row.ProjectID != p.ID {
 		t.Fatal("expected a project build without a thread")
 	}
-	snap, err := f.store.EnsureCloudSnapshot(f.ctx, "snp_"+randomHex(5), f.teamWS.ID, repo, "main", true)
+	snap, err := f.store.EnsureProjectCloudSnapshot(f.ctx, "snp_"+randomHex(5), f.teamWS.ID, p.ID, repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestOperatorReadsNoProjectNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A thread's sandbox that started from the project's snapshot: the snapshot's name has the repository in it.
-	name := sandbox.SnapshotName(f.teamWS.ID, repo, "main")
+	name := sandbox.SnapshotName(p.ID, repo, "main")
 	th := f.thread("private", false)
 	box, err := svc.Ensure(f.ctx, sandbox.StartRequest{WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, ThreadID: th.ID, NoSnapshot: true})
 	if err != nil {
@@ -251,7 +251,7 @@ func TestOperatorReadsNoProjectNames(t *testing.T) {
 		Data: map[string]any{"snapshot_ref": name, "error": "no template " + name, "attempt": 1}}); err != nil {
 		t.Fatal(err)
 	}
-	gone := sandbox.SnapshotName(f.teamWS.ID, repo, "gone") // it was missing, so the row doesn't have it any more
+	gone := sandbox.SnapshotName(p.ID, repo, "gone") // it was missing, so the row doesn't have it any more
 	if err := f.store.AppendCloudSandboxEvent(f.ctx, db.CloudEventRow{SandboxID: box.Row.ID, Type: protocol.CloudEventCreateAttemptFailed,
 		Data: map[string]any{"snapshot_ref": gone, "error": "snapshot missing: " + gone}}); err != nil {
 		t.Fatal(err)

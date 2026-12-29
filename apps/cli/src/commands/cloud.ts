@@ -351,14 +351,14 @@ export const formatSnapshotsText = (
   log?: { branch: string; text: string }
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
-  const head = `${bold(`Cloud snapshots for ${projectLabel}`)}${snaps.repo ? ` (${snaps.repo})` : ''}`;
+  const head = `${bold(`Cloud snapshot for ${projectLabel}`)}${snaps.repo ? ` (${snaps.repo})` : ''}`;
   if (!snaps.supported) {
-    return `${head}\n  No cloud service here can take snapshots; every sandbox sets up from scratch.`;
+    return `${head}\n  ${snaps.hostAllowsNone ? "This project's Git host allows no snapshots of its code" : 'No cloud service here can take snapshots'}; every sandbox sets up from scratch.`;
   }
   const lines = [head];
-  if (!snaps.enabled) lines.push('  "Use cloud snapshots" is off for this project; sandboxes set up from scratch.');
+  if (!snaps.enabled) lines.push('  "Use a cloud snapshot" is off for this project; sandboxes set up from scratch.');
   if (snaps.snapshots.length === 0) {
-    lines.push('  (none yet; the first cloud thread builds the default branch snapshot)');
+    lines.push('  (none yet; the first cloud thread builds it from the default branch)');
   } else {
     lines.push(
       renderTable(
@@ -760,7 +760,7 @@ export const registerCloudCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('--minutes <minutes>', 'How long the idle timer restarts for, 1-240 (extend, default 60)')
     .option('-f, --follow', 'Keep printing new log lines until the sandbox ends (logs)')
     .option('--level <level>', 'Lowest log level: debug | info | warn | error (logs)')
-    .option('--branch <branch>', 'Branch whose snapshot to show the log of or rebuild (snapshot; default: the default branch)')
+    .option('--branch <branch>', 'Only the default branch has a snapshot (snapshot)')
     .option('-y, --yes', 'Skip the end confirmation (kill; required with --ai)')
     .option('--set <size>', 'Set the workspace default sandbox size: a size id, or default (size; owners and admins)')
     .action((args: string[] | undefined, options: CloudCommandOptions) =>

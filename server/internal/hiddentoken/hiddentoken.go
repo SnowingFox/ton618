@@ -65,6 +65,16 @@ func Add(formats ...Format) {
 	known.Store(&list{formats: all, any: regexp.MustCompile(strings.Join(parts, "|"))})
 }
 
+// Extended is a POSIX extended regular expression (grep -E) for every token that is known.
+func Extended() string {
+	l := known.Load()
+	parts := make([]string, len(l.formats))
+	for i, f := range l.formats {
+		parts[i] = f.Prefix + "[" + f.Chars + "]{" + strconv.Itoa(f.Min) + ",}" // a prefix is letters, digits and "_"
+	}
+	return strings.Join(parts, "|")
+}
+
 // Hide returns s without its tokens.
 func Hide(s string) string { return HideAfter(s, 0) }
 

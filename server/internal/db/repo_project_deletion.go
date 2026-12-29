@@ -131,14 +131,14 @@ func (d *DB) deleteProject(ctx context.Context, id string, person *string, proof
 	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id, proofs); err != nil {
 		return err
 	}
-	var workspaceID, repoURL string
-	if err := tx.QueryRow(ctx, `DELETE FROM projects WHERE id = $1 RETURNING workspace_id, repo_url`, id).Scan(&workspaceID, &repoURL); err != nil {
+	var repoURL string
+	if err := tx.QueryRow(ctx, `DELETE FROM projects WHERE id = $1 RETURNING repo_url`, id).Scan(&repoURL); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		return fmt.Errorf("delete project: %w", err)
 	}
-	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, repoURL, ""); err != nil {
+	if err := releaseCloudSnapshotsTx(ctx, tx, id, repoURL, ""); err != nil {
 		return fmt.Errorf("delete project: release cloud snapshots: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

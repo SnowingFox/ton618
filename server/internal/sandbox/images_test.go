@@ -99,7 +99,7 @@ func TestAProjectsOwnImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:8], e.ws, proj.ID, repo, "main", true)
+	snap, err := e.store.EnsureProjectCloudSnapshot(ctx, "snp_"+uuid.NewString()[:8], e.ws, proj.ID, repo, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestAProjectsOwnImage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: th.ID, ProjectID: proj.ID, TurnID: "trn_" + uuid.NewString()[:6], Repo: repo, Branch: "main", DefaultBranch: "main"})
+		st, err := svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: th.ID, ProjectID: proj.ID, TurnID: "trn_" + uuid.NewString()[:6], Repo: repo, Branch: "main", DefaultBranch: "main", MayRead: mayRead})
 		if err != nil {
 			t.Fatal(err)
 		}

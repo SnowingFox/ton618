@@ -96,7 +96,7 @@ func TestStartHoldDelaysSnapshotBuilds(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := e.svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestHoldBeginsWhileASnapshotBuildStarts(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
 	})
-	row, err := svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	row, err := svc.RebuildSnapshot(ctx, projectOf(t, e, repo), e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

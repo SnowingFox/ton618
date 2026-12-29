@@ -643,7 +643,7 @@ export const fixtureLogs: CloudSandboxLogPage = {
 };
 
 // ---------------------------------------------------------------------------
-// Snapshots (git-keyed): every status, default branch first
+// The snapshot of a project (one, of its default branch), in every status
 // ---------------------------------------------------------------------------
 
 const EXPIRE_AFTER_MIN = 7 * 24 * 60;
@@ -681,46 +681,18 @@ export const fixtureSnapshotMainBuilding: CloudSnapshot = {
   buildFinishedAt: undefined,
 };
 
-export const fixtureSnapshotBranchReady: CloudSnapshot = {
-  ...snapBase,
-  id: "snp_feat0000000000",
-  branch: "ton/react-19",
-  isDefaultBranch: false,
-  status: "ready",
-  hasSnapshot: true,
-  sourceCommit: "9f8e7d6c5b4a",
-  sizeBytes: 1.3 * 1024 ** 3,
-  snapshotAt: at(3 * 24 * 60),
-  lastUsedAt: at(2 * 24 * 60),
-  expiresAt: inMin(EXPIRE_AFTER_MIN - 2 * 24 * 60),
-  trigger: "branch",
-};
-
-export const fixtureSnapshotBranchFailed: CloudSnapshot = {
-  ...snapBase,
-  id: "snp_fail0000000000",
-  branch: "ton/pnpm-10",
-  isDefaultBranch: false,
+export const fixtureSnapshotMainFailed: CloudSnapshot = {
+  ...fixtureSnapshotMainReady,
   status: "failed",
-  hasSnapshot: false,
-  trigger: "branch",
-  buildStartedAt: at(40),
-  buildFinishedAt: at(31),
-  error: "initialize failed: pnpm install exited 1",
+  trigger: "lockfile",
+  error: "setup failed: setup exited 1",
 };
 
-export const fixtureSnapshotBranchMissing: CloudSnapshot = {
-  ...snapBase,
-  id: "snp_miss0000000000",
-  branch: "ton/old-experiment",
-  isDefaultBranch: false,
+export const fixtureSnapshotMainMissing: CloudSnapshot = {
+  ...fixtureSnapshotMainReady,
   status: "missing",
   hasSnapshot: false,
-  sourceCommit: "1b2c3d4e5f60",
-  snapshotAt: at(5 * 24 * 60),
-  lastUsedAt: at(5 * 24 * 60),
-  expiresAt: inMin(EXPIRE_AFTER_MIN - 5 * 24 * 60),
-  error: "The service no longer has this snapshot",
+  error: "the service no longer has this snapshot",
 };
 
 export const fixtureSnapshotMainNone: CloudSnapshot = {
@@ -732,7 +704,7 @@ export const fixtureSnapshotMainNone: CloudSnapshot = {
   hasSnapshot: false,
 };
 
-/** GET /api/projects/{id}/cloud-snapshots: a busy repo. */
+/** GET /api/projects/{id}/cloud-snapshots. */
 export const fixtureProjectSnapshots: CloudProjectSnapshots = {
   projectId: "prj_web",
   supported: true,
@@ -740,12 +712,12 @@ export const fixtureProjectSnapshots: CloudProjectSnapshots = {
   repo: "github.com/acme/web",
   defaultBranch: "main",
   expireAfterSeconds: 7 * 86400,
-  snapshots: [fixtureSnapshotMainReady, fixtureSnapshotBranchReady, fixtureSnapshotBranchFailed, fixtureSnapshotBranchMissing],
+  snapshots: [fixtureSnapshotMainReady],
 };
 
 export const fixtureProjectSnapshotsBuilding: CloudProjectSnapshots = {
   ...fixtureProjectSnapshots,
-  snapshots: [fixtureSnapshotMainBuilding, fixtureSnapshotBranchReady],
+  snapshots: [fixtureSnapshotMainBuilding],
 };
 
 export const fixtureProjectSnapshotsEmpty: CloudProjectSnapshots = {

@@ -48,7 +48,6 @@ packages/views/outcomes/budget-tier-grid.tsx 1
 packages/views/outcomes/captains-page.tsx 1
 packages/views/outcomes/outcome-detail.tsx 1
 packages/views/projects/branch-combobox.tsx 1
-packages/views/projects/cloud-snapshots-list.tsx 1
 packages/views/projects/combobox.tsx 1
 packages/views/projects/path-combobox.tsx 2
 packages/views/projects/project-environment-tab.tsx 1

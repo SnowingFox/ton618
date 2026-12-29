@@ -12,43 +12,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// lookupSnapshot finds the snapshot a new sandbox should start from: the thread's branch, then
-// the repo's default branch. A non-ready row is skipped.
-func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.CloudSnapshotRow {
-	if req.snapshot != nil {
-		return req.snapshot
-	}
-	if req.NoSnapshot || req.Repo == "" {
-		return nil
-	}
-	if req.ThreadID != "" {
-		// A thread on a copied folder (TON-368): the repository's snapshot has other files at the same path.
-		if folder, err := s.db.CloudThreadWorksOnFolder(ctx, req.ThreadID); err != nil || folder {
-			return nil
-		}
-	}
-	try := func(branch string) *db.CloudSnapshotRow {
-		if branch == "" {
-			return nil
-		}
-		row, err := s.db.GetCloudSnapshotByKey(ctx, req.WorkspaceID, req.Repo, branch)
-		if err != nil || row.SnapshotRef == "" || row.Image != s.ImageHere(req.image) {
-			return nil
-		}
-		if e := s.entry(row.ServiceID); e == nil || e.driver == nil {
-			return nil
-		}
-		return &row
-	}
-	if r := try(req.Branch); r != nil {
-		return r
-	}
-	if req.DefaultBranch != req.Branch {
-		return try(req.DefaultBranch)
-	}
-	return nil
-}
-
 // create starts a sandbox at the first service that takes it.
 func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error) {
 	return s.createAt(ctx, req, map[string]bool{}, nil)
@@ -60,7 +23,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []error) (*Started, error) {
 	sizeID, sizeErr := s.planSize(ctx, req.WorkspaceID, req.Size)
 	req.image = s.projectImage(ctx, req.ProjectID)
-	snap := s.lookupSnapshot(ctx, req)
+	snap, notTheirs := s.lookupSnapshot(ctx, req)
 	startedFrom, snapRef, prefer := "template", "", ""
 	if snap != nil {
 		startedFrom, snapRef, prefer = "snapshot", snap.SnapshotRef, snap.ServiceID
@@ -202,6 +165,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		s.discard(started.Row, protocol.CloudEndThreadDeleted, "its thread was deleted while it started")
 		return nil, fmt.Errorf("%w: the thread was deleted", db.ErrNotFound)
 	}
+	started.SnapshotNotTheirs = notTheirs
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		s.discard(started.Row, protocol.CloudEndCreateFailed, berr.Error())
 		return nil, berr
@@ -259,15 +223,15 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 	}
 	conn, info, res, cerr := call()
 	snapshotGone := false
-	if cerr != nil && usedSnapshot && errors.Is(cerr, ErrNotFound) {
-		// The service evicted the snapshot: mark it missing and start from the template.
+	if cerr != nil && usedSnapshot && (errors.Is(cerr, ErrNotFound) || errors.Is(cerr, ErrSnapshot)) {
+		// Start from the template. When the service evicted the snapshot, it is marked missing, and the thread's plan builds it
+		// again (PlanSnapshots).
 		snapshotGone = true
-		_ = s.db.MarkCloudSnapshotMissing(bg, snap.ID, "the service no longer has this snapshot")
-		s.snapshotChanged(bg, snap.ID, false)
-		if snap.IsDefaultBranch {
-			s.QueuePrebuild(bg, req.ProjectID, snap.ID, protocol.CloudTriggerBroken)
+		if errors.Is(cerr, ErrNotFound) {
+			_, _ = s.db.MarkCloudSnapshotMissing(bg, snap.ID, snap.SnapshotRef, "the service no longer has this snapshot")
+			s.snapshotChanged(bg, snap.ID, false)
 		}
-		ev := attemptFailed(fmt.Errorf("snapshot missing: %w", cerr), map[string]any{"retryable": true, "snapshot_ref": snap.SnapshotRef})
+		ev := attemptFailed(fmt.Errorf("snapshot not used: %w", cerr), map[string]any{"retryable": true, "snapshot_ref": snap.SnapshotRef})
 		ev.SandboxID = row.ID
 		_ = s.db.AppendCloudSandboxEvent(bg, ev)
 		spec.FromSnapshot, spec.Key = "", row.ID+"-2"

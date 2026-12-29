@@ -169,7 +169,7 @@ func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, thre
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE cloud_sandbox_members m SET left_at = COALESCE(m.left_at, clock_timestamp()), deleted_at = clock_timestamp(),
-			folder = COALESCE(NULLIF(m.folder, ''), t.worktree_path, ''), branch = COALESCE(NULLIF(t.branch, ''), m.branch),
+			folder = COALESCE(NULLIF(m.folder, ''), NULLIF(t.worktree_path, ''), t.cwd, ''), branch = COALESCE(NULLIF(t.branch, ''), m.branch),
 			saved_at = COALESCE(m.saved_at, CASE WHEN `+cloudProvenBy("$3")+` THEN clock_timestamp() END),
 			recover_by = CASE WHEN (t.created_by_user_id = s.owner_user_id OR s.owner_user_id = ANY(t.editor_user_ids)) AND s.owner_user_id <> ''
 				AND EXISTS (SELECT 1 FROM workspace_members w WHERE w.workspace_id = t.workspace_id AND w.user_id = s.owner_user_id)
