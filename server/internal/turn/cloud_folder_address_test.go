@@ -128,6 +128,9 @@ func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 	e.coord.SetCloud(e.svc, func(context.Context, protocol.Project) sandbox.RepoInfo {
 		return sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
 	})
+	e.coord.SetGitAccessSource(func(context.Context, turn.GitAccessInput) (turn.GitAccess, error) {
+		return turn.GitAccess{Usable: true}, nil // without a yes nobody starts from the snapshot
+	})
 	live, err := e.pg.GetLiveThreadSandbox(ctx, th.ID) // other tests' cloud services are in the database too
 	if err != nil {
 		t.Fatal(err)

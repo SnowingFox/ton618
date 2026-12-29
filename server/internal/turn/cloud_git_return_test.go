@@ -303,7 +303,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 	t.Run("no time was left to save the newest work", func(t *testing.T) {
 		e, dev, _ := start(t)
 		th, node := saveAgain(t, e, "")
-		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.WorktreePath); err == nil {
+		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.Cwd); err == nil {
 			t.Fatal("it was saved after all")
 		}
 		th = back(t, e)
@@ -317,7 +317,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 	t.Run("the save ended before its patch", func(t *testing.T) { // the patch is only for a download
 		e, dev, _ := start(t)
 		th, node := saveAgain(t, e, cloudsync.GitPatch)
-		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.WorktreePath); err != nil {
+		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.Cwd); err != nil {
 			t.Fatal(err)
 		}
 		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.ChangesetBlobKey != "" || row.ChangesetAt != nil {

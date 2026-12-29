@@ -397,8 +397,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		botPromptPrefix = bot.promptPrefix
 	} else {
 		briefOpts := WorkspaceBriefOptions{}
-		if strings.TrimSpace(thread.CaptainID) != "" && strings.TrimSpace(thread.WorktreePath) != "" && strings.TrimSpace(thread.Branch) != "" {
-			briefOpts.Stacked = c.isBranchInStack(ctx, execTarget, thread.WorktreePath, thread.Branch)
+		if own := ownCheckout(thread); strings.TrimSpace(thread.CaptainID) != "" && own != "" && strings.TrimSpace(thread.Branch) != "" {
+			briefOpts.Stacked = c.isBranchInStack(ctx, execTarget, own, thread.Branch)
 		}
 		brief = BuildWorkspaceCLIBriefWithOptions(thread, effectiveAPIURL, briefOpts)
 	}

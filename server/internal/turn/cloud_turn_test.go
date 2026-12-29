@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -251,8 +252,8 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 		t.Fatalf("harness runs = %d (turn %s %s: %s)", len(reqs), turnRec.Status, turnRec.ErrorCode, turnRec.ErrorMessage)
 	}
 	req := reqs[0]
-	// It ran in the thread's worktree of a fresh clone, with the cloud wording.
-	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "temporary cloud sandbox") {
+	// It ran in the main checkout of a fresh clone, where the setup runs (TON-614), with the cloud wording.
+	if !strings.HasSuffix(req.Cwd, "/skills") || !strings.Contains(req.SystemInstructions, "temporary cloud sandbox") {
 		t.Fatalf("cwd %q / instructions missing cloud note", req.Cwd)
 	}
 	if got := req.ExtraEnv["TON618_API_URL"]; got != "https://cloud-test.example" {
@@ -411,12 +412,15 @@ func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
 	if strings.HasPrefix(reqs[0].Cwd, "/Users/") || strings.HasPrefix(got.Cwd, "/Users/") {
 		t.Fatalf("turn cwd %q / thread cwd %q still a device path", reqs[0].Cwd, got.Cwd)
 	}
-	// Cwd is the checkout root; the worktree lives only in WorktreePath.
-	if got.Cwd == got.WorktreePath || !strings.HasSuffix(got.Cwd, "/skills") {
-		t.Fatalf("thread cwd %q should be the checkout root (worktree %q)", got.Cwd, got.WorktreePath)
+	// The thread works in the main checkout, on its own branch: there is no worktree (TON-614).
+	if !strings.HasSuffix(got.Cwd, "/skills") {
+		t.Fatalf("thread cwd %q should be the checkout root", got.Cwd)
 	}
-	if got.WorktreePath == "" || reqs[0].Cwd != got.WorktreePath {
-		t.Fatalf("turn cwd %q, want the sandbox worktree %q", reqs[0].Cwd, got.WorktreePath)
+	if got.WorktreePath != "" || reqs[0].Cwd != got.Cwd {
+		t.Fatalf("turn cwd %q, want the checkout %q and no worktree %q", reqs[0].Cwd, got.Cwd, got.WorktreePath)
+	}
+	if on, err := exec.Command("git", "-C", got.Cwd, "symbolic-ref", "--short", "HEAD").Output(); err != nil || got.Branch == "" || strings.TrimSpace(string(on)) != got.Branch {
+		t.Fatalf("the checkout is on %q, want the thread's branch %q (%v)", on, got.Branch, err)
 	}
 	st := e.lastCheckout()
 	if st == nil || st.Sandbox == nil || st.Sandbox.NoCode {
