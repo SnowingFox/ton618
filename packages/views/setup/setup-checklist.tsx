@@ -11,7 +11,7 @@
  */
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
+import { useConnectGitHubIntegration, usePlatform, useWorkspaceStore } from "@ton618/core";
 import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { openNewThreadPalette } from "../threads/new-thread-palette";
@@ -177,18 +177,21 @@ export function useSetupActions(): {
  * menu's "Finish setting up" brings it back (clears the dismissal), even when everything is done.
  */
 export function SidebarSetupCard({ className }: { className?: string }): React.JSX.Element | null {
-  const [forced, setForced] = React.useState(false);
+  // Opened from the menu, by this reader: the next person or workspace has its own answer to that.
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
+  const [openedBy, setOpenedBy] = React.useState<number | null>(null);
+  const forced = openedBy === reader;
   const { card, dismissed, ownGitHub } = useSetupCard(forced);
   const actions = useSetupActions();
 
   React.useEffect(() => {
     const onOpen = () => {
-      setForced(true);
+      setOpenedBy(reader);
       dismissed.restore("finish-setup");
     };
     window.addEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
-  }, [dismissed]);
+  }, [dismissed, reader]);
 
   return (
     <>
@@ -200,7 +203,7 @@ export function SidebarSetupCard({ className }: { className?: string }): React.J
             onClose={
               card.closable
                 ? () => {
-                    setForced(false);
+                    setOpenedBy(null);
                     dismissed.dismiss("finish-setup");
                   }
                 : undefined

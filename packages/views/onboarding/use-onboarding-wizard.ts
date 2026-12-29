@@ -37,12 +37,14 @@ import {
   saveOnboardingDraft,
   type LocalAuthProbeState,
 } from "./onboarding-model";
-import { ownStepId, type OnboardingStep } from "./onboarding-steps";
-import { useOnboardingPosition } from "./use-onboarding-position";
+import { isStillReading, readerMovesTo, type OnboardingReader } from "./onboarding-reader";
+import { ownStepId } from "./onboarding-steps";
+import { useOnboardingPosition, type OnboardingVisit } from "./use-onboarding-position";
 
 export type OnboardingWizard = ReturnType<typeof useOnboardingWizard>;
 
-export function useOnboardingWizard() {
+/** The page starts it anew for another `reader`. */
+export function useOnboardingWizard(reader: OnboardingReader) {
   // This server's download page (TON-190): its own hosted build or its GitHub release.
   const desktopDownloadUrl = useDesktopDownloadInfo().data?.pageUrl;
   const api = useApi();
@@ -58,7 +60,7 @@ export function useOnboardingWizard() {
   const official = billing.data?.officialRoutes !== false;
   // Whoever signs in next may be past onboarding: they don't come back here.
   const { signOut: handleSignOut, pending: signingOut } = useSignOut({ returnHere: false, onSignedOut: clearOnboardingDraft });
-  const completeOnboarding = useCompleteOnboarding();
+  const completeOnboarding = useCompleteOnboarding({ beforeMove: (workspaceId) => readerMovesTo(reader, workspaceId) });
   const checkoutPlan = useCheckoutPlan();
   // TON-106: without a payment provider, paid plans can't be bought here (checkout is 503).
   const paidPlansAvailable = !included && paidPlansAvailableFor(providers.data);
@@ -69,10 +71,11 @@ export function useOnboardingWizard() {
   const bgEffect = useThemeStore((s) => s.bgEffect);
   const setBgEffect = useThemeStore((s) => s.setBgEffect);
 
-  const initialDraft = React.useMemo(() => loadOnboardingDraft(), []);
+  const initialDraft = React.useMemo(() => loadOnboardingDraft(reader), [reader]);
 
   const position = useOnboardingPosition();
-  const { current, neighbour, isAt, goTo } = position;
+  const { visit, neighbour, isAt, goTo } = position;
+  const current = visit.step;
   const stepId = ownStepId(current); // an added step has rules of its own
   const [workspaceKind, setWorkspaceKind] = React.useState<"personal" | "team">(
     initialDraft.workspaceKind ?? "personal",
@@ -135,14 +138,14 @@ export function useOnboardingWizard() {
 
   // Keep the draft across redirects: GitHub's in Essentials, or the sign-in of an added step
   React.useEffect(() => {
-    saveOnboardingDraft({
+    saveOnboardingDraft(reader, {
       workspaceKind,
       workspaceName,
       defaultThreadVisibility,
       displayName,
       inviteEmails,
     });
-  }, [workspaceKind, workspaceName, defaultThreadVisibility, displayName, inviteEmails]);
+  }, [reader, workspaceKind, workspaceName, defaultThreadVisibility, displayName, inviteEmails]);
 
   // Models step: probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {
@@ -182,15 +185,25 @@ export function useOnboardingWizard() {
     return true;
   }, [stepId, workspaceKind, workspaceName, displayName]);
 
+  // Set once the wizard is finished or gone: a step may still hold its `onNext` then.
+  const closedRef = React.useRef(false);
+  React.useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
+
   // What a step's `onNext` does. Read when it is called: a step may keep it while somebody signs in elsewhere.
-  const nextRef = React.useRef<(from: OnboardingStep) => void>(() => undefined);
+  const nextRef = React.useRef<(from: OnboardingVisit) => void>(() => undefined);
   nextRef.current = (from) => {
+    if (closedRef.current || !isStillReading(reader)) return;
     if (!isAt(from) || !canAdvance) return;
-    const next = neighbour(from, 1);
+    const next = neighbour(from.step, 1);
     if (next) goTo(next);
     else void handleFinishFree();
   };
-  const goNext = React.useCallback(() => nextRef.current(current), [current]);
+  const goNext = React.useCallback(() => nextRef.current(visit), [visit]);
 
   const goBack = React.useCallback(() => {
     const before = neighbour(current, -1);
@@ -333,29 +346,33 @@ export function useOnboardingWizard() {
       workspaceKind === "team" && inviteEmails.length > 0 ? inviteEmails : undefined,
   });
 
-  const finishingRef = React.useRef(false);
+  const submittingRef = React.useRef(false);
   const handleFinishFree = async () => {
-    if (finishingRef.current) return;
-    finishingRef.current = true;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmittingPlan("free");
     try {
       await completeOnboarding.mutateAsync(buildOnboardingPayload());
+      if (!isStillReading(reader)) return;
+      closedRef.current = true;
       clearOnboardingDraft();
       toast.success("Workspace ready");
       navigate("/new", { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not complete onboarding");
     } finally {
-      finishingRef.current = false;
+      submittingRef.current = false;
       setSubmittingPlan(null);
     }
   };
 
   const handleSelectPlan = async (planId: "lite" | "pro" | "max") => {
-    if (!paidPlansAvailable) return;
+    if (!paidPlansAvailable || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmittingPlan(planId);
     try {
       await completeOnboarding.mutateAsync(buildOnboardingPayload());
+      if (!isStillReading(reader)) return;
       clearOnboardingDraft();
       const checkout = await checkoutPlan.mutateAsync({
         planId,
@@ -366,11 +383,13 @@ export function useOnboardingWizard() {
         window.location.href = checkout.checkoutUrl;
         return;
       }
+      closedRef.current = true;
       toast.success(`Switched to ${planId.toUpperCase()} plan`);
       navigate("/new", { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Plan checkout failed");
     } finally {
+      submittingRef.current = false;
       setSubmittingPlan(null);
     }
   };

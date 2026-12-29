@@ -2,6 +2,7 @@ import * as React from "react";
 import { Skeleton, cn } from "@ton618/ui";
 import { MagpieGuideHost } from "../setup/magpie-guide";
 import { BARE_PANEL_CLASS, BareRouteBackdrop, BareRouteTopBar } from "./bare-route-chrome";
+import { useOnboardingReader, type OnboardingReader } from "./onboarding-reader";
 import { ONBOARDING_STEPS } from "./onboarding-model";
 import { OnboardingModelPanelSkeleton } from "./onboarding-models-default";
 import { useStepsDone } from "./onboarding-steps";
@@ -16,7 +17,13 @@ export { ONBOARDING_STEPS };
  * Profile, Device, Subscriptions/BYOK, Essentials (with the Git host) and Plan, and what another package adds.
  */
 export function OnboardingPage(): React.JSX.Element {
-  const w = useOnboardingWizard();
+  // It holds a step and what was typed: another person or workspace starts with neither.
+  const reader = useOnboardingReader();
+  return <ReaderOnboarding key={reader.id} reader={reader} />;
+}
+
+function ReaderOnboarding({ reader }: { reader: OnboardingReader }): React.JSX.Element {
+  const w = useOnboardingWizard(reader);
   const { Step } = w.current;
 
   return (

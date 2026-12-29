@@ -16,17 +16,20 @@ import { useNavigate as __useNavigate, useLocation as __useLocation } from "reac
 import { onboardingSteps as __steps } from "./onboarding/onboarding-steps";
 import { setupItems as __items } from "./setup/setup-items";
 import { StepHeader as __Header } from "./onboarding/bare-route-chrome";
+import { useWorkspaceStore as __workspace } from "@ton618/core";
 const start = window.acmeStart ?? {};
 const listeners = new Set();
 const acme = (window.acme = { now: { shown: true, ...start.now }, ran: [], set(next) { acme.now = { ...acme.now, ...next }; listeners.forEach((l) => l()); } });
 const useNow = () => __React.useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => acme.now);
+const __reader = (s) => s.lastUserId + "/" + s.activeWorkspaceId;
+window.reader = () => __reader(__workspace.getState());
 const known = (value) => (value === "unknown" ? undefined : value);
 function AcmeStep({ onNext }) {
   const nav = __useNavigate();
   const { search, pathname } = __useLocation();
   const back = new URLSearchParams(search).get("acme");
   const [heard, setHeard] = __React.useState("");
-  __React.useEffect(() => { acme.onNext ??= onNext; }, [onNext]);
+  __React.useEffect(() => { acme.onNext ??= onNext; acme.latestNext = onNext; acme.leave = () => nav("/new"); }, [onNext]);
   __React.useEffect(() => {
     if (!back) return;
     setHeard(back);
@@ -36,8 +39,8 @@ function AcmeStep({ onNext }) {
   }, [back]);
   return <div data-slot="acme-step" className="flex flex-col gap-4"><__Header title="Connect Acme" description="Sign in, so that agents can use Acme for you." /><input aria-label="Acme name" className="h-8 rounded-md border-[0.5px] border-border-2 px-2 text-caption" />{heard && <p>Acme is {heard}</p>}</div>;
 }
-if (start.step) __steps.add({ id: "acme", name: "Acme", order: start.step.order ?? 35, useShown: () => known(useNow().shown), useDone: () => useNow().stepDone, Step: AcmeStep });
-for (const item of start.items ?? []) __items.add({ ...item, useState: () => known(useNow()[item.id]), useRun: () => () => acme.ran.push(item.id) });
+if (start.step) __steps.add({ id: start.step.id ?? "acme", name: "Acme", order: start.step.order ?? 35, useShown: () => known(useNow().shown), useDone: () => useNow().stepDone, Step: AcmeStep });
+for (const item of start.items ?? []) __items.add({ ...item, useState: () => { const now = useNow(), reader = __workspace(__reader); return known(now[item.perReader ? reader : item.id]); }, useRun: () => () => acme.ran.push(item.id) });
 __root(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={location.origin} wsBaseUrl="wss://fixture.invalid" />);
 `;
 
@@ -104,7 +107,20 @@ const run = async (t, body) => {
     await t.close();
   }
 };
+/** Another person or workspace, as the server confirms it while the page is open. */
+async function becomes(t, userId, workspaceId) {
+  const workspaces = [{ id: workspaceId, name: `Team ${workspaceId}`, kind: "team", role: "owner" }];
+  const me = { ...t.data["/api/auth/me"], name: `Person ${userId}`, userId, activeWorkspaceId: workspaceId, workspaces };
+  Object.assign(t.data, { "/api/auth/me": me, "/api/auth/whoami": me, "/api/bootstrap": { user: { id: userId }, workspace: workspaces[0] }, "/api/workspaces": workspaces });
+  await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+  await t.page.waitForFunction((reader) => window.reader() === reader, `${userId}/${workspaceId}`);
+  await settle(t);
+}
+const settle = (t) => t.page.waitForTimeout(500);
+const completions = (t) => t.sent.filter((r) => r.path === "/api/auth/onboarding/complete");
+const firstNext = (t) => t.page.evaluate(() => window.acme.onNext());
 const step = { step: { order: 35 } };
+const lastStep = { step: { order: 70 }, now: { stepDone: true } };
 const wizard = { onboarded: false };
 
 describe.skipIf(!hasChromium())("an added onboarding step", () => {
@@ -212,6 +228,119 @@ describe.skipIf(!hasChromium())("an added onboarding step", () => {
   }, 30_000);
 });
 
+describe.skipIf(!hasChromium())("an onNext the step kept", () => {
+  test("counts for one visit: not after Back to the same step", async () => {
+    await run(await open("/onboarding?step=acme", step, wizard), async (t) => {
+      await t.at(4, 7, "Acme");
+      await t.button("Skip for now").click();
+      await t.at(5, 7, "Models");
+      await t.button("Back").click();
+      await t.at(4, 7, "Acme");
+      await t.page.getByLabel("Acme name").fill("Second try");
+      await firstNext(t);
+      await settle(t);
+      await t.at(4, 7, "Acme");
+      expect(await t.page.getByLabel("Acme name").inputValue()).toBe("Second try");
+      await t.page.evaluate(() => window.acme.latestNext());
+      await t.at(5, 7, "Models");
+    });
+  }, 30_000);
+
+  test("finishes once: a failure can be tried again, and afterwards it does nothing", async () => {
+    await run(await open("/onboarding?step=acme", lastStep, { ...wizard, api: { "/api/auth/onboarding/complete": 500 } }), async (t) => {
+      await t.at(7, 7, "Acme");
+      await t.button("Finish setup").click();
+      await settle(t);
+      await t.at(7, 7, "Acme");
+      expect(completions(t)).toHaveLength(1);
+      // The answer may name another workspace than the one that was open.
+      t.data["/api/auth/onboarding/complete"] = { ok: true, user: { name: "U" }, workspace: { id: "made" } };
+      Object.assign(t.data["/api/auth/me"], { onboardedAt: "2026-12-01T00:00:00Z", activeWorkspaceId: "made" });
+      await firstNext(t);
+      await t.page.waitForFunction(() => location.pathname === "/new");
+      await settle(t);
+      await firstNext(t);
+      await settle(t);
+      expect(completions(t)).toHaveLength(2);
+      expect(await t.page.evaluate(() => sessionStorage.getItem("ton618.onboardingDraft"))).toBeNull();
+    });
+  }, 30_000);
+
+  test("still works when finishing opened another workspace and the checkout after it failed", async () => {
+    const paid = {
+      "/api/auth/providers": { localMode: false, billingCheckout: "stripe" },
+      "/api/auth/onboarding/complete": { ok: true, user: { name: "U" }, workspace: { id: "made" } },
+      "/api/billing/checkout/plan": 500,
+    };
+    await run(await open("/onboarding?step=plan", lastStep, { ...wizard, api: paid }), async (t) => {
+      await t.at(6, 7, "Plan");
+      Object.assign(t.data["/api/auth/me"], { activeWorkspaceId: "made" });
+      await t.page.locator("main").getByRole("button", { name: /Pro$/ }).click();
+      await t.page.waitForFunction(() => window.reader() === "u/made");
+      await settle(t);
+      await t.at(6, 7, "Plan"); // not started anew
+      await t.button("Skip for now, stay on Free").click();
+      await t.at(7, 7, "Acme");
+    });
+  }, 30_000);
+
+  test("does nothing once the person has left the wizard", async () => {
+    await run(await open("/onboarding?step=acme", lastStep), async (t) => {
+      await t.at(7, 7, "Acme");
+      await t.page.evaluate(() => window.acme.leave());
+      await t.page.locator('[data-slot="acme-step"]').waitFor({ state: "detached" });
+      await firstNext(t);
+      await settle(t);
+      expect(completions(t)).toEqual([]);
+    });
+  }, 30_000);
+});
+
+describe.skipIf(!hasChromium())("the wizard for somebody else", () => {
+  for (const [who, userId, workspaceId] of [["person", "second", "ws"], ["workspace", "u", "other"]]) {
+    test(`another ${who} starts anew, and nothing of the first is sent`, async () => {
+      await run(await open("/onboarding?step=2", lastStep, wizard), async (t) => {
+        const name = t.page.locator("main input").first();
+        await t.at(2, 7, "Profile");
+        await name.fill("Robin Vale");
+        await t.page.getByRole("button", { name: "Go to step 7" }).click();
+        await t.at(7, 7, "Acme");
+        await t.page.getByLabel("Acme name").fill("Robin's Acme");
+        await becomes(t, userId, workspaceId);
+        await t.at(2, 7, "Profile"); // where the address leads
+        expect(await name.inputValue()).not.toBe("Robin Vale");
+        await firstNext(t);
+        await settle(t);
+        expect(completions(t)).toEqual([]);
+        await t.page.getByRole("button", { name: "Go to step 7" }).click();
+        expect(await t.page.getByLabel("Acme name").inputValue()).toBe("");
+      });
+    }, 30_000);
+  }
+
+  test("a draft from before a sign-in elsewhere isn't used in another workspace", async () => {
+    await run(await open("/onboarding?step=2", step, wizard), async (t) => {
+      const name = t.page.locator("main input").first();
+      await t.at(2, 7, "Profile");
+      await name.fill("Robin Vale");
+      Object.assign(t.data["/api/auth/me"], { activeWorkspaceId: "other", workspaces: [{ id: "other", name: "Other", kind: "team", role: "owner" }] });
+      await t.page.goto("https://fixture.invalid/onboarding?step=2");
+      await t.at(2, 7, "Profile");
+      expect(await name.inputValue()).not.toBe("Robin Vale");
+    });
+  }, 30_000);
+
+  test("back to a step whose stand-in has the same id: it waits for that one", async () => {
+    for (const [shown, text] of [[true, "Acme is connected"], [false, "Set up a device"]]) {
+      await run(await open("/onboarding?step=device&acme=connected", { step: { id: "device", order: 30 }, now: { shown: "unknown" } }, wizard), async (t) => {
+        await t.page.locator('[data-slot="onboarding-model-panel-skeleton"]').waitFor();
+        await t.set({ shown });
+        await t.page.locator("main").getByText(text).first().waitFor();
+      });
+    }
+  }, 30_000);
+});
+
 const need = { id: "acme", label: "Connect Acme", action: "Connect Acme", required: true };
 const open1 = { offered: true, done: false };
 const required = { items: [need], now: { acme: open1 } };
@@ -221,7 +350,6 @@ const cardOf = (t) => t.page.locator('[data-slot="setup-checklist"]:visible'); /
 const stepsOf = (t) => cardOf(t).locator("li").evaluateAll((els) => els.map((el) => el.dataset.step));
 const closeOf = (t) => t.page.getByLabel("Close Finish setting up");
 const magpieOf = (t) => t.page.locator('[data-slot="magpie-card"]');
-const settle = (t) => t.page.waitForTimeout(500);
 async function menuCount(t) {
   await t.page.locator('[data-slot="sidebar-account-trigger"]').click();
   const text = await t.page.locator('[data-slot="sidebar-account-menu"]').innerText();
@@ -294,6 +422,36 @@ describe.skipIf(!hasChromium())("an added item on Finish setting up", () => {
       await t.set({ acme: { offered: false, done: false } });
       await closeOf(t).waitFor();
       expect(await stepsOf(t)).toEqual(["github", "device", "subscription", "thread"]);
+    });
+  }, 30_000);
+
+  test("the last answer is kept for each workspace, and never used in another one", async () => {
+    await run(await open("/new", { items: [{ ...need, perReader: true }], now: { "u/ws": { ...open1, label: "Needed in A" } } }, { api: closedCards }), async (t) => {
+      const words = (label) => cardOf(t).getByText(label);
+      await words("Needed in A").waitFor();
+      await becomes(t, "u", "other");
+      expect(await words("Needed in A").count()).toBe(0);
+      await t.set({ "u/ws": "unknown", "u/other": { ...open1, label: "Needed in B" } });
+      await words("Needed in B").waitFor();
+      await becomes(t, "u", "ws");
+      await words("Needed in A").waitFor();
+      expect(await words("Needed in B").count()).toBe(0);
+      // Somebody else in between: what was known about the first person is gone.
+      await becomes(t, "second", "ws");
+      await becomes(t, "u", "ws");
+      expect(await words("Needed in A").count()).toBe(0);
+    });
+  }, 30_000);
+
+  test("opened from the menu, it is open for that person only", async () => {
+    await run(await open("/new", required, { api: closedCards }), async (t) => {
+      await cardOf(t).waitFor();
+      await menuCount(t);
+      await t.page.locator('[data-slot="sidebar-account-menu"]').getByText("Finish setting up").click();
+      await cardOf(t).locator('[data-step="device"]').waitFor();
+      t.data["/api/preferences"] = { dismissedCards: ["finish-setup"] };
+      await becomes(t, "second", "ws");
+      expect(await stepsOf(t)).toEqual(["acme"]);
     });
   }, 30_000);
 

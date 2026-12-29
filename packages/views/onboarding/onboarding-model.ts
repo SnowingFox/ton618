@@ -7,6 +7,7 @@ import {
   type ProviderKind,
   type ProviderWireApi,
 } from "@ton618/core";
+import type { OnboardingReader } from "./onboarding-reader";
 
 /**
  * The wizard's own steps (TON-196 added Device after Profile) and their numbers in `?step=`: the devtool and older links
@@ -174,19 +175,25 @@ export function formatCompactCount(n: number): string {
   return String(n);
 }
 
-export function loadOnboardingDraft(): Partial<OnboardingDraft> {
+/** Whose draft it is: one person's, for one workspace. */
+type DraftOwner = Pick<OnboardingReader, "userId" | "workspaceId">;
+
+/** The draft of `owner`; nothing when it is somebody else's, or another workspace's. */
+export function loadOnboardingDraft(owner: DraftOwner): Partial<OnboardingDraft> {
   try {
     const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Partial<OnboardingDraft>;
+    const saved = JSON.parse(raw) as Partial<OnboardingDraft> & { owner?: DraftOwner };
+    const theirs = saved.owner?.userId === owner.userId && saved.owner?.workspaceId === owner.workspaceId;
+    return theirs ? saved : {};
   } catch {
     return {};
   }
 }
 
-export function saveOnboardingDraft(draft: OnboardingDraft): void {
+export function saveOnboardingDraft({ userId, workspaceId }: DraftOwner, draft: OnboardingDraft): void {
   try {
-    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, owner: { userId, workspaceId } }));
   } catch {
     // Ignore storage failures.
   }

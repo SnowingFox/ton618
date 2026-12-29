@@ -10,7 +10,10 @@ import { useWizard } from "./onboarding-wizard-context";
 import { OnboardingProfileStep, OnboardingWorkspaceStep } from "./onboarding-workspace-steps";
 
 export interface OnboardingStepProps {
-  /** Goes to the next step, or finishes on the last one. It does nothing once the person has left this step. */
+  /**
+   * Goes to the next step, or finishes on the last one. It counts for this visit only: once the person has left the step,
+   * finished, or somebody else is signed in, it does nothing, also when they are back on the step.
+   */
   onNext: () => void;
 }
 

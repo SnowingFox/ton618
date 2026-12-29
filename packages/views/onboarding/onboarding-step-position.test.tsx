@@ -57,6 +57,15 @@ describe("where a link leads", () => {
     expect(settlePosition(list(last), says({ z: false }), at(last, false))).toEqual(at(c));
   });
 
+  test("to a step whose stand-in with the same id isn't known yet: it waits for that one", () => {
+    const own: Step = { id: "b", order: 20 };
+    const linked = at(own, false);
+    const answer = (own: boolean | undefined) => (step: Step) => (step === linked.step ? own : true);
+    expect(settlePosition(list(own), answer(undefined), linked)).toBe(linked);
+    expect(settlePosition(list(own), answer(true), linked)).toEqual(at(own));
+    expect(settlePosition(list(own), answer(false), linked).step).toBe(b);
+  });
+
   test("an answer that comes later moves nobody", () => {
     const here = at(x);
     for (const answer of [undefined, false, true]) expect(settlePosition(list(x), says({ x: answer }), here)).toBe(here);

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useWorkspaceStore } from "@ton618/core";
+import { registerClientStateResetListener, useWorkspaceStore } from "@ton618/core";
 import { extendableList } from "../common/extendable-list";
 import type { SetupStep } from "./setup-progress";
 
@@ -39,20 +39,27 @@ export interface SetupItem {
 /** The items that other packages added to the card, with `setupItems.add({ … })`. */
 export const setupItems = extendableList<SetupItem>([]);
 
-/** The last answers, also for a card that is mounted later. They count for one person in one workspace. */
-const lastAnswers = new WeakMap<SetupItem, { scope: number; state: SetupItemState }>();
+/** The last answers, also for a card that is mounted later: for each item, one per person and workspace. */
+let lastAnswers = new WeakMap<SetupItem, Map<string, SetupItemState>>();
+registerClientStateResetListener((scope) => {
+  if (scope === "auth") lastAnswers = new WeakMap();
+});
+
+function keepAnswer(item: SetupItem, reader: string, state: SetupItemState): void {
+  const answers = lastAnswers.get(item) ?? new Map<string, SetupItemState>();
+  lastAnswers.set(item, answers.set(reader, state));
+}
 
 /** The added items that this person has. */
 export function useSetupItems(): readonly SetupStep[] {
   const [items] = React.useState(setupItems.all); // kept: each brings a hook
-  const scope = useWorkspaceStore((s) => s.scopeRevision);
+  const reader = useWorkspaceStore((s) => JSON.stringify([s.lastUserId, s.activeWorkspaceId]));
   const answers = items.map((item) => ({ item, state: item.useState() }));
   React.useEffect(() => {
-    for (const { item, state } of answers) if (state) lastAnswers.set(item, { scope, state });
+    for (const { item, state } of answers) if (state) keepAnswer(item, reader, state);
   });
   return answers.flatMap(({ item, state }): SetupStep[] => {
-    const last = lastAnswers.get(item);
-    const known = state ?? (last?.scope === scope ? last.state : undefined);
+    const known = state ?? lastAnswers.get(item)?.get(reader);
     if (!known?.offered) return [];
     const { id, order, required } = item;
     return [{ id, order, required, label: known.label ?? item.label, action: known.action ?? item.action, done: known.done }];

@@ -3,7 +3,10 @@ import type { ExtendableList, ListEntry } from "../common/extendable-list";
 /** What a step's `useShown` says: undefined while it isn't known yet. */
 export type StepAnswer<T> = (step: T) => boolean | undefined;
 
-/** Where the person is. A step they have seen (`entered`) stays until they leave it, whatever its `useShown` says later. */
+/**
+ * One visit to a step: each time the person comes to it, there is a new one. A step they have seen (`entered`) stays until
+ * they leave it, whatever its `useShown` says later.
+ */
 export interface StepPosition<T> {
   step: T;
   entered: boolean;
@@ -39,6 +42,9 @@ export function stepWithId<T extends ListEntry>(steps: ExtendableList<T>, id: st
 export function settlePosition<T extends ListEntry>(steps: ExtendableList<T>, answer: StepAnswer<T>, at: StepPosition<T>): StepPosition<T> {
   if (at.entered) return at;
   const { step } = at;
+  // An entry may stand in for another one with the same id: until that is known, neither of them is shown.
+  const named = steps.without((other) => answer(other) === false).find(step.id);
+  if (named && answer(named) === undefined) return at;
   const view = steps.without((other) => answer(other) !== true);
   const now = view.find(step.id) ?? view.all().find((other) => view.replacedBy(other.id).some(({ id }) => id === step.id));
   if (now) return { step: now, entered: true };

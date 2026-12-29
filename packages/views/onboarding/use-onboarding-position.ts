@@ -14,8 +14,11 @@ export function stepFromSearch(search: string): OnboardingStep | undefined {
   return stepWithId(onboardingSteps, own ? own[0] : raw);
 }
 
+/** One visit to a step; coming back to the step is another one. */
+export type OnboardingVisit = StepPosition<OnboardingStep>;
+
 export interface OnboardingPosition {
-  current: OnboardingStep;
+  visit: OnboardingVisit;
   /** Its place among the steps that count, from 1. */
   number: number;
   total: number;
@@ -23,8 +26,8 @@ export interface OnboardingPosition {
   pending: boolean;
   /** Read when it is called, so a callback that a step kept still finds the right neighbour. */
   neighbour: (from: OnboardingStep, by: 1 | -1) => OnboardingStep | undefined;
-  /** Whether the person is on this step now. */
-  isAt: (step: OnboardingStep) => boolean;
+  /** Whether this visit still lasts. */
+  isAt: (visit: OnboardingVisit) => boolean;
   goTo: (step: OnboardingStep) => void;
   goToNumber: (n: number) => void;
 }
@@ -36,12 +39,22 @@ export function useOnboardingPosition(): OnboardingPosition {
   for (const step of steps) answers.set(step, step.useShown ? step.useShown() : true);
   const answer = (step: OnboardingStep) => answers.get(step);
 
-  const [at, setAt] = React.useState<StepPosition<OnboardingStep>>(() => ({
+  const [at, setAt] = React.useState<OnboardingVisit>(() => ({
     step: stepFromSearch(search) ?? shownSteps(onboardingSteps, answer)[0]!,
     entered: false,
   }));
   const settled = settlePosition(onboardingSteps, answer, at);
   if (settled !== at) setAt(settled);
+
+  const latest = React.useRef({ answer, visit: settled });
+  latest.current = { answer, visit: settled };
+  // At once, not with the next render: a second call before it counts from here.
+  const enter = React.useCallback((visit: OnboardingVisit) => {
+    const { visit: now } = latest.current;
+    if (now.entered && now.step === visit.step) return; // there already
+    latest.current.visit = visit;
+    setAt(visit);
+  }, []);
 
   // Only `step` moves the person: a step that signs in elsewhere takes its own parameters off the address when it is back.
   const named = stepParam(search);
@@ -50,24 +63,19 @@ export function useOnboardingPosition(): OnboardingPosition {
     if (prevNamed.current === named) return;
     prevNamed.current = named;
     const step = stepFromSearch(search);
-    if (step) setAt({ step, entered: false });
-  }, [named, search]);
+    if (step) enter({ step, entered: false });
+  }, [named, search, enter]);
 
   const all = shownSteps(onboardingSteps, answer, settled.step);
-  const latest = React.useRef({ answer, step: settled.step });
-  latest.current = { answer, step: settled.step };
-  const goTo = React.useCallback((step: OnboardingStep) => {
-    latest.current.step = step; // a second call before the next render counts from here
-    setAt({ step, entered: true });
-  }, []);
+  const goTo = React.useCallback((step: OnboardingStep) => enter({ step, entered: true }), [enter]);
   const neighbour = React.useCallback(
     (from: OnboardingStep, by: 1 | -1) => stepAfter(onboardingSteps, latest.current.answer, from, by),
     [],
   );
-  const isAt = React.useCallback((step: OnboardingStep) => latest.current.step === step, []);
+  const isAt = React.useCallback((visit: OnboardingVisit) => latest.current.visit === visit, []);
 
   return {
-    current: settled.step,
+    visit: settled,
     number: all.indexOf(settled.step) + 1,
     total: all.length,
     pending: !settled.entered,

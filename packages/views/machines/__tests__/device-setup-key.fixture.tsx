@@ -12,6 +12,7 @@ import { Button } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { OnboardingDeviceStep } from "../../onboarding/onboarding-device-step";
 import { ONBOARDING_STEPS } from "../../onboarding/onboarding-model";
+import { useOnboardingReader } from "../../onboarding/onboarding-reader";
 import { OnboardingFooter } from "../../onboarding/onboarding-wizard-nav";
 import { useOnboardingWizard } from "../../onboarding/use-onboarding-wizard";
 import { MagpieGuideSheet } from "../../setup/magpie-guide";
@@ -41,7 +42,7 @@ function setMe(workspaceId: string) {
 }
 
 function OnboardingWizardFixture() {
-  const w = useOnboardingWizard();
+  const w = useOnboardingWizard(useOnboardingReader());
   return (
     <div data-slot="wizard-fixture">
       <OnboardingDeviceStep onAdded={() => w.setDeviceAdded(true)} />
