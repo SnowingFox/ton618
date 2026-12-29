@@ -19,20 +19,14 @@ import { chatRouteKindFromPathname, useOptionalNavigation } from "../navigation"
 import { TopBar } from "../shell/topbar";
 import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
-import { BrowserWorkspaceView } from "./browser-workspace";
 import { isCheckoutPreparing } from "./checkout-status-model";
 import { ButtonSendContext, useButtonSend } from "./button-send";
-import {
-  WorkspaceFileTabView,
-  WorkspaceFilesBrowser,
-} from "./file-workspace";
-import { GitDiffDrawer } from "./git-diff-drawer";
 import { ScrollTopFade } from "./scroll-top-fade";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { ThreadBottomDock } from "./thread-bottom-dock";
 import { ThreadImages, driveCaptainId } from "./thread-images";
 import { ThreadContexts } from "./thread-contexts";
-import { ThreadWorkspaceTabBar } from "./thread-workspace-tab-bar";
+import { ThreadTitle } from "./thread-title";
 import { TranscriptList } from "./transcript-list";
 import { ChatTranscriptSkeleton } from "./chat-transcript-skeleton";
 import { conversationView, type ChatRouteKind } from "./thread-layout-shape";
@@ -47,7 +41,6 @@ import { useThreadLayout } from "./use-thread-layout";
 import { useThreadSend } from "./use-thread-send";
 import { useThreadSteerQueue } from "./use-thread-steer-queue";
 import { useThreadWorkspaceActions } from "./use-thread-workspace-actions";
-import { useThreadWorkspaceStore } from "./workspace-tabs";
 
 export interface ThreadPageProps {
   /** True when mounted at `/captains/:threadId`, `/workstreams/:threadId`, or legacy `/bots/:threadId` so bot panel defaults apply immediately while loading. */
@@ -121,7 +114,6 @@ function ThreadPageContent({
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
   const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
-  const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
 
   const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
@@ -141,7 +133,6 @@ function ThreadPageContent({
     activitySummary: d.activitySummary,
     crew: d.crew,
     diffStats: d.diffStats,
-    setActiveWorkspaceTab,
   });
 
   const send = useThreadSend({
@@ -180,9 +171,7 @@ function ThreadPageContent({
     filesCwd: d.filesCwd,
     panelDefaults: d.panelDefaults,
     attachments,
-    subagentPanelActive: Boolean(docks.subagentPanel),
     openWorkspacePanel: docks.openWorkspacePanel,
-    closeRightPanel: docks.closeRightPanel,
   });
 
   const threadTopBarActions = (
@@ -197,9 +186,8 @@ function ThreadPageContent({
       subagentUsage={d.subagentUsage}
       diffStats={d.diffStats}
       isStreaming={d.isStreaming}
-      fileTreeOpen={ws.showingFilesTab || ws.showingFileTab}
       hasWorkspaceFiles={Boolean(d.thread?.targetId) && !hasNoFolder(d.folder)}
-      onToggleFileTree={ws.handleToggleFileTree}
+      onOpenFiles={ws.handleOpenFiles}
       workspacePanelOpen={docks.effectiveWorkspacePanelOpen}
       workspacePanelAttention={docks.workspacePanelAttention}
       onToggleWorkspacePanel={docks.handleToggleWorkspacePanel}
@@ -227,97 +215,24 @@ function ThreadPageContent({
           className="relative flex min-h-0 flex-1 overflow-hidden"
         >
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-            {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
-            <TopBar bordered={!ws.isThreadTabActive} actions={threadTopBarActions}>
-              <ThreadWorkspaceTabBar
+            <TopBar bordered={false} actions={threadTopBarActions}>
+              <ThreadTitle
                 threadId={threadId}
                 thread={d.thread}
                 isBot={d.isBot}
                 isLoading={isLoading}
                 readOnly={d.readOnly}
                 statusMeta={d.statusMeta}
-                hasFolder={!hasNoFolder(d.folder)}
-                diffStats={d.diffStats}
                 editingTitle={ws.editingTitle}
                 titleInput={ws.titleInput}
                 onTitleInputChange={ws.setTitleInput}
                 onStartTitleEdit={ws.startTitleEdit}
                 onCommitTitleEdit={ws.commitTitleEdit}
                 onCancelTitleEdit={() => ws.setEditingTitle(false)}
-                workspace={ws.workspace}
-                activeWorkspaceTab={ws.activeWorkspaceTab}
-                hasSecondaryTabs={ws.hasSecondaryTabs}
-                isThreadTabActive={ws.isThreadTabActive}
-                showingFilesTab={ws.showingFilesTab}
-                showingChangesTab={ws.showingChangesTab}
-                browserTabs={ws.browserTabs}
-                canOpenBrowser={ws.canOpenBrowser}
-                onSelectTab={(tab) => {
-                  if (threadId) ws.setActiveWorkspaceTab(threadId, tab);
-                }}
-                onCloseTab={(tab) => {
-                  if (threadId) ws.closeWorkspaceTab(threadId, tab);
-                }}
-                onOpenFilesTab={(opts) => {
-                  if (threadId) ws.openFilesTab(threadId, opts);
-                }}
-                onOpenBrowserTab={ws.handleOpenBrowserTab}
-                onCloseBrowserTab={ws.handleCloseBrowserTab}
               />
             </TopBar>
 
-            {/* Main Content: Files tab | Opened File tab | Changes tab | Thread conversation */}
             <div className="relative flex min-h-0 flex-1 overflow-hidden">
-              {ws.showingBrowserTab &&
-              threadId &&
-              ws.activeWorkspaceTab.kind === "browser" ? (
-                <BrowserWorkspaceView
-                  key={ws.activeWorkspaceTab.tabId}
-                  threadId={threadId}
-                  tabId={ws.activeWorkspaceTab.tabId}
-                  workspace={ws.browserWorkspace}
-                />
-              ) : ws.showingChangesTab && threadId ? (
-                <GitDiffDrawer
-                  targetId={d.thread?.targetId}
-                  folder={d.folder}
-                  focusedFile={ws.focusedDiffFile}
-                  onSelectFile={ws.setFocusedDiffFile}
-                  onClose={() => ws.closeWorkspaceTab(threadId, { kind: "changes" })}
-                  expanded
-                  onToggleExpanded={() => {
-                    getWorkspacePanelStore().openTab(
-                      threadId,
-                      "changes",
-                      d.panelDefaults,
-                    );
-                    docks.openWorkspacePanel();
-                    ws.setActiveWorkspaceTab(threadId, { kind: "thread" });
-                  }}
-                  presentation={threadLayout.mode}
-                />
-              ) : ws.showingFilesTab && threadId ? (
-                <WorkspaceFilesBrowser
-                  targetId={d.thread?.targetId}
-                  folder={d.filesFolder}
-                  focusFilterNonce={ws.workspace.focusFilesFilterNonce}
-                  initialDir={ws.filesInitialDir}
-                  initialDirNonce={ws.filesInitialDirNonce}
-                  onOpenFileTab={(path) => ws.openFileTab(threadId, path)}
-                  onReferenceInChat={ws.handleReferenceInChat}
-                />
-              ) : ws.showingFileTab &&
-                threadId &&
-                ws.activeWorkspaceTab.kind === "file" ? (
-                <WorkspaceFileTabView
-                  targetId={d.thread?.targetId}
-                  folder={d.filesFolder}
-                  filePath={ws.activeWorkspaceTab.path}
-                  onOpenFileTab={(path) => ws.openFileTab(threadId, path)}
-                  onReferenceInChat={ws.handleReferenceInChat}
-                />
-              ) : (
-                <>
                   {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
                   <div
                     data-slot="conversation-column"
@@ -409,8 +324,8 @@ function ThreadPageContent({
                       }
                       rateLimitMessage={stream?.rateLimit?.message}
                       diffStats={d.diffStats}
-                      showingChangesTab={ws.showingChangesTab}
-                      onToggleDiff={ws.handleToggleDiff}
+                      showingChangesTab={docks.showingChanges}
+                      onToggleDiff={docks.toggleChanges}
                       showPillStrip={docks.showPillStrip}
                       showOtherPills={docks.showOtherPills}
                       activitySummary={d.activitySummary}
@@ -497,8 +412,6 @@ function ThreadPageContent({
                       subagentUsage={d.subagentUsage}
                     />
                   </div>
-                </>
-              )}
             </div>
           </div>
 
@@ -520,8 +433,8 @@ function ThreadPageContent({
               pendingNeedsYou={docks.pendingNeedsYou}
               browserAvailable={ws.canOpenBrowser}
               onOpenBrowser={ws.handleOpenBrowserTab}
-              onOpenWorkspaceFile={(p) => ws.openFileTab(threadId, p)}
-              onOpenWorkspaceChanges={() => ws.handleOpenDiff()}
+              browser={ws.panelBrowser}
+              onReferenceInChat={ws.handleReferenceInChat}
               isCloud={d.onCloud}
               onNavigateThread={(id) => openThread({ id })}
               onOpenEditBotDialog={

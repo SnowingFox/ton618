@@ -20,7 +20,8 @@ const WORK = { source: "s-mac", deviceId: "tgt-n-mac", deviceName: "Studio Mac",
 const MAC = { id: "tgt-n-mac", nodeId: "n-mac", kind: "local", status: "online", name: "Studio Mac", defaultCwd: "/home/mac", isDefault: true };
 // An SSH host has no live state, only what the last check found.
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
-const BOX = { lastProbedAt: ago(1), id: "box", nodeId: "ssh-box", kind: "ssh", status: "offline", name: "Build box", defaultCwd: "/home/box" };
+// Read anew for each answer: a check older than three minutes is asked for again, and this file takes about two (TON-624).
+const BOX = { get lastProbedAt() { return ago(1); }, id: "box", nodeId: "ssh-box", kind: "ssh", status: "offline", name: "Build box", defaultCwd: "/home/box" };
 const MINI = { id: "tgt-mini", nodeId: "mini", kind: "local", status: "offline", name: "Mac mini", defaultCwd: "/home/mini" };
 const DETAILS = ["From Studio Mac", "feature · 1 unpushed commit · 3 changed files", "Stays there", "Ignored files, 1 secret file"];
 const PLACES = ["home", "palette", "workstream"];

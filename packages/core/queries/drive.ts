@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import {
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryKey,
@@ -57,6 +58,22 @@ export function useDriveEntries(
     queryKey: queryKeys.drive.entries(id, params),
     queryFn: ({ signal }) => api.listDriveEntries(id, params, signal),
     enabled: Boolean(id) && (options?.enabled ?? true),
+  });
+}
+
+/** Most entries the server sends for one folder or one search (`MaxDriveListEntries`). */
+export const DRIVE_LIST_MAX = 1000;
+
+/** The folders of a Drive that are open in a tree, each read on its own ("" is the top). */
+export function useDriveFolders(captainId: string | null | undefined, paths: readonly string[], options?: { enabled?: boolean }) {
+  const api = useApi();
+  const id = captainId?.trim() ?? "";
+  return useQueries({
+    queries: paths.map((path) => ({
+      queryKey: queryKeys.drive.entries(id, { path }),
+      queryFn: ({ signal }: { signal: AbortSignal }) => api.listDriveEntries(id, { path }, signal),
+      enabled: Boolean(id) && (options?.enabled ?? true),
+    })),
   });
 }
 

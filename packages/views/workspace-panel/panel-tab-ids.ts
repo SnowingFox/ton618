@@ -1,3 +1,5 @@
+import { isDocumentTabId } from "./document-tab-ids";
+
 /** An issue opened as its own closable tab: `issue:<id or code>`. */
 export type IssueTabId = `issue:${string}`;
 
@@ -39,6 +41,8 @@ export function parseDesktopTabId(tab: string): string | null {
  * keeps the mounted subtree alive across sandbox id resolution (TON-294).
  */
 export function workspacePanelTabBodyKey(tab: string): string {
+  // Documents share one body: the tree beside them stays as it is when the next file opens.
+  if (isDocumentTabId(tab)) return "document";
   return isDesktopTabId(tab) ? "desktop" : tab;
 }
 

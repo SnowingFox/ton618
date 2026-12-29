@@ -8,11 +8,6 @@ export type DriveFileCategory =
   | "text"
   | "binary";
 
-export interface DriveBreadcrumb {
-  label: string;
-  path: string;
-}
-
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
 const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
 const TEXT_EXTS = new Set([
@@ -94,12 +89,6 @@ export function classifyDriveEntry(
   return "binary";
 }
 
-export function driveExtensionBadge(nameOrPath: string): string {
-  const ext = driveFileExt(nameOrPath);
-  if (!ext) return "FILE";
-  return ext.slice(0, 5).toUpperCase();
-}
-
 export function driveCodeLanguage(nameOrPath: string): string {
   const ext = driveFileExt(nameOrPath);
   switch (ext) {
@@ -168,26 +157,6 @@ export function formatDriveFooterSummary(usedBytes: number, quotaBytes: number):
   return `${used} used · ${formatDriveBytes(quotaBytes)} limit`;
 }
 
-/** Separate folders from files while preserving order (folders render as compact rows above the file grid). */
-export function partitionDriveEntries(
-  entries: readonly DriveEntry[],
-): { folders: DriveEntry[]; files: DriveEntry[] } {
-  const folders: DriveEntry[] = [];
-  const files: DriveEntry[] = [];
-  for (const entry of entries) {
-    if (entry.kind === "folder") folders.push(entry);
-    else files.push(entry);
-  }
-  return { folders, files };
-}
-
-/** Compact item-count label for a Drive folder row ("0 items", "1 item", "3 items"). */
-export function formatDriveFolderCount(count?: number): string {
-  if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return "";
-  const n = Math.floor(count);
-  return `${n} ${n === 1 ? "item" : "items"}`;
-}
-
 /** Top-level folder where owner chat pastes/uploads land (`owner/YYYY-MM-DD/<name>`, TON-239). */
 export const OWNER_UPLOADS_DIR = "owner";
 export const OWNER_UPLOADS_LABEL = "Owner uploads";
@@ -197,12 +166,6 @@ export function isOwnerUploadsEntry(
   entry: Pick<DriveEntry, "kind" | "path">,
 ): boolean {
   return entry.kind === "folder" && entry.path === OWNER_UPLOADS_DIR;
-}
-
-export function isVirtualOwnerUploadsEntry(
-  entry: Pick<DriveEntry, "id">,
-): boolean {
-  return entry.id === VIRTUAL_OWNER_UPLOADS_ID;
 }
 
 export function driveEntryDisplayName(
@@ -246,21 +209,6 @@ export function withOwnerUploadsFolder(
     updatedAt: "",
   };
   return [placeholder, ...entries];
-}
-
-export function buildDriveBreadcrumbs(dirPath: string): DriveBreadcrumb[] {
-  const crumbs: DriveBreadcrumb[] = [{ label: "Drive", path: "" }];
-  const clean = dirPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (!clean) return crumbs;
-  const parts = clean.split("/").filter(Boolean);
-  let acc = "";
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i]!;
-    acc = acc ? `${acc}/${part}` : part;
-    const label = i === 0 && part === OWNER_UPLOADS_DIR ? OWNER_UPLOADS_LABEL : part;
-    crumbs.push({ label, path: acc });
-  }
-  return crumbs;
 }
 
 export function driveParentPath(filePath: string): string {

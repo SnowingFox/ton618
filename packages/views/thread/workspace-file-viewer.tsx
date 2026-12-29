@@ -1,33 +1,24 @@
 import * as React from "react";
-import {
-  ArrowUpRight,
-  Check,
-  Copy,
-  MessageSquarePlus,
-  PanelRight,
-  RefreshCw,
-  Search,
-  WrapText,
-  X,
-} from "lucide-react";
+import { Check, Code, Copy, Eye, FileDiff, MessageSquarePlus, MoreHorizontal, RefreshCw, Search, WrapText, X } from "lucide-react";
 import { useTargetFile, useTargetGit, type ThreadFolder } from "@ton618/core";
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
   Pressable,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  cn,
   copyText,
   toast,
   type LineHighlightRange,
 } from "@ton618/ui";
-import { detectCodeLanguage, formatFileSize } from "../projects/project-ui";
+import { DocumentAction, DocumentHeader } from "../files/document-header";
+import { detectCodeLanguage } from "../projects/project-ui";
 import { FileViewerCanvas } from "./workspace-file-preview";
 import {
   canQueryTargetFiles,
-  fileIconForName,
   gitStatusMeta,
   refreshInFolder,
   useWorkspaceMachine,
@@ -36,15 +27,17 @@ import {
   isMissingPathError,
   resolveWorkspaceFilesState,
 } from "./workspace-files-state";
-import { extractFileLineChanges } from "./workspace-tabs";
+import { extractFileLineChanges } from "./file-line-changes";
 
 export interface FileViewerColumnProps {
   targetId?: string;
   folder: ThreadFolder;
   filePath: string;
-  treeRailOpen: boolean;
-  onToggleTreeRail: () => void;
-  onOpenInTab?: () => void;
+  /** The name of the folder, first in the trail. */
+  rootName: string;
+  /** Shows a folder in the tree ("" is the top). */
+  onFolder?: (folder: string) => void;
+  onOpenChanges?: () => void;
   onReferenceInChat?: (reference: string) => void;
 }
 
@@ -52,9 +45,9 @@ export function FileViewerColumn({
   targetId,
   folder,
   filePath,
-  treeRailOpen,
-  onToggleTreeRail,
-  onOpenInTab,
+  rootName,
+  onFolder,
+  onOpenChanges,
   onReferenceInChat,
 }: FileViewerColumnProps): React.JSX.Element {
   const [wrap, setWrap] = React.useState(false);
@@ -64,7 +57,6 @@ export function FileViewerColumn({
   const [activeMatchIndex, setActiveMatchIndex] = React.useState(0);
   const [highlightRange, setHighlightRange] =
     React.useState<LineHighlightRange | null>(null);
-  const [copiedPath, setCopiedPath] = React.useState(false);
   const [copiedContent, setCopiedContent] = React.useState(false);
   const findInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -201,12 +193,16 @@ export function FileViewerColumn({
       : `L${highlightRange.start}–L${highlightRange.end}`
     : null;
 
+  const toggleFind = () => {
+    setFindOpen(!findOpen);
+    if (findOpen) setFindQuery("");
+    else window.requestAnimationFrame(() => findInputRef.current?.focus());
+  };
+
   const handleCopyPath = async () => {
     const ref = rangeLabel ? `${filePath}:${rangeLabel}` : filePath;
     if (await copyText(ref)) {
-      setCopiedPath(true);
       toast.success(`Copied ${ref}`);
-      window.setTimeout(() => setCopiedPath(false), 1400);
     }
   };
 
@@ -226,238 +222,27 @@ export function FileViewerColumn({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Quiet file header bar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {fileIconForName(filePath.split("/").pop() ?? filePath)}
-          <span
-            title={filePath}
-            className="truncate font-mono text-[12px] text-foreground"
-          >
-            {filePath}
+      <DocumentHeader root={rootName} path={filePath} onFolder={onFolder}>
+        {highlightRange && (
+          <span className="mr-1 inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-secondary pl-2 text-[11.5px] text-muted-foreground-1 tabular-nums">
+            {rangeLabel}
+            {onReferenceInChat && <Button variant="ghost" size="xs" className="h-5 px-1.5" onClick={() => onReferenceInChat(`@${filePath}:${rangeLabel?.replace("–", "-")}`)}><MessageSquarePlus /> Ask</Button>}
+            <Button variant="ghost" size="icon-xs" className="size-5" aria-label="Clear line highlight" onClick={() => setHighlightRange(null)}><X className="size-3" /></Button>
           </span>
-
-          {statusMeta && (
-            <span
-              title={statusMeta.label}
-              className={cn(
-                "shrink-0 rounded border-[0.5px] border-border-1 bg-card px-1 font-mono text-[10px] font-medium",
-                statusMeta.textClass,
-              )}
-            >
-              {statusMeta.letter}
-            </span>
-          )}
-
-          {fileData && !fileData.binary && (
-            <span className="hidden shrink-0 text-[11px] text-muted-foreground-3 tabular-nums sm:inline">
-              · {lines.length} lines · {formatFileSize(fileData.size)}
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {/* Active highlighted line range actions */}
-          {highlightRange && (
-            <div className="mr-1 inline-flex h-6 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-1.5 text-[11px] text-foreground shadow-plate">
-              <span className="font-mono text-muted-foreground-1">
-                {rangeLabel}
-              </span>
-              {onReferenceInChat && (
-                <Pressable
-                  type="button"
-                  onClick={() =>
-                    onReferenceInChat(
-                      `@${filePath}:${rangeLabel?.replace("–", "-")}`,
-                    )
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary focus-visible:ring-0"
-                >
-                  <MessageSquarePlus className="size-3" />
-                  <span>Ask</span>
-                </Pressable>
-              )}
-              <Pressable
-                type="button"
-                onClick={() => setHighlightRange(null)}
-                aria-label="Clear line highlight"
-                className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground focus-visible:ring-0"
-              >
-                <X className="size-2.5" />
-              </Pressable>
-            </div>
-          )}
-
-          {/* In-file search toggle */}
-          {isShowingSource && fileData && !fileData.binary && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => {
-                      setFindOpen((v) => {
-                        const next = !v;
-                        if (next) {
-                          window.requestAnimationFrame(() =>
-                            findInputRef.current?.focus(),
-                          );
-                        } else {
-                          setFindQuery("");
-                        }
-                        return next;
-                      });
-                    }}
-                    aria-pressed={findOpen}
-                    aria-label="Find in file"
-                    className={findOpen ? "bg-secondary text-foreground" : undefined}
-                  />
-                }
-              >
-                <Search className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Find in file (⌘F)</TooltipContent>
-            </Tooltip>
-          )}
-
-          {isPreviewable && fileData && !fileData.binary && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              data-slot="file-preview-toggle"
-              onClick={() => setShowSource((v) => !v)}
-            >
-              {showSource ? "Preview" : "Source"}
-            </Button>
-          )}
-
-          {isShowingSource && fileData && !fileData.binary && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setWrap((w) => !w)}
-                    aria-pressed={wrap}
-                    aria-label="Toggle word wrap"
-                    className={wrap ? "bg-secondary text-foreground" : undefined}
-                  />
-                }
-              >
-                <WrapText className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {wrap ? "Disable wrap" : "Wrap lines"}
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={handleCopyPath}
-                  aria-label="Copy path"
-                />
-              }
-            >
-              {copiedPath ? (
-                <Check className="size-3.5 text-success" />
-              ) : (
-                <Copy className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {rangeLabel ? `Copy path (${rangeLabel})` : "Copy relative path"}
-            </TooltipContent>
-          </Tooltip>
-
-          {fileData && !fileData.binary && fileData.content && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={handleCopySelectionOrFile}
-            >
-              {copiedContent
-                ? "Copied"
-                : highlightRange
-                  ? "Copy lines"
-                  : "Copy"}
-            </Button>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={refreshFile}
-                  aria-label="Reload file"
-                />
-              }
-            >
-              <RefreshCw
-                className={cn(
-                  "size-3.5",
-                  fileQuery.isFetching && "animate-spin",
-                )}
-              />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Reload file</TooltipContent>
-          </Tooltip>
-
-          {onOpenInTab && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={onOpenInTab}
-                    aria-label="Open in tab"
-                  />
-                }
-              >
-                <ArrowUpRight className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Open in tab</TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={onToggleTreeRail}
-                  aria-pressed={treeRailOpen}
-                  aria-label="Toggle file tree sidebar"
-                  className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
-                />
-              }
-            >
-              <PanelRight className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {treeRailOpen ? "Hide file tree" : "Show file tree"}
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+        )}
+        {gitStatus && onOpenChanges && <DocumentAction label={`Show changes (${statusMeta?.label ?? gitStatus})`} icon={FileDiff} onClick={onOpenChanges} />}
+        {isPreviewable && fileData && !fileData.binary && <DocumentAction data-slot="file-preview-toggle" label={showSource ? "Preview" : "Source"} icon={showSource ? Eye : Code} onClick={() => setShowSource((v) => !v)} />}
+        {isShowingSource && fileData && !fileData.binary && <DocumentAction label="Find in file" icon={Search} active={findOpen} onClick={toggleFind} />}
+        {fileData && !fileData.binary && fileData.content && <DocumentAction label={highlightRange ? "Copy lines" : "Copy content"} icon={copiedContent ? Check : Copy} onClick={() => void handleCopySelectionOrFile()} />}
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<DocumentAction label="More file actions" icon={MoreHorizontal} />} />
+          <DropdownMenuContent align="end" className="w-44">
+            {isShowingSource && <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={setWrap}><WrapText /> Wrap lines</DropdownMenuCheckboxItem>}
+            <DropdownMenuItem onClick={() => void handleCopyPath()}><Copy /> Copy path</DropdownMenuItem>
+            <DropdownMenuItem onClick={refreshFile}><RefreshCw /> Reload</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </DocumentHeader>
 
       {/* Inline find bar */}
       {findOpen && isShowingSource && (

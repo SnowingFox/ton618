@@ -26,9 +26,8 @@ export interface ThreadTopBarActionsProps {
   subagentUsage?: readonly SubagentUsageItem[];
   diffStats: DiffChangeStats;
   isStreaming: boolean;
-  fileTreeOpen?: boolean;
   hasWorkspaceFiles?: boolean;
-  onToggleFileTree?: () => void;
+  onOpenFiles?: () => void;
   workspacePanelOpen?: boolean;
   workspacePanelAttention?: boolean;
   onToggleWorkspacePanel?: () => void;
@@ -58,7 +57,7 @@ export function ThreadTopBarActions({
   diffStats,
   isStreaming,
   hasWorkspaceFiles,
-  onToggleFileTree,
+  onOpenFiles,
   workspacePanelOpen = false,
   workspacePanelAttention = false,
   onToggleWorkspacePanel,
@@ -93,7 +92,7 @@ export function ThreadTopBarActions({
           key={thread.id}
           thread={thread}
           isStreaming={isStreaming}
-          tools={{ project, diffStats, hasWorkspaceFiles, onToggleFileTree, onRename, onPromoteToCaptain, onCompact, onOpenChanges, onDelete }}
+          tools={{ project, diffStats, hasWorkspaceFiles, onOpenFiles, onRename, onPromoteToCaptain, onCompact, onOpenChanges, onDelete }}
           shareOpen={shareOpen}
         />
       )}

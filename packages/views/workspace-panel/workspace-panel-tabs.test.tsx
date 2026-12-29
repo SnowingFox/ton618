@@ -149,11 +149,10 @@ describe("WorkspacePanel tab strip accessibility", () => {
     const connectorOrder = [...connectorStrip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(connectorOrder).toContain("integrations");
     expect(tabChunk(connectorStrip, "integrations")).toContain('aria-label="Close Integrations tab"');
-    // The strip scrolls sideways with the edge fade on narrow widths, never collapses Integrations
-    // to icon-only, and renders consistent icon + truncated title anatomy on every tab.
+    // The strip scrolls sideways with an edge fade, never collapses a tab to its icon, and every tab
+    // is an icon and a name.
     expect(strip).toContain("scroll-fade-x");
     expect(strip).toContain("overflow-x-auto");
-    expect(strip).toContain("@max-[440px]/wtabs:px-1.5");
     expect(strip).toContain('data-slot="wtab-label"');
     expect(strip).not.toContain('data-compact="true"');
     expect(strip).not.toContain("sr-only");
@@ -243,6 +242,11 @@ describe("WorkspacePanel tab strip accessibility", () => {
       "shell:sbx_1",
       "desktop:sbx_1",
       "preview:prev-1",
+      "file:src/index.ts",
+      "diff:src/index.ts",
+      "drive:reports/latency.md",
+      "home:SOUL.md",
+      "browser:t1",
     ];
     const strip = tablist(
       renderTabBar({
