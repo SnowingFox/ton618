@@ -186,6 +186,9 @@ export {
   SettingsCard,
   CARD_CLASS,
   SettingsRow,
+  SettingsLookProvider,
+  useSettingsLook,
+  type SettingsLook,
   type SettingsSectionProps,
   type SettingsRowProps,
 } from "./settings-card"

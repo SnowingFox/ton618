@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Copy, KeyRound, Plus } from "lucide-react";
 import {
   useApiKeys,
   useCreateApiKey,
@@ -39,9 +39,10 @@ import {
   gatewayCurlSnippet,
   normalizeScopes,
 } from "./api-keys-model";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
-export function ApiKeysSettings(): React.JSX.Element {
+/** Settings → API. */
+export function ApiSettings(): React.JSX.Element {
   const platform = usePlatform();
   const keysQuery = useApiKeys();
   // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official API section.
@@ -54,23 +55,15 @@ export function ApiKeysSettings(): React.JSX.Element {
   const serverUrl = resolveServerUrl(platform.apiBaseUrl);
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="API keys"
-        description={
-          officialOff
-            ? "Keys for scripts, CI and other tools: the Ton618 API. A key is shown once, when you create it."
-            : "Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
-        }
-        actions={
-          <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus />
-            <span>Create key</span>
-          </Button>
-        }
-      />
-
-      <SettingsSection title="Your API keys">
+    <SettingsPage
+      title="API"
+      actions={
+        <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+          <Plus />
+          <span>Create key</span>
+        </Button>
+      }
+    >
         <SettingsCard>
           {keysQuery.isLoading ? (
             Array.from({ length: skeletons }, (_, i) => <ApiKeyRowSkeleton key={i} />)
@@ -79,23 +72,15 @@ export function ApiKeysSettings(): React.JSX.Element {
               {keysQuery.error?.message ?? "Couldn't load API keys."}
             </div>
           ) : keys.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-              <KeyRound className="size-6 text-muted-foreground-3" />
-              <p className="text-caption text-muted-foreground-2">No API keys yet.</p>
-              <Button size="xs" variant="outline" onClick={() => setCreateOpen(true)}>
-                Create key
-              </Button>
-            </div>
+            <p className="flex min-h-16 items-center px-4 py-3 text-label text-muted-foreground-2">No keys yet</p>
           ) : (
             keys.map((key) => <ApiKeyRow key={key.id} apiKey={key} />)
           )}
         </SettingsCard>
-      </SettingsSection>
 
       {!officialOff && (
         <SettingsSection
-          title="Official API"
-          description="Call models through Ton618 with a key that has the gateway scope. Usage is metered to this workspace."
+          title="Models API"
         >
           <SettingsCard>
             <div className="flex flex-col gap-3 px-4 py-3">
@@ -105,10 +90,6 @@ export function ApiKeysSettings(): React.JSX.Element {
                   <CopyField key={entry.label} label={entry.label} value={entry.url} />
                 ))}
               </div>
-              <p className="text-micro text-muted-foreground-2">
-                Point an Anthropic or OpenAI SDK at these base URLs and pass the key
-                as the API key.
-              </p>
             </div>
           </SettingsCard>
         </SettingsSection>
@@ -123,7 +104,7 @@ export function ApiKeysSettings(): React.JSX.Element {
         }}
       />
       <SecretOnceDialog created={created} onClose={() => setCreated(null)} />
-    </div>
+    </SettingsPage>
   );
 }
 
@@ -133,7 +114,7 @@ function ApiKeyRow({ apiKey }: { apiKey: ApiKey }): React.JSX.Element {
   const expired = apiKey.expiresAt ? Date.parse(apiKey.expiresAt) <= Date.now() : false;
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
+    <div className="flex min-h-16 items-center gap-3 px-4 py-3">
       <KeyRound className="size-4 shrink-0 text-muted-foreground-2" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -145,12 +126,10 @@ function ApiKeyRow({ apiKey }: { apiKey: ApiKey }): React.JSX.Element {
             <span className="shrink-0 text-micro text-destructive">Expired</span>
           )}
         </div>
-        <div className="truncate text-micro text-muted-foreground-2">
+        <div className="truncate text-label text-muted-foreground-2">
           {formatScopes(apiKey.scopes)}
           {" · "}
           {apiKey.lastUsedAt ? `Used ${formatRelativeTimeAgo(apiKey.lastUsedAt)}` : "Never used"}
-          {" · "}
-          Created {formatRelativeTimeAgo(apiKey.createdAt)}
           {apiKey.expiresAt && !expired
             ? ` · Expires ${new Date(apiKey.expiresAt).toLocaleDateString()}`
             : ""}
@@ -158,12 +137,12 @@ function ApiKeyRow({ apiKey }: { apiKey: ApiKey }): React.JSX.Element {
       </div>
       <Button
         type="button"
-        size="xs"
+        size="sm"
         variant="destructiveGhost"
+        className="-mr-1.5"
         onClick={() => setConfirmOpen(true)}
       >
-        <Trash2 className="size-3" />
-        <span>Revoke</span>
+        Revoke
       </Button>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -205,7 +184,7 @@ function ApiKeyRow({ apiKey }: { apiKey: ApiKey }): React.JSX.Element {
 
 function ApiKeyRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-center gap-3 px-4 py-3" aria-hidden="true">
+    <div className="flex min-h-16 items-center gap-3 px-4 py-3" aria-hidden="true">
       <Skeleton className="size-4 shrink-0 rounded-[3px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -214,11 +193,11 @@ function ApiKeyRowSkeleton(): React.JSX.Element {
           <Skeleton className="h-[18.5px] w-24 rounded" />
         </div>
         <div className="flex items-center">
-          <LineStrut className="text-micro" />
-          <Skeleton className="h-3 w-64 rounded-[3px]" />
+          <LineStrut className="text-label" />
+          <Skeleton className="h-3 w-48 rounded-[3px]" />
         </div>
       </div>
-      <Skeleton className="h-[var(--button-height-xs)] w-[72px] rounded-md" />
+      <Skeleton className="h-7 w-14 rounded-md" />
     </div>
   );
 }

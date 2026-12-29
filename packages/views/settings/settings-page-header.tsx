@@ -1,9 +1,10 @@
 import type * as React from "react";
+import { cn, useSettingsLook } from "@ton618/ui";
 
 /**
- * Shared, restrained header for every settings pane (TON-171). The pane's top bar carries the
- * breadcrumb, so this is a quiet heading: 16px medium title, a muted caption, and small
- * ghost/outline actions on the right with a 6px gap.
+ * The title of a page. In Settings (TON-622) it is the page's only header: 22px, with the page's
+ * actions on the right and no sentence below. In Admin and in panels a top bar carries the
+ * breadcrumb, so there it is a quiet 16px heading with a muted caption (TON-171).
  */
 export function SettingsPageHeader({
   title,
@@ -14,10 +15,19 @@ export function SettingsPageHeader({
   description?: React.ReactNode;
   actions?: React.ReactNode;
 }): React.JSX.Element {
+  const page = useSettingsLook() === "page";
+  const Title = page ? "h1" : "h2";
   return (
-    <div data-slot="settings-page-header" className="flex flex-wrap items-start justify-between gap-3">
+    <div
+      data-slot="settings-page-header"
+      className={cn("flex flex-wrap justify-between gap-3", page ? "min-h-7 items-center" : "items-start")}
+    >
       <div className="flex min-w-0 flex-col gap-1">
-        <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">{title}</h2>
+        <Title
+          className={cn("font-medium text-foreground", page ? "text-[22px]/7 tracking-[-0.015em]" : "text-title-sm tracking-[-0.01em]")}
+        >
+          {title}
+        </Title>
         {description && (
           <p className="text-caption text-muted-foreground-2">{description}</p>
         )}

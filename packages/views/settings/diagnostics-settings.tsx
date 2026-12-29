@@ -21,7 +21,7 @@ import {
 } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
 import { StorageStatusIndicator } from "../common/storage-status";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
 
 export function DiagnosticsSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -55,11 +55,9 @@ export function DiagnosticsSettings(): React.JSX.Element {
   const storage = resolveStorageDisplay(adminStorageQuery.data, health?.storage);
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title="Diagnostics"
-        description="Control-plane connectivity, WebSocket health, storage provider, and desktop daemon status."
-        actions={
+    <SettingsPage
+      title="Diagnostics"
+      actions={
           <Button
             type="button"
             variant="ghost"
@@ -82,20 +80,15 @@ export function DiagnosticsSettings(): React.JSX.Element {
             }}
           >
             <RefreshCw className={cn(healthQuery.isFetching && "motion-safe:animate-spin")} />
-            <span>Recheck</span>
+            <span>Check</span>
           </Button>
         }
-      />
+    >
 
-      <SettingsSection title="Server & Transport">
         <SettingsCard>
           <SettingsRow
-            title="Control Plane API"
-            description={
-              <span className="font-mono text-micro">
-                {platform.apiBaseUrl || "(same-origin)"}
-              </span>
-            }
+            title="Server"
+            description={platform.apiBaseUrl || undefined}
             control={
               <Badge
                 variant="secondary"
@@ -105,26 +98,17 @@ export function DiagnosticsSettings(): React.JSX.Element {
                     : "bg-destructive-soft text-destructive"
                 }
               >
-                {health?.ok ? `Healthy (${health.version || "v0.1"})` : "Unreachable"}
+                {health?.ok ? `Healthy, ${health.version || "v0.1"}` : "Unreachable"}
               </Badge>
             }
           />
 
           <SettingsRow
-            title="Workspace Event Stream"
-            description={
-              <span className="font-mono text-micro">
-                {platform.wsBaseUrl || "(same-origin WebSocket)"}
-              </span>
-            }
+            title="Live updates"
             control={
               <Badge
                 variant="secondary"
-                className={
-                  wsStatus === "connected"
-                    ? "bg-success/15 text-success"
-                    : "bg-warning-subtle text-warning-fg"
-                }
+                className={cn("capitalize", wsStatus === "connected" ? "bg-success/15 text-success" : "bg-warning-subtle text-warning-fg")}
               >
                 {wsStatus}
               </Badge>
@@ -132,7 +116,7 @@ export function DiagnosticsSettings(): React.JSX.Element {
           />
 
           <SettingsRow
-            title="Object Storage"
+            title="Storage"
             description={
               storageLoading ? (
                 <Skeleton className="h-3.5 w-44" />
@@ -182,8 +166,8 @@ export function DiagnosticsSettings(): React.JSX.Element {
           />
 
           <SettingsRow
-            title="Runtime Host"
-            description={platform.isDesktop ? "Electron Desktop App" : "Browser SPA"}
+            title="App"
+            description={platform.isDesktop ? "Desktop" : "Browser"}
             control={
               <Badge variant="outline" className="font-mono">
                 {platform.os}
@@ -192,8 +176,7 @@ export function DiagnosticsSettings(): React.JSX.Element {
           />
 
           <SettingsRow
-            title="Auth Mode"
-            description="Server authentication mode from /api/bootstrap."
+            title="Sign-in"
             control={
               <Badge variant="secondary">
                 {bootstrapQuery.data?.authMode || "local"}
@@ -201,19 +184,18 @@ export function DiagnosticsSettings(): React.JSX.Element {
             }
           />
         </SettingsCard>
-      </SettingsSection>
 
       {platform.daemon && (
-        <SettingsSection title="Desktop Local Daemon">
+        <SettingsSection title="This computer">
           <SettingsCard>
             <SettingsRow
-              title="Daemon Process"
+              title="Local daemon"
               description={
                 daemonStatus?.error
                   ? daemonStatus.error
                   : daemonStatus?.pid
                     ? `PID ${daemonStatus.pid} · ${daemonStatus.version || "local"}`
-                    : "Embedded desktop helper process"
+                    : undefined
               }
               control={
                 <div className="flex items-center gap-2">
@@ -231,7 +213,7 @@ export function DiagnosticsSettings(): React.JSX.Element {
                     <Button
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       onClick={() =>
                         void platform.daemon?.restart?.().then(() =>
                           toast.success("Restarted local daemon"),
@@ -247,6 +229,6 @@ export function DiagnosticsSettings(): React.JSX.Element {
           </SettingsCard>
         </SettingsSection>
       )}
-    </div>
+    </SettingsPage>
   );
 }

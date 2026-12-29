@@ -102,6 +102,7 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		DefaultThreadVisibility *string `json:"defaultThreadVisibility"`
 		AllowPrivateThreads     *bool   `json:"allowPrivateThreads"`
 		CreditsFallback         *string `json:"creditsFallback"`
+		IssuePrefix             *string `json:"issuePrefix"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -125,6 +126,12 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.CreditsFallback != nil && (*in.CreditsFallback == "ask_before_credits" || *in.CreditsFallback == "auto_credits" || *in.CreditsFallback == "block") {
 		patch.CreditsFallback = in.CreditsFallback
+	}
+	if in.IssuePrefix != nil {
+		if err := setIssuePrefix(&patch, *in.IssuePrefix); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
 	}
 	ws, err := s.db.UpdateWorkspace(r.Context(), id, patch)
 	if err != nil {

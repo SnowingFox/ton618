@@ -50,7 +50,6 @@ export function GitHubConnectionsSection({
   return (
     <SettingsSection
       title="Connections"
-      description="Where the ton618 GitHub App is installed for you"
       action={connected && some ? install("Install on another account", "ghost") : undefined}
     >
       <SettingsCard>

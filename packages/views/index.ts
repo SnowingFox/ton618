@@ -48,6 +48,7 @@ export { newProjectPath } from "./projects/new-project-model";
 export { projectSources, type ProjectSource, type SourceRowState, type SourceStepProps } from "./projects/project-sources";
 export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
+export { settingsPageName } from "./settings/settings-registry";
 export { AuthGate, isUnauthorized } from "./settings/auth-gate";
 export { DevTool, MockSessionMarker, MockSignInPanel, type DevToolProps } from "./devtool";
 export { SignInPage } from "./settings/signin-page";
@@ -63,7 +64,7 @@ export { ONBOARDING_GROUP_CLASS } from "./onboarding/onboarding-model";
 export { InvitationsPage } from "./onboarding/invitations-page";
 export { InviteLinkPage } from "./onboarding/invite-link-page";
 export { BillingSettings } from "./settings/billing-settings";
-export { WorkspaceSettings } from "./settings/workspace-settings";
+export { MembersSettings } from "./settings/members-settings";
 export { LarkIntegrationPage } from "./settings/connectors/lark-integration-page";
 export { settingsIntegrations, type SettingsIntegration } from "./settings/integrations/settings-integrations";
 export {

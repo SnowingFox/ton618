@@ -32,6 +32,7 @@ import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
 import { AddConnectorDialog } from "../../connectors-hub/add-connector-dialog";
 import { useNavigation } from "../../navigation";
+import { SettingsPage } from "../settings-page";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
 import { connectorStatusView, connectorSummary } from "./connector-form";
@@ -65,27 +66,20 @@ export function LarkIntegrationPage(): React.JSX.Element {
   );
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* The pane's top bar carries "Settings › Integrations › Lark / Feishu" (TON-171). */}
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border-[0.5px] border-border-2 bg-section">
-            <LarkLogo size={20} />
-          </span>
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">Lark / Feishu</h2>
-              {loading ? <Skeleton className="h-5 w-24 rounded-full" /> : <StatusPill tone={status.tone} label={status.label} />}
-            </div>
-            <p className="text-caption text-muted-foreground-2">Chat with an agent from Feishu or Lark.</p>
-          </div>
-        </div>
+    <SettingsPage
+      title={
+        <span className="flex flex-wrap items-center gap-2.5">
+          Lark / Feishu
+          {loading ? <Skeleton className="h-5 w-24 rounded-full" /> : <StatusPill tone={status.tone} label={status.label} />}
+        </span>
+      }
+      actions={
         <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)}>
           <Plus />
           <span>Connect a bot</span>
         </Button>
-      </header>
-
+      }
+    >
       <SettingsSection title="Bots" count={loading ? undefined : larkConnectors.length}>
         <SettingsCard>
           {loading ? (
@@ -110,10 +104,9 @@ export function LarkIntegrationPage(): React.JSX.Element {
 
       {hasGitHub && (
         <SettingsSection
-          title="GitHub issue & PR triggers"
-          description="Issues, PRs and comments with the trigger word reach the agent of a connector."
+          title="GitHub triggers"
           action={
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
+            <Button size="sm" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
               <Github className="size-3.5" />
               Add trigger
             </Button>
@@ -141,7 +134,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
           onClose={() => setDialog(null)}
         />
       )}
-    </div>
+    </SettingsPage>
   );
 }
 
@@ -350,7 +343,6 @@ function YourLinkedAccounts(): React.JSX.Element {
     <SettingsSection
       title="Your linked accounts"
       count={q.isLoading || list.length === 0 ? undefined : list.length}
-      description="Chat accounts that talk to captains as you."
     >
       <SettingsCard>
         {q.isLoading ? (

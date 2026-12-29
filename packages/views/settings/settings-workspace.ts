@@ -32,3 +32,10 @@ export function useSettingsWorkspace() {
     loading: !workspace.current && (memberships.isFetching || bootstrap.isFetching || me.isFetching),
   };
 }
+
+/** What the person may do in the open organization. */
+export function settingsRole({ me, current, id }: Pick<ReturnType<typeof useSettingsWorkspace>, "me" | "current" | "id">) {
+  const role = current?.role ?? (me?.workspaceId === id ? me?.role : undefined);
+  const local = me?.kind === "local_owner";
+  return { isOwner: local || role === "owner", canAdmin: local || role === "owner" || role === "admin" };
+}

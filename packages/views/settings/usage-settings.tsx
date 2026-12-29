@@ -15,6 +15,7 @@ import {
   HarnessLogo,
   ProviderLogo,
   SettingsCard,
+  SettingsLookProvider,
   SettingsSection,
   SpinningLoader,
   ViewTabs,
@@ -75,10 +76,10 @@ function UsageTabs(): React.JSX.Element {
 
   return (
     <div className="@container flex min-w-0 flex-col gap-6">
-      <SettingsPageHeader
-        title="Usage"
-        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
-      />
+      {/* The title of every settings page; the cards below keep their own look. */}
+      <SettingsLookProvider value="page">
+        <SettingsPageHeader title="Usage" />
+      </SettingsLookProvider>
 
       <ViewTabs
         label="Usage"

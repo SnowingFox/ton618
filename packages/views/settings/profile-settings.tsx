@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Globe, Laptop, LogOut, TerminalSquare } from "lucide-react";
+import { Globe, Laptop, TerminalSquare } from "lucide-react";
 import { useSignOut } from "./use-sign-out";
 import {
   Ton618ApiError,
@@ -8,6 +8,8 @@ import {
   useChangePassword,
   useRevokeAuthSession,
   useRevokeOtherAuthSessions,
+  useUpdateOwnProfile,
+  type AuthMe,
   type AuthSession,
 } from "@ton618/core";
 import {
@@ -29,96 +31,124 @@ import {
 import { formatRelativeTimeAgo } from "../common/format";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
-import { SettingsAvatar } from "./settings-identity";
+import { PictureControl } from "./picture-control";
+import { SavedTextField } from "./saved-text-field";
 import { sessionDeviceLabel, sortSessions } from "./sessions-model";
+import { SettingsAvatar } from "./settings-identity";
+import { SettingsPage } from "./settings-page";
+import { signInMethods } from "./sign-in-methods-model";
 
-/**
- * Settings → Account: where you are signed in (browsers, the desktop app, `ton login`), with
- * Sign out per session and Sign out everywhere else (TON-118).
- */
-export function AccountSettings(): React.JSX.Element {
+/** Settings → Profile (TON-622): who you are, how you sign in, and where you are signed in (TON-118). */
+export function ProfileSettings(): React.JSX.Element {
   const me = useAuthMe();
   const signedIn = Boolean(me.data?.signedIn);
-  const name = me.data?.name || me.data?.githubLogin || me.data?.email;
+  const hasPassword = signedIn && (me.data?.identities ?? []).includes("password");
+  return (
+    <SettingsPage title="Profile">
+      <WhoYouAre me={me.data} />
+      {signedIn && <SignInSection me={me.data!} hasPassword={hasPassword} />}
+      {(me.isLoading || signedIn) && <SessionsSection signedIn={signedIn} />}
+    </SettingsPage>
+  );
+}
+
+function WhoYouAre({ me }: { me?: AuthMe }): React.JSX.Element {
+  const update = useUpdateOwnProfile();
+  return (
+    <SettingsCard>
+      <SettingsRow
+        title="Picture"
+        control={me ? (
+          <PictureControl
+            label="picture"
+            busy={update.isPending}
+            hasPicture={Boolean(me.avatarUrl)}
+            onChange={(picture) => update.mutate({ picture }, { onError: (err) => toast.error(err.message) })}
+          >
+            <SettingsAvatar person={me} size={32} />
+          </PictureControl>
+        ) : <Skeleton className="size-8 rounded-full" />}
+      />
+      <SettingsRow
+        title="Name"
+        control={me ? (
+          <SavedTextField
+            aria-label="Your name"
+            value={me.name ?? ""}
+            placeholder={me.githubLogin}
+            required
+            maxLength={80}
+            autoComplete="name"
+            onSave={(name) => update.mutateAsync({ name })}
+            className="w-40 sm:w-56"
+          />
+        ) : <Skeleton className="h-7 w-40 rounded-md sm:w-56" />}
+      />
+      {(!me || me.email) && (
+        <SettingsRow
+          title="Email"
+          control={me ? (
+            <span className="max-w-48 truncate text-label text-muted-foreground-1 sm:max-w-72" title={me.email}>{me.email}</span>
+          ) : <Skeleton className="h-4 w-40" />}
+        />
+      )}
+    </SettingsCard>
+  );
+}
+
+function SignInSection({ me, hasPassword }: { me: AuthMe; hasPassword: boolean }): React.JSX.Element | null {
+  const [changingPassword, setChangingPassword] = React.useState(false);
+  const methods = signInMethods(me.identities ?? []);
+  if (methods.length === 0) return null;
+  return (
+    <SettingsSection title="Sign-in">
+      <SettingsCard>
+        {methods.map((method) => (
+          <SettingsRow
+            key={method.id}
+            title={method.label}
+            control={method.id === "password" && hasPassword ? (
+              <Button size="sm" variant="outline" onClick={() => setChangingPassword(true)}>Change password</Button>
+            ) : (
+              <span className="text-label text-muted-foreground-2">{method.id === "github" && me.githubLogin ? `@${me.githubLogin}` : "Connected"}</span>
+            )}
+          />
+        ))}
+      </SettingsCard>
+      <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
+    </SettingsSection>
+  );
+}
+
+function SessionsSection({ signedIn }: { signedIn: boolean }): React.JSX.Element {
   const sessionsQuery = useAuthSessions({ enabled: signedIn });
   const revokeOthers = useRevokeOtherAuthSessions();
   const [confirmOthers, setConfirmOthers] = React.useState(false);
-
   const sessions = React.useMemo(() => sortSessions(sessionsQuery.data ?? []), [sessionsQuery.data]);
   const others = sessions.filter((s) => !s.current).length;
-  const loading = me.isLoading || (signedIn && sessionsQuery.isLoading);
+  const loading = !signedIn || sessionsQuery.isLoading;
   const skeletons = useSkeletonCount("account-sessions", sessionsQuery.data ? sessions.length : undefined, 2, 6);
-  const hasPassword = signedIn && (me.data?.identities ?? []).includes("password");
-  const [changingPassword, setChangingPassword] = React.useState(false);
 
   return (
-    <div className="flex flex-col gap-6">
-      {signedIn && name && (
-        <SettingsSection title="Account profile">
-          <SettingsCard>
-            <div className="flex items-center gap-3 p-4">
-              <SettingsAvatar person={me.data} size={40} />
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate text-[14px] font-medium tracking-[-0.01em]">{name}</span>
-                {me.data?.email && me.data.email !== name && (
-                  <span className="truncate text-caption text-muted-foreground-2">{me.data.email}</span>
-                )}
-              </div>
-            </div>
-          </SettingsCard>
-        </SettingsSection>
-      )}
-
+    <>
       <SettingsSection
         title="Sessions"
-        count={!loading && signedIn && sessions.length > 0 ? sessions.length : undefined}
         action={
-          signedIn ? (
-            <Button
-              size="sm"
-              variant="plate"
-              disabled={loading || others === 0 || revokeOthers.isPending}
-              onClick={() => setConfirmOthers(true)}
-            >
-              Sign out everywhere else
-            </Button>
-          ) : undefined
+          <Button size="sm" variant="outline" disabled={loading || others === 0 || revokeOthers.isPending} onClick={() => setConfirmOthers(true)}>
+            Sign out others
+          </Button>
         }
       >
         <SettingsCard>
           {loading ? (
             Array.from({ length: skeletons }, (_, i) => <SessionRowSkeleton key={i} />)
-          ) : !signedIn ? (
-            <p className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-              This server runs in local mode. There are no sign-in sessions to manage.
-            </p>
           ) : sessionsQuery.isError ? (
-            <p className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-              {sessionsQuery.error?.message ?? "Couldn't load your sessions."}
-            </p>
+            <p className="px-4 py-6 text-label text-muted-foreground-2">{sessionsQuery.error?.message ?? "Your sessions couldn’t be loaded."}</p>
           ) : (
             sessions.map((s) => <SessionRow key={s.id} session={s} />)
           )}
         </SettingsCard>
       </SettingsSection>
-
-      {hasPassword && (
-        <SettingsSection title="Security">
-          <SettingsCard>
-            <SettingsRow
-              title="Password"
-              description="You sign in with a username and password."
-              control={
-                <Button size="sm" variant="plate" onClick={() => setChangingPassword(true)}>
-                  Change password
-                </Button>
-              }
-            />
-          </SettingsCard>
-        </SettingsSection>
-      )}
-      <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
-
       <Dialog open={confirmOthers} onOpenChange={setConfirmOthers}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -153,7 +183,7 @@ export function AccountSettings(): React.JSX.Element {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }
 
@@ -275,32 +305,27 @@ function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
   };
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
+    <div className="flex min-h-16 items-center gap-3 px-4 py-3">
       <SessionIcon kind={session.clientKind} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-label font-medium text-foreground">
             {sessionDeviceLabel(session)}
           </span>
-          {session.current && (
-            <span className="shrink-0 text-micro text-muted-foreground-2">This device</span>
-          )}
         </div>
-        <div className="truncate text-micro text-muted-foreground-2">
-          {session.current ? "Active now" : `Active ${formatRelativeTimeAgo(session.lastSeenAt)}`}
-          {" · "}
-          Signed in {formatRelativeTimeAgo(session.createdAt)}
+        <div className="truncate text-label text-muted-foreground-2">
+          {session.current ? "This device" : `Active ${formatRelativeTimeAgo(session.lastSeenAt)}`}
         </div>
       </div>
       <Button
         type="button"
-        size="xs"
+        size="sm"
         variant="ghost"
+        className="-mr-1.5"
         disabled={busy}
         onClick={signOut}
       >
-        <LogOut className="size-3" />
-        <span>Sign out</span>
+        Sign out
       </Button>
     </div>
   );
@@ -308,7 +333,7 @@ function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
 
 function SessionRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-center gap-3 px-4 py-3" aria-hidden="true">
+    <div className="flex min-h-16 items-center gap-3 px-4 py-3" aria-hidden="true">
       <Skeleton className="size-4 shrink-0 rounded-[3px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center">
@@ -316,11 +341,11 @@ function SessionRowSkeleton(): React.JSX.Element {
           <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         </div>
         <div className="flex items-center">
-          <LineStrut className="text-micro" />
-          <Skeleton className="h-3 w-48 rounded-[3px]" />
+          <LineStrut className="text-label" />
+          <Skeleton className="h-3 w-24 rounded-[3px]" />
         </div>
       </div>
-      <Skeleton className="h-[var(--button-height-xs)] w-[78px] rounded-md" />
+      <Skeleton className="h-7 w-16 rounded-md" />
     </div>
   );
 }

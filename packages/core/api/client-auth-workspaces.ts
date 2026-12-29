@@ -85,6 +85,8 @@ export type UpdateWorkspaceInput = Partial<{
   defaultThreadVisibility: "workspace" | "private";
   allowPrivateThreads: boolean;
   creditsFallback: "ask_before_credits" | "auto_credits" | "block";
+  /** "" is the default prefix. */
+  issuePrefix: string;
 }>;
 
 export interface CreateWorkspaceInvitationInput {
@@ -289,6 +291,26 @@ export const authWorkspaceClientMethods = {
       method: "PATCH",
       body: input,
     });
+  },
+
+  /** A new logo (a PNG or JPEG in base64), or null to take it away. */
+  setWorkspaceLogo(this: Ton618ApiTransport, id: string, picture: string | null): Promise<Workspace> {
+    return this.request<Workspace>(`/api/workspaces/${enc(id)}/logo`, picture ? { method: "POST", body: { data: picture } } : { method: "DELETE" });
+  },
+
+  /** For everybody and for good; `name` is what the person typed. */
+  deleteWorkspace(this: Ton618ApiTransport, id: string, name: string): Promise<void> {
+    return this.request<void>(`/api/workspaces/${enc(id)}`, { method: "DELETE", body: { name } });
+  },
+
+  /** The caller's own name. It stays when they sign in again. */
+  updateOwnProfile(this: Ton618ApiTransport, input: { name: string }): Promise<User> {
+    return this.request<User>("/api/auth/me", { method: "PATCH", body: input });
+  },
+
+  /** The caller's own picture (a PNG or JPEG in base64), or null to take it away. */
+  setOwnPicture(this: Ton618ApiTransport, picture: string | null): Promise<User> {
+    return this.request<User>("/api/auth/me/picture", picture ? { method: "POST", body: { data: picture } } : { method: "DELETE" });
   },
 
   switchWorkspace(this: Ton618ApiTransport, workspaceId: string): Promise<Workspace> {

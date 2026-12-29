@@ -152,9 +152,9 @@ func (d *DB) CountGitHubUsers(ctx context.Context, workspaceID string) (int, err
 func (d *DB) LinkUserGitHub(ctx context.Context, userID string, githubID int64, login, name, email, avatarURL string) (GitHubUserRow, error) {
 	return scanGitHubUser(d.pool.QueryRow(ctx, `
 		UPDATE users SET github_id = $2, github_login = $3,
-			name = COALESCE(NULLIF($4, ''), name),
+			name = CASE WHEN name_is_own THEN name ELSE COALESCE(NULLIF($4, ''), name) END,
 			email = COALESCE(NULLIF($5, ''), email),
-			avatar_url = COALESCE(NULLIF($6, ''), avatar_url),
+			avatar_url = CASE WHEN avatar_is_own THEN avatar_url ELSE COALESCE(NULLIF($6, ''), avatar_url) END,
 			updated_at = NOW()
 		WHERE id = $1
 		RETURNING `+githubUserColumns,
