@@ -113,6 +113,71 @@ func TestAThreadNeverPushesABranchItOnlyLooksAt(t *testing.T) {
 	}
 }
 
+// The ways in which an agent can get at a colleague's branch before it commits. The server never pushes that commit to them.
+func TestWorkOnSomebodyElsesBranchIsNotPushed(t *testing.T) {
+	for name, get := range map[string]string{
+		"tracked":             `git switch -q -c theirs --track origin/theirs`,
+		"from the remote's":   `git checkout -q -b theirs origin/theirs`,
+		"from FETCH_HEAD":     `git fetch -q origin theirs; git checkout -q -b theirs FETCH_HEAD`,
+		"fetched into it":     `git fetch -q origin theirs:theirs; git checkout -q theirs`,
+		"from its commit":     `git checkout -q -b theirs $(git rev-parse origin/theirs)`,
+		"from its commit, -B": `git checkout -q -B theirs origin/theirs^0`,
+		"after a detach":      `git checkout -q origin/theirs; git checkout -q -b theirs`,
+		"made, then reset":    `git checkout -q -b theirs; git reset -q --hard origin/theirs`,
+		"renamed, then reset": `git branch -m theirs; git reset -q --hard origin/theirs`,
+		"copied, then reset":  `git branch -c theirs; git checkout -q theirs; git reset -q --hard origin/theirs`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newSnapEnv(t)
+			e.commit("theirs", "code.txt", "their work")
+			before := e.git(e.remote, "rev-parse", "theirs")
+			e.agent = `set -e; git fetch -q origin; ` + get + `; echo mine > mine.txt; git add mine.txt; git commit -qm mine`
+			r := e.onBranch("feat")
+			if on := e.git(e.cwd, "symbolic-ref", "--short", "HEAD"); on != "theirs" || e.git(e.cwd, "show", "HEAD:mine.txt") != "mine" {
+				t.Fatalf("the agent is on %q", on)
+			}
+			if r.th.Branch != "feat" || e.git(e.remote, "rev-parse", "theirs") != before {
+				t.Errorf("the thread is on %q, their branch is at %s, was %s", r.th.Branch, e.git(e.remote, "rev-parse", "theirs"), before)
+			}
+		})
+	}
+}
+
+// What the agent itself pushed to a branch that was there before doesn't make it the thread's. One that it pushed first is.
+func TestABranchIsTheThreadsWhenItCameToTheRemoteFromThere(t *testing.T) {
+	for name, tc := range map[string]struct{ agent, on string }{
+		"theirs, pushed by the agent":  {`git checkout -q origin/theirs; git checkout -q -b theirs; echo a > a.txt; git add a.txt; git commit -qm a; git push -q origin theirs`, "feat"},
+		"its own, pushed by the agent": {`git checkout -q -b own; echo a > a.txt; git add a.txt; git commit -qm a; git push -q origin own; git fetch -q origin`, "own"},
+		"its own, by another name":     {`git branch -m own; echo a > a.txt; git add a.txt; git commit -qm a`, "own"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newSnapEnv(t)
+			e.commit("theirs", "code.txt", "their work")
+			e.agent = `set -e; git fetch -q origin; ` + tc.agent
+			if r := e.onBranch("feat"); r.th.Branch != tc.on {
+				t.Errorf("the thread is on %q, want %q", r.th.Branch, tc.on)
+			}
+		})
+	}
+}
+
+// A person gave the thread a branch that is on the remote. It is still the thread's when its agent comes back to it.
+func TestAThreadComesBackToTheBranchItWasGiven(t *testing.T) {
+	e := newSnapEnv(t)
+	e.commit("given", "code.txt", "earlier work")
+	e.agent = `git checkout -q -b own`
+	r := e.onBranch("given")
+	if r.th.Branch != "own" {
+		t.Fatalf("the thread is on %q", r.th.Branch)
+	}
+	e.agent = `git checkout -q given; echo more > more.txt; git add more.txt; git commit -qm more`
+	if r = e.send(r.th); r.th.Branch != "given" || e.git(e.remote, "show", "given:more.txt") != "more" {
+		t.Errorf("the thread is on %q", r.th.Branch)
+	}
+}
+
 // Two threads in one sandbox: each stays in its folder, on whatever its agent made, and a side chat reads in its parent's.
 func TestThreadsOfASharedSandboxStayApart(t *testing.T) {
 	e, ctx := newSnapEnv(t), context.Background()

@@ -64,7 +64,7 @@ if ! has "refs/heads/$b"; then
   else from=HEAD; how=new; fi
   git branch --no-track -- "$b" "$from" >&2 || exit 1
 fi
-if [ "$b" != "$d" ]; then git config --local "branch.$b.` + branchOf + `" "$me" || :; fi # another thread can hold git's lock now
+if [ "$b" != "$d" ]; then git config --local "branch.$b.` + branchOf + `" "$me $b" || :; fi # another thread can hold git's lock now
 echo "how=$how"
 at=$(git worktree list --porcelain | awk -v want="branch refs/heads/$b" '/^worktree /{ dir = substr($0, 10) } $0 == want { print dir; exit }')
 if [ "$mine" = yes ] && [ -z "$who" ] && [ -e "$pending" ] && { [ "$on" = "$d" ] || [ "$on" = "$b" ]; } && { [ -z "$at" ] || [ "$at" = "$top" ]; }; then

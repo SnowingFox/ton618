@@ -19,7 +19,8 @@ const (
 	// checkoutOf is a file in the git folder of a checkout: the id of the thread that works there, and the branch that the thread had
 	// when that was noted.
 	checkoutOf = "ton618-thread"
-	// branchOf is the setting of a branch (branch.<name>.…) with the id of the thread whose branch it is. Git renames it with the branch.
+	// branchOf is the setting of a branch (branch.<name>.…) with the id of the thread whose branch it is, and the name that the branch
+	// had then. Git takes the setting along when a branch is renamed or copied, and the new name can be that of somebody else's.
 	branchOf = "ton618thread"
 )
 
@@ -30,15 +31,19 @@ type checkoutNow struct {
 }
 
 // checkoutNowScript tells a branch that was made here from one that was only checked out: work must never be pushed to somebody
-// else's. Git writes down what a branch was made from. When that says nothing, the branch isn't the thread's.
+// else's. A branch that the remote has is somebody else's, however the agent got at it, unless a push from here made it there: the
+// first line of git's log about it then begins with no commit. For the others git writes down what a branch was made from. When that
+// says nothing, the branch isn't the thread's.
 const checkoutNowScript = `set -u
 on=$(git symbolic-ref -q --short HEAD || :)
 echo "on=$on"
 if [ -z "$on" ] || [ "$on" = "$d" ]; then exit 0; fi
 who=$(git config --local --get "branch.$on.` + branchOf + `" || :)
-if [ -n "$who" ]; then
-  if [ "$who" = "$me" ]; then echo own=yes; fi
-  exit 0
+if [ "$who" = "$me $on" ]; then echo own=yes; exit 0; fi
+case "$who" in "" | "$me "*) ;; *) exit 0 ;; esac
+if git show-ref --verify --quiet "refs/remotes/origin/$on"; then
+  log=$(git rev-parse --git-path "logs/refs/remotes/origin/$on")
+  case "$(head -n 1 "$log" 2> /dev/null)" in 0000000000000000000000000000000000000000*"	update by push") ;; *) exit 0 ;; esac
 fi
 case "$(git reflog show --format=%gs "refs/heads/$on" -- 2> /dev/null | tail -n 1)" in
   "branch: Created from "*"/$on" | "branch: Created from FETCH_HEAD") ;;
@@ -76,7 +81,7 @@ func (c *Coordinator) followCheckout(ctx context.Context, tgt target.ExecutionTa
 		log.Printf("cloud: thread %s: note the branch it is on: %s", thread.ID, errkind.Of(err))
 		return thread
 	}
-	_, _ = tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"config", "--local", "branch." + now.On + "." + branchOf, thread.ID}, Cwd: dir, Timeout: 20 * time.Second})
+	_, _ = tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"config", "--local", "branch." + now.On + "." + branchOf, thread.ID + " " + now.On}, Cwd: dir, Timeout: 20 * time.Second})
 	_ = noteInGitFolder(ctx, tgt, dir, checkoutOf, thread.ID+"\n"+now.On+"\n") // without it the next turn finds the branch checked out here
 	if saves := c.sharedSaver(); saves != nil {
 		if err := saves.MoveWork(ctx, sandboxID, latest, from); err != nil {
