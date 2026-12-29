@@ -338,6 +338,9 @@ func (s *Server) planDriveQuota(ctx context.Context, workspaceID string) (int64,
 func (s *Server) workPause(ctx context.Context, w turn.PausedWork) (*protocol.WorkPause, bool, error) {
 	official := isOfficialRoute(w.RouteID, w.ModelKey)
 	pause, onCredits, err := s.ledger.WorkPause(ctx, w.WorkspaceID, w.UserID, billing.Billed{Official: official})
+	if pause != nil && s.modelGateway.MayServeUnbilled(ctx, w.WorkspaceID, w.UserID) {
+		pause = nil // each call decides
+	}
 	if err == nil && pause == nil && w.Cloud && (s.cloud == nil || !s.cloud.OwnService(w.WorkspaceID)) {
 		pause, _, err = s.ledger.WorkPause(ctx, w.WorkspaceID, w.SandboxOwner, billing.Billed{Cloud: true})
 	}

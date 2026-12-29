@@ -14,6 +14,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -115,6 +117,27 @@ func TestSpendingCapsAPI(t *testing.T) {
 	}
 	if code := r.do(r.owner, http.MethodPut, "/api/billing/caps/members/u-nobody", map[string]any{"capMicros": 1}, nil); code != http.StatusNotFound {
 		t.Errorf("somebody outside: %d", code)
+	}
+}
+
+// The operator's own accounts serve the operator at no cost, so their Official turns don't wait for credits. Everybody else's do.
+func TestOperatorsOfficialTurnsDontWait(t *testing.T) {
+	r := newLimitsRig(t, true)
+	r.srv.modelGateway = gateway.NewModelGateway(gateway.ModelGatewayConfig{})
+	r.srv.modelGateway.SetRemoteOfficial(&gateway.RemoteOfficial{URL: "http://127.0.0.1:1", Token: strings.Repeat("t", 32), PrincipalKey: []byte(strings.Repeat("k", 32)),
+		Tier: func(_ context.Context, _, userID string) gatewayapi.Tier {
+			if userID == r.op.UserID {
+				return gatewayapi.TierOwner
+			}
+			return gatewayapi.TierShared
+		}})
+	for user, waits := range map[string]bool{r.op.UserID: false, r.member.UserID: true} {
+		for _, cloud := range []bool{false, true} { // a sandbox is billed to everybody
+			pause, _, err := r.srv.workPause(context.Background(), turn.PausedWork{WorkspaceID: r.ws, UserID: user, SandboxOwner: user, RouteID: "official", Cloud: cloud})
+			if err != nil || (pause != nil) != (waits || cloud) {
+				t.Errorf("%s, cloud %v: %+v, %v", user, cloud, pause, err)
+			}
+		}
 	}
 }
 
