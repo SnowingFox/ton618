@@ -239,6 +239,10 @@ func TestABranchThatAPersonGaveTheThreadGetsItsPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.pause(ran{th: th, row: r.row}) // the save doesn't take the thread back to where its checkout is
+	if th, err = e.pg.GetThread(context.Background(), th.ID); err != nil || th.Branch != "other" {
+		t.Fatalf("after a save the thread is on %q, %v", th.Branch, err)
+	}
 	next := e.send(th)
 	if e.cwd == dir || next.th.Branch != "other" || e.git(e.cwd, "symbolic-ref", "--short", "HEAD") != "other" || !strings.HasPrefix(next.setup, "completed") {
 		t.Errorf("it works in %s on %q, setup %q", e.cwd, next.th.Branch, next.setup)

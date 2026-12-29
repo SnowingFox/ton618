@@ -22,6 +22,7 @@ func TestAServerSaveFollowsTheBranchThatTheAgentMade(t *testing.T) {
 			d := newSavedDisk(t)
 			ctx := t.Context()
 			d.write(d.ownerDir, "a.txt", "a")
+			d.write(d.git(d.joinDir, "rev-parse", "--absolute-git-dir"), "ton618-thread", d.joined.ID+"\nton/b\n") // from its last turn
 			tc.change(d)
 			d.write(d.joinDir, "b.txt", "b")
 			_, err := d.svc.SaveNow(ctx, d.st.Row.ID, sandbox.Actor{ID: d.creator.ID})

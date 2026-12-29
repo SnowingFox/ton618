@@ -28,6 +28,8 @@ const (
 type checkoutNow struct {
 	On  string // "" = no branch: HEAD is detached
 	Own bool   // the thread may save its work on it
+	Of  string // the thread that works there, as checkoutOf says, and the branch that it had then
+	Had string
 }
 
 // checkoutNowScript tells a branch that was made here from one that was only checked out: work must never be pushed to somebody
@@ -35,6 +37,8 @@ type checkoutNow struct {
 // first line of git's log about it then begins with no commit. For the others git writes down what a branch was made from. When that
 // says nothing, the branch isn't the thread's.
 const checkoutNowScript = `set -u
+{ read -r of; read -r had; } 2> /dev/null < "$(git rev-parse --absolute-git-dir)/` + checkoutOf + `" || :
+echo "of=${of:-}"; echo "had=${had:-}"
 on=$(git symbolic-ref -q --short HEAD || :)
 echo "on=$on"
 if [ -z "$on" ] || [ "$on" = "$d" ]; then exit 0; fi
@@ -57,18 +61,27 @@ func readCheckout(ctx context.Context, tgt target.ExecutionTarget, dir, threadID
 		return checkoutNow{}, false
 	}
 	kv := parseKeyValues(res.Stdout)
-	return checkoutNow{On: kv["on"], Own: kv["own"] == "yes"}, true
+	return checkoutNow{On: kv["on"], Own: kv["own"] == "yes", Of: kv["of"], Had: kv["had"]}, true
+}
+
+// stillOf: the thread has the branch that it had when it was noted here. A thread without a branch may have no note yet.
+func (n checkoutNow) stillOf(threadID, branch, def string) bool {
+	if n.Of == "" {
+		return branch == ""
+	}
+	return n.Of == threadID && n.Had == firstNonEmptyStr(branch, def)
 }
 
 // followCheckout returns thread with the branch that is checked out in dir, when that is the thread's own. While the thread works in
-// this sandbox, it is stored too, with where its work belongs on a shared disk.
+// this sandbox, it is stored too, with where its work belongs on a shared disk. A thread that a person has given another branch since
+// it worked there keeps that one: what is checked out is its former work.
 func (c *Coordinator) followCheckout(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread, sandboxID, dir, def string) protocol.Thread {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(thread.ParentThreadID) != "" {
 		return thread
 	}
 	from := strings.TrimSpace(thread.Branch)
 	now, ok := readCheckout(ctx, tgt, dir, thread.ID, def)
-	if !ok || !now.Own || now.On == from {
+	if !ok || !now.Own || now.On == from || !now.stillOf(thread.ID, from, def) {
 		return thread
 	}
 	thread.Branch = now.On
