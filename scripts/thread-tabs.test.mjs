@@ -415,7 +415,7 @@ describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", ()
     await chip(chat, "th-c").click();
     await pane.getByText("Question to Slow query").waitFor();
     // Not the page's crew or side thread: the pane names it.
-    expect(await pane.locator('[data-slot="side-thread-divider"]').innerText()).toMatch(/TH-3\s*Slow query/);
+    expect(await pane.locator('[data-slot="side-thread-hint"]').innerText()).toMatch(/TH-3\s*Slow query/);
     const ask = (id, questionId, options) => page.evaluate(([threadId, q, labels]) => {
       window.tabs.event(threadId, { type: "turn_started", turnId: `live-${threadId}`, userMessage: "go", harness: "claude-code", modelKey: "m", routeId: "r" });
       window.tabs.event(threadId, { type: "question_requested", turnId: `live-${threadId}`, questionId: q, questions: [{ id: "one", header: "Region", prompt: `Where for ${threadId}?`, options: labels.map((label) => ({ label })), allowOther: false }] });
