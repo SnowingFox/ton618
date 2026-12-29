@@ -37,10 +37,10 @@ func (c *Coordinator) StartOrKeep(ctx context.Context, threadID string, input St
 	if !ok {
 		return res, "", err
 	}
-	thread, err := c.store.GetThread(ctx, threadID)
-	if err != nil {
-		return SendResult{}, "", err
+	thread, gerr := c.store.GetThread(ctx, threadID)
+	if gerr != nil {
+		return SendResult{}, "", gerr
 	}
-	res, err = c.enqueue(ctx, qs, thread, input)
+	res, err = c.enqueue(ctx, qs, thread, input, err)
 	return res, why, err
 }

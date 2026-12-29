@@ -53,7 +53,7 @@ func (s *Service) replaceOlder(ctx context.Context, req StartRequest, was db.Clo
 
 // startsNew reports whether a service takes a new sandbox for this person now. Without one the old one is better than none.
 func (s *Service) startsNew(ctx context.Context, req StartRequest) bool {
-	for _, e := range s.orderedHealthyServices("", nil) {
+	for _, e := range s.orderedHealthyServices(req.WorkspaceID, "", nil) {
 		if s.keepsWork(ctx, e) && s.hasDisk(e, createDiskFloor) && s.balanceFor(ctx, e, req.OwnerUserID) {
 			return true
 		}

@@ -42,12 +42,6 @@ const (
 	SourceFree            = "free" // the person's free allowance for Official models, amount 0
 )
 
-// Out-of-credits policies (billing_accounts.out_of_credits_policy).
-const (
-	PolicyBlock          = "block"
-	PolicyAllowOverdraft = "allow_overdraft"
-)
-
 // Billing intervals (billing_accounts.billing_interval).
 const (
 	IntervalMonthly = "monthly"
@@ -69,9 +63,8 @@ const (
 	CodeFreeModelsTooLittle = "free_models_too_little"
 )
 
-// BalanceOnlyMemoryCapGB is the awake-memory cap of a workspace with purchased balance and no
-// plan; it may start the sizes Lite can ("Purchased balance, no plan: 128 GB").
-const BalanceOnlyMemoryCapGB = 128
+// DefaultFloorMicros is how far below zero the balance may go while a turn that began with credits runs on.
+const DefaultFloorMicros = -10 * MicrosPerUSD
 
 // MaxTopUpMicros bounds one top-up ($1,000,000).
 const MaxTopUpMicros int64 = 1_000_000 * MicrosPerUSD
@@ -88,7 +81,7 @@ var (
 	ErrInvalidAmount   = errors.New("invalid amount")
 	ErrInvalidRange    = errors.New("invalid usage range")
 	ErrInvalidGroup    = errors.New("invalid usage grouping")
-	ErrInvalidPolicy   = errors.New("invalid out-of-credits policy")
+	ErrInvalidCap      = errors.New("invalid spending cap")
 	ErrInvalidInterval = errors.New("invalid billing interval")
 )
 
@@ -131,7 +124,6 @@ type AccountView struct {
 	ModelMicrosUsed        int64     `json:"modelMicrosUsed"`
 	ModelMicrosIncluded    int64     `json:"modelMicrosIncluded"`
 	BalanceMicros          int64     `json:"balanceMicros"`
-	OutOfCreditsPolicy     string    `json:"outOfCreditsPolicy"`
 	BillingInterval        string    `json:"billingInterval,omitempty"`
 	StripeConfigured       bool      `json:"stripeConfigured,omitempty"`
 	HasStripeCustomer      bool      `json:"hasStripeCustomer,omitempty"`
@@ -143,8 +135,8 @@ type AccountView struct {
 	BillingEnforced bool   `json:"billingEnforced"`
 	DefaultPlan     string `json:"defaultPlan"`
 	OfficialRoutes  bool   `json:"officialRoutes"`
-	// OutOfCredits: billing is enforced, the workspace doesn't overdraw, and included machine
-	// minutes, included model credits and balance are all used up. It only ever limits what
+	// OutOfCredits: billing is enforced, and included machine minutes, included model credits
+	// and balance are all used up. It only ever limits what
 	// ton618 bills (Official models and cloud machines), never a user's own subscription or key.
 	OutOfCredits bool      `json:"outOfCredits"`
 	UpdatedAt    time.Time `json:"updatedAt"`
@@ -198,6 +190,8 @@ type Options struct {
 	// DefaultPlan applies only to Free accounts with no previous change or grant.
 	DefaultPlan       string
 	OfficialRoutesOff bool
+	// FloorMicros is DefaultFloorMicros, or another amount at or below zero (nil = the default).
+	FloorMicros *int64
 }
 
 // Ledger implements Service on the billing tables: lazy monthly periods, drawdown
@@ -217,6 +211,8 @@ type Ledger struct {
 	enforce          bool
 	defaultPlan      string
 	officialRoutes   bool
+	floor            int64
+	onChange         atomic.Pointer[func(workspaceID string)]
 	notifier         *throttle
 	// cloud reports whether Cloud is on (SetCloudEnabled): the usage summary's Cloud block.
 	cloud cloudGate
@@ -245,6 +241,9 @@ func NewLedger(store *db.DB, opts Options) *Ledger {
 		enforce:          !opts.NotEnforced,
 		defaultPlan:      defaultPlan,
 		officialRoutes:   !opts.OfficialRoutesOff,
+	}
+	if l.floor = DefaultFloorMicros; opts.FloorMicros != nil {
+		l.floor = min(0, *opts.FloorMicros)
 	}
 	if l.sink == nil {
 		l.sink = telemetry.NoopSink{}
@@ -299,6 +298,15 @@ func (l *Ledger) size(id string) (Size, int, bool) {
 		}
 	}
 	return Size{}, -1, false
+}
+
+// SetOnChange is called when the money or the limits of a workspace may allow more than before: work that waits looks again.
+func (l *Ledger) SetOnChange(fn func(workspaceID string)) { l.onChange.Store(&fn) }
+
+func (l *Ledger) allowsMore(workspaceID string) {
+	if fn := l.onChange.Load(); fn != nil && *fn != nil {
+		(*fn)(workspaceID)
+	}
 }
 
 func (l *Ledger) notify(workspaceID string) {

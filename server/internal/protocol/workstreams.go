@@ -108,6 +108,8 @@ type QueuedMessage struct {
 	AfterCut string `json:"afterCut,omitempty"`
 	// Waits says what a message in thread_notes waits for (TON-471). Only in the answer to its sender.
 	Waits QueuedWaits `json:"waits,omitempty"`
+	// Paused: no credits are left, or a spending cap is reached (TON-621). Read live, never stored.
+	Paused *WorkPause `json:"paused,omitempty"`
 	// PlanMode: it asks for a plan, and is one when its turn starts (TON-535).
 	PlanMode bool `json:"planMode,omitempty"`
 	// Options are the settings a waiting message was sent with. Server only.

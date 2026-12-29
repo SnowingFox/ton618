@@ -24,6 +24,7 @@ const (
 	queueSweepGap     = 1900 * time.Millisecond // a little less, so one server never skips its own round
 	queueSweepStarts  = 2
 	queueRetryAfter   = 30 * time.Second
+	queuePausedAfter  = 15 * time.Second
 	queueSweepStartup = 5 * time.Second
 	leftUpdatesEvery  = 30 * time.Second
 )
@@ -205,11 +206,11 @@ func (c *Coordinator) StartOrHold(ctx context.Context, threadID string, input St
 	if !ok {
 		return SendResult{}, err
 	}
-	thread, err := c.store.GetThread(ctx, threadID)
-	if err != nil {
-		return SendResult{}, err
+	thread, gerr := c.store.GetThread(ctx, threadID)
+	if gerr != nil {
+		return SendResult{}, gerr
 	}
-	return c.enqueue(ctx, qs, thread, input)
+	return c.enqueue(ctx, qs, thread, input, err)
 }
 
 // ErrSenderLostAccess: the sender of a stored message can no longer write in the thread.
@@ -284,6 +285,7 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 	held := c.noticeHold(ctx)
 	if !held {
 		c.queueDueNotes(ctx)
+		c.goOnWaiting(ctx)
 	}
 	ids, err := qs.ThreadsWithQueuedMessages(ctx)
 	if err != nil {
@@ -301,6 +303,9 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 			return
 		}
 	}
+	if c.pausedAgain.Swap(false) {
+		clear(retryAt)
+	}
 	started := 0
 	for _, id := range ids {
 		if started == queueSweepStarts || ctx.Err() != nil {
@@ -315,6 +320,8 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 			started++
 		case drainFailed:
 			retryAt[id] = time.Now().Add(queueRetryAfter)
+		case drainPaused:
+			retryAt[id] = time.Now().Add(queuePausedAfter)
 		}
 	}
 }

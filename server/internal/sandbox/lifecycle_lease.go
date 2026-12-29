@@ -79,7 +79,7 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 		gerr = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
 	}
 	if gerr == nil {
-		cur, gerr = s.takeOver(ctx, cur)
+		cur, gerr = s.takeOver(ctx, cur, false)
 	}
 	hold := s.holdRow(st.Row.ID, tok, label)
 	hold.Side = sideThread

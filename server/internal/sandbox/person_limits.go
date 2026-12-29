@@ -36,6 +36,9 @@ func (s *Service) isOwner(userID string) bool {
 func (s *Service) limitsFor(userID string) db.CloudLimits {
 	l := db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, ServiceKept: s.cfg.MaxKeptService,
 		PersonRunning: s.cfg.Person.Running, PersonMemoryMB: s.cfg.Person.MemoryMB, PersonKept: s.cfg.MaxKeptPerson}
+	if s.plans() != nil { // the memory of the plan instead (limitsIn). How many are kept stays limited
+		l.WorkspaceRunning, l.PersonRunning, l.PersonMemoryMB = 0, 0, 0
+	}
 	if s.isOwner(userID) {
 		if l.PersonRunning > 0 {
 			l.PersonRunning = max(l.PersonRunning, s.cfg.Person.OwnerRunning)

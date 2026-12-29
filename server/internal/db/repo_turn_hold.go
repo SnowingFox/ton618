@@ -270,6 +270,14 @@ func (d *DB) SetQueuedStartError(ctx context.Context, threadID string, ids []str
 	return nil
 }
 
+// HoldQueuedMessages lets all waiting messages of a thread go before newer ones: the first may not start yet (TON-621).
+func (d *DB) HoldQueuedMessages(ctx context.Context, threadID string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_queued_messages SET held = TRUE WHERE thread_id = $1 AND NOT held AND start_error = '' AND after_cut = ''`, threadID); err != nil {
+		return fmt.Errorf("hold queued messages: %w", err)
+	}
+	return nil
+}
+
 // ThreadMustWait reports whether a new turn on the thread has to be stored instead: turns are held,
 // or messages from a hold still wait there and go first.
 func (d *DB) ThreadMustWait(ctx context.Context, threadID string) (bool, error) {

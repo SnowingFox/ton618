@@ -51,7 +51,7 @@ func (s *Service) wake(ctx context.Context, id string, actor Actor, fresh bool) 
 		}
 	}
 	if r.AwakeAfterCopy() {
-		if r, err = s.takeOver(ctx, r); err != nil {
+		if r, err = s.takeOver(ctx, r, false); err != nil {
 			return r, err
 		}
 		return s.setIdleClock(ctx, r.ID, false)
@@ -88,7 +88,7 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		if r.State != protocol.CloudSandboxRunning {
 			return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 		}
-		if r, err = s.takeOver(ctx, r); err != nil {
+		if r, err = s.takeOver(ctx, r, false); err != nil {
 			return r, err
 		}
 		now := s.now()

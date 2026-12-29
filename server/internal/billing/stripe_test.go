@@ -482,16 +482,9 @@ func TestSetPolicyStripeLinkAndBroadcastWorkspaceIDDB(t *testing.T) {
 		t.Fatalf("initial view: %+v", acct)
 	}
 
-	if _, err := l.SetOutOfCreditsPolicy(ctx, ws, "bogus", Actor{Kind: "user", ID: "u1"}); !errors.Is(err, ErrInvalidPolicy) {
-		t.Fatalf("invalid policy: got %v, want ErrInvalidPolicy", err)
-	}
-
-	acct, err = l.SetOutOfCreditsPolicy(ctx, ws, PolicyAllowOverdraft, Actor{Kind: "user", ID: "u1"})
-	if err != nil {
-		t.Fatalf("SetOutOfCreditsPolicy: %v", err)
-	}
-	if acct.OutOfCreditsPolicy != PolicyAllowOverdraft {
-		t.Fatalf("policy = %q, want %q", acct.OutOfCreditsPolicy, PolicyAllowOverdraft)
+	five := int64(5_000_000)
+	if err := l.SetCaps(ctx, ws, &CapChange{&five}, nil, Actor{Kind: "user", ID: "u1"}); err != nil {
+		t.Fatalf("SetCaps: %v", err)
 	}
 
 	// Verify notifier broadcast carries WorkspaceID.
@@ -500,9 +493,9 @@ func TestSetPolicyStripeLinkAndBroadcastWorkspaceIDDB(t *testing.T) {
 		mu.Unlock()
 		t.Fatalf("broadcast events = %+v, want WorkspaceID=%q Type=billing.updated", events, ws)
 	}
-	if len(audits) != 1 || audits[0].Action != "billing.policy_change" {
+	if len(audits) != 1 || audits[0].Action != "billing.caps_change" {
 		mu.Unlock()
-		t.Fatalf("audits = %+v, want billing.policy_change", audits)
+		t.Fatalf("audits = %+v, want billing.caps_change", audits)
 	}
 	mu.Unlock()
 

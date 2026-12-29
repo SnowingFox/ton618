@@ -21,13 +21,16 @@ type Service struct {
 	db           *db.DB
 	blobs        blobstore.Store
 	defaultQuota int64
+	planQuota    func(ctx context.Context, workspaceID string) (int64, bool)
 	onChanged    func(workspaceID, captainID string)
 }
 
 // Options configures a Drive Service.
 type Options struct {
 	DefaultWorkspaceQuotaBytes int64
-	OnChanged                  func(workspaceID, captainID string)
+	// PlanQuota is what the plan of a workspace has, in bytes (0 = no limit), or false on a server without plans.
+	PlanQuota func(ctx context.Context, workspaceID string) (int64, bool)
+	OnChanged func(workspaceID, captainID string)
 }
 
 // NewService creates a Drive service backed by Postgres and the configured storage provider.
@@ -40,6 +43,7 @@ func NewService(store *db.DB, blobs blobstore.Store, opts Options) *Service {
 		db:           store,
 		blobs:        blobs,
 		defaultQuota: quota,
+		planQuota:    opts.PlanQuota,
 		onChanged:    opts.OnChanged,
 	}
 }
@@ -70,6 +74,11 @@ func (s *Service) WorkspaceQuotaBytes(ctx context.Context, workspaceID string) i
 	}
 	if override, err := s.db.GetWorkspaceDriveQuota(ctx, workspaceID); err == nil && override != nil && *override > 0 {
 		return *override
+	}
+	if s.planQuota != nil {
+		if quota, ok := s.planQuota(ctx, workspaceID); ok {
+			return quota
+		}
 	}
 	return s.defaultQuota
 }

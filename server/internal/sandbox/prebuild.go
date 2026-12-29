@@ -563,7 +563,8 @@ func (s *Service) buildSize(ctx context.Context, runner SetupRunner, snap db.Clo
 			}
 		}
 	}
-	return firstNonEmpty(s.WorkspaceDefaultSize(ctx, snap.WorkspaceID), s.cfg.DefaultSize)
+	size, _ := s.planSize(ctx, snap.WorkspaceID, s.WorkspaceDefaultSize(ctx, snap.WorkspaceID)) // a refusal comes when it starts
+	return size
 }
 
 // repoShortName is "acme/web" from "github.com/acme/web".

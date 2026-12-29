@@ -120,7 +120,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &plans) != nil || len(plans) != 5 {
 		t.Fatalf("plans: %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(jsonKeys(t, plans[0]), ","); got != "apiRpm,id,includedMachineMinutes,includedModelMicros,maxSize,memoryCapGb,monthlyPriceMicros,name,sortOrder" {
+	if got := strings.Join(jsonKeys(t, plans[0]), ","); got != "apiRpm,driveGb,id,includedMachineMinutes,includedModelMicros,maxMemoryGb,maxSize,maxVcpu,memoryCapGb,monthlyPriceMicros,name,snapshotGb,sortOrder" {
 		t.Fatalf("BillingPlan keys: %s", got)
 	}
 
@@ -129,12 +129,12 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("account: %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingEnforced,billingInterval,checkout,defaultPlan,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,officialRoutes,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingEnforced,billingInterval,checkout,defaultPlan,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,officialRoutes,outOfCredits,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
 		t.Fatalf("BillingAccount keys: %s", got)
 	}
 	var acct billing.AccountView
 	_ = json.Unmarshal(rec.Body.Bytes(), &acct)
-	if acct.WorkspaceID != wsID || acct.PlanID != "free" || acct.DefaultPlan != "" || !acct.OfficialRoutes || !acct.OutOfCredits || acct.AwakeMemoryGB != 16 || acct.OutOfCreditsPolicy != "block" {
+	if acct.WorkspaceID != wsID || acct.PlanID != "free" || acct.DefaultPlan != "" || !acct.OfficialRoutes || !acct.OutOfCredits || acct.AwakeMemoryGB != 16 {
 		t.Fatalf("account: %+v", acct)
 	}
 
@@ -177,7 +177,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		t.Fatalf("unknown plan: %d %s", rec.Code, rec.Body)
 	}
 	rec = do(operator, http.MethodPost, "/api/admin/billing/plan", map[string]any{"planId": "pro"})
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.PlanID != "pro" || acct.Plan.MemoryCapGB != 512 {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.PlanID != "pro" || acct.Plan.MemoryCapGB != 64 {
 		t.Fatalf("plan change: %d %s", rec.Code, rec.Body)
 	}
 
@@ -188,7 +188,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.BalanceMicros != 5_000_000 || got.PlanID != "pro" || got.OutOfCreditsPolicy != "block" {
+		if got.BalanceMicros != 5_000_000 || got.PlanID != "pro" {
 			t.Fatalf("%s changed the account: %+v", when, got)
 		}
 	}
@@ -208,21 +208,13 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		assertUnchanged(tc.path)
 	}
 
-	// Overdraft lifts the out-of-credits stop on credit nobody collects: operator only.
-	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusForbidden {
-		t.Fatalf("admin overdraft: %d %s", rec.Code, rec.Body)
+	// Nobody can go on without credits, also not the operator (TON-621).
+	for _, who := range []*auth.Principal{admin, operator} {
+		if rec = do(who, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("overdraft: %d %s", rec.Code, rec.Body)
+		}
 	}
-	assertUnchanged("admin overdraft")
-	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "block"}); rec.Code != http.StatusOK {
-		t.Fatalf("admin block policy: %d %s", rec.Code, rec.Body)
-	}
-	if rec = do(operator, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"outOfCreditsPolicy":"allow_overdraft"`) {
-		t.Fatalf("operator overdraft: %d %s", rec.Code, rec.Body)
-	}
-	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "block"}); rec.Code != http.StatusOK {
-		t.Fatalf("admin turns overdraft off: %d %s", rec.Code, rec.Body)
-	}
-	assertUnchanged("policy round trip")
+	assertUnchanged("overdraft")
 
 	// Usage + ledger
 	if err := ledger.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: wsID, ModelKey: "opus", InputTokens: 10, OutputTokens: 2, CostMicros: 700, IdempotencyKey: "api-" + wsID}); err != nil {
@@ -465,7 +457,7 @@ func TestFreeModelsInTheAccount(t *testing.T) {
 	if a := get("u-lee", false); a["officialPausedUntil"] != nil {
 		t.Errorf("below the cap: %s", a["officialPausedUntil"])
 	}
-	if h, adm := ledger.ReserveModel(ctx, wsID, "u-lee", "api-cap-"+wsID, 20_000, 1); !adm.Allowed || h.Micros != 20_000 {
+	if h, adm := ledger.ReserveModel(ctx, wsID, "u-lee", "", "api-cap-"+wsID, 20_000, 1); !adm.Allowed || h.Micros != 20_000 {
 		t.Fatalf("%+v %+v", h, adm)
 	}
 	if err := ledger.WriteOffModel(ctx, "api-cap-"+wsID, billing.ModelUsage{WorkspaceID: wsID, UserID: "u-lee"}); err != nil {

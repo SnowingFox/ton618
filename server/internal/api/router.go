@@ -362,6 +362,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
 
 		// Billing (W5)
+		s.mountBillingLimitRoutes(api)
 		api.Get("/billing/plans", s.handleListBillingPlans)
 		api.Get("/billing/account", s.handleGetBillingAccount)
 		api.Get("/billing/ledger", s.handleListBillingLedger)

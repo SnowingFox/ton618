@@ -24,13 +24,13 @@ func TestSelfHostedServerNeverOutOfCredits(t *testing.T) {
 	if a.OutOfCredits || a.BillingEnforced {
 		t.Fatalf("self-hosted account: outOfCredits=%v billingEnforced=%v, want both false", a.OutOfCredits, a.BillingEnforced)
 	}
-	if adm := l.AdmitModel(ctx, ws); !adm.Allowed {
+	if adm := l.AdmitModel(ctx, ws, "", ""); !adm.Allowed {
 		t.Fatalf("AdmitModel on a self-hosted server: %+v", adm)
 	}
 	if adm := l.AdmitMachine(ctx, ws, "large", 0); !adm.Allowed {
 		t.Fatalf("AdmitMachine on a self-hosted server: %+v", adm)
 	}
-	h, adm := l.ReserveModel(ctx, ws, "u1", "req-self", 10_000, 0)
+	h, adm := l.ReserveModel(ctx, ws, "u1", "", "req-self", 10_000, 0)
 	if !adm.Allowed || h.Micros != 10_000 {
 		t.Fatalf("ReserveModel on a self-hosted server: %+v %+v", h, adm)
 	}
@@ -88,10 +88,10 @@ func TestHostedOfficialTurnWithZeroCredits(t *testing.T) {
 	ws := newWorkspace(t, store)
 	l := newLedger(store, billing.Options{})
 
-	if adm := l.AdmitModel(ctx, ws); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
+	if adm := l.AdmitModel(ctx, ws, "", ""); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("AdmitModel with zero credits: %+v", adm)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-official", 10_000, 0); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "", "req-official", 10_000, 0); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("ReserveModel with zero credits: %+v", adm)
 	}
 	if adm := l.AdmitMachine(ctx, ws, "small", 0); adm.Allowed {
@@ -99,13 +99,6 @@ func TestHostedOfficialTurnWithZeroCredits(t *testing.T) {
 	}
 	if entries := ledger(t, l, ws); len(entries) != 0 {
 		t.Fatalf("a refused Official call wrote the ledger: %+v", entries)
-	}
-	// Opting into overdraft still works on hosted servers.
-	if _, err := l.SetOutOfCreditsPolicy(ctx, ws, billing.PolicyAllowOverdraft, billing.Actor{}); err != nil {
-		t.Fatal(err)
-	}
-	if a := account(t, l, ws); a.OutOfCredits {
-		t.Fatalf("overdraft account reported out of credits: %+v", a)
 	}
 }
 

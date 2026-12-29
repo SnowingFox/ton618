@@ -35,6 +35,7 @@ func (s *Server) mountAdminRoutes(api chi.Router) {
 		// requireAdmin: a workspace admin is not the operator).
 		r.Post("/billing/topup", s.handleBillingTopUp)
 		r.Post("/billing/plan", s.handleChangeBillingPlan)
+		r.Get("/enterprise-requests", s.handleListEnterpriseRequests)
 		// TON-203: cloud services and every workspace's sandboxes (operator only).
 		s.mountCloudAdminRoutes(r)
 		s.mountTurnHoldRoutes(r)

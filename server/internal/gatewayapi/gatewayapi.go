@@ -155,7 +155,9 @@ type ReserveRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	UserID      string `json:"userId"`
 	RequestID   string `json:"requestId"`
-	Micros      int64  `json:"micros"`
+	// TurnID is the turn that calls. One that began with credits may finish below zero.
+	TurnID string `json:"turnId,omitempty"`
+	Micros int64  `json:"micros"`
 	// MinMicros is what the call costs at least: its prompt and a short answer.
 	MinMicros int64 `json:"minMicros,omitempty"`
 }

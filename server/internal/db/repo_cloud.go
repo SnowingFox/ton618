@@ -39,6 +39,7 @@ type CloudServiceRow struct {
 	Enabled             bool
 	Priority            int
 	MaxRunning          int
+	WorkspaceID         string // its own service: only it runs there ("" = everybody)
 	Source              string
 	Config              json.RawMessage
 	APIKey              string
@@ -92,7 +93,7 @@ func (d *DB) openString(enc []byte, plain string, aad []byte) (string, error) {
 
 const cloudServiceCols = `id, name, provider, enabled, priority, max_running, source, config, api_key, api_key_enc,
 	api_key_hint, sizes, capabilities, health, health_error, last_checked_at, latency_ms, consecutive_failures,
-	circuit_open_until, created_at, updated_at`
+	circuit_open_until, created_at, updated_at, workspace_id`
 
 func (d *DB) scanCloudService(row pgx.Row) (CloudServiceRow, error) {
 	var (
@@ -105,7 +106,7 @@ func (d *DB) scanCloudService(row pgx.Row) (CloudServiceRow, error) {
 	)
 	if err := row.Scan(&s.ID, &s.Name, &s.Provider, &s.Enabled, &s.Priority, &s.MaxRunning, &s.Source, &config,
 		&plain, &enc, &s.APIKeyHint, &sizes, &caps, &s.Health, &s.HealthError, &s.LastCheckedAt, &s.LatencyMS,
-		&s.ConsecutiveFailures, &s.CircuitOpenUntil, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		&s.ConsecutiveFailures, &s.CircuitOpenUntil, &s.CreatedAt, &s.UpdatedAt, &s.WorkspaceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
 		}
@@ -202,8 +203,8 @@ func (d *DB) SaveCloudService(ctx context.Context, s CloudServiceRow, keepKey bo
 	updateKey := !(keepKey && s.APIKey == "")
 	_, err = tx.Exec(ctx, `
 		INSERT INTO cloud_services (id, name, provider, enabled, priority, max_running, source, config,
-			api_key, api_key_enc, api_key_hint, sizes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			api_key, api_key_enc, api_key_hint, sizes, workspace_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, provider = EXCLUDED.provider, enabled = EXCLUDED.enabled,
 			priority = EXCLUDED.priority, max_running = EXCLUDED.max_running, source = EXCLUDED.source,
@@ -219,7 +220,7 @@ func (d *DB) SaveCloudService(ctx context.Context, s CloudServiceRow, keepKey bo
 			api_key_hint = CASE WHEN $13 THEN EXCLUDED.api_key_hint ELSE cloud_services.api_key_hint END,
 			updated_at = NOW()`,
 		s.ID, s.Name, s.Provider, s.Enabled, s.Priority, s.MaxRunning, s.Source, []byte(config),
-		plain, enc, hint, sizes, updateKey)
+		plain, enc, hint, sizes, updateKey, s.WorkspaceID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

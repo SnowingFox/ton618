@@ -84,8 +84,8 @@ func (d *DB) IsMockUser(ctx context.Context, userID string) (bool, error) {
 func (d *DB) EnsureMockTeamWorkspace(ctx context.Context, id, slug, name string) (protocol.Workspace, error) {
 	now := time.Now().UTC()
 	ws, err := scanWorkspace(d.pool.QueryRow(ctx, `
-		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at, is_mock)
-		VALUES ($1, $2, $3, 'team', 'workspace', TRUE, 'ask_before_credits', $4, $4, TRUE)
+		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at, is_mock)
+		VALUES ($1, $2, $3, 'team', 'workspace', TRUE, $4, $4, TRUE)
 		ON CONFLICT (id) DO UPDATE SET updated_at = workspaces.updated_at
 		WHERE workspaces.is_mock
 		RETURNING `+workspaceColumns, id, slug, name, now))

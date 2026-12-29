@@ -244,7 +244,7 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	}
 	// No hold is left open.
 	time.Sleep(50 * time.Millisecond)
-	if _, adm := e.ledger.ReserveModel(ctx, e.ws, "x", "probe-"+uuid.NewString(), after.BalanceMicros, 0); !adm.Allowed {
+	if _, adm := e.ledger.ReserveModel(ctx, e.ws, "x", "", "probe-"+uuid.NewString(), after.BalanceMicros, 0); !adm.Allowed {
 		t.Fatalf("holds left open: %+v", adm)
 	}
 }

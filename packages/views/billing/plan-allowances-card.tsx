@@ -200,8 +200,6 @@ export function PlanAllowancesCard({
                   <Skeleton className="h-3 w-20" />
                 ) : memoryCapGb > 0 ? (
                   `Plan cap ${formatCount(memoryCapGb)} GB`
-                ) : account && account.balanceMicros > 0 ? (
-                  "128 GB balance cap"
                 ) : (
                   "No cloud capacity"
                 )}

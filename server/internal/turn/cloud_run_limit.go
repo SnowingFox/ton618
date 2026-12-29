@@ -32,6 +32,10 @@ func (m *managedTurn) overRunLimit() (turnFailureResult, bool) {
 	if limit == nil || m.stopped.Load() || m.shutdown.Load() {
 		return turnFailureResult{}, false
 	}
+	if limit.NoCredits {
+		return turnFailureResult{Code: protocol.CloudErrOutOfCredits, Sanitized: true,
+			Message: "The credits of this workspace are used up, so the agent stopped. The files are kept. Send a message after a top-up to continue."}, true
+	}
 	where := "A cloud sandbox"
 	if limit.Free {
 		where = "On free Cloud time a sandbox"

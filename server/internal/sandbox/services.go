@@ -450,7 +450,7 @@ func (s *Service) ServiceViews(ctx context.Context) ([]protocol.CloudService, er
 func (s *Service) serviceView(e *svcEntry, running int) protocol.CloudService {
 	r := e.row
 	v := protocol.CloudService{ID: r.ID, Name: r.Name, Provider: r.Provider, ProviderLabel: ProviderLabel(r.Provider), Enabled: r.Enabled,
-		Priority: r.Priority, MaxRunning: r.MaxRunning, Source: r.Source, APIKeySet: r.APIKey != "" || r.APIKeyHint != "", APIKeyHint: r.APIKeyHint,
+		Priority: r.Priority, MaxRunning: r.MaxRunning, WorkspaceID: r.WorkspaceID, Source: r.Source, APIKeySet: r.APIKey != "" || r.APIKeyHint != "", APIKeyHint: r.APIKeyHint,
 		Health: protocol.CloudServiceHealth(r.Health), HealthError: r.HealthError, LatencyMS: r.LatencyMS, ConsecutiveFailures: r.ConsecutiveFailures,
 		Running: running, CreatedAt: rfc(r.CreatedAt), UpdatedAt: rfc(r.UpdatedAt), LastCheckedAt: rfcPtr(r.LastCheckedAt), CircuitOpenUntil: rfcPtr(r.CircuitOpenUntil)}
 	if e.err != nil {
@@ -484,11 +484,11 @@ func (s *Service) serviceView(e *svcEntry, running int) protocol.CloudService {
 }
 
 // ServiceSummaries are what members see (GET /api/cloud).
-func (s *Service) ServiceSummaries() []protocol.CloudServiceSummary {
+func (s *Service) ServiceSummaries(workspaceID string) []protocol.CloudServiceSummary {
 	now := s.now()
 	var out []protocol.CloudServiceSummary
 	for _, e := range s.entries() {
-		if e == nil || !e.row.Enabled {
+		if e == nil || !e.row.Enabled || !s.servesWorkspace(e, workspaceID) {
 			continue
 		}
 		out = append(out, protocol.CloudServiceSummary{ID: e.row.ID, Name: e.row.Name, Provider: e.row.Provider,
@@ -498,11 +498,11 @@ func (s *Service) ServiceSummaries() []protocol.CloudServiceSummary {
 }
 
 // PrimaryProviderInfo is the capability summary of the first usable service (GET /api/cloud).
-func (s *Service) PrimaryProviderInfo() *protocol.CloudProviderInfo {
+func (s *Service) PrimaryProviderInfo(workspaceID string) *protocol.CloudProviderInfo {
 	now := s.now()
 	var first *svcEntry
 	for _, e := range s.entries() {
-		if e == nil || !e.row.Enabled {
+		if e == nil || !e.row.Enabled || !s.servesWorkspace(e, workspaceID) {
 			continue
 		}
 		if first == nil {

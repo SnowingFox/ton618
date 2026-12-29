@@ -37,6 +37,8 @@ type StartRequest struct {
 	SkipAgentBootstrap bool
 	// Waits: the caller waits for a place and asks again (place_queue.go).
 	Waits bool
+	// WaitThread is the thread of the turn that waits ("" = ThreadID): a side thread waits by itself for its parent's sandbox.
+	WaitThread string
 	// OnlyKept: the thread goes on in the sandbox that it has. Without one it gets ErrNoneKept and never a new one.
 	OnlyKept bool
 }
@@ -76,6 +78,15 @@ func (r *StartRequest) progress(stage, msg string, sb *db.CloudSandboxRow) {
 	if r.Progress != nil {
 		r.Progress(stage, msg, sb)
 	}
+}
+
+// gateCode is the code of a refusal.
+func gateCode(err error) string {
+	var ge *GateError
+	if errors.As(err, &ge) && ge.Code != "" {
+		return ge.Code
+	}
+	return protocol.CloudErrUnavailable
 }
 
 func gateErr(code string, r db.CloudSandboxRow, err error) error {

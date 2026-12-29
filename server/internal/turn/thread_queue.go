@@ -45,8 +45,8 @@ func lockThreadQueue(ctx context.Context, threadID string) (unlock func(), err e
 	}
 }
 
-// enqueue stores a message that waits for the thread.
-func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput) (SendResult, error) {
+// enqueue stores a message that waits for the thread. why is the error of the start that it had, if any.
+func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput, why error) (SendResult, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return SendResult{}, ErrMessageRequired
 	}
@@ -54,6 +54,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	if err != nil {
 		return SendResult{}, err
 	}
+	held = held || isPaused(why)
 	input = input.withoutTokens()
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	if input.PlanMode == nil && !thread.PlanMode { // it says nothing, and a plan that waits before it must not make it one
@@ -92,6 +93,10 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		go c.DrainThreadQueue(context.WithoutCancel(ctx), thread.ID)
 	}
 	q.Held = held && c.TurnsHeld(ctx) // else it only waits for the messages before it
+	var paused *PausedError
+	if errors.As(why, &paused) && !q.Held {
+		q.Paused = &paused.Pause
+	}
 	return SendResult{Queued: &q}, nil
 }
 
@@ -102,6 +107,7 @@ const (
 	drainIdle    drainOutcome = iota // nothing to start now
 	drainStarted                     // a turn started
 	drainFailed                      // a start failed and is worth another try later
+	drainPaused                      // no credits, or a cap (work_pause.go)
 )
 
 // DrainThreadQueue starts the next queued run of an idle thread as a turn acting as its sender. It does
@@ -187,11 +193,14 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 		switch {
 		case err == nil:
 			queuedRetries.Delete(ids[0])
+			pausedSeen.Delete(threadID)
 			if input.CountsAsWake {
 				c.crewWaker.count(threadID)
 			}
 			c.broadcastQueue(ctx, thread)
 			return drainStarted
+		case isPaused(err):
+			return c.keepPaused(ctx, thread, err)
 		case errors.Is(err, db.ErrTurnsHeld), errors.Is(err, ErrTurnAlreadyActive), errors.Is(err, db.ErrThreadBusy):
 			return drainIdle // still queued; ErrThreadBusy: another server runs a turn of this thread
 		case errors.Is(err, db.ErrQueuedMessageGone):

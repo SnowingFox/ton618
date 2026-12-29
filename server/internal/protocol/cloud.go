@@ -309,6 +309,8 @@ type CloudService struct {
 	Priority int `json:"priority"`
 	// MaxRunning caps live sandboxes on this service across all workspaces (0 = no cap).
 	MaxRunning int `json:"maxRunning"`
+	// WorkspaceID: only this workspace runs here, outside the limits and the bill of its plan ("" = everybody).
+	WorkspaceID string `json:"workspaceId,omitempty"`
 	// Source: "db" (added in admin) | "env" (seeded from E2B_* env; read-only endpoint + key).
 	Source string                  `json:"source"`
 	E2B    *CloudServiceE2BConfig  `json:"e2b,omitempty"`
@@ -337,15 +339,17 @@ type CloudService struct {
 // CloudServiceInput creates or patches a service (POST/PATCH /api/admin/cloud/services).
 // APIKey is write-only: "" on PATCH keeps the stored key.
 type CloudServiceInput struct {
-	Name       *string                 `json:"name,omitempty"`
-	Provider   string                  `json:"provider,omitempty"`
-	Enabled    *bool                   `json:"enabled,omitempty"`
-	Priority   *int                    `json:"priority,omitempty"`
-	MaxRunning *int                    `json:"maxRunning,omitempty"`
-	E2B        *CloudServiceE2BConfig  `json:"e2b,omitempty"`
-	Open       *CloudServiceOpenConfig `json:"open,omitempty"`
-	APIKey     string                  `json:"apiKey,omitempty"`
-	Sizes      *[]CloudSize            `json:"sizes,omitempty"`
+	Name       *string `json:"name,omitempty"`
+	Provider   string  `json:"provider,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Priority   *int    `json:"priority,omitempty"`
+	MaxRunning *int    `json:"maxRunning,omitempty"`
+	// WorkspaceID can be set only when the service is made.
+	WorkspaceID string                  `json:"workspaceId,omitempty"`
+	E2B         *CloudServiceE2BConfig  `json:"e2b,omitempty"`
+	Open        *CloudServiceOpenConfig `json:"open,omitempty"`
+	APIKey      string                  `json:"apiKey,omitempty"`
+	Sizes       *[]CloudSize            `json:"sizes,omitempty"`
 }
 
 // CloudServiceReorderInput is POST /api/admin/cloud/services/reorder: ids in the new priority
@@ -798,7 +802,9 @@ const (
 	// CloudErrKeptLimitReached: too many sandboxes are kept, running or paused. No kept one is deleted for a new one.
 	CloudErrKeptLimitReached = "kept_limit_reached"
 	// CloudErrFull: the services have no place left for anybody. The person can do nothing about it.
-	CloudErrFull        = "cloud_full"
+	CloudErrFull = "cloud_full"
+	// CloudErrPlanSize: the size is above the largest of the workspace's plan.
+	CloudErrPlanSize    = "plan_size"
 	CloudErrUnavailable = "cloud_unavailable"
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
@@ -812,6 +818,7 @@ const (
 	CloudPlacePerson    = "person"
 	CloudPlaceWorkspace = "workspace"
 	CloudPlaceService   = "service"
+	CloudPlaceCredits   = "credits" // no room is missing, but money (TON-621)
 	CloudPlaceMemory    = "memory"
 	CloudPlaceCount     = "count"
 )

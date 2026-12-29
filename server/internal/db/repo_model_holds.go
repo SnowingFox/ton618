@@ -11,9 +11,11 @@ import (
 
 // ModelHoldRow is an open credit hold of one Official request (billing_model_holds).
 type ModelHoldRow struct {
-	ID        string
-	UserID    string
-	Micros    int64
+	ID     string
+	UserID string
+	Micros int64
+	// ToFloor: a turn that ran when the money ended may take the balance down to the floor.
+	ToFloor   bool
 	ExpiresAt time.Time
 	CreatedAt time.Time
 }
@@ -23,9 +25,9 @@ type ModelHoldRow struct {
 func (b *BillingTx) GetModelHold(ctx context.Context, id string, now time.Time) (ModelHoldRow, bool, error) {
 	var h ModelHoldRow
 	err := b.tx.QueryRow(ctx, `
-		SELECT id, user_id, micros, expires_at, created_at FROM billing_model_holds
+		SELECT id, user_id, micros, to_floor, expires_at, created_at FROM billing_model_holds
 		WHERE id = $1 AND workspace_id = $2 AND ($3::timestamptz IS NULL OR expires_at > $3)
-	`, id, b.workspaceID, nullTime(now)).Scan(&h.ID, &h.UserID, &h.Micros, &h.ExpiresAt, &h.CreatedAt)
+	`, id, b.workspaceID, nullTime(now)).Scan(&h.ID, &h.UserID, &h.Micros, &h.ToFloor, &h.ExpiresAt, &h.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ModelHoldRow{}, false, nil
 	}
@@ -35,24 +37,23 @@ func (b *BillingTx) GetModelHold(ctx context.Context, id string, now time.Time) 
 	return h, true, nil
 }
 
-// OpenModelHoldMicros sums the locked workspace's unexpired holds.
-func (b *BillingTx) OpenModelHoldMicros(ctx context.Context, now time.Time) (int64, error) {
-	var n int64
+// OpenModelHoldMicros sums the locked workspace's unexpired holds, and those of userID among them.
+func (b *BillingTx) OpenModelHoldMicros(ctx context.Context, userID string, now time.Time) (all, own int64, err error) {
 	if err := b.tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(micros), 0)::bigint FROM billing_model_holds
-		WHERE workspace_id = $1 AND expires_at > $2
-	`, b.workspaceID, now.UTC()).Scan(&n); err != nil {
-		return 0, fmt.Errorf("sum model holds: %w", err)
+		SELECT COALESCE(SUM(micros), 0)::bigint, COALESCE(SUM(micros) FILTER (WHERE user_id = $3), 0)::bigint
+		FROM billing_model_holds WHERE workspace_id = $1 AND expires_at > $2
+	`, b.workspaceID, now.UTC(), userID).Scan(&all, &own); err != nil {
+		return 0, 0, fmt.Errorf("sum model holds: %w", err)
 	}
-	return n, nil
+	return all, own, nil
 }
 
 // InsertModelHold adds a hold for the locked workspace.
 func (b *BillingTx) InsertModelHold(ctx context.Context, h ModelHoldRow) error {
 	if _, err := b.tx.Exec(ctx, `
-		INSERT INTO billing_model_holds (id, workspace_id, user_id, micros, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, h.ID, b.workspaceID, h.UserID, h.Micros, h.ExpiresAt.UTC(), h.CreatedAt.UTC()); err != nil {
+		INSERT INTO billing_model_holds (id, workspace_id, user_id, micros, expires_at, created_at, to_floor)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, h.ID, b.workspaceID, h.UserID, h.Micros, h.ExpiresAt.UTC(), h.CreatedAt.UTC(), h.ToFloor); err != nil {
 		return fmt.Errorf("insert model hold: %w", err)
 	}
 	return nil
