@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertCircle, Files, Globe, MessageCircle, Monitor, Plus, Search, Server, SquareTerminal } from "lucide-react";
+import { AlertCircle, Globe, MessageCircle, Monitor, Plus, Search, Server, SquareTerminal } from "lucide-react";
 import {
   useAutomations, useCaptainCrew, useCore, useIssues, useMachines, useWakeMachine,
   type PullRequestInfo, type Thread, type ThreadStreamState,
@@ -18,14 +18,15 @@ import { PanelSearch } from "./panel-search";
 import { dynamicTabLabel, type PanelSearchItem, type SearchScope } from "./panel-search-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PANEL_HOME_LAYOUT } from "./section-bar";
-import { TAB_META } from "./workspace-panel-tabbar";
+import type { DocumentKind, DocumentTabId } from "./document-tab-ids";
+import { PanelHomeRecent } from "./panel-home-recent";
+import { TAB_META } from "./panel-tab-meta";
 import type { WorkspacePanelTabId } from "./workspace-panel-store";
 
 const META = {
   ...TAB_META,
   browser: { label: "Browser", ariaLabel: "Browser", Icon: Globe },
   shell: { label: "Terminal", ariaLabel: "Terminal", Icon: SquareTerminal },
-  files: { label: "Files", ariaLabel: "Files", Icon: Files },
   preview: { label: "Preview", ariaLabel: "Preview", Icon: Globe },
   desktop: { label: "Desktop", ariaLabel: "Desktop", Icon: Monitor },
   thread: { label: "Thread", ariaLabel: "New side thread", Icon: Plus },
@@ -34,10 +35,15 @@ const META = {
   views: { label: "Everything else", ariaLabel: "Everything else", Icon: Search },
 };
 
-/** Horizontal ToolsRow matching Capy's + New tab DOM (TON-609). */
+const NOT_HERE: Partial<Record<string, string>> = {
+  browser: "The browser needs the desktop app",
+  shell: "No terminal on this computer",
+};
+
+/** The tools in one row (TON-609). */
 const TOOL_ITEMS = ["browser", "shell", "files", "thread"] as const;
 
-/** Vertical link rows inside the collapsible More section (TON-609). */
+/** Everything else, always in the same place (TON-609). */
 const MORE_ITEMS = [
   "threads",
   "devices",
@@ -65,6 +71,9 @@ interface PanelHomeProps extends Omit<PanelAddMenuInput, "visibleTabs" | "subage
   onSelect: (tab: WorkspacePanelTabId) => void;
   onOutcome: (ref?: string) => void;
   onNewThread?: () => void;
+  /** Files opened lately, newest first. */
+  recent?: readonly DocumentTabId[];
+  onOpenDocument: (kind: DocumentKind, path: string) => void;
 }
 
 function Attention({ captainId, onOpen }: { captainId: string; onOpen: () => void }) {
@@ -82,9 +91,9 @@ function Notice({ label, onOpen }: { label: string; onOpen: () => void }) {
   return (
     <Pressable
       onClick={onOpen}
-      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-secondary"
+      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground transition-colors duration-100 hover:bg-secondary"
     >
-      <AlertCircle className="size-4 shrink-0 text-foreground/80" strokeWidth={1.75} aria-hidden />
+      <AlertCircle className="size-4 shrink-0 text-foreground/80" strokeWidth={1.6} aria-hidden />
       <span className="truncate">{label}</span>
     </Pressable>
   );
@@ -98,7 +107,7 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   const status = resolveDisplayStatus(machine);
   return (
     <div className="flex h-8 items-center gap-2 px-2 text-caption text-muted-foreground-2">
-      <Server aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground-2" />
+      <Server aria-hidden strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate">{machine.name}</span>
       {canEdit && (isMachineAsleep(status) || status === "error") ? (
         <Button variant="ghost" size="xs" disabled={wake.isPending} onClick={() => wake.mutate(machine.id, {
@@ -110,7 +119,7 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   );
 }
 
-/** The page behind "+": search, horizontal ToolsRow, Outcomes (when populated), and collapsible More section (TON-609). */
+/** The page behind "+": search, the tools in one row, recent files and threads, open goals, then More (TON-609, TON-623). */
 export function PanelHome(props: PanelHomeProps) {
   const { threadId, thread, isBot, stream, prs, onOpen, onNewThread, pending } = props;
   const nav = useNavigation();
@@ -160,7 +169,8 @@ export function PanelHome(props: PanelHomeProps) {
     if (label) views.push({ key: tab, label, detail: "Open", open: () => props.onSelect(tab) });
   }
 
-  const tools = TOOL_ITEMS.filter((id) => actions.has(id));
+  // Somebody who may use the tools always finds all four in the same place; one that can't work here says why.
+  const tools = TOOL_ITEMS.filter((id) => actions.has(id) || (props.canEdit && id in NOT_HERE));
   const moreItems = MORE_ITEMS.filter((id) => {
     if (!actions.has(id)) return false;
     if (id === "outcomes" && showOutcomesSection) return false;
@@ -184,7 +194,7 @@ export function PanelHome(props: PanelHomeProps) {
               className="flex h-8 max-w-109 items-center gap-1"
             >
               {tools.map((id) => {
-                const open = actions.get(id)!;
+                const open = actions.get(id);
                 const entry = META[id];
                 const { Icon, label } = entry;
                 const ariaLabel = "ariaLabel" in entry ? entry.ariaLabel : label;
@@ -193,12 +203,13 @@ export function PanelHome(props: PanelHomeProps) {
                     key={id}
                     data-page={id}
                     aria-label={ariaLabel}
-                    title={ariaLabel}
+                    title={open ? ariaLabel : NOT_HERE[id]}
+                    aria-disabled={!open || undefined}
                     onClick={open}
-                    className="relative flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-normal whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset @max-[30rem]/newtab:px-1 @max-[30rem]/newtab:text-xs @max-[22rem]/newtab:w-8"
+                    className="aria-disabled:cursor-default aria-disabled:opacity-45 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground relative flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[12.5px] font-normal whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset @max-[30rem]/newtab:px-1 @max-[30rem]/newtab:text-xs @max-[22rem]/newtab:w-8"
                   >
                     <span className="relative flex shrink-0 [&_svg]:size-4">
-                      <Icon aria-hidden strokeWidth={1.75} />
+                      <Icon aria-hidden strokeWidth={1.6} />
                     </span>
                     <span className="@max-[22rem]/newtab:hidden">{label}</span>
                   </Pressable>
@@ -206,6 +217,8 @@ export function PanelHome(props: PanelHomeProps) {
               })}
             </div>
           )}
+
+          <PanelHomeRecent threadId={threadId} documents={props.recent ?? []} onOpenDocument={props.onOpenDocument} />
 
           {showOutcomesSection && (
             <PanelHomeOutcomeList
@@ -228,10 +241,10 @@ export function PanelHome(props: PanelHomeProps) {
                       data-page={id}
                       data-pane-row=""
                       onClick={open}
-                      className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-foreground transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
+                      className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-normal text-foreground transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground-2">
-                        <Icon aria-hidden strokeWidth={1.75} className="size-4" />
+                        <Icon aria-hidden strokeWidth={1.6} className="size-4" />
                       </span>
                       <span className="min-w-0 flex-1 truncate">{label}</span>
                       {count !== undefined && count > 0 && (

@@ -33,7 +33,6 @@ import { SubagentSideView } from "../thread/subagent-side-view";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { PanelSandboxTabs } from "./panel-sandbox-tabs";
-import { FilesTab } from "./files-tab";
 import { FlowsTab } from "./flows-tab";
 import { OutcomesTab } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
@@ -44,10 +43,14 @@ import { openIssueCountQuery } from "./issues-tab-model";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { PanelHome } from "./panel-home";
+import { PanelDocumentTabs, type PanelBrowser } from "./panel-document-tabs";
 import { PanelPendingSkeleton } from "./panel-pending-skeleton";
 import { PanelPRsTab } from "./panel-prs-tab";
 import { PanelScrollArea } from "./panel-scroll-area";
 import { workspacePanelTabBodyKey } from "./panel-tab-ids";
+import { lastClosedTab } from "./panel-tab-moves";
+import { parseBrowserPageTabId } from "./document-tab-ids";
+import { pathInFolder } from "../thread/workspace-files-state";
 import { SetupTab } from "./setup-tab";
 import { ShellTab } from "./shell-tab";
 import { usePanelShell } from "./use-panel-shell";
@@ -100,8 +103,9 @@ export interface WorkspacePanelProps {
   pendingNeedsYou?: PendingNeedsYou | null;
   browserAvailable?: boolean;
   onOpenBrowser?: () => void;
-  onOpenWorkspaceFile?: (path: string) => void;
-  onOpenWorkspaceChanges?: () => void;
+  /** The built-in browser's pages of this thread. */
+  browser?: PanelBrowser;
+  onReferenceInChat?: (reference: string) => void;
   /** The thread runs on a cloud machine (shows the cloud badge on subagent views). */
   isCloud?: boolean;
   onNavigateThread?: (threadId: string) => void;
@@ -134,8 +138,8 @@ export function WorkspacePanel({
   pendingNeedsYou,
   browserAvailable = false,
   onOpenBrowser,
-  onOpenWorkspaceFile,
-  onOpenWorkspaceChanges,
+  browser,
+  onReferenceInChat,
   isCloud = false,
   onNavigateThread,
   onOpenEditBotDialog,
@@ -159,17 +163,16 @@ export function WorkspacePanel({
   const setActiveTab = useWorkspacePanelStore((s) => s.setActiveTab);
   const openTab = useWorkspacePanelStore((s) => s.openTab);
   const closeTab = useWorkspacePanelStore((s) => s.closeTab);
-  const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
-  const openDriveFile = useWorkspacePanelStore((s) => s.openDriveFile);
-  const setFocusedDrivePath = useWorkspacePanelStore((s) => s.setFocusedDrivePath);
+  const openDocument = useWorkspacePanelStore((s) => s.openDocument);
+  const moveTab = useWorkspacePanelStore((s) => s.moveTab);
+  const keepTab = useWorkspacePanelStore((s) => s.keepTab);
+  const reopenTab = useWorkspacePanelStore((s) => s.reopenTab);
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
   const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
-  const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
   const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
-  const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
   const [newTabVisit, setNewTabVisit] = React.useState(0);
   const [panelExpanded, setPanelExpanded] = React.useState(false);
@@ -308,22 +311,11 @@ export function WorkspacePanel({
     openTab(threadId, "outcomes", defaults);
   };
   const handleCloseTab = (tab: WorkspacePanelTabId) => {
-    const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
-    const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
-    const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
-    const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
-    const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
-    if (issueRef) closeIssueTab(threadId, issueRef, defaults);
-    else if (sideRef) closeSideTab(threadId, sideRef, defaults);
-    else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
-    else if (shellRef && isShellTabId(tab)) {
-      handleCloseShellTab(tab);
-    } else if (desktopRef) {
-      setPanelExpanded(false);
-      closeDesktopTab(threadId, desktopRef, defaults);
-    } else {
-      closeTab(threadId, tab, defaults);
-    }
+    const page = parseBrowserPageTabId(tab);
+    if (page) browser?.close(page);
+    if (isShellTabId(tab)) return handleCloseShellTab(tab);
+    if (isDesktopTabId(tab)) setPanelExpanded(false);
+    closeTab(threadId, tab, defaults);
   };
 
   const handleJumpToRequest = (flow: Flow) => {
@@ -366,6 +358,9 @@ export function WorkspacePanel({
         presentation={presentation}
         visibleTabs={visibleTabs}
         activeTab={activeTab}
+        previewTab={panelState.previewTab}
+        browserTabs={browser?.tabs}
+        canReopen={Boolean(lastClosedTab(panelState))}
         desktopExpanded={panelExpanded}
         onToggleDesktopExpanded={() => setPanelExpanded((v) => !v)}
         openIssueCount={openIssueCount}
@@ -373,6 +368,9 @@ export function WorkspacePanel({
         shellTooltips={shellTooltips}
         onSelectTab={(tab) => setActiveTab(threadId, tab, defaults)}
         onCloseTab={handleCloseTab}
+        onKeepTab={(tab) => keepTab(threadId, tab)}
+        onMoveTab={(tab, over) => moveTab(threadId, tab, over, defaults)}
+        onReopenTab={() => reopenTab(threadId)}
         onIssueTabResolved={handleIssueTabResolved}
         onNewTab={() => {
           setNewTabVisit((visit) => visit + 1);
@@ -438,7 +436,8 @@ export function WorkspacePanel({
           {activeTab === "new" && (
             <PanelScrollArea key={`${threadId}:${newTabVisit}`}>
               <PanelHome
-                threadId={threadId} thread={thread} stream={stream} pending={pendingNeedsYou}
+                threadId={threadId} thread={thread} stream={stream} pending={pendingNeedsYou} recent={panelState.recentDocuments}
+                onOpenDocument={(kind, path) => openDocument(threadId, kind, path, {}, defaults)}
                 isBot={isBot} isWorkstream={teamCaptain}
                 visibleTabs={visibleTabs} prs={allPRs} machineId={target?.machineId}
                 openIssueCount={openIssueCount} integrationAttention={integrationAttention}
@@ -473,7 +472,7 @@ export function WorkspacePanel({
                 }}
                 onOpenOutcome={openOutcome}
                 onOpenDrive={(path) => {
-                  if (path) openDriveFile(threadId, path, defaults);
+                  if (path) openDocument(threadId, "drive", path, {}, defaults);
                   else openTab(threadId, "drive", defaults);
                 }}
                 onJumpToRequest={handleJumpToRequest}
@@ -533,8 +532,6 @@ export function WorkspacePanel({
             activeTab={activeTab}
             isBot={isBot}
             captainId={threadId}
-            focusedDrivePath={panelState.focusedDrivePath}
-            onDrivePathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
             canEdit={access.canEdit}
           />
 
@@ -571,18 +568,10 @@ export function WorkspacePanel({
             </ErrorBoundary>
           )}
 
-          {activeTab === "files" && (
-            <FilesTab
-              key={threadId}
-              threadId={threadId}
-              thread={thread}
-              folder={filesFolder}
-              isBot={isBot}
-              focusedBotFilePath={panelState.focusedBotFilePath}
-              onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
-              onOpenWorkspaceFile={onOpenWorkspaceFile}
-            />
-          )}
+          <PanelDocumentTabs
+            threadId={threadId} thread={thread} folder={filesFolder} isBot={isBot} canEdit={access.canEdit} defaults={defaults}
+            activeTab={activeTab} state={panelState} browser={browser} onReferenceInChat={shellReadOnly ? undefined : onReferenceInChat}
+          />
 
           {activeTab === "setup" && isBot && (
             <PanelScrollArea>
@@ -650,11 +639,8 @@ export function WorkspacePanel({
                 onSelectTask={(taskId) => openSubagent(threadId, taskId, defaults)}
                 onClose={() => closeTab(threadId, "subagent", defaults)}
                 onOpenDiff={(filePath) => {
-                  if (filePath && onOpenWorkspaceChanges) {
-                    onOpenWorkspaceChanges();
-                  } else {
-                    openTab(threadId, "changes", defaults);
-                  }
+                  if (filePath) openDocument(threadId, "diff", pathInFolder(filePath, folder.cwd), {}, defaults);
+                  else openTab(threadId, "changes", defaults);
                 }}
                 presentation="docked"
               />

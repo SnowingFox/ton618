@@ -1,21 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { DriveEntry } from "@ton618/core";
 import {
-  OWNER_UPLOADS_DIR,
-  OWNER_UPLOADS_LABEL,
-  buildDriveBreadcrumbs,
   classifyDriveEntry,
   driveEntryDisplayName,
-  driveExtensionBadge,
   driveMarkdownSnippet,
   driveParentPath,
   driveQuotaRatio,
   formatDriveBytes,
-  formatDriveFolderCount,
   formatDriveFooterSummary,
   isOwnerUploadsEntry,
-  isVirtualOwnerUploadsEntry,
-  partitionDriveEntries,
   partitionOverviewDrive,
   shouldShowDriveQuotaBar,
   withOwnerUploadsFolder,
@@ -58,13 +51,7 @@ describe("drive-model", () => {
     expect(formatDriveBytes(10 * 1024 * 1024 * 1024)).toBe("10 GB");
   });
 
-  test("buildDriveBreadcrumbs and driveParentPath", () => {
-    expect(buildDriveBreadcrumbs("")).toEqual([{ label: "Drive", path: "" }]);
-    expect(buildDriveBreadcrumbs("renders/round3")).toEqual([
-      { label: "Drive", path: "" },
-      { label: "renders", path: "renders" },
-      { label: "round3", path: "renders/round3" },
-    ]);
+  test("driveParentPath", () => {
     expect(driveParentPath("renders/round3/home.png")).toBe("renders/round3");
     expect(driveParentPath("readme.md")).toBe("");
   });
@@ -76,13 +63,11 @@ describe("drive-model", () => {
     expect(driveQuotaRatio(50, 0)).toBe(0);
   });
 
-  test("driveMarkdownSnippet and extension badge", () => {
+  test("driveMarkdownSnippet", () => {
     const img = makeEntry({ name: "home.png", mimeType: "image/png" });
     const md = makeEntry({ name: "report.md", mimeType: "text/markdown" });
     expect(driveMarkdownSnippet(img, "/api/drive/c/files/home.png")).toBe("![home.png](/api/drive/c/files/home.png)");
     expect(driveMarkdownSnippet(md, "/api/drive/c/files/report.md")).toBe("[report.md](/api/drive/c/files/report.md)");
-    expect(driveExtensionBadge("report.md")).toBe("MD");
-    expect(driveExtensionBadge("Makefile")).toBe("FILE");
   });
 
   test("partitionOverviewDrive selects up to 4 image thumbnails and 3 recent rows by default", () => {
@@ -98,21 +83,6 @@ describe("drive-model", () => {
     expect(rows.map((i) => i.id)).toEqual(["1", "2", "3"]);
   });
 
-  test("partitionDriveEntries separates folders above files and formats folder counts", () => {
-    const entries = [
-      makeEntry({ id: "f1", kind: "folder", name: "renders", path: "renders", itemCount: 3 }),
-      makeEntry({ id: "a1", kind: "file", name: "readme.md", path: "readme.md" }),
-      makeEntry({ id: "f2", kind: "folder", name: "specs", path: "specs", itemCount: 0 }),
-    ];
-    const { folders, files } = partitionDriveEntries(entries);
-    expect(folders.map((e) => e.id)).toEqual(["f1", "f2"]);
-    expect(files.map((e) => e.id)).toEqual(["a1"]);
-    expect(formatDriveFolderCount(0)).toBe("0 items");
-    expect(formatDriveFolderCount(1)).toBe("1 item");
-    expect(formatDriveFolderCount(5)).toBe("5 items");
-    expect(formatDriveFolderCount(undefined)).toBe("");
-  });
-
   test("Drive footer uses one quiet line and shows quota bar strictly above 50%", () => {
     expect(formatDriveFooterSummary(143 * 1024, 2 * 1024 * 1024 * 1024)).toBe("143 KB used · 2 GB limit");
     expect(formatDriveFooterSummary(143 * 1024, 0)).toBe("143 KB used");
@@ -123,25 +93,18 @@ describe("drive-model", () => {
     expect(shouldShowDriveQuotaBar(100, 0)).toBe(false);
   });
 
-  test("Owner uploads folder label, breadcrumbs, and root placement", () => {
-    expect(buildDriveBreadcrumbs("owner/2026-12-20")).toEqual([
-      { label: "Drive", path: "" },
-      { label: OWNER_UPLOADS_LABEL, path: OWNER_UPLOADS_DIR },
-      { label: "2026-12-20", path: "owner/2026-12-20" },
-    ]);
-
+  test("Owner uploads folder label and root placement", () => {
     const renders = makeEntry({ id: "f-renders", kind: "folder", path: "renders", parentPath: "", name: "renders" });
     const withVirtual = withOwnerUploadsFolder([renders], "cap-1");
     expect(withVirtual).toHaveLength(2);
     expect(isOwnerUploadsEntry(withVirtual[0]!)).toBe(true);
-    expect(isVirtualOwnerUploadsEntry(withVirtual[0]!)).toBe(true);
+    expect(withVirtual[0]!.itemCount).toBe(0);
     expect(driveEntryDisplayName(withVirtual[0]!)).toBe("Owner uploads");
     expect(driveEntryDisplayName(renders)).toBe("renders");
 
     const realOwner = makeEntry({ id: "f-owner", kind: "folder", path: "owner", parentPath: "", name: "owner" });
     const withReal = withOwnerUploadsFolder([renders, realOwner], "cap-1");
     expect(withReal.map((e) => e.id)).toEqual(["f-owner", "f-renders"]);
-    expect(isVirtualOwnerUploadsEntry(withReal[0]!)).toBe(false);
     expect(driveEntryDisplayName(withReal[0]!)).toBe("Owner uploads");
   });
 });

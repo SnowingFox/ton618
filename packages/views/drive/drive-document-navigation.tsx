@@ -1,49 +1,12 @@
 import * as React from "react";
-import { ChevronRight, ListTree } from "lucide-react";
+import { ListTree } from "lucide-react";
 import {
-  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Pressable,
 } from "@ton618/ui";
-import { FileName } from "../common/file-name";
-import { buildDriveBreadcrumbs, driveParentPath } from "./drive-model";
-
-export function DriveFileBreadcrumbs({
-  path,
-  onDirectory,
-}: {
-  path: string;
-  onDirectory: (path: string) => void;
-}) {
-  const crumbs = buildDriveBreadcrumbs(driveParentPath(path));
-  return (
-    <nav
-      aria-label="Drive path"
-      className="flex min-w-0 flex-1 items-center gap-0.5 text-[12px] text-muted-foreground-1"
-    >
-      <div className="no-scrollbar flex min-w-0 shrink items-center gap-0.5 overflow-x-auto">
-        {crumbs.map((crumb) => (
-          <React.Fragment key={crumb.path}>
-            <Pressable
-              onClick={() => onDirectory(crumb.path)}
-              title={crumb.path || "Drive"}
-              className="h-6 max-w-36 shrink-0 truncate rounded px-1 hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              {crumb.label}
-            </Pressable>
-            <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
-          </React.Fragment>
-        ))}
-      </div>
-      <span aria-current="page" title={path} className="min-w-0 max-w-[65%] shrink-0 text-foreground">
-        <FileName name={path.split("/").pop() || path} />
-      </span>
-    </nav>
-  );
-}
+import { DocumentAction } from "../files/document-header";
 
 interface Heading {
   node: HTMLElement;
@@ -104,19 +67,8 @@ export function DriveOutline({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-7 shrink-0"
-            title="Document outline"
-            aria-label="Document outline"
-            disabled={!headings.length}
-          />
-        }
-      >
-        <ListTree className="size-4" />
-      </DropdownMenuTrigger>
+        render={<DocumentAction label="Document outline" icon={ListTree} disabled={!headings.length} />}
+      />
       <DropdownMenuContent
         align="end"
         className="max-h-[min(60vh,26rem)] w-[min(18rem,85vw)] overflow-y-auto"
