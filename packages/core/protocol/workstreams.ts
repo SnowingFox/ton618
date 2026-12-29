@@ -1,6 +1,7 @@
 import type { IssueAsk, IssuePriority, IssueStatus } from "./issues";
 import type { CaptainCard } from "./fleet";
 import type { FirstMessage } from "./first-message";
+import type { WorkPause } from "./billing-limits";
 import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef } from "./targets";
 
 /**
@@ -54,6 +55,8 @@ export interface QueuedMessage {
   planMode?: boolean;
   /** It waits because an operator holds new turns while an update is installed (TON-386). */
   held?: boolean;
+  /** It waits for credits or a spending cap, and starts by itself once there is room (TON-621). */
+  paused?: WorkPause;
   /** Why it could not start afterwards. It stays until its sender withdraws it. */
   startError?: string;
   /**

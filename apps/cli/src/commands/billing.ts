@@ -84,12 +84,12 @@ export const formatBillingAccountText = (
     `${bold('Model credits:')}   ${usedOf(a.modelMicrosUsed, a.modelMicrosIncluded, formatMicros)}`,
     `${bold('Balance:')}         ${paint(formatMicros(a.balanceMicros), a.balanceMicros < 0 ? 'bad' : 'plain', colorize)}`,
     `${bold('Awake memory:')}    ${a.awakeMemoryGb} GB / ${plan?.memoryCapGb ?? '?'} GB cap`,
-    `${bold('Out of credits:')}  ${a.outOfCredits ? paint('yes', 'bad', colorize) : paint('no', 'good', colorize)}  ${dim(`(policy: ${a.outOfCreditsPolicy === 'block' ? 'block new work' : 'allow overdraft'})`)}`,
+    `${bold('Out of credits:')}  ${a.outOfCredits ? paint('yes', 'bad', colorize) : paint('no', 'good', colorize)}`,
   ];
   if (a.outOfCredits) {
     lines.push(
       paint(
-        'Machines will not wake and gateway calls are refused until credits are added or the plan changes (Settings → Billing).',
+        'New Cloud and Official turns wait until credits are added (Settings → Billing). Your own agents and keys keep working.',
         'warn',
         colorize
       )

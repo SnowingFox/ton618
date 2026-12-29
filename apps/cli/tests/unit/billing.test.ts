@@ -20,6 +20,10 @@ const plans: BillingPlan[] = [
     includedModelMicros: 100_000_000,
     memoryCapGb: 64,
     maxSize: 'ultra',
+    maxVcpu: 0,
+    maxMemoryGb: 0,
+    driveGb: 0,
+    snapshotGb: 0,
     apiRpm: 600,
     sortOrder: 3,
   },
@@ -31,6 +35,10 @@ const plans: BillingPlan[] = [
     includedModelMicros: 0,
     memoryCapGb: 4,
     maxSize: 'small',
+    maxVcpu: 0,
+    maxMemoryGb: 0,
+    driveGb: 0,
+    snapshotGb: 0,
     apiRpm: 30,
     sortOrder: 1,
   },
@@ -47,7 +55,6 @@ const account: BillingAccount = {
   modelMicrosUsed: 25_500_000,
   modelMicrosIncluded: 100_000_000,
   balanceMicros: 12_340_000,
-  outOfCreditsPolicy: 'block',
   awakeMemoryGb: 12,
   outOfCredits: false,
   updatedAt: '2026-12-09T23:00:00Z',
@@ -167,7 +174,7 @@ describe('ton billing', () => {
     const text = plain(output.stdout);
     expect(text).toContain('Out of credits:  yes');
     expect(text).toContain('Balance:         -$1.00');
-    expect(text).toContain('Machines will not wake');
+    expect(text).toContain('New Cloud and Official turns wait');
   });
 
   test('plans are sorted with the current plan marked', async () => {

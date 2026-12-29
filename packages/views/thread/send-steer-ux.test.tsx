@@ -115,7 +115,6 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
       billingEnforced: true,
       stripeConfigured: true,
       outOfCredits: true,
-      outOfCreditsPolicy: "block",
       balanceMicros: 0,
       planId: "free",
     } as BillingAccount);

@@ -261,6 +261,8 @@ export const queryKeys = {
     all: ["billing"] as const,
     plans: () => ["billing", "plans"] as const,
     account: () => ["billing", "account"] as const,
+    limits: () => ["billing", "limits"] as const,
+    caps: () => ["billing", "caps"] as const,
     ledger: (limit: number) => ["billing", "ledger", limit] as const,
     usage: (q: BillingUsageQuery) =>
       ["billing", "usage", q.groupBy ?? "day", q.from ?? "", q.to ?? ""] as const,
@@ -285,6 +287,7 @@ export const queryKeys = {
   admin: {
     all: ["admin"] as const,
     overview: (range: AdminRange) => ["admin", "overview", range] as const,
+    enterpriseRequests: () => ["admin", "enterprise-requests"] as const,
     usageOverview: (q: AdminUsageOverviewQuery) =>
       ["admin", "usage-overview", q.range ?? "30d", q.scope ?? "workspace", q.tz ?? ""] as const,
     machines: () => ["admin", "machines"] as const,
