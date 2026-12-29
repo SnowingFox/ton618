@@ -14,7 +14,7 @@ type ModelHoldRow struct {
 	ID     string
 	UserID string
 	Micros int64
-	// ToFloor: a turn that ran when the money ended may take the balance down to the floor.
+	// ToFloor: its turn began with credits, so it may hold what lies between zero and the floor.
 	ToFloor   bool
 	ExpiresAt time.Time
 	CreatedAt time.Time

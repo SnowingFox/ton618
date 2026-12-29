@@ -59,3 +59,53 @@ func TestMigration144OldAccounts(t *testing.T) {
 		t.Errorf("policy %s, balance %d, used %d of %d minutes, %d GB", policy, balance, used, minutes, memory)
 	}
 }
+
+// A turn that starts locks its thread and then writes to turns. The migration must not hold turns while it waits for threads:
+// then the two would wait for each other, and Postgres would stop one of them.
+func TestMigration144LetsATurnStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	d, err := Open(ctx, testdb.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The schema from before it, as far as turns and threads go.
+	for _, sql := range []string{`DELETE FROM schema_migrations WHERE version = '144_plans_per_workspace.sql'`, `DROP TABLE cloud_place_queue`, `ALTER TABLE turns DROP COLUMN on_credits`} {
+		if _, err := d.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = d.Migrate(context.Background()) })
+	start, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = start.Rollback(context.Background()) }()
+	if _, err := start.Exec(ctx, `LOCK TABLE threads IN ROW EXCLUSIVE MODE`); err != nil { // as an UPDATE of a thread does
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.Migrate(ctx) }()
+	for waits := false; !waits; time.Sleep(20 * time.Millisecond) { // the new table waits for threads
+		if err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'threads'::regclass AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := start.Exec(ctx, `SET LOCAL lock_timeout = '3s'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start.Exec(ctx, `LOCK TABLE turns IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Errorf("the turn start: %v", err)
+	}
+	if err := start.Rollback(ctx); err != nil {
+		t.Error(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("the migration: %v", err)
+	}
+}

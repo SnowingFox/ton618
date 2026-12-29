@@ -27,12 +27,13 @@ type spentCap struct {
 	capMicros, spentMicros int64
 }
 
+// message has no amount and no "you": whoever may open the thread reads it, and only owners and admins see others' caps.
 func (c spentCap) message(now time.Time) string {
 	until := nextMonth(now).Format("Jan 2")
 	if c.code == CodeOrganizationCap {
-		return fmt.Sprintf("This workspace has reached its spending cap of %s. New work waits until %s, or until an owner or admin raises it", formatUSD(c.capMicros), until)
+		return fmt.Sprintf("This workspace has reached its spending cap. New work waits until %s, or until an owner or admin raises it", until)
 	}
-	return fmt.Sprintf("You have reached your spending cap of %s. New work waits until %s, or until an owner or admin raises it", formatUSD(c.capMicros), until)
+	return fmt.Sprintf("A personal spending cap is reached. New work of this person waits until %s, or until an owner or admin raises it", until)
 }
 
 // spendMonth is the month that spending at now counts for.

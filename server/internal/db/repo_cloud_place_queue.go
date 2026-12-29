@@ -26,9 +26,9 @@ func (d *DB) PutCloudPlaceWait(ctx context.Context, w CloudPlaceWait) error {
 	return nil
 }
 
-// LeaveCloudPlaceQueue takes a thread out of the line, unless another turn of it has the place by now.
+// LeaveCloudPlaceQueue takes a thread out of the line, unless another turn of it has the place by now. turnID "": whichever has it.
 func (d *DB) LeaveCloudPlaceQueue(ctx context.Context, threadID, turnID string) error {
-	if _, err := d.pool.Exec(ctx, `DELETE FROM cloud_place_queue WHERE thread_id = $1 AND turn_id = $2`, threadID, turnID); err != nil {
+	if _, err := d.pool.Exec(ctx, `DELETE FROM cloud_place_queue WHERE thread_id = $1 AND ($2 = '' OR turn_id = $2)`, threadID, turnID); err != nil {
 		return fmt.Errorf("leave the line for a sandbox: %w", err)
 	}
 	return nil
@@ -47,7 +47,8 @@ func (d *DB) ListCloudPlaceWaits(ctx context.Context) ([]CloudPlaceWait, error) 
 	return out, nil
 }
 
-// EndedPlaceWait is a thread in the line whose turn has ended. Cut: a stop of the server ended it, so it starts again.
+// EndedPlaceWait is a thread in the line whose turn has ended. Cut: a stop of the server ended it before its agent did anything, so
+// it starts again. One with work in it never does: starting again deletes that.
 type EndedPlaceWait struct {
 	ThreadID, TurnID string
 	Cut              bool
@@ -55,8 +56,10 @@ type EndedPlaceWait struct {
 
 func (d *DB) EndedPlaceWaits(ctx context.Context) ([]EndedPlaceWait, error) {
 	rows, err := d.pool.Query(ctx, `SELECT q.thread_id, q.turn_id, COALESCE(t.status = 'cancelled' AND t.error_code = $1, FALSE)
+			AND NOT EXISTS (SELECT 1 FROM thread_blocks b WHERE b.turn_id = q.turn_id AND b.kind NOT IN ('error', 'steer')
+				AND NOT (b.kind = 'tool_call' AND COALESCE(b.payload->>'toolName', '') = ANY($2)))
 		FROM cloud_place_queue q LEFT JOIN turns t ON t.id = q.turn_id
-		WHERE t.id IS NULL OR t.status NOT IN ('running', 'queued') ORDER BY q.seq`, serverRestarted)
+		WHERE t.id IS NULL OR t.status NOT IN ('running', 'queued') ORDER BY q.seq`, serverRestarted, []string{protocol.CarryoverToolName, protocol.RuntimeCLIToolName})
 	if err != nil {
 		return nil, fmt.Errorf("read cut turns in the line: %w", err)
 	}
@@ -70,8 +73,16 @@ func (d *DB) EndedPlaceWaits(ctx context.Context) ([]EndedPlaceWait, error) {
 // keepPlaceTx gives the place of a turn to the one that runs in its stead. No agent had begun in it, so what waits behind it needs
 // no person who looks first, and an automation run goes on in the new turn.
 func keepPlaceTx(ctx context.Context, tx pgx.Tx, t protocol.TurnRecord) error {
-	if t.Replaces == "" {
+	// Moved to a computer meanwhile: it needs no sandbox, so nothing else would take it out of the line before its agent works.
+	leaves := func() error {
+		if _, err := tx.Exec(ctx, `DELETE FROM cloud_place_queue q USING threads t JOIN execution_targets x ON x.id = t.target_id
+			WHERE q.thread_id = $1 AND t.id = q.thread_id AND x.kind <> $2`, t.ThreadID, string(protocol.TargetKindCloud)); err != nil {
+			return fmt.Errorf("leave the line for a sandbox: %w", err)
+		}
 		return nil
+	}
+	if t.Replaces == "" {
+		return leaves()
 	}
 	tag, err := tx.Exec(ctx, `UPDATE cloud_place_queue SET turn_id = $2 WHERE thread_id = $1 AND turn_id = $3`, t.ThreadID, t.ID, t.Replaces)
 	if err != nil {
@@ -83,6 +94,9 @@ func keepPlaceTx(ctx context.Context, tx pgx.Tx, t protocol.TurnRecord) error {
 	if _, err := tx.Exec(ctx, `WITH told AS (UPDATE threads SET warn_after_cut = FALSE WHERE id = $1 AND warn_after_cut)
 		UPDATE thread_queued_messages SET after_cut = '', held = TRUE WHERE thread_id = $1 AND after_cut = $2`, t.ThreadID, t.Replaces); err != nil {
 		return fmt.Errorf("keep the place in the line: %w", err)
+	}
+	if err := leaves(); err != nil {
+		return err
 	}
 	if t.Source != nil && t.Source.RunID != "" {
 		if _, err := tx.Exec(ctx, `UPDATE automation_runs SET turn_id = $2, status = 'running', reason = '', finished_at = NULL WHERE id = $1`, t.Source.RunID, t.ID); err != nil {

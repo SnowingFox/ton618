@@ -111,7 +111,7 @@ func (s *Server) workPauseView(ctx context.Context, workspaceID string, p *billi
 	}
 	for _, m := range members {
 		if auth.Role(m.Role).AtLeast(auth.RoleAdmin) && len(out.RaisedBy) < mostRaisers {
-			out.RaisedBy = append(out.RaisedBy, protocol.PauseRaiser{UserID: m.UserID, Name: firstNonEmpty(strings.TrimSpace(m.Name), m.Email)})
+			out.RaisedBy = append(out.RaisedBy, protocol.PauseRaiser{UserID: m.UserID, Name: firstNonEmpty(strings.TrimSpace(m.Name), m.GitHubLogin)})
 		}
 	}
 	return out

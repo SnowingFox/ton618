@@ -1,7 +1,11 @@
+-- +migrate no-transaction
 -- 144_plans_per_workspace.sql (TON-621): the plans of a workspace, spending caps, and the end of overdraft.
 --
 -- An older server that still drains keeps working: no column goes away. billing_accounts.out_of_credits_policy
 -- and workspaces.credits_fallback stay and nothing reads them any more.
+--
+-- One statement at a time, as in 133: a turn that starts locks threads and then turns, and in one transaction this would lock
+-- turns first. Every statement can run again.
 
 ALTER TABLE billing_plans ADD COLUMN IF NOT EXISTS max_vcpu INTEGER NOT NULL DEFAULT 0;       -- largest sandbox, 0 = any
 ALTER TABLE billing_plans ADD COLUMN IF NOT EXISTS max_memory_gb INTEGER NOT NULL DEFAULT 0;

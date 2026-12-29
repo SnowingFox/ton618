@@ -199,3 +199,47 @@ func TestEnterpriseContactAPI(t *testing.T) {
 		t.Errorf("the operator: %d %v", code, list)
 	}
 }
+
+// A member's message waits because of their own cap. Another plain member who may open the thread reads why, and not how high
+// the cap is.
+func TestAThreadDoesntTellAPersonsCap(t *testing.T) {
+	r := newLimitsRig(t, true)
+	ctx := context.Background()
+	store := r.srv.db
+	if _, err := r.srv.ledger.TopUp(ctx, r.ws, 5_000_000, "", billing.Actor{}, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	colleague := signedInOnTheWeb(t, store, &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: r.ws, UserID: "di-" + r.ws, Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}})
+	cap := int64(1_230_000)
+	if err := r.srv.ledger.SetMemberCap(ctx, r.ws, r.member.UserID, &billing.CapChange{Micros: &cap}, billing.Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Pool().Exec(ctx, `INSERT INTO billing_member_spend (workspace_id, month, user_id, micros) VALUES ($1, date_trunc('month', NOW() AT TIME ZONE 'UTC')::date, $2, 1230000)`, r.ws, r.member.UserID); err != nil {
+		t.Fatal(err)
+	}
+	target, err := store.EnsureCloudTarget(ctx, r.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: r.ws, TargetID: target.ID, Title: "shared", Harness: protocol.HarnessClaudeCode, RouteID: "official",
+		CreatedByUserID: r.member.UserID, Visibility: "workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := turn.NewCoordinator(store, nil, nil, nil, nil)
+	c.SetWorkPause(r.srv.workPause)
+	r.srv.coordinator = c
+	if _, err := store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: r.member.UserID, Message: "work", Held: true}, r.ws); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		QueuedMessages []protocol.QueuedMessage `json:"queuedMessages"`
+	}
+	if code := r.do(colleague, http.MethodGet, "/api/threads/"+th.ID, nil, &got); code != http.StatusOK || len(got.QueuedMessages) != 1 || got.QueuedMessages[0].Paused == nil {
+		t.Fatalf("the thread: %d %+v", code, got)
+	}
+	msg := got.QueuedMessages[0].Paused.Message
+	if got.QueuedMessages[0].Paused.Code != billing.CodeMemberCap || strings.ContainsAny(msg, "$") || strings.Contains(msg, "1.23") || strings.Contains(strings.ToLower(msg), "you") {
+		t.Errorf("another member reads %q", msg)
+	}
+}

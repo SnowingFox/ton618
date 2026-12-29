@@ -2,7 +2,7 @@ import type { WorkPause } from "@ton618/core";
 
 const WHY: Record<WorkPause["code"], string> = {
   out_of_credits: "Paused, no credits",
-  member_cap: "Paused, your spending cap is reached",
+  member_cap: "Paused, a personal spending cap is reached",
   organization_cap: "Paused, the workspace's spending cap is reached",
 };
 

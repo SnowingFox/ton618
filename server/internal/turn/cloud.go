@@ -350,6 +350,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
 		}
 		if err == nil {
+			// Its thread may have a place in the line from before a restart, and got its sandbox at once. From here on an agent may
+			// work, so the next restart must not start this turn again.
+			if err = svc.LeavePlace(context.WithoutCancel(ctx), thread.ID, ""); err != nil {
+				release(context.WithoutCancel(ctx))
+				break
+			}
 			l.m.storesMessages.Store(false) // before this it may have to wait (again)
 			break
 		}
