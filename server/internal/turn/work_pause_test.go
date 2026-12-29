@@ -131,7 +131,7 @@ func TestAWaitingTurnStartsAgainAfterARestart(t *testing.T) {
 	id := e.waitStarted()
 	got, err := e.store.GetTurn(ctx, id)
 	if err != nil || got.ThreadID != e.th.ID || got.UserMessage != "work" || id == old.ID {
-		t.Fatalf("after the restart: %+v, %v", got, err)
+		t.Fatalf("after the restart: turn %s (before %s) of thread %s (want %s), %q %s, %v", id, old.ID, got.ThreadID, e.th.ID, got.UserMessage, got.Status, err)
 	}
 	if msgs := e.messages(e.th.ID); len(msgs) != 1 {
 		t.Errorf("turns of the thread: %q, want the one", msgs)
