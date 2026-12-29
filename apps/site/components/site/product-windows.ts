@@ -33,10 +33,23 @@ import planPhoneLight from "./windows/phone-light-plan.avif"
 import crewPhoneLight from "./windows/phone-light-crew.avif"
 import snapshotPhoneLight from "./windows/phone-light-snapshot.avif"
 
-type Shots = { light: StaticImageData; dark: StaticImageData; phoneLight: StaticImageData; phoneDark: StaticImageData; alt: string }
+type Size = readonly [width: number, height: number]
+type Shots = {
+  light: StaticImageData
+  dark: StaticImageData
+  phoneLight: StaticImageData
+  phoneDark: StaticImageData
+  alt: string
+  /** Pixels of the files. An import of an AVIF says 100 × 100, and the page would jump when a picture arrives. */
+  size?: Size
+  phoneSize?: Size
+}
+
+export const WINDOW_SIZE: Size = [2160, 1296]
+export const PHONE_WINDOW_SIZE: Size = [780, 1176]
 
 /** Real windows of the app with an invented company in it, at 2x: 1080 px wide, and 390 px for phones. */
-export const WINDOWS = {
+const WINDOWS = {
   captain: {
     light: captainLight, dark: captainDark, phoneLight: captainPhoneLight, phoneDark: captainPhoneDark,
     alt: "A chat with the captain Release: three pull requests are ready to merge, and two decisions wait under Needs you",
@@ -46,11 +59,11 @@ export const WINDOWS = {
     alt: "A thread that changed one file, with the project's files open in tabs of the right panel",
   },
   snapshot: {
-    light: snapshotLight, dark: snapshotDark, phoneLight: snapshotPhoneLight, phoneDark: snapshotPhoneDark,
+    light: snapshotLight, dark: snapshotDark, phoneLight: snapshotPhoneLight, phoneDark: snapshotPhoneDark, phoneSize: [780, 1120],
     alt: "The Dev environment page of a project: its environment variables and its Cloud snapshot of the main branch",
   },
   connectors: {
-    light: connectorsLight, dark: connectorsDark, phoneLight: connectorsPhoneLight, phoneDark: connectorsPhoneDark,
+    light: connectorsLight, dark: connectorsDark, phoneLight: connectorsPhoneLight, phoneDark: connectorsPhoneDark, size: [2160, 920],
     alt: "The Connectors tab on the Captains page with two connected Lark bots, each with an agent of its own",
   },
   crew: {
@@ -72,3 +85,7 @@ export const WINDOWS = {
 } satisfies Record<string, Shots>
 
 export type WindowName = keyof typeof WINDOWS
+
+export function windowShots(name: WindowName): Shots {
+  return WINDOWS[name]
+}

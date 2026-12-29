@@ -39,10 +39,25 @@ describe.skipIf(!built)("the landing pages", () => {
     expect(card(html.index, "Enterprise")).toContain('href="/signin?return=%2Fsettings%2Fbilling"');
   });
 
-  test("has every picture it shows, with its size and a text for people who can't see it", () => {
+  /** Width and height as the file says them: the `ispe` box of an AVIF. */
+  const pixels = (src) => {
+    const file = readFileSync(path.join(SITE, src.replace("/_next/", ".next/")));
+    const at = file.indexOf("ispe");
+    return [file.readUInt32BE(at + 8), file.readUInt32BE(at + 12)];
+  };
+
+  test("says the size of every picture before it loads, so nothing moves, and has a text for people who can't see it", () => {
+    let windows = 0;
     for (const page of PAGES) {
-      for (const tag of html[page].match(/<img\b[^>]*>/g) ?? []) expect([/width="\d+"/, /height="\d+"/, /alt="/].every((part) => part.test(tag))).toBe(true);
-      for (const src of all(html[page], /(\/_next\/static\/media\/[^"\s]+\.avif)/g)) expect(existsSync(path.join(SITE, src.replace("/_next/", ".next/")))).toBe(true);
+      for (const tag of html[page].match(/<(?:img|source)\b[^>]*>/g) ?? []) {
+        const said = ["width", "height"].map((side) => Number(new RegExp(`\\s${side}="(\\d+)"`).exec(tag)?.[1]));
+        expect([tag, said.every((n) => n > 0), tag.startsWith("<source") || /\salt="/.test(tag)]).toEqual([tag, true, true]);
+        const src = /\ssrc(?:set)?="([^"]+\.avif)"/i.exec(tag)?.[1];
+        if (!src) continue;
+        windows += 1;
+        expect([src, ...said]).toEqual([src, ...pixels(src)]);
+      }
     }
+    expect(windows).toBeGreaterThan(20);
   });
 });
