@@ -20,6 +20,8 @@ type frontDriver struct {
 	*fake.Driver
 	stats *atomic.Value // "" = the question fails
 	asked *atomic.Int32
+	after *atomic.Bool // set: the database is away right after the next answer
+	away  *atomic.Int32
 }
 
 func (d frontDriver) Capabilities() sandbox.Capabilities {
@@ -42,6 +44,9 @@ func (d frontDriver) Exec(ctx context.Context, m sandbox.CallMeta, c sandbox.Con
 		return d.Driver.Exec(ctx, m, c, spec)
 	}
 	d.asked.Add(1)
+	if d.after != nil && d.after.CompareAndSwap(true, false) {
+		d.away.Store(1)
+	}
 	if out := d.stats.Load().(string); out != "" {
 		return sandbox.ExecResult{Stdout: out}, nil
 	}
@@ -63,6 +68,22 @@ type screens struct {
 	asked atomic.Int32
 	make  func() *sandbox.Service
 	news  chan sandbox.ScreenNews
+	// away: the next that many times that somebody stores what a screen saw, the database is away.
+	away          atomic.Int32
+	awayAfterLook atomic.Bool
+}
+
+// awayStore is a database that is away for a moment.
+type awayStore struct {
+	sandbox.Store
+	away *atomic.Int32
+}
+
+func (s awayStore) SeeCloudScreens(ctx context.Context, id string, input, active time.Time) (time.Time, time.Time, error) {
+	if s.away.Add(-1) >= 0 {
+		return time.Time{}, time.Time{}, errors.New("the database is away")
+	}
+	return s.Store.SeeCloudScreens(ctx, id, input, active)
 }
 
 func newScreens(t *testing.T, memory bool) *screens {
@@ -76,13 +97,13 @@ func newScreens(t *testing.T, memory bool) *screens {
 	d := fake.New(fake.Options{Record: true, Clock: clock, TickEvery: time.Hour, MemoryPause: memory, PTY: true})
 	t.Cleanup(d.Close)
 	b.make = func() *sandbox.Service {
-		svc := sandbox.New(sandbox.Options{Store: b.store, Config: b.cfg, Clock: clock, Scope: b.svc.Scope(), Billing: b.bill, Tokens: tokens{},
+		svc := sandbox.New(sandbox.Options{Store: awayStore{b.store, &b.away}, Config: b.cfg, Clock: clock, Scope: b.svc.Scope(), Billing: b.bill, Tokens: tokens{},
 			Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes",
 			Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 				if _, ours := b.drivers[row.ID]; !ours {
 					return nil, errors.New("not a test service")
 				}
-				return frontDriver{d, &b.stats, &b.asked}, nil
+				return frontDriver{d, &b.stats, &b.asked, &b.awayAfterLook, &b.away}, nil
 			}}})
 		if err := svc.LoadServices(context.Background()); err != nil {
 			t.Fatal(err)
@@ -234,6 +255,45 @@ func TestOutputAndProgramsKeepATerminalForFourHours(t *testing.T) {
 			b.sleeps("four hours after the last input", true)
 			if n := b.asked.Load(); n > 12 {
 				t.Errorf("the sandbox was asked %d times what runs", n)
+			}
+		})
+	}
+}
+
+// A program runs, and the database is away in the moment when that is to be stored. The next look asks again: the terminal must not
+// let go while the program works (TON-626).
+func TestAProgramKeepsATerminalWhenTheDatabaseWasAway(t *testing.T) {
+	b := newScreens(t, false)
+	b.stats.Store(buildRuns)
+	b.open(b.svc, sandbox.ScreenOptions{Asked: true, Tell: func(sandbox.ScreenNews) {}})
+	b.walk(0, 26*time.Minute, nil)
+	b.awayAfterLook.Store(true)
+	b.walk(28*time.Minute, 40*time.Minute, nil)
+}
+
+// Nobody looked in the last two minutes before the end, for example because the computer stood still. The program is asked about then too,
+// and a terminal in which nothing runs lets go.
+func TestAMissedLookDoesNotEndAProgram(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stats string
+		want  time.Duration
+	}{"a program": {buildRuns, 36 * time.Minute}, "only the shell": {shellWaits, 30 * time.Minute}} {
+		t.Run(name, func(t *testing.T) {
+			b := newScreens(t, false)
+			b.stats.Store(tc.stats)
+			b.open(b.svc, sandbox.ScreenOptions{Asked: true, Tell: func(sandbox.ScreenNews) {}})
+			b.walk(0, 26*time.Minute, nil)
+			b.at(27 * time.Minute)
+			b.ends("before the last two minutes", 30*time.Minute)
+			b.at(31 * time.Minute)
+			for end := time.Now().Add(5 * time.Second); b.asked.Load() == 0; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("nobody asked what runs")
+				}
+			}
+			b.ends("after a missed look", tc.want)
+			if tc.want < 31*time.Minute {
+				b.sleeps("only the shell", true)
 			}
 		})
 	}

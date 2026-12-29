@@ -121,18 +121,19 @@ func (c *CloudBilling) PlanWithSize(ctx context.Context, vcpu, memoryMB int) str
 	return ""
 }
 
-// Stopped reports that nothing pays for this person's sandboxes any more, and whether the balance is at the floor.
-func (c *CloudBilling) Stopped(ctx context.Context, workspaceID, userID string) (stopped, atFloor bool, err error) {
+// Stopped is why nothing pays for this person's sandboxes any more, and whether the balance is at the floor, or a cap passed by
+// as much.
+func (c *CloudBilling) Stopped(ctx context.Context, workspaceID, userID string) (why string, atFloor bool, err error) {
 	pause, _, err := c.l.WorkPause(ctx, workspaceID, userID, Billed{Cloud: true})
 	if err != nil || pause == nil {
-		return false, false, err
+		return "", false, err
 	}
 	if pause.Code != CodeOutOfCredits {
 		atFloor, err = c.l.farOverCap(ctx, workspaceID, userID)
-		return true, atFloor, err
+	} else {
+		atFloor, err = c.l.AtFloor(ctx, workspaceID)
 	}
-	atFloor, err = c.l.AtFloor(ctx, workspaceID)
-	return true, atFloor, err
+	return pause.Code, atFloor, err
 }
 
 // nothingPaid: no plan, credits or balance is left to pay with.

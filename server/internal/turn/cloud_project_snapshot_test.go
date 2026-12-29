@@ -496,3 +496,55 @@ func TestTwoProjectsOfARepositoryHaveTheirOwnSetup(t *testing.T) {
 		t.Errorf("it started from %s, its own is %s, the first one's is %s; the first one's setup left %q", r.row.SnapshotRef, second.SnapshotRef, first.SnapshotRef, r.log)
 	}
 }
+
+// The project's snapshot is at one service, and the next sandbox starts at another: the first one is full, or the workspace got its
+// own service meanwhile. It starts from the template, so its setup runs and the agent has its dependencies (TON-626).
+func TestTheSetupRunsWhenTheSnapshotIsAtAnotherService(t *testing.T) {
+	t.Run("the first service is full", func(t *testing.T) { setupAtAnotherService(t, false) })
+	t.Run("the workspace has its own", func(t *testing.T) { setupAtAnotherService(t, true) })
+}
+
+func setupAtAnotherService(t *testing.T, own bool) {
+	e := newSnapEnv(t)
+	ctx := context.Background()
+	e.onBranch("ton618/one")
+	snap := e.built("")
+	id := fmt.Sprintf("svc_other_%d", time.Now().UnixNano())
+	other := db.CloudServiceRow{ID: id, Name: id, Provider: "fake", Enabled: true, Priority: -5, MaxRunning: 5, Source: "db", Config: json.RawMessage(`{}`)}
+	if own {
+		other.WorkspaceID = e.ws
+	} else if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_services SET max_running = 1 WHERE id = $1`, snap.ServiceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.UpsertCloudService(ctx, other, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.pg.Pool().Exec(ctx, `DELETE FROM cloud_sandboxes WHERE service_id = $1`, id)
+		_, _ = e.pg.Pool().Exec(ctx, `DELETE FROM cloud_services WHERE id = $1`, id)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider, cfg.MaxRunning = "e2b", 50
+	svc := sandbox.New(sandbox.Options{Store: e.pg, Config: cfg, Scope: "t614", Tokens: cloudTokens{}, Nodes: cloudNodesUp{}, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud-test.example",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+			if r.ID != id && r.ID != snap.ServiceID {
+				return nil, errors.New("other")
+			}
+			return e.drv, nil
+		}}})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Stop)
+	e.coord.SetCloud(svc, func(_ context.Context, p protocol.Project) sandbox.RepoInfo {
+		return sandbox.RepoInfo{Repo: protocol.NormalizeRepoRemote(p.RepoURL), DefaultBranch: "main", Enabled: true, InputsHash: func(locks map[string]string) string {
+			return sandbox.InputsHash(1, "base", "small", locks)
+		}}
+	})
+	r := e.onBranch("ton618/two")
+	if r.row.ServiceID != id || r.snapshot == "" {
+		t.Errorf("it runs at %s, the thread says %q about the snapshot", r.row.ServiceID, r.snapshot)
+	}
+	e.wants("a sandbox from the template", r, "template", "installed=lock one", "completed")
+}

@@ -132,7 +132,7 @@ func (e *holdEnv) waitStarted() string {
 	select {
 	case id := <-e.started:
 		return id
-	case <-time.After(5 * time.Second):
+	case <-time.After(startLimit):
 		e.t.Fatal("no turn started")
 		return ""
 	}

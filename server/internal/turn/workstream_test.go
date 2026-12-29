@@ -213,7 +213,7 @@ func (e *workstreamEnv) waitStarted(t *testing.T) {
 	t.Helper()
 	select {
 	case <-e.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(startLimit):
 		t.Fatal("no turn started")
 	}
 }

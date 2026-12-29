@@ -63,7 +63,7 @@ func TestATurnThatStartsAtOnceAfterARestartLeavesTheLine(t *testing.T) {
 	}
 	select {
 	case <-e.started:
-	case <-time.After(8 * time.Second):
+	case <-time.After(startLimit):
 		next.SweepQueues(ctx)
 		th, _ := e.store.GetThread(ctx, fourth.ID)
 		t.Errorf("the fourth thread doesn't start although one of two places is free: %+v", th.CheckoutStatus.Place)
@@ -177,7 +177,7 @@ func TestANewMessageAfterARestartLeavesTheLine(t *testing.T) {
 	}
 	select {
 	case <-e.started:
-	case <-time.After(8 * time.Second):
+	case <-time.After(startLimit):
 		t.Error("the fourth thread waits although one of two places is free")
 	}
 }

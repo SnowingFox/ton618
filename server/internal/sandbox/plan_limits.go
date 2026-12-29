@@ -25,8 +25,9 @@ type PlanBilling interface {
 	SandboxPlan(ctx context.Context, workspaceID string) (PlanLimits, error)
 	// PlanWithSize names the smallest plan that has this size ("" = none).
 	PlanWithSize(ctx context.Context, vcpu, memoryMB int) string
-	// Stopped reports that nothing pays for this person's sandboxes in the workspace any more. atFloor: what runs has to stop too.
-	Stopped(ctx context.Context, workspaceID, userID string) (stopped, atFloor bool, err error)
+	// Stopped is why nothing pays for this person's sandboxes in the workspace any more ("" = something does). atFloor: what runs
+	// has to stop too.
+	Stopped(ctx context.Context, workspaceID, userID string) (why string, atFloor bool, err error)
 }
 
 // plans is billing with its plans, or nil on a server that has none.
@@ -154,16 +155,16 @@ func (s *Service) onOwnService(r db.CloudSandboxRow) bool {
 
 // --- no credits left ---
 
-// unpaid reports that nothing pays for r any more, and whether its turns have to stop too. A failed read stops nobody.
-func (s *Service) unpaid(ctx context.Context, r db.CloudSandboxRow) (stopped, atFloor bool) {
+// unpaid is why nothing pays for r any more, and whether its turns have to stop too. A failed read stops nobody.
+func (s *Service) unpaid(ctx context.Context, r db.CloudSandboxRow) (why string, atFloor bool) {
 	b := s.plans()
 	if b == nil || r.Kind != string(protocol.CloudSandboxKindThread) || s.onOwnService(r) {
-		return false, false
+		return "", false
 	}
-	stopped, atFloor, err := b.Stopped(ctx, r.WorkspaceID, r.OwnerUserID)
+	why, atFloor, err := b.Stopped(ctx, r.WorkspaceID, r.OwnerUserID)
 	if err != nil {
 		s.logSandbox(r, "who pays for it: %v", err)
-		return false, false
+		return "", false
 	}
-	return stopped, atFloor
+	return why, atFloor
 }

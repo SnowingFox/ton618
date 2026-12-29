@@ -58,7 +58,7 @@ type Started struct {
 	Snapshot *db.CloudSnapshotRow // the snapshot it started from (nil = template)
 	// SnapshotUnavailable: a snapshot existed but could not be used (evicted/broken).
 	SnapshotUnavailable bool
-	// SnapshotNotTheirs: there is one, and MayRead didn't say yes.
+	// SnapshotNotTheirs: there is one at its service, and MayRead didn't say yes.
 	SnapshotNotTheirs bool
 	// Image is the project's own base image that a new sandbox started from. ImageLeftOut: the project has one, and no service
 	// could use it, so the sandbox has the default one.

@@ -43,10 +43,13 @@ func (b *planBilling) PlanWithSize(_ context.Context, _, memoryMB int) string {
 	return "Pro"
 }
 
-func (b *planBilling) Stopped(context.Context, string, string) (bool, bool, error) {
+func (b *planBilling) Stopped(context.Context, string, string) (string, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.broke, b.atFloor, nil
+	if !b.broke {
+		return "", false, nil
+	}
+	return protocol.CloudErrOutOfCredits, b.atFloor, nil
 }
 
 func (b *planBilling) AdmitSandbox(context.Context, string, string) (bool, string, string) {
@@ -304,5 +307,106 @@ func TestSandboxesWithoutCredits(t *testing.T) {
 	e.svc.Reconcile(ctx)
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveOutcome != db.CloudSaveSaved {
 		t.Errorf("after its turn: %s, work %q", got.State, got.SaveOutcome)
+	}
+}
+
+// While a turn waits for a machine or for credits nobody asks its Git host. It is asked once, right before the sandbox is made, and
+// that answer counts, whatever it was before (TON-626).
+func TestTheGitHostIsAskedOnceThereIsAPlace(t *testing.T) {
+	ctx := context.Background()
+	e, b := newPlanEnv(t, nil)
+	e.svc.SetSetupRunner(&scrubRunner{})
+	repo := sandbox.RepoInfo{Repo: "github.com/acme/asked-" + e.thread.ID[:6], DefaultBranch: "main", Enabled: true}
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo.Repo)
+	})
+	project := projectOf(t, e.env, repo.Repo)
+	id := e.svc.PlanSnapshots(ctx, project, e.ws, repo, sandbox.DefaultBranchNow{Commit: "abc123", InputsHash: "h1"}).ID
+	waitSnapshot(t, e.env, id, "ready")
+	asked, may := 0, error(nil)
+	req := func(user, turn string) sandbox.StartRequest {
+		r := e.req(user, turn)
+		r.Kind, r.ProjectID, r.Repo, r.DefaultBranch = protocol.CloudSandboxKindThread, project, repo.Repo, repo.DefaultBranch
+		r.MayRead = func(context.Context) error { asked++; return may }
+		return r
+	}
+	var ends []func()
+	for _, turn := range []string{"one", "two"} { // the memory of the plan
+		st, err := e.svc.Ensure(ctx, req("usr-a", turn))
+		if err != nil || st.Row.StartedFrom != "snapshot" {
+			t.Fatalf("%s: %+v, %v", turn, st, err)
+		}
+		release, err := e.svc.HoldChecked(ctx, st, turn, turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends = append(ends, func() { release(ctx); e.sql(`UPDATE cloud_sandboxes SET state = 'paused' WHERE id = $1`, st.Row.ID) })
+	}
+	if asked != 2 {
+		t.Errorf("two starts asked %d times", asked)
+	}
+	for _, broke := range []bool{false, true} {
+		b.set(func(b *planBilling) { b.broke = broke })
+		asked = 0
+		wait := req("usr-a", "waits")
+		for range 20 {
+			if _, err := e.svc.Ensure(ctx, wait); sandbox.FullPlace(err) == nil {
+				t.Fatalf("no wait: %v", err)
+			}
+		}
+		if asked != 0 {
+			t.Errorf("without credits %v: 20 tries asked the Git host %d times", broke, asked)
+		}
+	}
+	b.set(func(b *planBilling) { b.broke = false })
+	for _, end := range ends {
+		end()
+	}
+	asked, may = 0, errors.New("access was taken away while it waited")
+	st, err := e.svc.Ensure(ctx, req("usr-b", "no longer"))
+	if err != nil || asked != 1 || st.Row.StartedFrom != "template" || st.Snapshot != nil || !st.SnapshotNotTheirs {
+		t.Errorf("without access: asked %d times, %+v, %v", asked, st, err)
+	}
+}
+
+// The project's snapshot is at one service, and the sandbox gets a place only at another. It starts from the template, and says
+// so: else its setup would be skipped, and the agent would have no dependencies (TON-626).
+func TestASnapshotAtAnotherServiceIsNotUsed(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, func(c *sandbox.Config) { c.MaxRunning = 0 }, "a", "b")
+	e.svc.SetSetupRunner(&scrubRunner{})
+	repo := sandbox.RepoInfo{Repo: "github.com/acme/elsewhere-" + e.thread.ID[:6], DefaultBranch: "main", Enabled: true}
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo.Repo)
+	})
+	project := projectOf(t, e, repo.Repo)
+	snap := waitSnapshot(t, e, e.svc.PlanSnapshots(ctx, project, e.ws, repo, sandbox.DefaultBranchNow{Commit: "abc123", InputsHash: "h1"}).ID, "ready")
+	asked := 0
+	start := func(turn string) *sandbox.Started {
+		t.Helper()
+		th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, Title: turn, Harness: protocol.HarnessClaudeCode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.store.DeleteThread(context.Background(), th.ID) })
+		st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: th.ID, ProjectID: project, OwnerUserID: "usr-a", TurnID: turn, Kind: protocol.CloudSandboxKindThread,
+			Repo: repo.Repo, DefaultBranch: repo.DefaultBranch, MayRead: func(context.Context) error { asked++; return nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if st := start("first"); st.Row.ServiceID != snap.ServiceID || st.Row.StartedFrom != "snapshot" || st.Snapshot == nil {
+		t.Fatalf("where the snapshot is: %+v", st)
+	}
+	e.sql(`UPDATE cloud_services SET max_running = 1 WHERE id = $1`, snap.ServiceID) // it is full
+	if err := e.svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked = 0
+	st := start("second")
+	row := e.get(st.Row.ID)
+	if row.ServiceID == snap.ServiceID || row.StartedFrom != "template" || row.SnapshotRef != "" || st.Snapshot != nil || st.SnapshotNotTheirs || st.SnapshotUnavailable || asked != 0 {
+		t.Errorf("at the other service: from %s %q, snapshot %+v, not theirs %v, asked %d times", row.StartedFrom, row.SnapshotRef, st.Snapshot, st.SnapshotNotTheirs, asked)
 	}
 }

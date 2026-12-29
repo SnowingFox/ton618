@@ -121,6 +121,18 @@ describe("cloud codes", () => {
     expect(p.tone).toBe("neutral");
     expect(p.details.map((d) => d.label)).toEqual(["Code"]);
   });
+  test("a spending cap says who can raise it, and never asks for credits (TON-626)", () => {
+    const message = "A personal spending cap is reached, so the agent stopped. The files are kept. Send a message to continue once it is raised. Ada can raise it.";
+    for (const code of ["member_cap", "organization_cap"]) {
+      const p = cloudProblem({ code, message });
+      expect([isCloudProblem(code, true), p.text, p.tone, p.fix]).toEqual([true, message, "neutral", "continue"]);
+      expect(cloudProblem({ code }).text).toContain("spending cap is reached");
+      const t = turn({ errorCode: code, errorMessage: message, sandboxRequestId: "req_1" });
+      const out = plain(html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />));
+      expect(out).toContain("Ada can raise it.");
+      expect(out).not.toContain("Add credits");
+    }
+  });
   test("the longest run: how long it was is the line, the rest its tooltip", () => {
     const p = (message: string) => cloudProblem({ code: "run_limit_reached", message });
     const free = p("On free Cloud time a sandbox runs for at most 1 hour without a pause, so the agent stopped. The files are kept. Send a message to continue.");
