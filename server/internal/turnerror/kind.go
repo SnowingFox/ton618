@@ -136,7 +136,7 @@ func refine(k Kind, low string) Kind {
 		switch {
 		case modelRefused.MatchString(low):
 			return ModelAccess
-		case hasAny(low, "token", "api key", "api-key", "api_key", "sign in", "log in", "/login"):
+		case credentialRefused.MatchString(low):
 			return Auth
 		}
 	}
@@ -145,7 +145,11 @@ func refine(k Kind, low string) Kind {
 
 var (
 	modelRefused = regexp.MustCompile(`\bmodels?\b[^.\n]{0,80}\b(?:not allowed|not available|not enabled|not permitted|not have access|no access|not authorized|forbidden|denied)|(?:access to|access|use|allowed)\s+(?:to\s+)?(?:this|the|that)\s+model\b`)
-	statusText   = regexp.MustCompile(`(?:api error:|\bstatus(?: code)?:?|\bhttp(?: status)?|\bcode)\s+\(?([45]\d\d)\b|request rejected \(([45]\d\d)\)`)
+	// A token is also what a model counts: "token quota is not enough" is no reason to sign in again.
+	credentialRefused = regexp.MustCompile(`\b(?:oauth|bearer|x-api-key|(?:access|refresh) token|sign in|log in)\b|/login\b` +
+		`|\b(?:invalid|expired|revoked|missing|incorrect|unknown)\s+(?:auth(?:entication|orization)?\s+)?(?:token|api[ _-]?key|credentials?)\b` +
+		`|\b(?:token|api[ _-]?key|credentials?)\s+(?:(?:is|was|has|have|are)\s+)?(?:been\s+)?(?:invalid|not valid|expired|revoked|missing|incorrect|disabled)\b`)
+	statusText = regexp.MustCompile(`(?:api error:|\bstatus(?: code)?:?|\bhttp(?: status)?|\bcode)\s+\(?([45]\d\d)\b|request rejected \(([45]\d\d)\)`)
 )
 
 // statusIn is the first status that the text names as one.

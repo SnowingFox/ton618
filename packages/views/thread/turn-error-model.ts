@@ -334,11 +334,11 @@ export function turnErrorCopy(facts: TurnErrorFacts): TurnErrorCopy {
     return { tone: "error", title: "The AI gateway can't be reached", text: "This is usually temporary.", details: [], fixes: [OTHER_MODEL], retry: "main" };
   }
   const said = gateway?.detail ?? message;
-  const kind = facts.kind && facts.kind !== "unknown" ? facts.kind : KIND_OF_CODE.get(code?.trim().toLowerCase() ?? "");
-  if (kind) {
-    const label = gateway?.gatewayLabel;
+  const label = gateway?.gatewayLabel;
+  const words = kindCopy(facts.kind, facts, said, label) ?? kindCopy(KIND_OF_CODE.get(code?.trim().toLowerCase() ?? ""), facts, said, label);
+  if (words) {
     const from: NoticeDetail[] = label ? [{ label: "From", value: label }] : [];
-    return { ...kindCopy(kind, facts, said, label), details: [...model, ...from, ...(said ? [{ label: "Message", value: said }] : [])] };
+    return { ...words, details: [...model, ...from, ...(said ? [{ label: "Message", value: said }] : [])] };
   }
   const short = said.length <= SHORT_MESSAGE && !said.includes("\n");
   return {
@@ -353,7 +353,7 @@ export function turnErrorCopy(facts: TurnErrorFacts): TurnErrorCopy {
 }
 
 /** Codes of ours that say the kind by themselves, for a turn without one. */
-const KIND_OF_CODE = new Map<string, KnownKind>([
+const KIND_OF_CODE = new Map<string, TurnErrorKind>([
   ["context_length_exceeded", "context_too_long"],
   ["prompt_too_long", "context_too_long"],
   ["content_policy_violation", "declined"],
@@ -361,9 +361,8 @@ const KIND_OF_CODE = new Map<string, KnownKind>([
   ["rate_limited", "rate_limit"],
 ]);
 
-type KnownKind = Exclude<TurnErrorKind, "unknown">;
-
-function kindCopy(kind: KnownKind, facts: TurnErrorFacts, said: string, label = ""): Omit<TurnErrorCopy, "details"> {
+/** Undefined for `unknown`, and for a kind that a newer server sends and this page has no words for. */
+function kindCopy(kind: TurnErrorKind | undefined, facts: TurnErrorFacts, said: string, label = ""): Omit<TurnErrorCopy, "details"> | undefined {
   const model = facts.modelKey?.trim() ? formatModelDisplayName(facts.modelKey) : "This model";
   // "Claude subscription" is a plan of the person. A gateway only passes on what some provider said.
   const plan = / subscription$/.test(label) ? label.replace(/ subscription$/, "") : "";
@@ -398,6 +397,12 @@ function kindCopy(kind: KnownKind, facts: TurnErrorFacts, said: string, label = 
         : { tone: "warning", title: "The conversation is too long for this model", text: "Use a model that takes more, or start a new thread.", fixes: [OTHER_MODEL], retry: "otherModel" };
     case "declined":
       return { tone: "warning", title: "The provider declined this request", text: "Its rules on content stopped the answer. Say it differently, or use a different model.", fixes: [OTHER_MODEL], retry: "quiet" };
+    case "unknown":
+    case undefined:
+      return undefined;
+    default:
+      kind satisfies never; // a kind of this version needs words above
+      return undefined;
   }
 }
 

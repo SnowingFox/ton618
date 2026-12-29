@@ -26,6 +26,8 @@ func TestFailureKind(t *testing.T) {
 			Code: "gateway_auth_error", Message: deniedText, Failure: denied}, ErrorCodeUserGateway, turnerror.ModelAccess, "Your Claude subscription: "},
 		{"a key that lacks the model needs no new key", turnFailureInput{Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindBYOK, RouteMeta: harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter"},
 			Code: "gateway_auth_error", Message: deniedText, Failure: denied}, ErrorCodeUserGateway, turnerror.ModelAccess, "Your gateway (OpenRouter): "},
+		{"a subscription out of counted tokens is not signed out", turnFailureInput{Harness: protocol.HarnessCodex, RouteKind: protocol.RouteKindSubscription, RouteMeta: harness.RouteMeta{RouteID: "subscription:codex"},
+			Code: "codex_turn_failed", Message: "unexpected status 403 Forbidden: token quota is not enough", Failure: harness.APIFailure{Status: 403, Types: []string{"httpConnectionFailed"}}}, ErrorCodeUserGateway, turnerror.AccessDenied, "token quota is not enough"},
 		{"a rejected key", turnFailureInput{Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindBYOK, RouteMeta: harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter"},
 			Code: "gateway_auth_error", Message: "Invalid API key · Fix external API key", Failure: harness.APIFailure{Status: 401}}, ErrorCodeUpstreamAuth, turnerror.Auth, "OpenRouter rejected the API key"},
 		{"a Codex plan that is used up, without a word the text rules know", turnFailureInput{Harness: protocol.HarnessCodex, RouteKind: protocol.RouteKindSubscription, RouteMeta: harness.RouteMeta{RouteID: "subscription:codex"},

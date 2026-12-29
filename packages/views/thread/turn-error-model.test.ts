@@ -223,6 +223,12 @@ describe("turnErrorCopy (TON-618)", () => {
     expect(turnErrorCopy({ code: "error_during_execution", message: "boom" }).title).toBe("Turn failed");
   });
 
+  test("a kind that only a newer server knows is unknown here, and the code still counts", () => {
+    const newer = "billing_hold" as TurnErrorKind;
+    expect(copy(newer)).toEqual(copy("unknown"));
+    expect(copy(newer, { code: "context_length_exceeded" }).title).toBe("The conversation is too long for this model");
+  });
+
   test("nothing of the managed gateway gets out, whatever a turn was stored with", () => {
     for (const code of ["gateway_connection_error", "success"]) {
       const text = JSON.stringify(turnErrorCopy({ code, kind: "usage_limit", modelKey, message: "API Error: 401 invalid or unknown token http://127.0.0.1:8654/gateway/official" }));

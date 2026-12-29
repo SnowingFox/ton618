@@ -116,6 +116,12 @@ describe.skipIf(!hasChromium())("the card of a failed turn (TON-618)", () => {
     }
   }, 30_000);
 
+  test("a kind of a newer server leaves the thread on the page", () => run({ error: { ...LIMIT, errorKind: "billing_hold" } }, async ({ page, card, buttons }) => {
+    expect(await card.innerText()).toContain("The model call failed");
+    expect(await buttons()).toEqual(["Retry", "Use a different model"]);
+    expect(await page.getByText("Upgrade the SDK").count()).toBeGreaterThan(0);
+  }), 20_000);
+
   test("the provider's whole message is one click away and copied with its model", () => run({}, async ({ card }) => {
     const message = card.getByText("API Error: Request rejected (429)");
     expect(await card.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("false");

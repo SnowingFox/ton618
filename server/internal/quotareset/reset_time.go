@@ -65,16 +65,20 @@ var tzAbbrOffsets = map[string]int{
 	"KST":  9 * 3600,
 }
 
+// resolveZone also says whether the zone is beyond doubt.
 func resolveZone(raw string) (*time.Location, bool) {
 	z := strings.Trim(strings.TrimSpace(raw), "().,")
 	if z == "" {
 		return time.UTC, false
 	}
+	// Letters alone can mean several zones (CST: Chicago or Shanghai), and "Local" is this server's own.
+	name := strings.ToUpper(z)
+	certain := strings.Contains(z, "/") || name == "UTC" || name == "GMT" || name == "Z"
 	if loc, err := time.LoadLocation(z); err == nil {
-		return loc, true
+		return loc, certain
 	}
-	if off, ok := tzAbbrOffsets[strings.ToUpper(z)]; ok {
-		return time.FixedZone(strings.ToUpper(z), off), true
+	if off, ok := tzAbbrOffsets[name]; ok {
+		return time.FixedZone(name, off), certain
 	}
 	// Numeric offset like +08:00, -0500, UTC+8, GMT+08:00, UTC-5
 	trimmed := strings.ToUpper(z)
