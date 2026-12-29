@@ -153,7 +153,7 @@ function SnapshotRow({
         <span className="min-w-0 truncate font-mono text-[12px] text-foreground">{snap.branch}</span>
         {snap.isDefaultBranch && <span className="shrink-0 text-micro text-muted-foreground-3">default</span>}
       </span>
-      <span className="min-w-0 flex-1 text-caption text-muted-foreground-2">
+      <span className="min-w-0 flex-1 text-caption text-muted-foreground-2 max-sm:order-last max-sm:basis-full">
         <SnapshotStatusText snap={snap} now={now} />
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
