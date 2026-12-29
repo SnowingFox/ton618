@@ -109,7 +109,7 @@ export function OnboardingSkillsStep({
             <code className="font-mono text-foreground">~/.agents</code> skills and MCP
             servers anytime from TON 618 Desktop or{" "}
             <span className="font-medium text-foreground">
-              Settings → Instructions &amp; MCP
+              Settings → Instructions
             </span>
             .
           </p>
@@ -122,7 +122,7 @@ export function OnboardingSkillsStep({
           </p>
           <p className="max-w-sm text-caption text-muted-foreground-2">
             Nothing was detected in ~/.claude, ~/.codex, or ~/.agents. You can add or
-            import them anytime in Settings → Instructions &amp; MCP.
+            import them anytime in Settings → Instructions.
           </p>
         </div>
       ) : (

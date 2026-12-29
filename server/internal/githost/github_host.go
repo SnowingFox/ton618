@@ -29,7 +29,7 @@ func (g *GitHubProvider) Match(ref RepoRef) bool { return ref.HostKind == HostGi
 
 func (g *GitHubProvider) About(RepoRef) Integration {
 	return Integration{
-		Name: "GitHub", Account: "GitHub account", Page: "Settings → Account → Integrations → GitHub", Fix: protocol.CheckoutFixConnectGitHub,
+		Name: "GitHub", Account: "GitHub account", Page: "Settings → Integrations → GitHub", Fix: protocol.CheckoutFixConnectGitHub,
 		Button: protocol.FixButton{Label: "Connect GitHub", Page: "/settings/account/integrations/github"}, App: "ton618 GitHub App",
 		Codes:    ErrorCodes{NotConnected: "github_not_connected", NoAccess: "github_app_missing", NoRepository: "github_app_missing", Refused: "github_app_missing", Failed: "github_error"},
 		Audit:    "github.pull",

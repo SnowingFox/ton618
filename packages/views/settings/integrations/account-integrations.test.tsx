@@ -46,7 +46,7 @@ const acme = {
   suspended: false, manageUrl: "https://github.com/organizations/acme/settings/installations/1",
 };
 
-describe("Settings → Account → Integrations", () => {
+describe("Settings → Integrations", () => {
   test("the account has the code provider of the server, the workspace has Lark, and neither explains itself", () => {
     const account = render(<AccountIntegrationsPage />);
     expect(account).toContain('href="/settings/account/integrations/github"');

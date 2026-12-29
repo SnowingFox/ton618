@@ -30,7 +30,7 @@ func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.
 		ok = s.personsOwnComputer(r.Context(), protocol.ExecutionTarget{NodeID: rt.Info().ID, Kind: protocol.TargetKindLocal}, s.requestGitPerson(r))
 	}
 	if !ok {
-		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Account → Integrations → GitHub instead")
+		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Integrations → GitHub instead")
 	}
 	return rt.Target(protocol.ExecutionTarget{
 		ID:   rt.Info().ID,

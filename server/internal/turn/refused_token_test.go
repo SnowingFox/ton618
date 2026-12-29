@@ -45,7 +45,7 @@ func TestARefusedTokenIsReplacedOnce(t *testing.T) {
 	}{
 		"clone, new token works":    {good: "token-2"},
 		"fetch, new token works":    {good: "token-2", checkout: true},
-		"clone, refused twice":      {good: "never", says: "GitHub refused Bob's GitHub account (@bob-gh) for acme/web, also with a new token. Reconnect it in Settings → Account → Integrations → GitHub, then retry"},
+		"clone, refused twice":      {good: "never", says: "GitHub refused Bob's GitHub account (@bob-gh) for acme/web, also with a new token. Reconnect it in Settings → Integrations → GitHub, then retry"},
 		"fetch, refused twice":      {good: "never", checkout: true, says: "Reconnect it in Settings"},
 		"clone, access is gone":     {good: "never", says: "Bob's account can't use it any more"},
 		"fetch, host not answering": {good: "never", checkout: true, says: "GitHub is limiting requests right now"},
@@ -151,7 +151,7 @@ func TestASavedWorkPushIsTriedOnceMore(t *testing.T) {
 		says    string
 	}{
 		"a new token works":         {[]string{dead, ""}, 2, ""},
-		"refused twice":             {[]string{dead, dead}, 2, "has to reconnect their account: Settings → Account → Integrations"},
+		"refused twice":             {[]string{dead, dead}, 2, "has to reconnect their account: Settings → Integrations"},
 		"may not write":             {[]string{"remote: Permission to acme/api.git denied to bob.\nfatal: unable to access 'https://github.com/acme/api.git/': The requested URL returned error: 403"}, 1, "can't push to this repository"},
 		"GitHub ends the token too": {[]string{"fatal: unable to access 'https://github.com/acme/api.git/': The requested URL returned error: 401", ""}, 2, ""},
 	} {

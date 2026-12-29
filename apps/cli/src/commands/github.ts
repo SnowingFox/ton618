@@ -227,7 +227,7 @@ export const runAuthCommand = async (
           // An App without sign-in: TON618_GITHUB_SIGNIN=off (it still serves repositories and PRs).
           throw new SilentError(
             providers.installUrl
-              ? 'GitHub sign-in is turned off on this server. Sign in another way, then connect GitHub in Settings → Account → Integrations → GitHub.'
+              ? 'GitHub sign-in is turned off on this server. Sign in another way, then connect GitHub in Settings → Integrations → GitHub.'
               : 'GitHub sign-in is not set up on this server. Run `ton github-app create` first.',
           );
         }
@@ -272,12 +272,12 @@ export const runAuthCommand = async (
         else if (res.revoked === false)
           writeLine(
             runtime,
-            `No session to end for this client (it signs in with an API key or the local secret). Manage sessions in Settings > Account (${base}/settings/account).`
+            `No session to end for this client (it signs in with an API key or the local secret). Manage sessions in Settings > Profile (${base}/settings/profile).`
           );
         else
           writeLine(
             runtime,
-            `Signed out this client. Other sessions: Settings > Account > Sessions (${base}/settings/account).`
+            `Signed out this client. Other sessions: Settings > Profile > Sessions (${base}/settings/profile).`
           );
         return 0;
       }

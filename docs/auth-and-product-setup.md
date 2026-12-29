@@ -21,7 +21,7 @@ In `dev-auth` mode:
   2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
      - Local: `http://localhost:5178/api/auth/github/callback`
      - Production: `https://ton618.ai-skills.sh/api/auth/github/callback`
-- **Settings → Account → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
+- **Settings → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
   - `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`
   - `TON618_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`
   - `TON618_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*
@@ -111,7 +111,7 @@ by default; the hosted server never turns it on.
   ton618-server password-user list
   ```
 
-  A signed-in user changes their own password under Settings → Account (their other sessions end).
+  A signed-in user changes their own password under Settings → Profile (their other sessions end).
 - Passwords are argon2id hashes, compared in constant time. Every failure answers the same
   `incorrect username or password` (unknown user, wrong password, disabled, not on the allowlist).
   A login locks for 15 minutes after 8 failures, and one client address gets 40 attempts per

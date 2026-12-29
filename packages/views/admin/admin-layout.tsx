@@ -83,7 +83,7 @@ export function AdminLayout(): React.JSX.Element {
     <AdminNotice title="Admin access required">
       {whoami.isError
         ? `Couldn't check your role: ${whoami.error.message}`
-        : "Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage & Quotas."}
+        : "Only team workspace admins and server operators can open the admin area. For your own usage, open Settings → Usage."}
     </AdminNotice>
   );
 

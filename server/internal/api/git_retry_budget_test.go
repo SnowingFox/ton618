@@ -93,7 +93,7 @@ func TestOneCheckMakesAtMostTwoTokens(t *testing.T) {
 // GitHub refuses the new token too, although the person reaches the repository: the turn doesn't start
 // and git gets nothing, both with what to do.
 func TestASecondRefusalSaysWhatToDo(t *testing.T) {
-	const todo = "Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
+	const todo = "Try again in a few minutes, or reconnect the account: Settings → Integrations → GitHub"
 	f := newGitPeople(t)
 	f.intercept(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method+" "+r.URL.Path != "GET /repos/acme/api" || !f.gh.Scoped(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {

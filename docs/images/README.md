@@ -57,17 +57,17 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `question.webp` | The question tray: a two-question form | Docs Approvals |
 | `rewind.webp` | The Rewind popover on a message | Docs Rewind |
 | `model-picker.webp` | The model picker: models by route, effort, and the model details card | Docs Models |
-| `models.webp` | Settings › Models & Connections: Your models with three accounts, and Workspace models with one endpoint | Docs Models |
+| `models.webp` | Settings › Models: Your models with three accounts, and Workspace models with one endpoint | Docs Models |
 | `projects.webp` | Projects: your own, those of the workspace and a member's | Docs Projects |
 | `project-env.webp` | A project's Dev environment tab: Cloud size, base image, repositories, startup tasks, commands, variables, snapshots and version history | Docs Environments |
-| `github.webp` | Settings › Account › Integrations › GitHub: account, connections, repositories | Docs GitHub, Projects |
+| `github.webp` | Settings › Integrations › GitHub: account, connections, repositories | Docs GitHub, Projects |
 | `browser.webp` | The desktop app's built-in browser with a tab an agent opened | Docs Browser |
 | `phone-fleet.webp` | The Fleet board at phone width | Docs Install |
 | `needs-you.webp` | The Needs you button opened: the first of two questions | Docs Issues |
 | `thread-tab.webp` | A crew thread as a tab beside the captain's chat | Docs Threads |
 | `paste-card.webp` | The composer with a question and a long paste as a Clipboard chip in the text | Docs Threads |
 | `workstreams.webp` | The Workstreams page, grouped by status | Docs Workstreams |
-| `workspace-switcher.webp` | The workspace menu at the top of Settings | Docs Teams |
+| `workspace-switcher.webp` | The workspace menu at the bottom of the list in Settings | Docs Teams |
 | `project-github.webp` | New project for the workspace: the GitHub repository list | Docs Projects |
 | `git-address.webp` | A project's settings with the Git address | Docs Projects |
 | `admin-updates.webp` | Admin › Updates while new turns are held | Docs Self-hosting |

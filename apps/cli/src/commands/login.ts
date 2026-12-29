@@ -523,7 +523,7 @@ export const runLogoutCommand = async (
     if (serverUrl) {
       writeLine(
         runtime,
-        `End it in Settings > Account > Sessions (${serverUrl}/settings/account).`
+        `End it in Settings > Profile > Sessions (${serverUrl}/settings/profile).`
       );
     }
   }

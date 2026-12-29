@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
-// Settings → Account → Integrations → GitHub: where the platform App is installed, the
+// Settings → Integrations → GitHub: where the platform App is installed, the
 // repositories they reach and the signed-in user's connection.
 //
 // What a person sees and may use comes from their own token (TON-371, repo_access.go). The

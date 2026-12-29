@@ -14,7 +14,7 @@ import {
   type LocalSkillCandidate,
 } from "@ton618/core";
 import {
-  Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DotGridLoader, Pressable,
+  Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DotGridLoader, Pressable,
   Skeleton, cn, toast,
 } from "@ton618/ui";
 
@@ -288,16 +288,15 @@ export function ImportLocalDialog({ open, onOpenChange }: {
                             key={`sk-${key}`}
                             className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                           >
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={Boolean(selectedSkills[key])}
-                              onChange={(e) =>
+                              onCheckedChange={(checked) =>
                                 setSelectedSkills((prev) => ({
                                   ...prev,
-                                  [key]: e.target.checked,
+                                  [key]: checked,
                                 }))
                               }
-                              className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+                              className="mt-0.5"
                             />
                             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -332,16 +331,15 @@ export function ImportLocalDialog({ open, onOpenChange }: {
                             key={`mcp-${key}`}
                             className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                           >
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={Boolean(selectedMcps[key])}
-                              onChange={(e) =>
+                              onCheckedChange={(checked) =>
                                 setSelectedMcps((prev) => ({
                                   ...prev,
-                                  [key]: e.target.checked,
+                                  [key]: checked,
                                 }))
                               }
-                              className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+                              className="mt-0.5"
                             />
                             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                               <div className="flex flex-wrap items-center gap-1.5">
