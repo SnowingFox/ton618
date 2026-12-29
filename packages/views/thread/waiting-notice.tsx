@@ -31,7 +31,7 @@ export function WaitingNotice({ threadId, queue = [], viewerId, canModerate, atE
     <div
       data-slot={cut ? "after-cut-notice" : pause ? "work-pause-notice" : "turn-hold-notice"}
       aria-live="polite"
-      className={cn("ton-arrive flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 pt-1.5 text-micro text-muted-foreground-1", atEnd ? "justify-end" : "pl-8")}
+      className={cn("ton-arrive flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 pt-1.5 text-micro text-muted-foreground-1", atEnd ? "justify-end text-right" : "pl-8")}
     >
       <span className="min-w-0">{text}</span>
       {cut && !readOnly && (

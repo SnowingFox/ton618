@@ -44,6 +44,9 @@ var (
 
 const waitingLine = "Waiting for github.com to answer"
 
+// waitBilling is the billing of the next newGitWaitEnv (nil = none).
+var waitBilling sandbox.Billing
+
 func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutate ...func(*sandbox.Config)) *gitWaitEnv {
 	t.Helper()
 	remote := bareRemote(t)
@@ -71,7 +74,7 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutat
 	for _, fn := range mutate {
 		fn(&cfg)
 	}
-	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Scope: "wait-test",
+	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Billing: waitBilling, Scope: "wait-test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != id {
 				return nil, errors.New("not this test's service")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -146,6 +147,46 @@ func TestAWaitingTurnStartsAgainAfterARestart(t *testing.T) {
 	}
 	e.finish <- struct{}{}
 	_ = next.WaitThreadIdle(ctx, e.th.ID)
+}
+
+// sandboxMoney is money for the sandboxes only: the credits ended after the turn had started.
+type sandboxMoney struct {
+	sandbox.NoopBilling
+	*money
+}
+
+func (m sandboxMoney) AdmitSandbox(context.Context, string, string) (bool, string, string) {
+	return !m.gone.Load(), noCredits.Code, noCredits.Message
+}
+
+// The credits end between the start of a turn and its sandbox: it waits, says why, and starts after the top-up. From then on it
+// may finish below zero like any other.
+func TestATurnWaitsForCreditsBeforeItsSandbox(t *testing.T) {
+	t.Cleanup(turn.SetPlaceWaitForTest(20*time.Millisecond, time.Minute))
+	m := &money{}
+	m.gone.Store(true)
+	waitBilling = sandboxMoney{money: m}
+	t.Cleanup(func() { waitBilling = nil })
+	e := newGitWaitEnv(t, func(int) (turn.GitAccess, error) { return mayRead, nil })
+	c := e.server()
+	tr := e.start(c) // nobody has told the turn itself
+	c.SetWorkPause(m.pause)
+	e.waitsFor(noCredits.Message)
+	th, err := e.store.GetThread(context.Background(), e.th.ID)
+	if err != nil || th.CheckoutStatus.Place == nil || th.CheckoutStatus.Place.Scope != protocol.CloudPlaceCredits || th.CheckoutStatus.Place.Pause == nil || e.sandboxes() != 0 {
+		t.Fatalf("while it waits: %+v, %v", th.CheckoutStatus, err)
+	}
+	if e.onCredits(tr.ID) {
+		t.Error("it is on credits before the top-up")
+	}
+	m.gone.Store(false)
+	if id := e.waitStarted(); id != tr.ID || !e.onCredits(id) {
+		t.Errorf("%s started, want %s; on credits: %v", id, tr.ID, e.onCredits(id))
+	}
+	e.finish <- struct{}{}
+	if got, _ := e.ends(c, tr.ID); got.Status != protocol.TurnStatusCompleted {
+		t.Errorf("the turn: %s %q", got.Status, got.ErrorMessage)
+	}
 }
 
 // Stopped while it waits, or archived while no server ran: it doesn't come back.

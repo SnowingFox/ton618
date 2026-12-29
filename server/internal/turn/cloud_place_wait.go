@@ -21,6 +21,7 @@ var (
 	placeWaitMax    = 30 * time.Minute // on a server without plans
 	placeWaitTry    = 3 * time.Second
 	placeWaitNoRoom = 30 * time.Second // after the provider itself refused, although we counted a place
+	placeWaitMoney  = 15 * time.Second // each refusal is an event of the billing
 )
 
 // checkoutStepPlace is the setup line's step while a turn waits. Only then has the status a Place.
@@ -83,6 +84,8 @@ func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *check
 		}
 		if errors.Is(err, sandbox.ErrNoRoom) || now.Account {
 			pause = placeWaitNoRoom
+		} else if now.Scope == protocol.CloudPlaceCredits {
+			pause = placeWaitMoney
 		}
 		full = now
 		w.Update(*full)
