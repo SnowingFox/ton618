@@ -189,7 +189,7 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "new"]);
     // Capy + New tab DOM (TON-609): horizontal ToolsRow + collapsible Outcomes (when populated) & More headers.
     expect(await home.locator('[data-slot="panel-home-tools"]').getAttribute("role")).toBe("toolbar");
-    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(2);
+    expect(await home.locator('[data-slot="panel-section-header"]').allInnerTexts()).toEqual(["Recent", "Outcomes\n1", "More"]);
     expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([32, 16]);
     expect(await home.locator('[data-page="threads"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([32, 16]);
     await home.locator('[data-slot="panel-home-outcomes"] [data-slot="outcome-trend"]').waitFor();
@@ -203,13 +203,15 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
     await home.locator('[data-page="outcomes"]').click();
     await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
-    await page.locator('[data-tab="new"] [role=tab]').click();
+    // What was picked took the place of the page behind + (TON-623).
+    expect(await tabs()).not.toContain("new");
+    await openHome(page);
     await search.fill("files");
     await search.press("Enter");
     await page.locator('[data-tab="files"] [aria-selected=true]').waitFor();
     await page.locator('[data-slot="workspace-panel-add"]').click();
     await search.fill("TH-");
-    await home.getByText("Fix uploads").waitFor();
+    await home.getByRole("listbox").getByText("Fix uploads").waitFor();
     await search.press("ArrowDown");
     await search.press("Enter");
     await pane.getByText("Question to Fix uploads").waitFor();
@@ -232,7 +234,7 @@ describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
     await openHome(page);
     const home = page.locator('[data-slot="panel-home"]');
     expect(await home.locator('[data-slot="panel-home-outcomes"]').count()).toBe(0);
-    expect(await home.locator('[data-slot="panel-section-header"]').count()).toBe(1);
+    expect(await home.locator('[data-slot="panel-section-header"]').allInnerTexts()).toEqual(["Recent", "More"]);
     const row = home.locator('[data-page="outcomes"]');
     await row.press("Enter");
     await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
@@ -387,27 +389,26 @@ describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", ()
   test("the tab shows what the thread does, and the close button on hover and focus", () => run({}, async ({ page, chat, chip, pane, tab }) => {
     await chip(chat, "th-b").click();
     await pane.getByText("Question to Fix uploads").waitFor();
-    const end = tab("th-b").locator('[data-slot="thread-tab-end"]');
     const width = () => tab("th-b").evaluate((el) => el.getBoundingClientRect().width);
     await page.mouse.move(400, 500);
     await page.waitForTimeout(250);
     const rest = await width();
-    const opacity = (sel) => end.locator(sel).evaluate((el) => Number(getComputedStyle(el).opacity));
+    const closeSeen = () => tab("th-b").getByRole("button", { name: /^Close / }).evaluate((el) => Number(getComputedStyle(el).opacity));
     for (const [status, tone] of [["running", "working"], ["awaiting_question", "needs-you"], ["error", "error"]]) {
       await page.evaluate((s) => window.tabs.status("th-b", s), status);
-      const mark = end.locator(`[data-slot="thread-tab-status"][data-tone="${tone}"]`);
+      const mark = tab("th-b").locator(`[data-slot="thread-tab-status"][data-tone="${tone}"]`);
       await mark.waitFor();
       await page.waitForTimeout(250);
-      expect([await width(), await opacity("button")]).toEqual([rest, 0]);
+      expect([await width(), await closeSeen()]).toEqual([rest, 0]);
     }
     await tab("th-b").hover();
     await page.waitForTimeout(250);
-    expect([await opacity("button"), await opacity('[data-slot="thread-tab-status"]')]).toEqual([1, 0]);
+    expect(await closeSeen()).toBe(1);
     await page.mouse.move(400, 500);
     await tab("th-b").getByRole("tab").focus();
     await page.keyboard.press("Tab");
     await page.waitForTimeout(250);
-    expect([await opacity("button"), await opacity('[data-slot="thread-tab-status"]')]).toEqual([1, 0]);
+    expect(await closeSeen()).toBe(1);
     expect(await width()).toBe(rest);
   }), TIMEOUT);
 

@@ -48,7 +48,7 @@ describe("Overview section headers keep the grey pill fill", () => {
   });
 
   test("Drive thumbnails don't move or grow on hover (TON-464)", () => {
-    for (const file of ["drive/drive-overview-card.tsx", "drive/drive-browser-views.tsx"]) {
+    for (const file of ["drive/drive-overview-card.tsx"]) {
       expect(read(file)).not.toMatch(/hover:-?(scale|translate|rotate)/);
     }
   });

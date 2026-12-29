@@ -20,7 +20,6 @@ function makeDefaultPanelState(
     openTabs: [...openTabs],
     activeSubagentTaskId: null,
     focusedIssueId: null,
-    focusedBotFilePath: null,
     focusedWorkspaceDir: null,
   };
 }

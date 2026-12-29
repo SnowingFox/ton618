@@ -18,7 +18,7 @@ import {
   isBotOnlyWorkspacePanelTab,
   migratePersistedWorkspacePanel,
   visiblePanelTabs,
-  openDriveFilePanelState,
+  openFolderState,
   openFlowTabState,
   closeDesktopTabState,
   closeFlowTabState,
@@ -36,7 +36,6 @@ import {
   isSideTabId,
   issueTabId,
   nextShellTabId,
-  openBotFilePanelState,
   openIssuePanelState,
   openIssueTabState,
   openShellTabState,
@@ -139,8 +138,8 @@ describe("workspace-panel-store pure state transitions", () => {
     for (const tab of closableTabs) {
       state = openWorkspacePanelTabState(state, tab);
     }
-    state = openDriveFilePanelState(state, "owner/brief.md");
-    expect(state.focusedDrivePath).toBe("owner/brief.md");
+    state = openFolderState(state, "drive", "owner/2026-12-29/");
+    expect(state.focusedDrivePath).toBe("owner/2026-12-29");
 
     // Overview is the ONLY non-closable tab.
     expect(closeWorkspacePanelTabState(state, "overview")).toBe(state);
@@ -170,17 +169,17 @@ describe("workspace-panel-store pure state transitions", () => {
     expect(closed.activeTab).toBe("flows");
   });
 
-  test("openIssue, openBotFile, and openSubagent activate their tab and record focus targets", () => {
+  test("openIssue, openFolder, and openSubagent activate their tab and record focus targets", () => {
     let state = DEFAULT_WORKSPACE_PANEL_MINIMAL;
 
     state = openIssuePanelState(state, "ISS-42");
     expect(state.activeTab).toBe("issue:ISS-42");
     expect(state.openTabs).toEqual(["overview", "issues", "issue:ISS-42"]);
 
-    state = openBotFilePanelState(state, "./reports/summary.md");
+    state = openFolderState(state, "files", "./src/checkout/");
     expect(state.activeTab).toBe("files");
     expect(state.openTabs).toEqual(["overview", "issues", "issue:ISS-42", "files"]);
-    expect(state.focusedBotFilePath).toBe("reports/summary.md");
+    expect(state.focusedWorkspaceDir).toBe("src/checkout");
 
     state = openSubagentPanelState(state, "task-9");
     expect(state.activeTab).toBe("subagent");
@@ -213,7 +212,7 @@ describe("workspace-panel-store external store", () => {
 
     const store = getWorkspacePanelStore();
     store.openIssue("bot-1", "TON-7", { isBot: true });
-    store.openBotFile("bot-1", "SOUL.md", { isBot: true });
+    store.openDocument("bot-1", "home", "SOUL.md", { keep: true }, { isBot: true });
     store.openSubagent("thread-2", "sub-1", { isBot: false, hasProject: false });
 
     const snap = getWorkspacePanelStore();
@@ -222,17 +221,16 @@ describe("workspace-panel-store external store", () => {
     });
     const threadState = getThreadWorkspacePanelState(snap.byThread, "thread-2");
 
-    expect(botState.activeTab).toBe("files");
-    expect(botState.focusedBotFilePath).toBe("SOUL.md");
+    expect(botState.activeTab).toBe("home:SOUL.md");
     expect(botState.openTabs).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
       "issue:TON-7",
+      "home:SOUL.md",
       "drive",
       "memory",
-      "files",
     ]);
     expect(botState.isBot).toBe(true);
 
@@ -430,8 +428,8 @@ describe("workspace-panel-store persistence", () => {
       "bot-1": botEntry({
         focusedIssueId: "TON-1",
         activeSubagentTaskId: "task-1",
-        focusedBotFilePath: "SOUL.md",
         focusedWorkspaceDir: "src",
+        closedTabs: [{ tab: "files", at: 1 }],
       }),
       "thread-1": { ...DEFAULT_WORKSPACE_PANEL_MINIMAL },
     });
@@ -440,7 +438,6 @@ describe("workspace-panel-store persistence", () => {
       activeTab: "issue:TON-1",
       openTabs: ["overview", "issues", "issue:TON-1"],
       isBot: true,
-      focusedBotFilePath: "SOUL.md",
     });
   });
 
@@ -469,8 +466,8 @@ describe("workspace-panel-store persistence", () => {
       byThread: {
         good: {
           activeTab: "issue:TON-2",
-          openTabs: ["issues", "issue:TON-2", "bogus", "issue:", 4, "issues"],
-          focusedBotFilePath: "NOTES.md",
+          openTabs: ["issues", "issue:TON-2", "bogus", "issue:", 4, "issues", "file:", "drive:a.md"],
+          recentDocuments: ["drive:a.md", "files", 7],
         },
         badActive: { activeTab: "nope", openTabs: ["overview", "files"] },
         noTabs: { activeTab: "overview" },
@@ -479,9 +476,9 @@ describe("workspace-panel-store persistence", () => {
       },
     });
     expect(Object.keys(out)).toEqual(["good", "badActive"]);
-    expect(out.good?.openTabs).toEqual(["overview", "issues", "issue:TON-2"]);
+    expect(out.good?.openTabs).toEqual(["overview", "issues", "issue:TON-2", "drive:a.md"]);
     expect(out.good?.activeTab).toBe("issue:TON-2");
-    expect(out.good?.focusedBotFilePath).toBe("NOTES.md");
+    expect(out.good?.recentDocuments).toEqual(["drive:a.md"]);
     expect(out.good?.isBot).toBe(true);
     expect(out.badActive?.activeTab).toBe("overview");
 
@@ -739,9 +736,10 @@ describe("workspace-panel-store persistence", () => {
         "memory",
         "issue:TON-3",
         "files",
+        // The file that was open beside the tabs before TON-623 has a tab now.
+        "home:README.md",
       ],
       isBot: true,
-      focusedBotFilePath: "README.md",
     });
 
     const v2 = {

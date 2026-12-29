@@ -8,6 +8,8 @@ import {
   parseSideTabId,
   type SideTabId,
 } from "./panel-tab-ids";
+import { documentTabId, isBrowserPageTabId, isDocumentTabId, type DocumentTabId } from "./document-tab-ids";
+import { MAX_RECENT_DOCUMENTS } from "./panel-tab-moves";
 import { isPreviewTabId } from "./preview-tab-ids";
 import { isLegacySideChatId } from "./side-chat-store";
 import { isShellTabId, parseShellTabId } from "./shell-tab-ids";
@@ -24,7 +26,7 @@ import type {
 /** Most bots whose panel tabs are remembered across reloads. */
 export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
 
-/** Most other threads whose thread tabs are remembered (TON-219); they never push a bot out. */
+/** Most other threads whose tabs are remembered (TON-219, TON-623); they never push a bot out. */
 const MAX_SAVED_THREAD_PAGES = 50;
 
 /** Most tabs opened from a link that a page saves. */
@@ -42,8 +44,9 @@ export interface PersistedWorkspacePanelThreadState {
   activeTab: WorkspacePanelTabId;
   openTabs: WorkspacePanelTabId[];
   isBot: boolean;
-  focusedBotFilePath?: string | null;
   linkedTabs?: SideTabId[];
+  previewTab?: WorkspacePanelTabId;
+  recentDocuments?: DocumentTabId[];
 }
 
 export interface PersistedWorkspacePanelState {
@@ -66,7 +69,8 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
       (isFlowTabId(tab) && tab.trim() === tab) ||
       (isShellTabId(tab) && tab.trim() === tab && parseShellTabId(tab) !== null) ||
       (isDesktopTabId(tab) && tab.trim() === tab) ||
-      (isPreviewTabId(tab) && tab.trim() === tab))
+      (isPreviewTabId(tab) && tab.trim() === tab) ||
+      isDocumentTabId(tab))
   );
 }
 
@@ -77,14 +81,15 @@ function isThreadTabId(tab: string): tab is SideTabId {
 
 /**
  * The tabs worth saving. Of the tabs opened from a link only the newest, and always the open one;
- * a side thread has no other way back, so it stays. Without a bot nothing but thread tabs counts.
+ * a side thread has no other way back, so it stays. The page behind +, a subagent of the live turn
+ * and pages of the browser are not saved: the browser says itself which ones it has.
  */
 function savedTabs(entry: WorkspacePanelThreadState): Pick<PersistedWorkspacePanelThreadState, "openTabs" | "linkedTabs"> {
   const linked = (entry.linkedTabs ?? []).filter((tab) => entry.openTabs.includes(tab));
   const newest = [...linked].sort((a, b) => Number(b === entry.activeTab) - Number(a === entry.activeTab)).slice(0, MAX_SAVED_THREAD_TABS);
   const dropped = new Set<string>(linked.filter((tab) => !newest.includes(tab)));
   const openTabs = entry.openTabs.filter(
-    (tab) => tab !== "new" && !dropped.has(tab) && (entry.isBot || tab === "overview" || tab === "issues" || isThreadTabId(tab)),
+    (tab) => tab !== "new" && !isBrowserPageTabId(tab) && !dropped.has(tab) && (entry.isBot || tab !== "subagent"),
   );
   const linkedTabs = linked.filter((tab) => !dropped.has(tab));
   return { openTabs, ...(linkedTabs.length > 0 ? { linkedTabs } : {}) };
@@ -99,24 +104,26 @@ function newestEntries<T>(entries: [string, T][], isBot: (entry: T) => boolean):
   return entries.filter((entry) => keep.has(entry));
 }
 
-/**
- * What is written to storage, without transient focus state: bots with all their tabs, and other
- * threads that have a thread tab with those.
- */
+/** A page of an ordinary thread is worth its place once something was opened on it. */
+function hasOwnTabs(entry: WorkspacePanelThreadState): boolean {
+  return Boolean(entry.recentDocuments?.length) || savedTabs(entry).openTabs.some((tab) => tab !== "overview" && tab !== "issues");
+}
+
+/** What is written to storage, without transient focus state. */
 export function partializeWorkspacePanelState(
   byThread: Record<string, WorkspacePanelThreadState>,
 ): PersistedWorkspacePanelState {
-  const worthSaving = Object.entries(byThread).filter(([, entry]) => entry?.isBot || entry?.openTabs.some(isThreadTabId));
+  const worthSaving = Object.entries(byThread).filter(([, entry]) => entry && (entry.isBot || hasOwnTabs(entry)));
   const kept = newestEntries(worthSaving, (entry) => Boolean(entry.isBot));
   const out: Record<string, PersistedWorkspacePanelThreadState> = {};
   for (const [threadId, entry] of kept) {
+    const saved = savedTabs(entry);
     out[threadId] = {
-      activeTab: entry.activeTab === "new" ? "overview" : entry.activeTab,
+      activeTab: saved.openTabs.includes(entry.activeTab) ? entry.activeTab : "overview",
       isBot: Boolean(entry.isBot),
-      ...savedTabs(entry),
-      ...(entry.focusedBotFilePath
-        ? { focusedBotFilePath: entry.focusedBotFilePath }
-        : {}),
+      ...saved,
+      ...(entry.previewTab && saved.openTabs.includes(entry.previewTab) ? { previewTab: entry.previewTab } : {}),
+      ...(entry.recentDocuments?.length ? { recentDocuments: [...entry.recentDocuments] } : {}),
     };
   }
   return { byThread: out };
@@ -138,17 +145,18 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
     isWorkspacePanelTabId(raw.activeTab) && tabs.includes(raw.activeTab)
       ? raw.activeTab
       : "overview";
-  const focusedBotFilePath =
-    typeof raw.focusedBotFilePath === "string" && raw.focusedBotFilePath.trim()
-      ? raw.focusedBotFilePath
-      : null;
+  // Until TON-623 the file of the captain's home that was open lay beside the tabs.
+  const homeFile = typeof raw.focusedBotFilePath === "string" ? documentTabId("home", raw.focusedBotFilePath) : null;
+  if (homeFile && tabs.includes("files") && !tabs.includes(homeFile)) tabs.splice(tabs.indexOf("files") + 1, 0, homeFile);
+  const recent = Array.isArray(raw.recentDocuments) ? raw.recentDocuments : [];
   return {
     activeTab,
     openTabs: tabs,
     activeSubagentTaskId: null,
     focusedIssueId: null,
-    focusedBotFilePath,
     focusedWorkspaceDir: null,
+    previewTab: tabs.find((tab) => tab === raw.previewTab) ?? null,
+    recentDocuments: recent.filter((t): t is DocumentTabId => typeof t === "string" && isDocumentTabId(t)).slice(0, MAX_RECENT_DOCUMENTS),
     isBot: raw.isBot !== false,
     linkedTabs: Array.isArray(raw.linkedTabs) ? tabs.filter(isThreadTabId).filter((tab) => (raw.linkedTabs as unknown[]).includes(tab)) : undefined,
     restoredTabs: tabs.filter(isThreadTabId),
