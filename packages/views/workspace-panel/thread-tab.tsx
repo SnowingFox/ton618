@@ -1,7 +1,7 @@
 import * as React from "react";
-import { GitFork, MessageCircle, X } from "lucide-react";
+import { GitFork, MessageCircle } from "lucide-react";
 import { useThread, useThreadLiveStatus, useThreads, type Thread, type ThreadStatus } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
+import { DotGridLoader, Skeleton, cn } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
 import { isThreadGone } from "./side-thread-load-error";
 import { getWorkspacePanelStore } from "./workspace-panel-store";
@@ -30,7 +30,10 @@ function tabTitle(thread: Thread | undefined): string {
   return thread?.title && thread.title !== "New Thread" ? thread.title : "Untitled thread";
 }
 
-/** Icon and title of a tab that shows a thread. */
+/**
+ * Icon and title of a tab that shows a thread. What the thread is doing takes the place of its icon,
+ * so a thread that starts or stops never moves the strip.
+ */
 export function ThreadTabLabel({ pageThreadId, threadId }: { pageThreadId: string; threadId: string }): React.JSX.Element {
   const { thread, loading, closed, status } = useTabThread(threadId);
   const title = tabTitle(thread);
@@ -44,11 +47,15 @@ export function ThreadTabLabel({ pageThreadId, threadId }: { pageThreadId: strin
   const meta = status ? getThreadStatusMeta(status) : undefined;
   const Icon = thread?.parentThreadId ? GitFork : MessageCircle;
   return (
-    <span className="flex max-w-[160px] items-center gap-1.5" title={title}>
+    <span className="flex min-w-0 items-center gap-1.5" title={title}>
       {loading ? (
         <Skeleton className="size-3.5 shrink-0 rounded-sm" />
+      ) : meta && meta.tone !== "idle" ? (
+        <span data-slot="thread-tab-status" data-tone={meta.tone} title={meta.label} aria-hidden="true" className="grid size-3.5 shrink-0 place-items-center text-foreground/75">
+          {meta.tone === "working" ? <DotGridLoader size={12} label={meta.label} /> : <span className={cn("size-1.5 rounded-full", meta.tone === "error" ? "bg-destructive" : "bg-foreground")} />}
+        </span>
       ) : (
-        <Icon strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+        <Icon strokeWidth={1.6} className="size-3.5 shrink-0" aria-hidden="true" />
       )}
       {loading ? (
         <Skeleton className="h-3 w-20 rounded-sm" />
@@ -56,7 +63,7 @@ export function ThreadTabLabel({ pageThreadId, threadId }: { pageThreadId: strin
         <span
           key={title}
           data-slot="wtab-label"
-          className="animate-crossfade-in max-w-[140px] truncate whitespace-nowrap"
+          className="animate-crossfade-in min-w-0 truncate whitespace-nowrap"
         >
           {title}
         </span>
@@ -66,49 +73,7 @@ export function ThreadTabLabel({ pageThreadId, threadId }: { pageThreadId: strin
   );
 }
 
-/**
- * The end of a thread's tab: what the thread is doing, and the close button in its place on hover
- * and focus. Both share one box, so a thread that starts or stops never moves the strip.
- */
-export function ThreadTabClose({ threadId, selected, onClose }: { threadId: string; selected: boolean; onClose: () => void }): React.JSX.Element {
-  const { thread, status } = useTabThread(threadId);
-  const meta = status ? getThreadStatusMeta(status) : undefined;
-  const busy = meta !== undefined && meta.tone !== "idle";
-  return (
-    <span data-slot="thread-tab-end" className="group/wtab-end relative inline-grid size-4 shrink-0 place-items-center">
-      {busy && (
-        <span
-          data-slot="thread-tab-status"
-          data-tone={meta.tone}
-          title={meta.label}
-          aria-hidden="true"
-          className="col-start-1 row-start-1 inline-grid place-items-center text-foreground/75 transition-opacity duration-fast group-hover/wtab:opacity-0 group-focus-within/wtab-end:opacity-0"
-        >
-          {meta.tone === "working" ? (
-            <DotGridLoader size={9} label={meta.label} />
-          ) : (
-            <span className={cn("size-1.5 rounded-full", meta.tone === "error" ? "bg-destructive" : "bg-foreground")} />
-          )}
-        </span>
-      )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={`Close ${tabTitle(thread)} tab`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onClose();
-        }}
-        className={cn(
-          "col-start-1 row-start-1 size-4 rounded-sm border-0 p-0 text-muted-foreground-3 transition-opacity duration-fast hover:bg-secondary-hover hover:text-foreground [&_svg:not([class*='size-'])]:size-2.5",
-          selected && !busy
-            ? "opacity-75 hover:opacity-100"
-            : "opacity-0 group-hover/wtab:opacity-100 focus-visible:opacity-100",
-        )}
-      >
-        <X />
-      </Button>
-    </span>
-  );
+/** What the tab of a thread is called, for its Close button. */
+export function useThreadTabTitle(threadId: string): string {
+  return tabTitle(useTabThread(threadId).thread);
 }

@@ -79,7 +79,7 @@ test.skipIf(!hasChromium())(
           if (q === "sleep")
             return route.fulfill({ status: 409, json: { code: "sandbox_not_running", message: "Stopped" } });
           const files = ["README.md", "src/index.ts"];
-          if (searchParams.get("limit") === "2000") {
+          if (searchParams.get("limit") === "5000") {
             for (let i = 1; i <= 180; i++) files.push(`src/file-${i}.ts`);
           }
           return route.fulfill({
@@ -116,18 +116,20 @@ test.skipIf(!hasChromium())(
       await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
       await page.locator('[data-slot="panel-home"] [data-page="files"]').click();
       const panel = page.locator('[data-slot="workspace-files-tab"]');
-      const repo = panel.getByRole("tree", { name: "atlas", exact: true });
+      const repo = panel.getByRole("tree", { name: "Files", exact: true });
       const root = repo.getByRole("treeitem", { name: "src", exact: true });
       await root.focus();
-      await page.keyboard.press("ArrowDown");
-      expect(await repo.getByRole("treeitem").count()).toBeGreaterThan(180);
+      await page.keyboard.press("ArrowRight");
+      // All of them are there, but only the rows in view are drawn (TON-623).
+      expect(await repo.evaluate((tree) => tree.offsetHeight / 28)).toBeGreaterThan(180);
+      expect(await repo.getByRole("treeitem").count()).toBeLessThan(90);
       expect(await repo.locator('[tabindex="0"]').count()).toBe(1);
       await page.keyboard.press("Tab");
       expect(await repo.evaluate((tree) => tree.contains(document.activeElement))).toBe(false);
       const search = panel.getByRole("textbox", { name: "Search files" });
       await search.fill("release");
       await panel.getByRole("treeitem", { name: file.name }).click();
-      const pane = panel.locator('[data-slot="drive-preview-pane"]');
+      const pane = page.locator('[data-slot="drive-preview-pane"]');
       await pane.getByRole("heading", { name: "Release" }).waitFor();
       await pane.evaluate((el) => {
         el.style.width = "300px";
@@ -140,13 +142,12 @@ test.skipIf(!hasChromium())(
       expect(await page.getByRole("menuitem", { name: "Notes" }).count()).toBe(2);
       expect(await page.getByRole("menuitem", { name: "Not a heading" }).count()).toBe(0);
       await page.keyboard.press("Escape");
-      // Simulate an entries refetch during the open preview, after Drive access is lost.
+      // Drive access is lost while the file is open: its next read closes it, and leaves no name behind.
       denied = true;
-      await panel.locator('[aria-label="Refresh files"]').evaluate((el) => el.click());
-      await search.waitFor();
+      await page.locator('[data-tab="files"] [role=tab]').click();
+      await page.locator('[data-tab^="drive:"]').waitFor({ state: "detached" });
       expect(await pane.count()).toBe(0);
-      expect(await search.inputValue()).toBe("release");
-      await search.fill("");
+      expect(await page.locator("body").innerText()).not.toContain("release-checklist");
       await root.waitFor();
     } finally {
       await browser.close();

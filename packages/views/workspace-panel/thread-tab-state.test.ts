@@ -46,10 +46,10 @@ describe("saved thread tabs", () => {
     expect(back.isBot).toBe(false);
   });
 
-  test("an ordinary thread without a thread tab saves nothing, and its other tabs stay unsaved", () => {
-    expect(reload({ "th-page": openWorkspacePanelTabState(page, "files") })).toEqual({});
+  test("an ordinary thread saves what was opened on it, and nothing when it only has its first tabs (TON-623)", () => {
+    expect(reload({ "th-page": openWorkspacePanelTabState(page, "issues") })).toEqual({});
     const mixed = openWorkspacePanelTabState(opened(1), "files");
-    expect(reload({ "th-page": mixed })["th-page"]).toMatchObject({ openTabs: ["overview", "side:th-1", "issues"], activeTab: "overview" });
+    expect(reload({ "th-page": mixed })["th-page"]).toMatchObject({ openTabs: ["overview", "side:th-1", "issues", "files"], activeTab: "files" });
   });
 
   test("the newest linked threads are saved, the open one always, and side threads are never dropped", () => {

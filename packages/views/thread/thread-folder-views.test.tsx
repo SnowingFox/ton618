@@ -18,8 +18,8 @@ import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { useFakeDom, type FakeNode } from "../workspace-panel/fake-dom-fixtures";
 import { WorkspacePanel } from "../workspace-panel/workspace-panel";
-import { getWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
-import { WorkspaceFileTabView, WorkspaceFilesBrowser } from "./file-workspace";
+import { PanelDocumentTabs } from "../workspace-panel/panel-document-tabs";
+import { defaultWorkspacePanelState, getWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
 import { GitDiffDrawer } from "./git-diff-drawer";
 import { TargetFooterPopover } from "./target-footer-popover";
 import { useThreadDerived } from "./use-thread-derived";
@@ -111,6 +111,8 @@ const askedAboutThread = () => requests.filter((u) => u.pathname === "/api/threa
 
 type Derived = ReturnType<typeof useThreadDerived>;
 
+const PANEL = { isBot: false, canEdit: true, defaults: {}, state: defaultWorkspacePanelState() };
+
 /** The views of the thread page that work in the thread's folder, wired as the page wires them. */
 function PageViews({ thread, onDerived }: { thread: Thread; onDerived?: (d: Derived) => void }) {
   const detail = React.useMemo(() => ({ thread, turns: [], blocks: [] }) as unknown as ThreadDetail, [thread]);
@@ -122,15 +124,10 @@ function PageViews({ thread, onDerived }: { thread: Thread; onDerived?: (d: Deri
         <GitDiffDrawer targetId={thread.targetId} folder={d.folder} expanded onClose={() => undefined} />
       </div>
       <div data-view="files">
-        <WorkspaceFilesBrowser targetId={thread.targetId} folder={d.filesFolder} onOpenFileTab={() => undefined} />
+        <PanelDocumentTabs {...PANEL} threadId={thread.id} thread={thread} folder={d.filesFolder} activeTab="files" />
       </div>
       <div data-view="file">
-        <WorkspaceFileTabView
-          targetId={thread.targetId}
-          folder={d.filesFolder}
-          filePath={`${P}/README.md`}
-          onOpenFileTab={() => undefined}
-        />
+        <PanelDocumentTabs {...PANEL} threadId={thread.id} thread={thread} folder={d.filesFolder} activeTab={`file:${P}/README.md`} />
       </div>
       <div data-view="footer">
         <TargetFooterPopover thread={thread} target={d.target} project={d.project} folder={d.folder} />

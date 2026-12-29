@@ -155,45 +155,6 @@ export function buildFileTree(
 }
 
 /**
- * Filter a tree by substring against each node's path or display name.
- * Returns pruned nodes plus every ancestor directory path that should open.
- */
-export function filterFileTree(
-  nodes: readonly FileTreeNode[],
-  rawQuery: string,
-): { nodes: FileTreeNode[]; expandedPaths: Set<string> } {
-  const query = rawQuery.trim().toLowerCase();
-  const expandedPaths = new Set<string>();
-  if (!query) {
-    return { nodes: [...nodes], expandedPaths };
-  }
-
-  const visit = (list: readonly FileTreeNode[]): FileTreeNode[] => {
-    const matched: FileTreeNode[] = [];
-    for (const node of list) {
-      const selfMatches =
-        node.path.toLowerCase().includes(query) ||
-        node.name.toLowerCase().includes(query);
-
-      if (node.isDir) {
-        const childMatches = node.children ? visit(node.children) : [];
-        if (childMatches.length > 0) {
-          expandedPaths.add(node.path);
-          matched.push({ ...node, children: childMatches });
-        } else if (selfMatches) {
-          matched.push(node);
-        }
-      } else if (selfMatches) {
-        matched.push(node);
-      }
-    }
-    return matched;
-  };
-
-  return { nodes: visit(nodes), expandedPaths };
-}
-
-/**
  * Flatten currently visible tree rows according to the set of expanded directories.
  */
 export function flattenVisibleTree(
@@ -220,17 +181,3 @@ export function flattenVisibleTree(
   return rows;
 }
 
-/** Pick default expanded top-level directories for a clean initial tree view. */
-export function pickInitialExpandedDirs(
-  nodes: readonly FileTreeNode[],
-  maxAutoExpand = 2,
-): Set<string> {
-  const expanded = new Set<string>();
-  for (const node of nodes) {
-    if (!node.isDir) continue;
-    if (expanded.size < maxAutoExpand || node.hasChangedDescendants) {
-      expanded.add(node.path);
-    }
-  }
-  return expanded;
-}

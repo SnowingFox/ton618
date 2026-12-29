@@ -15,7 +15,7 @@ import {
 import { FolderTypeIcon, Pressable, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
-import { fileIconForName } from "../thread/file-workspace";
+import { fileIconForName } from "../thread/workspace-files-availability";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { IssueStatusGlyph } from "../entities/entity-chips";
 import { ComposerMenu, type ComposerMenuProps } from "./composer-menu";

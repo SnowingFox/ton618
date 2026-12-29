@@ -17,7 +17,7 @@ import { IssueEntityChip, IssueStatusGlyph, ThreadEntityChip } from "../entities
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { useResolvedThreadRef } from "../thread/inbound-message";
 import { REFERENCE_STYLE } from "./pasted-card";
-import { fileIconForName } from "../thread/file-workspace";
+import { fileIconForName } from "../thread/workspace-files-availability";
 import {
   MENTION_ICON_SLOT,
   mentionEntityId,

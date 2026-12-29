@@ -20,10 +20,6 @@ export { BotOverview, type BotOverviewProps } from "./bot-overview";
 export { IssueDetailTab, type IssueDetailTabProps } from "./issue-detail/issue-detail-tab";
 export { useWorkspacePanelOpenState } from "./use-workspace-panel-open";
 export {
-  FilesTab,
-  type FilesTabProps,
-} from "./files-tab";
-export {
   SetupTab,
   type SetupTabProps,
 } from "./setup-tab";
@@ -100,10 +96,9 @@ export {
   issueTabId,
   migratePersistedWorkspacePanel,
   nextShellTabId,
-  openBotFilePanelState,
   openDesktopTabState,
   openDeviceShellTabState,
-  openDriveFilePanelState,
+  openFolderState,
   openIssuePanelState,
   openIssueTabState,
   openShellTabState,
@@ -120,10 +115,7 @@ export {
   replaceShellTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
-  setFocusedBotFileState,
-  setFocusedDrivePathState,
   setFocusedIssueState,
-  setFocusedWorkspaceDirState,
   shellTabId,
   sideTabId,
   subscribeWorkspacePanelStore,

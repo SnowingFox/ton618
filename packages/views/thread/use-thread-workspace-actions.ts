@@ -8,7 +8,6 @@ import {
   useApi,
   useComposerStore,
   useCreateSideThread,
-  useShellStore,
   useThreadStreamStore,
   useUpdateThread,
   type HarnessId,
@@ -27,15 +26,15 @@ import {
   sideChatUploadAttachments,
   type WorkspacePanelDefaults,
 } from "../workspace-panel";
+import { askForFileSearch } from "../files/file-search-row";
+import { browserPageTabId } from "../workspace-panel/document-tab-ids";
+import type { PanelBrowser } from "../workspace-panel/panel-document-tabs";
 import {
   threadBrowserTabs,
   useBrowserWorkspace,
 } from "./browser-workspace";
 import { useDraftParam } from "./use-draft-param";
-import {
-  DEFAULT_THREAD_WORKSPACE,
-  useThreadWorkspaceStore,
-} from "./workspace-tabs";
+import { pathInFolder } from "./workspace-files-state";
 
 export interface UseThreadWorkspaceActionsParams {
   threadId: string | undefined;
@@ -46,9 +45,7 @@ export interface UseThreadWorkspaceActionsParams {
   filesCwd: string | undefined;
   panelDefaults: WorkspacePanelDefaults;
   attachments: readonly TurnAttachment[];
-  subagentPanelActive: boolean;
   openWorkspacePanel: () => void;
-  closeRightPanel: () => void;
 }
 
 export function useThreadWorkspaceActions({
@@ -60,9 +57,7 @@ export function useThreadWorkspaceActions({
   filesCwd,
   panelDefaults,
   attachments,
-  subagentPanelActive,
   openWorkspacePanel,
-  closeRightPanel,
 }: UseThreadWorkspaceActionsParams) {
   const api = useApi();
   const nav = useNavigation();
@@ -81,65 +76,36 @@ export function useThreadWorkspaceActions({
 
   const [editingTitle, setEditingTitle] = React.useState(false);
   const [titleInput, setTitleInput] = React.useState("");
-  const [focusedDiffFile, setFocusedDiffFile] = React.useState<string | null>(
-    null,
-  );
-  const [filesInitialDir, setFilesInitialDir] = React.useState<string | null>(
-    null,
-  );
-  const [filesInitialDirNonce, setFilesInitialDirNonce] = React.useState(0);
-
-  const workspace = useThreadWorkspaceStore((s) =>
-    threadId ? (s.byThread[threadId] ?? DEFAULT_THREAD_WORKSPACE) : DEFAULT_THREAD_WORKSPACE,
-  );
-  const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
-  const openFilesTab = useThreadWorkspaceStore((s) => s.openFilesTab);
-  const toggleFilesTab = useThreadWorkspaceStore((s) => s.toggleFilesTab);
-  const openChangesTab = useThreadWorkspaceStore((s) => s.openChangesTab);
-  const toggleChangesTab = useThreadWorkspaceStore((s) => s.toggleChangesTab);
-  const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
-  const closeWorkspaceTab = useThreadWorkspaceStore((s) => s.closeTab);
-  const reconcileBrowserTabs = useThreadWorkspaceStore(
-    (s) => s.reconcileBrowserTabs,
-  );
-
   const browserWorkspace = useBrowserWorkspace();
   const browserTabs = React.useMemo(
     () => threadBrowserTabs(browserWorkspace.tabs, threadId),
     [browserWorkspace.tabs, threadId],
   );
-  // A tab closed elsewhere (agent `ton browser close`, another window): move off it.
+  // The host knows which pages there are: agents open and close some themselves.
+  const { loaded: browserLoaded } = browserWorkspace;
   React.useEffect(() => {
-    if (!threadId || !browserWorkspace.loaded) return;
-    reconcileBrowserTabs(
-      threadId,
-      browserTabs.map((t) => t.tabId),
-    );
-  }, [threadId, browserWorkspace.loaded, browserTabs, reconcileBrowserTabs]);
+    if (!threadId || !browserLoaded) return;
+    getWorkspacePanelStore().syncBrowserTabs(threadId, browserTabs.map((t) => browserPageTabId(t.tabId)), panelDefaults);
+  }, [threadId, browserLoaded, browserTabs, panelDefaults]);
 
   const handleOpenBrowserTab = React.useCallback(() => {
     if (!threadId) return;
     void browserWorkspace.open(threadId).then(
       (tab) => {
-        if (tab) setActiveWorkspaceTab(threadId, { kind: "browser", tabId: tab.tabId });
+        if (!tab) return;
+        getWorkspacePanelStore().openTab(threadId, browserPageTabId(tab.tabId), panelDefaults);
+        openWorkspacePanel();
       },
       (err: unknown) =>
         toast.error(err instanceof Error ? err.message : String(err)),
     );
-  }, [browserWorkspace, setActiveWorkspaceTab, threadId]);
+  }, [browserWorkspace, panelDefaults, openWorkspacePanel, threadId]);
 
-  const handleCloseBrowserTab = React.useCallback(
-    (tabId: string) => {
-      if (!threadId) return;
-      closeWorkspaceTab(threadId, { kind: "browser", tabId });
-      void browserWorkspace
-        .close(tabId)
-        .catch((err: unknown) =>
-          toast.error(err instanceof Error ? err.message : String(err)),
-        );
-    },
-    [browserWorkspace, closeWorkspaceTab, threadId],
-  );
+  const panelBrowser = React.useMemo<PanelBrowser>(() => ({
+    workspace: browserWorkspace,
+    tabs: browserTabs,
+    close: (tabId) => void browserWorkspace.close(tabId).catch((err: unknown) => toast.error(err instanceof Error ? err.message : String(err))),
+  }), [browserWorkspace, browserTabs]);
 
   const startTitleEdit = () => {
     if (!thread || readOnly) return;
@@ -277,35 +243,37 @@ export function useThreadWorkspaceActions({
     ],
   );
 
+  /** The changes of one file in a tab of its own, or of all files. */
   const handleOpenDiff = React.useCallback(
     (filePath?: string) => {
       if (!threadId) return;
-      if (filePath) setFocusedDiffFile(filePath);
-      if (useShellStore.getState().rightPanel?.kind === "subagent") {
-        closeRightPanel();
-      }
-      openChangesTab(threadId);
+      const store = getWorkspacePanelStore();
+      if (filePath) store.openDocument(threadId, "diff", pathInFolder(filePath, effectiveCwd), {}, panelDefaults);
+      else store.openTab(threadId, "changes", panelDefaults);
+      openWorkspacePanel();
     },
-    [threadId, closeRightPanel, openChangesTab],
+    [threadId, effectiveCwd, panelDefaults, openWorkspacePanel],
   );
 
-  const handleToggleDiff = () => {
+  const handleOpenFiles = React.useCallback(() => {
     if (!threadId) return;
-    if (subagentPanelActive) {
-      closeRightPanel();
-      openChangesTab(threadId);
-      return;
-    }
-    toggleChangesTab(threadId);
-  };
+    getWorkspacePanelStore().openTab(threadId, "files", panelDefaults);
+    openWorkspacePanel();
+  }, [threadId, panelDefaults, openWorkspacePanel]);
 
-  const handleToggleFileTree = () => {
+  // ⌘P finds a file, wherever the caret is on the page.
+  React.useEffect(() => {
     if (!threadId) return;
-    if (subagentPanelActive) {
-      closeRightPanel();
-    }
-    toggleFilesTab(threadId);
-  };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "p" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [data-slot="shell-tab"]')) return;
+      event.preventDefault();
+      handleOpenFiles();
+      askForFileSearch(threadId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [threadId, handleOpenFiles]);
 
   const handleSelectIssue = React.useCallback(
     (issue: Issue) => {
@@ -381,7 +349,7 @@ export function useThreadWorkspaceActions({
           }
         }
         if (botRel) {
-          getWorkspacePanelStore().openBotFile(threadId, botRel, panelDefaults);
+          getWorkspacePanelStore().openDocument(threadId, "home", botRel, {}, panelDefaults);
           openWorkspacePanel();
           return;
         }
@@ -396,13 +364,9 @@ export function useThreadWorkspaceActions({
       clean = clean.replace(/^\.\/+/, "");
       if (!clean) return;
       if (opts?.isDir || clean.endsWith("/")) {
-        const dirPath = clean.replace(/\/+$/, "");
-        setFilesInitialDir(dirPath);
-        setFilesInitialDirNonce((n) => n + 1);
-        openFilesTab(threadId);
-        return;
-      }
-      openFileTab(threadId, clean);
+        getWorkspacePanelStore().openFolder(threadId, "files", clean, panelDefaults);
+      } else getWorkspacePanelStore().openDocument(threadId, "file", clean, {}, panelDefaults);
+      openWorkspacePanel();
     },
     [
       threadId,
@@ -412,8 +376,6 @@ export function useThreadWorkspaceActions({
       filesCwd,
       panelDefaults,
       openWorkspacePanel,
-      openFilesTab,
-      openFileTab,
     ],
   );
 
@@ -425,10 +387,9 @@ export function useThreadWorkspaceActions({
         ? `${currentDraft.trimEnd()} ${reference} `
         : `${reference} `;
       setDraft(threadId, nextDraft);
-      setActiveWorkspaceTab(threadId, { kind: "thread" });
       toast.success(`Added ${reference} to composer`);
     },
-    [threadId, setDraft, setActiveWorkspaceTab],
+    [threadId, setDraft],
   );
 
   const handlePromoteToCaptain = () => {
@@ -450,27 +411,9 @@ export function useThreadWorkspaceActions({
     deleteThread.remove(thread.id, (onPage) => onPage && nav.push("/new"));
   };
 
-  const activeWorkspaceTab = workspace.activeTab;
-  const hasSecondaryTabs =
-    workspace.filesTabOpen ||
-    workspace.changesTabOpen ||
-    workspace.openFilePaths.length > 0 ||
-    browserTabs.length > 0;
   const canOpenBrowser = Boolean(
     threadId && (browserWorkspace.live || browserWorkspace.hostConnected),
   );
-  const showingBrowserTab =
-    activeWorkspaceTab.kind === "browser" &&
-    browserTabs.some(
-      (t) =>
-        activeWorkspaceTab.kind === "browser" &&
-        t.tabId === activeWorkspaceTab.tabId,
-    );
-  const showingFilesTab = activeWorkspaceTab.kind === "files";
-  const showingFileTab = activeWorkspaceTab.kind === "file";
-  const showingChangesTab = activeWorkspaceTab.kind === "changes";
-  const isThreadTabActive = activeWorkspaceTab.kind === "thread";
-
   return {
     editingTitle,
     setEditingTitle,
@@ -478,27 +421,8 @@ export function useThreadWorkspaceActions({
     setTitleInput,
     startTitleEdit,
     commitTitleEdit,
-    focusedDiffFile,
-    setFocusedDiffFile,
-    filesInitialDir,
-    filesInitialDirNonce,
-    workspace,
-    setActiveWorkspaceTab,
-    openFilesTab,
-    openFileTab,
-    closeWorkspaceTab,
-    browserWorkspace,
-    browserTabs,
     canOpenBrowser,
     handleOpenBrowserTab,
-    handleCloseBrowserTab,
-    activeWorkspaceTab,
-    hasSecondaryTabs,
-    showingBrowserTab,
-    showingFilesTab,
-    showingFileTab,
-    showingChangesTab,
-    isThreadTabActive,
     handleSelectModel,
     handleHarnessChange,
     handleEffortChange,
@@ -506,8 +430,8 @@ export function useThreadWorkspaceActions({
     handlePermissionModeChange,
     handleSide,
     handleOpenDiff,
-    handleToggleDiff,
-    handleToggleFileTree,
+    handleOpenFiles,
+    panelBrowser,
     handleSelectIssue,
     handleOpenFile,
     handleReferenceInChat,

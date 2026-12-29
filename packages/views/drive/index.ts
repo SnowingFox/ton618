@@ -6,23 +6,19 @@ registerWorkstreamDriveCard(DriveOverviewCard);
 
 export { DriveOverviewCard, type DriveOverviewCardProps } from "./drive-overview-card";
 export { CaptainDriveTab, type CaptainDriveTabProps } from "./captain-drive-tab";
+export { DriveFilePreviewPane } from "./drive-file-preview";
 export {
   DRIVE_QUOTA_BAR_THRESHOLD,
   MAX_DRIVE_TEXT_PREVIEW_BYTES,
-  buildDriveBreadcrumbs,
   classifyDriveEntry,
   driveCodeLanguage,
-  driveExtensionBadge,
   driveFileExt,
   driveMarkdownSnippet,
   driveParentPath,
   driveQuotaRatio,
   formatDriveBytes,
-  formatDriveFolderCount,
   formatDriveFooterSummary,
-  partitionDriveEntries,
   partitionOverviewDrive,
   shouldShowDriveQuotaBar,
-  type DriveBreadcrumb,
   type DriveFileCategory,
 } from "./drive-model";
