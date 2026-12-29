@@ -817,16 +817,6 @@ const (
 	CloudErrRunLimit = "run_limit_reached"
 )
 
-// What is full when a sandbox may not run now (CheckoutPlace, TON-424).
-const (
-	CloudPlacePerson    = "person"
-	CloudPlaceWorkspace = "workspace"
-	CloudPlaceService   = "service"
-	CloudPlaceCredits   = "credits" // no room is missing, but money (TON-621)
-	CloudPlaceMemory    = "memory"
-	CloudPlaceCount     = "count"
-)
-
 // CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox
 // count and cost over the range, plus a series aligned with UsageSummary.buckets.
 type CloudUsage struct {
