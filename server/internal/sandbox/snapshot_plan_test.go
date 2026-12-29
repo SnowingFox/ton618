@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -253,4 +254,38 @@ func TestAPersonsFreeTimeBuildsTheSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSnapshot(t, e, row.ID, "ready")
+}
+
+// causeRunner keeps who a build was caused by, and what the database says about it while it runs.
+type causeRunner struct {
+	scrubRunner
+	store *db.DB
+	seen  protocol.Cause
+	row   db.CloudSnapshotRow
+}
+
+func (r *causeRunner) RunSetup(ctx context.Context, st *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
+	r.seen = auth.CauseOf(ctx)
+	r.row, _ = r.store.GetCloudSnapshotBuiltIn(ctx, st.Row.ID)
+	return r.scrubRunner.RunSetup(ctx, st, job, logf)
+}
+
+// A Git host may insist on who caused a build, and how they were signed in. It can ask for that while the build goes on, and not after.
+func TestABuildKnowsWhoCausedIt(t *testing.T) {
+	e, _, repo := planEnv(t, nil)
+	runner := &causeRunner{store: e.store}
+	e.svc.SetSetupRunner(runner)
+	ctx := auth.WithCauseOf(gitperson.With(context.Background(), "usr-ada"), protocol.Cause{By: "usr-ada", Via: protocol.SignInWeb, Directly: true})
+	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, e, row.ID, "ready")
+	want := protocol.Cause{By: "usr-ada", Via: protocol.SignInWeb}
+	if runner.seen != want || runner.row.ID != row.ID || runner.row.BuildCause != want || runner.row.BuildUserID != "usr-ada" {
+		t.Errorf("caused by %+v, in the database %+v for %q", runner.seen, runner.row.BuildCause, runner.row.BuildUserID)
+	}
+	if _, err := e.store.GetCloudSnapshotBuiltIn(ctx, runner.row.BuildSandboxID); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("after the build: %v", err)
+	}
 }

@@ -19,17 +19,3 @@ func From(ctx context.Context) string {
 	id, _ := ctx.Value(key{}).(string)
 	return id
 }
-
-type causeKey struct{}
-
-// WithCause records the person who is confirmed to have caused the work under ctx ("" = not known). Some Git hosts give their
-// code only to that person.
-func WithCause(ctx context.Context, userID string) context.Context {
-	return context.WithValue(ctx, causeKey{}, strings.TrimSpace(userID))
-}
-
-// CauseFrom is the person recorded by WithCause, "" when none was.
-func CauseFrom(ctx context.Context) string {
-	id, _ := ctx.Value(causeKey{}).(string)
-	return id
-}

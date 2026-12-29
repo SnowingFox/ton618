@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -105,7 +106,7 @@ func (s *Service) QueuePrebuild(ctx context.Context, projectID, snapshotID, trig
 	if !s.Allows(gitperson.From(ctx)) {
 		return
 	}
-	row, queued, err := s.db.QueueCloudSnapshotBuild(ctx, snapshotID, projectID, trigger, gitperson.From(ctx), gitperson.CauseFrom(ctx))
+	row, queued, err := s.db.QueueCloudSnapshotBuild(ctx, snapshotID, projectID, trigger, gitperson.From(ctx), auth.CauseOf(ctx).Follows())
 	if err != nil {
 		s.logf("cloud: queue prebuild %s: %v", snapshotID, err)
 		return
@@ -424,7 +425,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupStarted, Data: map[string]any{"repo": snap.Repo, "branch": snap.Branch}})
 	t0 := s.now()
 	steps.set(protocol.SnapshotStepClone, "Clone "+repoShortName(snap.Repo), protocol.CheckoutStepRunning, snap.Branch)
-	res, err := runner.RunSetup(gitperson.WithCause(gitperson.With(ctx, snap.BuildUserID), snap.BuildCausedBy), st, SetupJob{ProjectID: snap.BuildProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch,
+	res, err := runner.RunSetup(auth.WithCauseOf(gitperson.With(ctx, snap.BuildUserID), snap.BuildCause), st, SetupJob{ProjectID: snap.BuildProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch,
 		Step: func(id, status, detail string) { steps.set(id, "", status, detail) }}, logs.Line)
 	_ = s.db.UpdateCloudSnapshotLog(ctx, snapshotID, logs.String())
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupFinished,

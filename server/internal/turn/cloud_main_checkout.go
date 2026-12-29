@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/gitperson"
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -175,9 +175,14 @@ func (c *Coordinator) planSnapshot(ctx context.Context, in *cloudInjector) {
 			now.InputsHash = cl.repo.InputsHash(locks)
 		}
 	}
-	bg := gitperson.WithCause(context.WithoutCancel(ctx), gitTurnFrom(ctx).CausedBy)
+	bg := context.WithoutCancel(ctx)
 	project, workspace, turnID := cl.project.ID, in.ownerThread().WorkspaceID, in.l.turnRecord.ID
 	go func() { // it can ask the provider for the balance, and no turn waits for that
+		if t, err := c.store.GetTurn(bg, turnID); err == nil { // read now: it gets weaker when somebody else's words join the turn
+			bg = auth.WithCauseOf(bg, t.Cause())
+		} else {
+			bg = auth.WithCauseOf(bg, protocol.Cause{})
+		}
 		planned := svc.PlanSnapshots(bg, project, workspace, cl.repo, now)
 		if planned.ID != "" {
 			cl.rep.noteSnapshotBuild(turnID, planned.ID, planned.Branch)

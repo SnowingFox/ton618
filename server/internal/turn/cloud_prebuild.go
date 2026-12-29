@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/githost"
-	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -267,7 +267,7 @@ type cloudSetupRunner struct{ c *Coordinator }
 // environment's initialize script there.
 func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
 	c := r.c
-	build := GitTurn{BuildID: "build-" + st.Row.ID, CausedBy: gitperson.CauseFrom(ctx), ReadOnly: true}
+	build := GitTurn{BuildID: st.Row.ID, CausedBy: auth.CauseFrom(ctx), ReadOnly: true}
 	ctx = context.WithValue(ctx, gitTurnKey{}, build)
 	c.cfgMu.RLock()
 	ended := c.gitTurnEnded
