@@ -1,12 +1,12 @@
 import * as React from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Button, DotGridLoader, Pressable, cn } from "@ton618/ui";
-import { ONBOARDING_STEPS, TOTAL_STEPS } from "./onboarding-model";
-
-const S = ONBOARDING_STEPS;
+import type { OnboardingStepId } from "./onboarding-model";
 
 export interface OnboardingStepProgressProps {
   step: number;
+  /** How many steps this person has. */
+  total: number;
   stepName: string;
   canAdvance: boolean;
   onSelectStep: (step: number) => void;
@@ -14,6 +14,7 @@ export interface OnboardingStepProgressProps {
 
 export function OnboardingStepProgress({
   step,
+  total,
   stepName,
   canAdvance,
   onSelectStep,
@@ -21,16 +22,16 @@ export function OnboardingStepProgress({
   return (
     <div className="flex items-center justify-between gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
       <span className="min-w-0 truncate text-micro font-medium text-muted-foreground-2 tabular-nums">
-        Step {step} of {TOTAL_STEPS}
+        Step {step} of {total}
         <span className="px-1.5 text-muted-foreground-3">·</span>
         <span className="text-muted-foreground-1">{stepName}</span>
       </span>
       <div
         role="group"
-        aria-label={`Step ${step} of ${TOTAL_STEPS}`}
+        aria-label={`Step ${step} of ${total}`}
         className="flex shrink-0 items-center gap-1"
       >
-        {Array.from({ length: TOTAL_STEPS }, (_, idx) => {
+        {Array.from({ length: total }, (_, idx) => {
           const s = idx + 1;
           const isCurrent = s === step;
           const isDone = s < step;
@@ -65,31 +66,48 @@ export function OnboardingStepProgress({
   );
 }
 
+function Finishing(): React.JSX.Element {
+  return (
+    <>
+      <DotGridLoader size={12} label="Finishing" />
+      <span>Finishing…</span>
+    </>
+  );
+}
+
 export interface OnboardingFooterProps {
   step: number;
+  /** Which of the wizard's own steps it is; null for an added one. */
+  stepId: OnboardingStepId | null;
+  /** The step's `useDone`. */
+  done: boolean | undefined;
+  /** No step follows: its button finishes onboarding. */
+  isLast: boolean;
   canAdvance: boolean;
-  deviceAdded: boolean;
   official: boolean;
   included: boolean;
   billingLoading: boolean;
   submittingPlan: string | null;
   onBack: () => void;
+  /** To the next step; on the last one it finishes. */
   onNext: () => void;
-  onFinishFree: () => void;
 }
 
 export function OnboardingFooter({
   step,
+  stepId,
+  done,
+  isLast,
   canAdvance,
-  deviceAdded,
   official,
   included,
   billingLoading,
   submittingPlan,
   onBack,
   onNext,
-  onFinishFree,
 }: OnboardingFooterProps): React.JSX.Element {
+  const finishing = submittingPlan === "free";
+  const plan = stepId === "plan";
   return (
     <div className="flex items-center justify-between gap-2 border-t-[0.5px] border-border-1 px-5 py-3.5 sm:px-7">
       <div>
@@ -108,7 +126,7 @@ export function OnboardingFooter({
       </div>
 
       <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
-        {step === S.device && !deviceAdded && (
+        {!plan && !finishing && !done && (
           <Button
             type="button"
             variant="ghost"
@@ -118,14 +136,8 @@ export function OnboardingFooter({
             Skip for now
           </Button>
         )}
-        {step === S.device && deviceAdded && (
-          <Button type="button" variant="outline" onClick={onNext}>
-            <span>Continue</span>
-            <ArrowRight className="size-3.5" />
-          </Button>
-        )}
 
-        {step === S.models && (
+        {stepId === "models" && (
           <Button
             type="button"
             variant="ghost"
@@ -138,21 +150,18 @@ export function OnboardingFooter({
           </Button>
         )}
 
-        {step === S.plan && (
+        {plan && (
           <Button
             type="button"
             variant="ghost"
             disabled={Boolean(submittingPlan) || billingLoading}
-            onClick={onFinishFree}
+            onClick={onNext}
             className="-mr-2.5 text-muted-foreground-1 hover:text-foreground"
           >
-            {submittingPlan === "free" ? (
-              <>
-                <DotGridLoader size={12} label="Finishing" />
-                <span>Finishing…</span>
-              </>
+            {finishing ? (
+              <Finishing />
             ) : included ? (
-              <span>Finish setup</span>
+              <span>{isLast ? "Finish setup" : "Continue"}</span>
             ) : (
               <span>
                 Skip for now<span className="max-sm:hidden">, stay on Free</span>
@@ -161,10 +170,18 @@ export function OnboardingFooter({
           </Button>
         )}
 
-        {step !== S.plan && step !== S.device && (
-          <Button type="button" variant="outline" disabled={!canAdvance} onClick={onNext}>
-            <span>Continue</span>
-            <ArrowRight className="size-3.5" />
+        {!plan && (finishing || done) && (
+          <Button type="button" variant="outline" disabled={!canAdvance || Boolean(submittingPlan)} onClick={onNext}>
+            {finishing ? (
+              <Finishing />
+            ) : isLast ? (
+              <span>Finish setup</span>
+            ) : (
+              <>
+                <span>Continue</span>
+                <ArrowRight className="size-3.5" />
+              </>
+            )}
           </Button>
         )}
       </div>
