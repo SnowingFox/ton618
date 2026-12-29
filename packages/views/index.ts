@@ -59,6 +59,8 @@ export {
   type OnboardingModelPanel,
   type OnboardingModelPanelProps,
 } from "./onboarding/onboarding-model-panels";
+export { onboardingSteps, type OnboardingStep, type OnboardingStepProps } from "./onboarding/onboarding-steps";
+export { setupItems, type SetupItem, type SetupItemState } from "./setup/setup-items";
 export { StepHeader as OnboardingStepHeader } from "./onboarding/bare-route-chrome";
 export { ONBOARDING_GROUP_CLASS } from "./onboarding/onboarding-model";
 export { InvitationsPage } from "./onboarding/invitations-page";

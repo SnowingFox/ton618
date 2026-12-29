@@ -132,8 +132,8 @@ make dev-mock-web   # Vite on :5179 → :8628, without the local-owner secret: y
 
 Open http://127.0.0.1:5179/signin. The page shows a dashed **Developer mock sign-in** section
 with preset personas, and the **DEV** pill on the right edge opens the devtool (session, mock
-sign-in with custom GitHub/Google/Email users, flow shortcuts such as `/onboarding?step=1..6`,
-recent API calls). Personas: `new-github`, `new-google`, `new-email` (not onboarded),
+sign-in with custom GitHub/Google/Email users, flow shortcuts such as `/onboarding?step=1..6`
+or `?step=<id>`, recent API calls). Personas: `new-github`, `new-google`, `new-email` (not onboarded),
 `onboarded-owner` (Free plan, $10 balance), `team-admin` + `team-member` (shared *Mock Team*
 workspace), `out-of-credits` (Free, $0) and `invited` (pending invitation to Mock Team).
 
