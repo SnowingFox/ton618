@@ -8,8 +8,8 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light and dark variants are paired for the FL-20 shots; the existing set is light, except `diff-dark`. `device-keep-awake` has both, side by side.
-- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, Workstreams, issues, outcomes, automations and Drive files. GitHub, the Cloud provider and the model endpoint are stand-ins on the same computer. The SSH host, the two Lark connectors, a member's project, the authors in the Workstream, the older automation runs and all times were written into the demo database. While a picture is taken, the browser shows invented addresses (`https://sandboxes.example.com`) and `/Users/alex` in place of the demo's own, and the switch in `device-keep-awake` is shown as on. Home, the model picker and New Workstream leave out the example endpoint. There are no real names, accounts, hosts or keys.
-- **Build:** the web app from `main` on 2026-12-28 (a8ba809a). `cloud-providers`, `project-env`, `captains-connectors`, `fleet`, `machines`, `activity` and `workstreams-new-fl20-*` come from the docs branch on top of it. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
+- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, Workstreams, issues, outcomes, automations and Drive files. GitHub, the Cloud provider and the model endpoint are stand-ins on the same computer. The SSH host, the two Lark connectors, a member's project, the authors in the Workstream, the older automation runs, the finished Cloud snapshot, what each person has spent and all times were written into the demo database. While a picture is taken, the browser shows invented addresses (`https://sandboxes.example.com`) and `/Users/alex` in place of the demo's own, and the switch in `device-keep-awake` is shown as on. Home, the model picker, New Workstream and Add connector leave out the example endpoint. There are no real names, accounts, hosts or keys.
+- **Build:** the web app from `main` on 2026-12-29 (2c5d9df7), all of them. The demo server has billing on, no payments and the Free plan, and one sandbox size of 2 vCPU and 4 GB, like the hosted service. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
 
 ## The set
 
@@ -30,9 +30,11 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `outcomes-fl20-dark.webp` | The one-card outcome proposal in dark mode | Docs Outcomes |
 | `captains.webp` | `/captains`: the list of captains with last activity, computer, model and crew | README |
 | `captains-connectors.webp` | `/captains/connectors`: two Lark connectors, each with its own managed agent | README, docs Captains, docs Lark |
+| `connector-add.webp` | The Add connector dialog with a new managed agent | Docs Captains |
 | `captain-settings.webp` | Captain settings › General: Profile, Organize, Drive | Docs Captains |
 | `captain-settings-environment.webp` | Captain settings › Environment: runtime and crew defaults | Docs Captains |
-| `new-tab.webp` | The New tab page beside a captain's chat, with an open outcome | Docs Captains |
+| `new-tab.webp` | The New tab page beside a captain's chat: the tools, Recent, an open outcome and More | Docs The right panel |
+| `panel-files.webp` | A crew thread with a wide panel: the file tree and `session.go` in a tab of its own | README, docs The right panel |
 | `captain-menu.webp` | A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread (U), Share, Copy link, Archive (A), Delete captain | Docs Captains |
 | `outcomes.webp` | `/captains/outcomes`: three outcome cards with charts against the target, spend and status | README |
 | `automations.webp` | `/automations`: My automations, grouped rows (outcome checks and schedules), templates | README, docs Automations |
@@ -47,7 +49,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `fleet.webp` | Fleet: Working / Waiting / Idle tiles, captains, background tasks, threads | Docs Fleet, Install |
 | `machines.webp` | Devices: this computer, a shared SSH host with its owner's avatar, and the Cloud row | README, docs Machines |
 | `device-keep-awake.webp` | A Mac's drawer with the switch "Keep awake while agents work", light and dark | Docs Devices |
-| `cloud-providers.webp` | Admin › Cloud providers with one custom provider, the default template and the sizes | Docs Machines |
+| `cloud-providers.webp` | `/admin/cloud`, the operator's page for Cloud providers, with one custom provider, the default template and the sizes | Docs Machines |
 | `issue-detail.webp` | An issue with a question and its options, beside the Issues list | Docs Issues |
 | `diff-dark.webp` | The Changes view in dark mode | Docs Threads |
 | `plan.webp` | Plan mode: the plan tray with Request changes, View plan and Build | Docs Plan mode |
@@ -60,6 +62,8 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `models.webp` | Settings › Models: Your models with three accounts, and Workspace models with one endpoint | Docs Models |
 | `projects.webp` | Projects: your own, those of the workspace and a member's | Docs Projects |
 | `project-env.webp` | A project's Dev environment tab: Cloud size, base image, repositories, startup tasks, commands, variables, snapshots and version history | Docs Environments |
+| `project-snapshot.webp` | The Cloud snapshot section of a project's Dev environment tab, with a finished snapshot | Docs Cloud snapshots |
+| `billing.webp` | Settings › Billing on a server with billing on and no payments: Free plan, balance, use, monthly limits, plans | Docs Plans & billing |
 | `github.webp` | Settings › Integrations › GitHub: account, connections, repositories | Docs GitHub, Projects |
 | `browser.webp` | The desktop app's built-in browser with a tab an agent opened | Docs Browser |
 | `phone-fleet.webp` | The Fleet board at phone width | Docs Install |
@@ -70,7 +74,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `workspace-switcher.webp` | The workspace menu at the bottom of the list in Settings | Docs Teams |
 | `project-github.webp` | New project for the workspace: the GitHub repository list | Docs Projects |
 | `git-address.webp` | A project's settings with the Git address | Docs Projects |
-| `admin-updates.webp` | Admin › Updates while new turns are held | Docs Self-hosting |
+| `admin-updates.webp` | `/admin/updates`, the operator's page for updates, while new turns are held | Docs Self-hosting |
 
 ## Recapturing
 

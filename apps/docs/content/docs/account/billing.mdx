@@ -1,12 +1,18 @@
 ---
-title: Billing
-description: Plans, included Cloud minutes and model credits, the balance, usage reports and the ledger.
+title: Plans & billing
+description: Plans per workspace, what they include, the balance, monthly limits, and what happens when something is used up.
 icon: CreditCard
 ---
 
-Billing covers two things ton618 provides itself: time in **Cloud** and **Official models** (the [Official gateway](/docs/get-started/models#official-gateway)). Your own devices are free, and your own subscriptions and API keys are billed by their providers.
+ton618 bills two things that it provides itself: time in **Cloud** and **Official models** (the [Official gateway](/docs/get-started/models#official-gateway)). Your own computers are free. Your own subscriptions and API keys are billed by their providers.
 
-On a server that you run yourself, credits usually stop nothing: usage is recorded, and `TON618_BILLING` [decides](/docs/get-started/self-host#billing) whether they do.
+<Callout title="Payments aren't open yet on hosted ton618">
+You can't buy a paid plan or credits there for now, and **Settings → Billing** says so. New workspaces are on **Free**. Each person has a small [free allowance](/docs/get-started/models#free-allowance) of Official models a month, and everything on your own computers and keys works without a plan.
+</Callout>
+
+<Screenshot src="billing.webp" alt="The Billing page in Settings: the plan, the balance, what is used, monthly limits for the organization and each person, and the plans" />
+
+On a server that you run yourself, usually nothing stops: usage is recorded, and `TON618_BILLING` [decides](/docs/get-started/self-host#billing) whether limits hold.
 
 ## Plans
 
@@ -14,55 +20,86 @@ A plan belongs to one workspace. Another workspace has its own.
 
 | | Free, pay as you go | Lite | Pro | Max |
 | --- | --- | --- | --- | --- |
+| Available on hosted ton618 | Yes | Not yet | Not yet | Not yet |
 | Price / month | $0 | $20 | $100 | $200 |
 | Credits included | $0 | $10 | $50 | $100 |
 | Machine minutes included | 0 | 12,000 | 60,000 | 120,000 |
-| Memory running at once | 8 GB | 16 GB | 64 GB | 128 GB |
+| Memory at once | 8 GB | 16 GB | 64 GB | 128 GB |
 | Largest sandbox | 2 vCPU, 8 GB | 4 vCPU, 16 GB | 8 vCPU, 32 GB | 8 vCPU, 64 GB |
 | Drive | 2 GB | 10 GB | 50 GB | 200 GB |
 | Snapshots | 0 GB | 5 GB | 20 GB | 50 GB |
 
-Enterprise has its own quote. Members, projects, threads, captains and automations have no limit in any plan, and an automation runs at most every 5 minutes. Models cost what they cost: there is no markup.
+**Largest sandbox** is what the plan allows. Which sizes you can choose depends on the server. Hosted ton618 has one size today: 2 vCPU and 4 GB.
 
-One machine minute is a minute of a sandbox with 1 vCPU and up to 4 GB of memory. A bigger one uses more: the number of its vCPUs, or its memory divided by 4 GB, whichever is higher. A sandbox with 4 vCPUs and 8 GB uses 4 machine minutes a minute. Only running time counts. A paused sandbox costs nothing.
+Members, projects, threads, captains and automations have no limit in any plan. An automation runs at most every 5 minutes. Models cost what they cost: there is no markup.
 
-When the included minutes are used up, Cloud costs what the provider charges, first from the model credits and then from the balance. A server can also give each person free Cloud time every month. **Settings → Usage → Sandboxes** shows what is left.
+### Machine minutes
 
-Official models use model credits per token at the model's price, then the balance.
+One machine minute is a minute of a sandbox with 1 vCPU and up to 4 GB of memory. A bigger one uses more: the number of its vCPUs, or its memory divided by 4 GB, whichever is higher. A sandbox with 2 vCPUs and 4 GB uses 2 machine minutes a minute.
 
-The [retired cloud machines](/docs/workspace/machines#cloud-machines) have rates of their own.
+Only running time counts. A paused sandbox costs nothing.
 
-Workspaces on a local-mode server start on Lite.
+When the included minutes are used up, Cloud costs what the provider charges. A server can also give each person free Cloud time every month. **Settings → Usage → Sandboxes** shows what is left.
 
-On hosted ton618 each person also has a small [free allowance](/docs/get-started/models#free-allowance) of Official models a month. It pays before plan credits and the balance do.
+### Enterprise
 
-## Balance and out of credits
+For limits and a price of your own, open **Settings → Billing** and select **Contact us** beside **Enterprise**. Enter your company, how many people you are and what you need. You can send three requests a day.
 
-The **balance** is what was paid in, in dollars. It pays for models and Cloud alike, after what the plan includes.
+## The balance
 
-When both are used up, new work that ton618 bills waits: turns on Official models or in Cloud, queued messages, automations and crew. The thread says *Paused, no credits*, and everything goes on by itself after a top-up. Work on your own agent, key and computer never waits.
+The **balance** is what was paid in, in dollars. It pays for models and Cloud alike, and it doesn't expire. ton618 uses what you have in this order:
 
-A turn that already runs may finish, so the balance can end a little below zero. The next top-up pays that first. A sandbox is saved and paused after its turn, and nothing in it is lost. At 10 dollars below zero a running turn stops too, at its next model call. The operator of a server can change that amount with `TON618_BILLING_FLOOR_USD`.
+1. what is free or included: your free allowance for Official models, and the machine minutes of the plan for Cloud
+2. the credits of the plan
+3. the balance
 
-A call with an API key starts only when the balance covers it, else it gets `out_of_credits` (HTTP 402). It is charged in full, also when something else has used the balance meanwhile.
+## When it is used up
 
-## Spending caps
+When credits and balance are used up, new work that ton618 bills **waits**. Nothing is lost and nothing fails. That goes for turns on Official models or in Cloud, queued messages, automations and crew.
 
-Owners and admins can cap what a workspace spends in a calendar month (UTC): one amount for the whole workspace, one for each person, and exceptions for some people. Credits and balance count. Included machine minutes and free use don't.
+- The thread says **Paused, no credits** and who can add some. It goes on by itself after a top-up.
+- A turn that already runs may finish, so the balance can end a little below zero. The next top-up pays that first.
+- A sandbox is saved and paused after its turn. Its files stay.
+- Work on your own agent, key and computer never waits.
 
-When a cap is reached, new work of that person, or of everybody, waits until the next month or until the cap is raised. The thread says who can raise it.
+At 10 dollars below zero a running turn stops too, at its next model call. The operator of a server can change that amount with `TON618_BILLING_FLOOR_USD`.
+
+A call with an [API key](/docs/account/api-keys) starts only when the balance covers it, else it gets `out_of_credits` (HTTP 402). It is charged in full, also when something else has used the balance meanwhile.
+
+## Monthly limits
+
+Owners and admins can limit what a workspace spends in a calendar month (UTC). Credits and balance count. Included machine minutes and free use don't.
+
+1. Open **Settings → Billing** and go to **Monthly limits**.
+2. Set **Organization** for everybody together, **Each person** for each member, or both.
+3. For somebody who needs another amount, choose **Own limit** or **No limit** in their row below.
+
+You can change limits only in the app, not with the CLI or an API key.
+
+When a limit is reached, new work of that person, or of everybody, waits until the next month or until the limit is raised. The thread says which limit it is and who can raise it.
 
 ## Memory at once
 
-The memory of a plan is shared by all sandboxes of the workspace that run or start. Above it a thread waits in line: *Waiting for a machine · 2 ahead of you*. First come, first served, also after a restart of the server. An idle sandbox is saved and paused to make room. **Cancel** takes the thread out of the line.
+All sandboxes of a workspace that run or start share the memory of its plan. When there is no room, a new thread waits in line and says so: **Waiting for a machine · 2 ahead of you**.
+
+- First come, first served, also after a restart of the server.
+- An idle sandbox is saved and paused to make room.
+- The thread starts by itself. **Cancel** takes it out of the line.
 
 A size above the largest of the plan is refused, with the name of the plan that has it.
 
-Sandboxes on a service of the workspace's own follow that service's limit. They count in no plan and cost no credits.
+## Your own sandbox service
+
+A workspace can have a [sandbox service](/docs/workspace/machines#custom-providers) of its own. All its Cloud threads run there then, and nobody else's do. They follow the limit of that service, count in no plan and cost no credits. The operator of the server sets it up.
+
+## Drive and snapshots
+
+Above the Drive storage of the plan, new uploads are refused. Nothing is deleted. Storage for [Cloud snapshots](/docs/workspace/snapshots) is only shown for now.
 
 ## Where to look
 
-**Settings → Billing**: the plan, the balance and **Add credits**, what is used of the plan, monthly limits for the workspace and for each person, the plans, and the history. Owners and admins open **Spending** there, by day, model, machine, thread or member. **Settings → Usage** has two tabs: **Models** with spend, tokens and turns, and **Sandboxes** with Cloud time.
+- **Settings → Billing**: the plan, the balance, what is used, the limits, the plans and the **History**. Owners and admins open **Spending** there, by day, model, machine, thread or member.
+- **Settings → Usage**: **Models** has spend, tokens and turns, and **Sandboxes** has Cloud time.
 
 ```bash
 ton billing                                # plan, period, minutes and credits used, balance
@@ -75,11 +112,17 @@ ton billing plan pro                       # server operator only
 
 Amounts are integer micro-dollars on the wire and print as dollars.
 
-## Stripe
+## For operators
 
-Credits and paid plans are only granted after a verified payment. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, Settings → Billing goes through Stripe Checkout and the billing portal; point the webhook at `/api/webhooks/stripe`. Credits land when Stripe's signed `checkout.session.completed` reports the session paid, in USD, for no more than Stripe charged.
+A workspace on a local-mode server starts on Lite. The [retired cloud machines](/docs/workspace/machines#cloud-machines) have rates of their own.
 
-Without Stripe, checkout returns `503 billing_unavailable` and Settings → Billing says payments aren't set up. Moving to Free still works.
+### Stripe
+
+Credits and paid plans are only granted after a verified payment. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, Settings → Billing goes through Stripe Checkout and the billing portal. Point the webhook at `/api/webhooks/stripe`. Credits land when Stripe's signed `checkout.session.completed` reports the session paid, in USD, for no more than Stripe charged.
+
+Without Stripe, checkout returns `503 billing_unavailable`, and the buttons in Settings → Billing are off. Moving to Free still works.
+
+### Grants
 
 Manual grants (`/api/admin/billing/topup`, `/api/admin/billing/plan`, `ton billing topup|plan`) are for the server operator only: the local owner in local mode, or the user in `TON618_OFFICIAL_OWNER_USER_ID` in jwt mode. A workspace owner or admin can't grant credits to their own workspace.
 

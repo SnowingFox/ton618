@@ -1,0 +1,61 @@
+---
+title: The right panel
+description: Tabs beside the chat for files, changes, Drive, a terminal, pull requests and other threads.
+icon: PanelRight
+---
+
+The panel on the right stands beside every thread, captain and Workstream. It holds what belongs to the conversation: an overview, files, changes, a terminal, pull requests and other threads. Each one is a tab.
+
+<Screenshot src="panel-files.webp" alt="A crew thread with the panel beside it: the file tree on the left of the panel and session.go open in a tab of its own" />
+
+Open or hide the panel with the button at the top right of the thread, or with **⌘⇧B**. Drag its left edge to change the width, or select the arrows in its top bar to let it fill the window. On a phone it always fills the screen.
+
+## Tabs
+
+**Overview** is always there. Everything else opens as a tab of its own, once: a file, the changes in a file, a file in Drive, a page of the built-in browser, a [thread](/docs/agent/threads#open-a-thread-beside-another). When you open something that is already open, its tab comes to the front.
+
+| To | Do this |
+| --- | --- |
+| Look at a file quickly | Click it. The tab has a name in *italics*, and the next file takes its place |
+| Keep a file open | Double-click it, or choose **Keep open** in the menu of the tab |
+| Close a tab | Point at it and click **×**, middle-click it, or press **Delete** while it is focused |
+| Move a tab | Drag it, or press **Alt** with **←** or **→** |
+| Close several | Right-click a tab: **Close others** or **Close to the right** |
+| Get a tab back | Right-click a tab: **Reopen closed tab** |
+
+The menu of a file's tab also has **Copy path**. Your open tabs are still there after a reload.
+
+## The New tab page
+
+**+** opens a page to start from. Type in its search field to find a thread, a pull request or a tab.
+
+<Screenshot src="new-tab.webp" alt="A captain's chat with the New tab page beside it: a search field, Browser, Terminal, Files and Thread in one row, then Recent, Outcomes and More" />
+
+- **Browser**, **Terminal**, **Files** and **Thread** are always in the same place. One that can't be used here is grey, and pointing at it says why: the browser needs the desktop app, and a terminal needs a computer that supports one. **Thread** starts a [side thread](/docs/agent/threads#ask-on-the-side).
+- **Recent** has the files you opened last and the threads that moved last.
+- **Outcomes** shows the open goals of a captain.
+- **More** has the other pages, such as **Pull requests** and **Issues**, and for a captain also **Drive**, **Memory**, **Automations** and **Setup**. **Everything else** at its end lists every tab that this thread can have, such as [Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Preview](/docs/workspace/machines#sandbox-preview).
+
+## Files
+
+**Files** is one tree with everything the thread can reach:
+
+- the captain's [Drive](/docs/workspace/drive), for a captain and its crew
+- the folder or worktree that the agent works in, with the name of its computer
+- **Captain Home**, for a captain: its instructions, notes and memory
+
+Click a folder to open it. New and changed files have a color and a letter, and closed folders with changes inside are marked too. The filter button beside the search shows **Changed files only**.
+
+To find a file, press **⌘P** (**Ctrl P** on Windows and Linux) or type in **Search files**. In a very large folder the tree shows the first 5,000 files, and the search finds the rest.
+
+When the panel is wide enough, the tree stays beside the file you open. In a narrow panel the file has the tab to itself.
+
+You can edit the files in Captain Home. Text you haven't saved is kept until you come back to it.
+
+## Changes
+
+The **Changes** tab has the diff of everything that isn't committed. Open it with **⋯ → Review changes**, or with **Review** on the card under an answer. More in [Branches and worktrees](/docs/agent/threads#branches-and-worktrees).
+
+## Drive
+
+The **Drive** tab of a captain or a Workstream shows the files that people and agents share. It is the same tree as in Files, with **New folder** and **Upload files** at the top. Drop files onto the tab or onto a folder to upload them. [Captain Drive](/docs/workspace/drive#work-with-files) has every action.
