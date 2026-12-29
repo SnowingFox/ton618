@@ -47,43 +47,15 @@ describe("admin gating", () => {
     assert.equal(isAdminPrincipal(undefined), false);
   });
 
-  it("canOpenAdmin hides /admin from 1-person personal non-operators and regular members", () => {
-    // 1-person personal workspace owner (non-operator) -> hidden
-    assert.equal(
-      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: false, workspaceKind: "personal", workspaceMemberCount: 1 }),
-      false,
-    );
-    // Regular team member -> hidden
-    assert.equal(
-      canOpenAdmin({ kind: "user", workspaceId: "w", role: "member", operator: false, workspaceKind: "team", workspaceMemberCount: 5 }),
-      false,
-    );
-    // Team workspace admin / owner (non-operator) -> visible, not operator
-    assert.equal(
-      canOpenAdmin({ kind: "user", workspaceId: "w", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 3 }),
-      true,
-    );
-    assert.equal(
-      isOperatorPrincipal({ kind: "user", workspaceId: "w", role: "admin", operator: false, workspaceKind: "team", workspaceMemberCount: 3 }),
-      false,
-    );
-    // Multi-member personal workspace owner -> visible
-    assert.equal(
-      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: false, workspaceKind: "personal", workspaceMemberCount: 2 }),
-      true,
-    );
-    // Server operator even in a 1-person personal workspace -> visible and operator
-    assert.equal(
-      canOpenAdmin({ kind: "user", workspaceId: "w", role: "owner", operator: true, workspaceKind: "personal", workspaceMemberCount: 1 }),
-      true,
-    );
-    assert.equal(
-      isOperatorPrincipal({ kind: "user", workspaceId: "w", role: "owner", operator: true, workspaceKind: "personal", workspaceMemberCount: 1 }),
-      true,
-    );
-    // Local owner -> visible and operator
+  it("canOpenAdmin: the platform's operator only, whatever somebody is in a workspace (TON-620)", () => {
+    const user = { kind: "user", workspaceId: "w", workspaceKind: "team", workspaceMemberCount: 5 } as const;
+    for (const role of ["owner", "admin", "member"] as const) {
+      assert.equal(canOpenAdmin({ ...user, role, operator: false }), false);
+      assert.equal(canOpenAdmin({ ...user, role }), false);
+    }
+    assert.equal(canOpenAdmin({ ...user, role: "owner", operator: true }), true);
+    assert.equal(canOpenAdmin({ ...user, role: "owner", operator: true, workspaceKind: "personal", workspaceMemberCount: 1 }), true);
     assert.equal(canOpenAdmin({ kind: "local_owner", workspaceId: "w" }), true);
-    assert.equal(isOperatorPrincipal({ kind: "local_owner", workspaceId: "w" }), true);
     assert.equal(canOpenAdmin(undefined), false);
   });
 });
@@ -208,7 +180,7 @@ describe("admin permission revocation and cache clearing", () => {
     client.clear();
   });
 
-  it("403 refusal clears all admin ranges and scopes, while 403 operator_only keeps workspace access and 503 changes nothing", () => {
+  it("403 refusal clears all admin ranges and scopes, while 403 operator_only closes the gate and 503 changes nothing", () => {
     const client = new QueryClient();
     const keyAll = queryKeys.admin.usageOverview({ range: "30d", scope: "all", tz: "UTC" });
     const keyWs = queryKeys.admin.usageOverview({ range: "30d", scope: "workspace", tz: "UTC" });
@@ -229,10 +201,10 @@ describe("admin permission revocation and cache clearing", () => {
     assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), true);
     assert.ok(client.getQueryData(keyAll));
 
-    // 403 operator_only clears scope=all but preserves workspace admin access and workspace report.
+    // 403 operator_only closes the gate and clears scope=all; the workspace report stays, others may read it.
     assert.equal(handleAdminAccessRefusal(client, new Ton618ApiError("operator only", { status: 403, code: "operator_only" })), "operator_revoked");
     assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), false);
-    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), false);
     assert.equal(client.getQueryData(keyAll), undefined);
     assert.ok(client.getQueryData(keyWs));
 
@@ -285,7 +257,7 @@ describe("admin permission revocation and cache clearing", () => {
       "operator_revoked",
     );
     assert.equal(isOperatorPrincipal(client.getQueryData(queryKeys.auth.whoami())), false);
-    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), true);
+    assert.equal(canOpenAdmin(client.getQueryData(queryKeys.auth.whoami())), false);
     assert.equal(client.getQueryData(keyAll), undefined);
     assert.equal(client.getQueryData(keyTurnHold), undefined);
     assert.equal(client.getQueryData(keyCloudAdmin), undefined);

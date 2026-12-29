@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Activity, Clock3 } from "lucide-react";
-import { useAdminTrace, type ChatBlock } from "@ton618/core";
+import { useAdminTrace, useShellStore, type ChatBlock } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, cn } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
 import { traceToolCount, useTraceSteps } from "./chat-trace-steps";
@@ -35,6 +35,14 @@ export function ChatTraceDialog({
   const isOpen = controlled ? open : internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
   const steps = useTraceSteps(blocks);
+  // A step that opens beside the chat (a subagent, a shell) isn't read through the dialog.
+  const panel = useShellStore((s) => s.rightPanel);
+  const panelBefore = React.useRef(panel);
+  React.useEffect(() => {
+    if (panelBefore.current === panel) return;
+    panelBefore.current = panel;
+    if (isOpen && panel) setOpen(false);
+  }, [panel, isOpen, setOpen]);
   const trace = useAdminTrace(isOpen && steps.length === 0 ? turnId : null);
   const spans = trace.data?.spans ?? [];
   const visibleStepCount = stepCount ?? traceToolCount(steps);

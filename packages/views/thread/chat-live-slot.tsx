@@ -7,6 +7,7 @@ interface SummaryProps {
   threadId: string;
   cwd?: string;
   startedAtMs?: number;
+  subagentsRun?: boolean;
   segments: readonly { workBlocks: readonly ChatBlock[] }[];
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick?: (url: string) => void;

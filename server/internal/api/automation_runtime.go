@@ -159,6 +159,7 @@ func (s *Server) checkAutomationRunAs(ctx context.Context, a db.AutomationRecord
 }
 
 func (s *Server) checkAutomationRunAsFor(ctx context.Context, a db.AutomationRecord, isTest bool) error {
+	ctx = context.WithValue(ctx, captainAgentKey{}, false) // it asks about the run-as person, whoever called
 	p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID)
 	if !ok {
 		return errors.New("Its run-as person is no longer in the workspace")

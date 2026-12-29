@@ -217,7 +217,7 @@ Full references: [`ton devices`](/docs/cli/devices) (`ton machines` is an alias)
 On a self-hosted server, the operator can run Cloud sandboxes on any infrastructure that answers ton618's [provider protocol](https://github.com/universeio/ton618/blob/main/docs/cloud/PROVIDER-PROTOCOL.md) over HTTPS: create, pause, resume, delete and run a command. The repository has a [reference provider for Docker](https://github.com/universeio/ton618/tree/main/sandbox/docker-provider).
 
 1. Run the provider at a public `https` address, or set `TON618_CLOUD_PRIVATE_PROVIDERS=true` for one in the server's network.
-2. Open **Admin → Cloud providers → Add service**, choose **Custom provider**, and enter its address and API key.
+2. Open `/admin/cloud` in the app, press **Add service**, choose **Custom provider**, and enter its address and API key.
 3. Press **Test connection**.
 
 <Screenshot src="cloud-providers.webp" alt="Admin, Cloud providers: a custom provider with its health, address and base image, and the sizes of sandboxes below" />

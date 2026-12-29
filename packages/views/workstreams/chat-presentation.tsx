@@ -29,6 +29,9 @@ export interface ChatRoom {
   defaultSenderUserId?: string;
 }
 
+/** The text of a message in a chat, and of what the agent says between its steps. */
+export const CHAT_TEXT_CLASS = "text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]";
+
 export const ChatRoomContext = React.createContext<ChatRoom | null>(null);
 
 /** The chat room when the conversation is drawn as a chat (null = the transcript look). */
