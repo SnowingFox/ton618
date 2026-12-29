@@ -31,7 +31,8 @@ describe("chat working summary", () => {
   test("before tools, shimmers with a stable elapsed slot and no idle disclosure or dot grid", () => {
     const html = render(<ChatWorkingSummary threadId="th" blocks={[]} startedAtMs={Date.now() - 5000} />);
     expect(visible(html)).toBe("Thinking for 5s");
-    expect(html).toContain("ton-shimmer-sweep");
+    expect(html).toContain('class="ton-live-shimmer flex min-w-0');
+    expect(html).not.toContain("ton-shimmer-sweep");
     expect(html).toContain("duration-roll");
     expect(html).not.toContain("dot-grid-loader");
     expect(html).not.toContain("aria-expanded");

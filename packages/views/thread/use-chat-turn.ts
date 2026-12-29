@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { ChatBlock, TurnRecord } from "@ton618/core";
 import type { ChatRoom } from "../workstreams/chat-presentation";
+import { normalizeAutomationSilentBlocks } from "./chat-silent-turn-model";
 import { withNoteForPerson } from "./chat-note-for-person";
 import { crewTurnView, finishedPart, type CrewTurnView } from "./crew-update-visibility";
 import type { TurnSegment } from "./transcript-model";
@@ -22,7 +23,10 @@ function orFullTurn<T>(derive: () => T, fallback: T): T {
  * like an ended turn (TON-357). That part keeps its identity while the captain works, so nothing renders.
  */
 export function useChatTurn(room: ChatRoom | null, turn: TurnRecord, stored: readonly ChatBlock[], isActiveTurn: boolean) {
-  const blocks = React.useMemo(() => (room ? withNoteForPerson(turn, stored) : stored), [room, turn, stored]);
+  const blocks = React.useMemo(
+    () => (room ? withNoteForPerson(turn, normalizeAutomationSilentBlocks(turn, stored)) : stored),
+    [room, turn, stored],
+  );
   const running = isActiveTurn || turn.status === "running" || turn.status === "queued";
   const last = React.useRef<readonly ChatBlock[]>(NO_BLOCKS);
   const part = React.useMemo(() => {

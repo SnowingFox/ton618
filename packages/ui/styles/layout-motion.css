@@ -195,6 +195,83 @@
   overflow: hidden;
 }
 
+/* ── Live Working row shimmer (TON-613) ─────────────────────────────────── */
+/* One animated alpha mask over the whole live row: text, rolling digits and
+   Lucide SVGs all sweep together; rest alpha keeps the original muted tone. */
+
+@keyframes ton-live-shimmer {
+  from {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  to {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+}
+
+.ton-live-shimmer-row:hover > .ton-live-shimmer {
+  --shimmer-rest: 1;
+}
+
+.ton-live-shimmer {
+  --shimmer-rest: 0.54;
+  color: var(--fg);
+  -webkit-mask-image: linear-gradient(
+    105deg,
+    rgb(0 0 0 / var(--shimmer-rest)) 0%,
+    rgb(0 0 0 / var(--shimmer-rest)) 36%,
+    #000 50%,
+    rgb(0 0 0 / var(--shimmer-rest)) 64%,
+    rgb(0 0 0 / var(--shimmer-rest)) 100%
+  );
+  mask-image: linear-gradient(
+    105deg,
+    rgb(0 0 0 / var(--shimmer-rest)) 0%,
+    rgb(0 0 0 / var(--shimmer-rest)) 36%,
+    #000 50%,
+    rgb(0 0 0 / var(--shimmer-rest)) 64%,
+    rgb(0 0 0 / var(--shimmer-rest)) 100%
+  );
+  -webkit-mask-size: 300% 100%;
+  mask-size: 300% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+  animation: ton-live-shimmer 2.2s linear infinite;
+}
+
+.dark .ton-live-shimmer,
+[data-theme="dark"] .ton-live-shimmer {
+  --shimmer-rest: 0.45;
+}
+
+.ton-live-shimmer svg.lucide-cable {
+  color: var(--fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-live-shimmer {
+    animation: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    color: var(--muted-foreground-2);
+  }
+
+  .ton-live-shimmer svg.lucide-cable {
+    color: var(--muted-foreground-3);
+  }
+}
+
+@media (forced-colors: active) {
+  .ton-live-shimmer {
+    animation: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    color: CanvasText;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .ton-collapse,
   .ton-collapse[data-open="false"] > *,

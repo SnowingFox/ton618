@@ -200,6 +200,48 @@ describe("the last message on screen, case by case", () => {
   });
 });
 
+describe("malformed leading marker on automation notes (TON-612)", () => {
+  const automation: MessageSource = { kind: "automation", automationId: "a-1", automationName: "FL-40" };
+  const flow: MessageSource = { kind: "flow", title: "FL-40" };
+  const timer: MessageSource = { kind: "timer", wakeupId: "w-1" };
+  const outcome: MessageSource = { kind: "outcome", metric: "Tests" };
+  const glued = "[no-reply]已将 FL-40 的 official 步骤更新为 todo 并设置提醒。";
+
+  test("hides a glued leading [no-reply] on automation, flow, timer and outcome replies", () => {
+    for (const source of [automation, flow, timer, outcome]) {
+      const html = chat(opened(source, [text(glued)]));
+      expect(html).not.toContain("[no-reply]");
+      expect(html).not.toContain("已将 FL-40");
+    }
+  });
+
+  test("shows the note once for-owner marks it, without the marker", () => {
+    const html = chat(opened(automation, [forOwner(), text(glued)]));
+    expect(count(html, ANSWER)).toBe(1);
+    expect(html).toContain("已将 FL-40 的 official 步骤更新为 todo 并设置提醒。");
+    expect(html).not.toContain("[no-reply]");
+  });
+
+  test("keeps real answers, normal prose, code and user text untouched", () => {
+    const answer = chat(opened(automation, [text("FL-40 is blocked on the review.")]));
+    expect(count(answer, ANSWER)).toBe(1);
+    expect(answer).toContain("FL-40 is blocked on the review.");
+    for (const content of ["[no-reply] extra words", "[no-reply]\n\nBut this is for you.", "```\n[no-reply]已将\n```"]) {
+      expect(chat(opened(automation, [text(content)]))).toContain("[no-reply]");
+    }
+    const userTurn = opened(undefined, [text("已回复")]);
+    userTurn.turn.userMessage = glued;
+    expect(chat(userTurn)).toContain("已将 FL-40 的 official 步骤更新为 todo 并设置提醒。");
+  });
+
+  test("flow and timer wakes never flash the raw glued marker while streaming", () => {
+    for (const source of [flow, timer]) {
+      const html = chat(opened(source, [text("[no-reply]已将 FL-40 的步骤", true)], true));
+      expect(html).not.toContain("[no-reply]");
+    }
+  });
+});
+
 describe("when the server didn't say", () => {
   test("a message without a mark is as before", () => {
     shows(chat(opened(wrote(), [text("Told TH-7.")])), "Told TH-7.");
