@@ -111,6 +111,9 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 }
 
 func (s *Service) bill(ctx context.Context, r db.CloudSandboxRow, u SandboxUsage) {
+	if s.onOwnService(r) {
+		return // its workspace pays the provider
+	}
 	if err := s.billing.RecordSandboxUsage(ctx, u); err != nil {
 		s.logSandbox(r, "bill: %v", err)
 	}

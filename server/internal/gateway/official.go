@@ -372,7 +372,7 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.price, c.billed = price, true
-		if adm := g.billing.AdmitModel(r.Context(), p.WorkspaceID); !adm.Allowed {
+		if adm := g.billing.AdmitModel(r.Context(), p.WorkspaceID, p.UserID, p.TurnID); !adm.Allowed {
 			g.refuseAdmission(w, c, adm)
 			return
 		}
@@ -412,7 +412,7 @@ func (g *ModelGateway) serveOfficialCatalog(w http.ResponseWriter, r *http.Reque
 	}
 	if meteredEndpoint(endpoint) {
 		c.price, c.billed = CatalogPrice(m, 0), true
-		if adm := g.billing.AdmitModel(r.Context(), p.WorkspaceID); !adm.Allowed {
+		if adm := g.billing.AdmitModel(r.Context(), p.WorkspaceID, p.UserID, p.TurnID); !adm.Allowed {
 			g.refuseAdmission(w, c, adm)
 			return
 		}

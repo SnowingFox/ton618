@@ -115,6 +115,7 @@ func (d *DB) CutCrewLeft(ctx context.Context, age time.Duration) ([]CutCrewTurn,
 		WHERE c.cut_at <= clock_timestamp() - make_interval(secs => $1) AND NOT t.archived AND t.last_turn_id = u.id AND u.status NOT IN ('queued', 'running')
 			AND NOT EXISTS (SELECT 1 FROM turns_to_continue g WHERE g.turn_id = u.id AND g.until > clock_timestamp())
 			AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = t.id AND q.start_error = '' AND q.after_cut = '')
+			AND NOT EXISTS (SELECT 1 FROM cloud_place_queue w WHERE w.turn_id = u.id)
 		ORDER BY c.cut_at, t.id`, age.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list cut crew turns: %w", err)

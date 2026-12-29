@@ -42,7 +42,7 @@ type RemoteOfficial struct {
 
 // RemoteLedger is the part of billing.Ledger the remote gateway needs.
 type RemoteLedger interface {
-	ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros, minMicros int64) (billing.ModelHold, billing.Admission)
+	ReserveModel(ctx context.Context, workspaceID, userID, turnID, reqID string, wantMicros, minMicros int64) (billing.ModelHold, billing.Admission)
 	ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error)
 	SettleModel(ctx context.Context, reqID string, u billing.ModelUsage) (int64, error)
 	ReleaseModel(ctx context.Context, workspaceID, reqID string) error
@@ -359,7 +359,7 @@ func (g *ModelGateway) serveReserve(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusBadRequest, "invalid_json", "bad request")
 		return
 	}
-	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.RequestID, in.Micros, in.MinMicros)
+	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.TurnID, in.RequestID, in.Micros, in.MinMicros)
 	writeRelayJSON(w, http.StatusOK, gatewayapi.ReserveResponse{Allowed: adm.Allowed, Micros: hold.Micros, Code: adm.Code,
 		Message: adm.Message, MaxOutputTokens: hold.MaxOutputTokens})
 }

@@ -69,6 +69,8 @@ type Coordinator struct {
 	hostNeedsPersonFn     HostNeedsPerson                                                        // SetHostNeedsPerson
 	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
+	workPauseFn           WorkPause                                                              // SetWorkPause
+	pausedAgain           atomic.Bool                                                            // LookAtPausedAgain
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)
 	titleGenFn            func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)

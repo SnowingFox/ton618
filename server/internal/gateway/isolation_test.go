@@ -507,7 +507,7 @@ type customDenyBilling struct {
 	adm billing.Admission
 }
 
-func (c *customDenyBilling) AdmitModel(context.Context, string) billing.Admission {
+func (c *customDenyBilling) AdmitModel(context.Context, string, string, string) billing.Admission {
 	return c.adm
 }
 

@@ -41,7 +41,8 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 The message in the thread says why:
 
-- `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up, or change the out-of-credits policy.
+- `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up. Waiting work goes on by itself.
+- `plan_size`: the sandbox is larger than the plan of the workspace allows. Pick a smaller size, or the plan that the message names.
 - `limit_reached`: too much runs at once, or Cloud is full. A turn first pauses your own idle sandbox, or waits up to 30 minutes for a place. This error comes after that. Try again when one of your threads is done.
 - `kept_limit_reached`: you or the workspace keep too many sandboxes. End one under **Settings → Usage → Sandboxes**.
 - `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.

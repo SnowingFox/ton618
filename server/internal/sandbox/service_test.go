@@ -658,7 +658,7 @@ func TestAdminOverviewAndServiceCapabilitiesConfig(t *testing.T) {
 
 	// Non-E2B (fake) provider must not inherit TON618_E2B_TEMPLATE.
 	fakeEnv := newEnv(t, func(c *sandbox.Config) { c.Template = "ubuntu-24-04" }, "local-fake")
-	if info := fakeEnv.svc.PrimaryProviderInfo(); info == nil || info.Template != "" {
+	if info := fakeEnv.svc.PrimaryProviderInfo(""); info == nil || info.Template != "" {
 		t.Fatalf("fake provider must not inherit E2B default template: %+v", info)
 	}
 

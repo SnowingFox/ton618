@@ -12,6 +12,7 @@ import {
 import { EnterpriseCard } from "../billing/enterprise-card";
 import { PlanUse } from "../billing/plan-use";
 import { SpendingCaps } from "../billing/spending-caps";
+import { pauseHint, pauseText } from "../billing/work-pause-model";
 import { AppLink, useNavigation } from "../navigation";
 import { SettingsPage } from "./settings-page";
 
@@ -33,7 +34,7 @@ export function BillingSettings(): React.JSX.Element {
     <SettingsPage title="Billing">
       <div className="flex min-w-0 flex-col gap-3">
         <CheckoutResult />
-        {limits?.pause && <Notice tone="neutral">{limits.pause.message}</Notice>}
+        {limits?.pause && <Notice tone="neutral" hint={pauseHint(limits.pause)}>{pauseText(limits.pause)}</Notice>}
         {accountQuery.isError && !account ? (
           <p role="alert" className="text-label text-destructive">{accountQuery.error.message}</p>
         ) : (

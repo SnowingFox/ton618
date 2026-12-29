@@ -53,6 +53,7 @@ type CloudBilling struct {
 var (
 	_ sandbox.Billing         = (*CloudBilling)(nil)
 	_ sandbox.FreeTimeBilling = (*CloudBilling)(nil)
+	_ sandbox.PlanBilling     = (*CloudBilling)(nil)
 )
 
 // NewCloudBilling returns the Cloud side of l (nil l: admits everything, bills nothing).
@@ -60,7 +61,7 @@ func NewCloudBilling(l *Ledger) *CloudBilling { return &CloudBilling{l: l} }
 
 // AdmitSandbox checks the workspace may start or resume a sandbox: always on a server that
 // doesn't enforce billing; otherwise it needs free time of this person, included machine minutes, included model
-// credits or balance left (overdraft accounts always pass).
+// credits or balance left.
 func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID, userID string) (bool, string, string) {
 	if c == nil || c.l == nil || !c.l.enforce {
 		return true, "", ""
@@ -83,12 +84,56 @@ func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID, userID str
 			map[string]any{"kind": "cloud"})
 		return false, a.Code, a.Message
 	}
+	pause, _, err := l.WorkPause(ctx, workspaceID, userID, Billed{Cloud: true})
+	if err != nil {
+		return false, protocol.CloudErrUnavailable, "Billing is unavailable: " + err.Error()
+	}
+	if pause != nil { // a spending cap
+		a := l.deny(workspaceID, pause.Code, pause.Message, map[string]any{"kind": "cloud"})
+		return false, a.Code, a.Message
+	}
 	return true, "", ""
 }
 
-// nothingPaid: no plan, credits or balance is left to pay with, and the account can't be overdrawn.
+// PlansApply: only a server that bills has plans.
+func (c *CloudBilling) PlansApply() bool { return c != nil && c.l != nil && c.l.enforce }
+
+// SandboxPlan is what the plan of a workspace allows its sandboxes.
+func (c *CloudBilling) SandboxPlan(ctx context.Context, workspaceID string) (sandbox.PlanLimits, error) {
+	p, enforced, err := c.l.PlanOf(ctx, workspaceID)
+	if err != nil || !enforced {
+		return sandbox.PlanLimits{}, err
+	}
+	return sandbox.PlanLimits{Name: p.Name, MemoryMB: p.MemoryCapGB << 10, MaxVCPU: p.MaxVCPU, MaxMemoryMB: p.MaxMemoryGB << 10}, nil
+}
+
+// PlanWithSize names the first plan in their order that has this size.
+func (c *CloudBilling) PlanWithSize(ctx context.Context, vcpu, memoryMB int) string {
+	plans, err := c.l.store.ListBillingPlans(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, p := range plans {
+		if (p.MaxVCPU <= 0 || vcpu <= p.MaxVCPU) && (p.MaxMemoryGB <= 0 || memoryMB <= p.MaxMemoryGB<<10) {
+			return p.Name
+		}
+	}
+	return ""
+}
+
+// Stopped reports that nothing pays for this person's sandboxes any more, and whether the balance is at the floor.
+func (c *CloudBilling) Stopped(ctx context.Context, workspaceID, userID string) (stopped, atFloor bool, err error) {
+	pause, _, err := c.l.WorkPause(ctx, workspaceID, userID, Billed{Cloud: true})
+	if err != nil || pause == nil || pause.Code != CodeOutOfCredits {
+		return pause != nil, false, err
+	}
+	atFloor, err = c.l.AtFloor(ctx, workspaceID)
+	return true, atFloor, err
+}
+
+// nothingPaid: no plan, credits or balance is left to pay with.
 func (l *Ledger) nothingPaid(a db.BillingAccount, p db.BillingPlan) bool {
-	return !l.mayOverdraw(a) && remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0
+	return l.enforce && remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0
 }
 
 // OnFreeTime reports whether only free time can pay for this workspace's sandboxes.
@@ -224,7 +269,10 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 			entries = append(entries, e)
 		}
 		if overCost > 0 {
-			paid := drawCredits(a, *p, overCost)
+			paid := drawCredits(a, *p, overCost, l.floorAfter(*a, *p))
+			if err := tx.AddMemberSpend(ctx, spendMonth(now), u.OwnerUserID, paid.paid()); err != nil {
+				return err
+			}
 			unbilled = paid.unbilled
 			if paid.fromModel > 0 {
 				e := base

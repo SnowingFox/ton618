@@ -105,8 +105,10 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 		}
 	} else {
 		queuedIDs = []string{}
-		if err := settleTurnFacts(ctx, tx, turn); err != nil {
-			return protocol.TurnRecord{}, err
+		if turn.Replaces == "" { // else the turn before it has settled them
+			if err := settleTurnFacts(ctx, tx, turn); err != nil {
+				return protocol.TurnRecord{}, err
+			}
 		}
 	}
 	if err := takeContinue(ctx, tx, turn); err != nil {
@@ -143,14 +145,14 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
 			harness_user_message_id, harness_assistant_message_id, source, intent, reply_to,
-			created_at, updated_at, queued_ids, caused_by, caused_via, caused_directly
+			created_at, updated_at, queued_ids, caused_by, caused_via, caused_directly, on_credits
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, NULL, NULL,
 			$17, $18, $19, $20, $21,
-			$16, $16, $22, $23, $24, $25
+			$16, $16, $22, $23, $24, $25, $26
 		)
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
@@ -159,7 +161,7 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
 		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
 		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
-		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON, queuedIDs, strings.TrimSpace(turn.CausedBy), string(turn.CausedVia), turn.CausedDirectly).Scan(
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON, queuedIDs, strings.TrimSpace(turn.CausedBy), string(turn.CausedVia), turn.CausedDirectly, turn.OnCredits).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
@@ -169,6 +171,9 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
 	}
 	if err := keepAdded(ctx, tx, turn, added, now); err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	if err := keepPlaceTx(ctx, tx, turn); err != nil {
 		return protocol.TurnRecord{}, err
 	}
 

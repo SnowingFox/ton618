@@ -32,7 +32,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 }
 
 // startTurn is StartTurn. The queue passes the slot it reserved and the ids of the messages the turn
-// is made of. While turns are held it returns db.ErrTurnsHeld, and ErrNeedsPerson when the route refuses its cause
+// is made of. While turns are held, or paused (PausedError), it returns db.ErrTurnsHeld, and ErrNeedsPerson when the route refuses its cause
 // (StartOrHold stores the message for both).
 func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn, queued []string) (protocol.TurnRecord, error) {
 	input = input.withoutTokens()
@@ -261,6 +261,14 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
 	}
 
+	pause, onCredits, err := c.workPause(ctx, thread, isCloudTarget(tgtCfg), placeholder.actingUser)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("read the credits of the workspace: %w", err)
+	}
+	if pause != nil {
+		return protocol.TurnRecord{}, &PausedError{Pause: *pause}
+	}
+
 	// The turn, the messages it is made of and the thread's settings are stored together, or none is.
 	thread.Status = protocol.ThreadStatusRunning
 	var settings *protocol.Thread
@@ -286,6 +294,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		FastMode:       thread.FastMode,
 		PlanMode:       thread.PlanMode,
 		Status:         protocol.TurnStatusRunning,
+		OnCredits:      onCredits,
 	}
 	if input.replaces != nil {
 		next.Replaces, next.ReplacesWork = input.replaces.ID, input.dropWork

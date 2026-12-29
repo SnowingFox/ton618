@@ -56,3 +56,24 @@ CREATE TABLE IF NOT EXISTS enterprise_requests (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_enterprise_requests_user ON enterprise_requests (user_id, created_at DESC);
+
+-- A turn that began while there were credits for it may finish below zero, down to the floor. Its calls say so in their hold.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS on_credits BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE billing_model_holds ADD COLUMN IF NOT EXISTS to_floor BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Threads that wait for a sandbox, first come first served (TON-424 kept them in memory only). A server that starts reads the
+-- line from here, so a restart takes nobody's place.
+CREATE TABLE IF NOT EXISTS cloud_place_queue (
+    seq           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    thread_id     TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE,
+    turn_id       TEXT NOT NULL,
+    workspace_id  TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    scope         TEXT NOT NULL,                       -- what is full: person | workspace | plan | service | credits
+    unit          TEXT NOT NULL DEFAULT '',
+    service_id    TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- '' = a service of ton618. Else only this workspace runs there, with the service's own limit and at nobody's charge.
+ALTER TABLE cloud_services ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT '';

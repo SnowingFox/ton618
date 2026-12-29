@@ -19,15 +19,14 @@ import (
 // credits is how a cost in micro-USD was paid.
 type credits struct {
 	fromModel   int64 // included model credits
-	fromBalance int64 // purchased balance (may overdraw under allow_overdraft)
-	unbilled    int64 // block policy: what neither could cover
+	fromBalance int64 // balance
+	unbilled    int64 // what neither could cover
 }
 
-// drawCredits pays cost from included model credits, then balance. Under the block policy
-// the balance never goes below zero; the shortfall is returned as unbilled. (A server that
-// doesn't enforce billing still draws this way: usage is metered, the balance never goes
-// negative, and nothing is refused.)
-func drawCredits(a *db.BillingAccount, p db.BillingPlan, cost int64) credits {
+func (c credits) paid() int64 { return c.fromModel + c.fromBalance }
+
+// drawCredits pays cost from included model credits, then balance, which goes no lower than floor.
+func drawCredits(a *db.BillingAccount, p db.BillingPlan, cost, floor int64) credits {
 	var c credits
 	if cost <= 0 {
 		return c
@@ -35,17 +34,20 @@ func drawCredits(a *db.BillingAccount, p db.BillingPlan, cost int64) credits {
 	c.fromModel = min(cost, remainingModel(*a, p))
 	a.ModelMicrosUsed += c.fromModel
 	rest := cost - c.fromModel
-	if rest <= 0 {
-		return c
-	}
-	if a.OutOfCreditsPolicy == PolicyAllowOverdraft {
-		c.fromBalance = rest
-	} else {
-		c.fromBalance = min(rest, max(0, a.BalanceMicros))
-		c.unbilled = rest - c.fromBalance
-	}
+	c.fromBalance = min(rest, max(0, a.BalanceMicros-floor))
+	c.unbilled = rest - c.fromBalance
 	a.BalanceMicros -= c.fromBalance
 	return c
+}
+
+// floorAfter is how low the balance may go for something that ran already (TON-621). A workspace without a plan and without
+// a balance stays at zero: only free time or a free allowance let it run, and that has ended. So does one on a server that
+// doesn't enforce billing.
+func (l *Ledger) floorAfter(a db.BillingAccount, p db.BillingPlan) int64 {
+	if !l.enforce || a.BalanceMicros == 0 && p.IncludedModelMicros <= 0 && p.IncludedMachineMinutes <= 0 {
+		return 0
+	}
+	return l.floor
 }
 
 // writeEntries inserts entries; the first carries key, later ones key#source. It reports
@@ -155,7 +157,10 @@ func (l *Ledger) RecordMachineUsage(ctx context.Context, u MachineUsage) error {
 			entries = append(entries, e)
 		}
 		if over := minutes - fromIncluded; over > 0 {
-			paid := drawCredits(a, *p, over*OverageMicrosPerMachineMinute)
+			paid := drawCredits(a, *p, over*OverageMicrosPerMachineMinute, l.floorAfter(*a, *p))
+			if err := tx.AddMemberSpend(ctx, spendMonth(now), "", paid.paid()); err != nil {
+				return err
+			}
 			unbilled = paid.unbilled
 			q := copyQuantity(quantity)
 			q["overageMachineMinutes"] = over
@@ -265,7 +270,10 @@ func (l *Ledger) RecordModelUsage(ctx context.Context, u ModelUsage) error {
 			entries = append(entries, e)
 		} else {
 			desc := fmt.Sprintf("%s, %d in / %d out tokens", modelLabel(u.ModelKey), u.InputTokens, u.OutputTokens)
-			paid := drawCredits(a, *p, max(0, u.CostMicros))
+			paid := drawCredits(a, *p, max(0, u.CostMicros), l.floorAfter(*a, *p))
+			if err := tx.AddMemberSpend(ctx, spendMonth(now), u.UserID, paid.paid()); err != nil {
+				return err
+			}
 			unbilled = paid.unbilled
 			if paid.fromModel > 0 || (paid.fromBalance == 0 && paid.unbilled == 0) {
 				e := base
@@ -335,8 +343,7 @@ func (l *Ledger) deny(workspaceID, code, message string, data map[string]any) Ad
 
 // AdmitMachine checks that the workspace may wake a machine of size: a plan (or purchased
 // balance, which acts like Lite), a plan that unlocks the size, room under the awake-memory
-// cap, and credits left (included minutes, included model credits or balance; overdraft
-// accounts always have credit). A negative awakeMemoryGB is looked up via Options.AwakeMemory.
+// cap, and credits left (included minutes, included model credits or balance). A negative awakeMemoryGB is looked up via Options.AwakeMemory.
 func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, awakeMemoryGB int) Admission {
 	size, sizeIdx, ok := l.size(sizeID)
 	if !ok {
@@ -357,7 +364,7 @@ func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, a
 		if acct.BalanceMicros <= 0 {
 			return l.deny(workspaceID, CodeNoPlan, "Choose a plan or add balance to start cloud machines", map[string]any{"size": sizeID})
 		}
-		rank, memCap, maxSize = planRank[PlanLite], BalanceOnlyMemoryCapGB, ""
+		rank = planRank[PlanLite] // pay as you go has the plan's own largest size
 	}
 	minRank, known := planRank[size.MinPlan]
 	locked := !known || minRank > rank
@@ -385,8 +392,7 @@ func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, a
 			map[string]any{"size": sizeID, "awakeMemoryGb": awakeMemoryGB, "memoryCapGb": memCap})
 	}
 
-	if !l.mayOverdraw(acct) &&
-		remainingMinutes(acct, plan) <= 0 && remainingModel(acct, plan) <= 0 && acct.BalanceMicros <= 0 {
+	if l.nothingPaid(acct, plan) {
 		return l.deny(workspaceID, CodeOutOfCredits,
 			fmt.Sprintf("Out of credits: included machine minutes and credits are used up until %s. Add balance to keep cloud machines running",
 				acct.PeriodEnd.Format("Jan 2")),
@@ -395,18 +401,32 @@ func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, a
 	return Admission{Allowed: true}
 }
 
-// AdmitModel checks that a billed (non-BYOK) model call has credits: included model credits
-// or balance (overdraft accounts always pass).
-func (l *Ledger) AdmitModel(ctx context.Context, workspaceID string) Admission {
-	acct, plan, err := l.current(ctx, workspaceID)
+// AdmitModel checks that a billed (non-BYOK) model call of a gateway without holds may run: there are credits and no cap is
+// reached, or its turn began with credits and the floor isn't.
+func (l *Ledger) AdmitModel(ctx context.Context, workspaceID, userID, turnID string) Admission {
+	if !l.enforce {
+		return Admission{Allowed: true}
+	}
+	var room int64
+	var capped *spentCap
+	err := l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		toFloor, err := tx.TurnOnCredits(ctx, turnID)
+		if err != nil {
+			return err
+		}
+		room, _, capped, err = l.creditRoom(ctx, tx, *a, *p, userID, toFloor, now)
+		return err
+	})
 	if err != nil {
 		return Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
 	}
-	if l.mayOverdraw(acct) || remainingModel(acct, plan) > 0 || acct.BalanceMicros > 0 {
+	switch {
+	case room > 0:
 		return Admission{Allowed: true}
+	case capped != nil:
+		return l.deny(workspaceID, capped.code, capped.message(l.now()), map[string]any{"kind": "model"})
 	}
-	return l.deny(workspaceID, CodeOutOfCredits,
-		"Out of credits", map[string]any{"kind": "model"})
+	return l.deny(workspaceID, CodeOutOfCredits, "Out of credits", map[string]any{"kind": "model"})
 }
 
 func copyQuantity(q map[string]any) map[string]any {

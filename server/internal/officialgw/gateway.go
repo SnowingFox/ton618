@@ -304,7 +304,7 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 		return false
 	}
 	res, err := c.g.cfg.Ledger.Reserve(ctx, gatewayapi.ReserveRequest{
-		WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID, Micros: c.initialHold(),
+		WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID, TurnID: c.p.TurnID, Micros: c.initialHold(),
 		MinMicros: c.estimate(min(shortAnswer, c.mostOutput())),
 	})
 	if err != nil {

@@ -22,6 +22,9 @@ type CloudLimits struct {
 	PersonMemoryMB   int // of the running ones, added up
 	PersonKept       int
 	ServiceKept      int
+	// PlanMemoryMB is what the plan of the workspace lets run at once, added up (TON-621). Only sandboxes of threads count, and
+	// none on a service of the workspace's own.
+	PlanMemoryMB int
 	// Waits: the caller asks again when there is no place now, so that refusal leaves no row and no event.
 	Waits bool
 	// KeptTaken are the services where somebody who came earlier waits for the next sandbox that may be kept (CloudPlace.Kept).
@@ -77,6 +80,12 @@ func fullPlace(scope string, n, limit, usedMB, limitMB, needMB int) *CloudPlace 
 	return nil
 }
 
+// planPlace is fullPlace for the memory of a plan. A sandbox that is larger than all of it, from before the plan got smaller,
+// runs alone.
+func planPlace(usedMB, limitMB, needMB int) *CloudPlace {
+	return fullPlace(protocol.CloudPlaceWorkspace, 0, 0, usedMB, limitMB, min(needMB, limitMB))
+}
+
 // Never reports a sandbox that is larger than the whole limit: waiting doesn't help.
 func (p CloudPlace) Never() bool { return p.Limit > 0 && p.Need > p.Limit }
 
@@ -90,6 +99,8 @@ func (p CloudPlace) Text() string {
 		return "Cloud can't run a sandbox of this size right now. Pick a smaller size"
 	case p.Scope == protocol.CloudPlaceService:
 		return "Cloud is busy right now. Try again in a few minutes"
+	case p.Unit == protocol.CloudPlaceMemory && p.Scope == protocol.CloudPlaceWorkspace:
+		return fmt.Sprintf("The sandboxes of this workspace use %s of the %s GB of memory in its plan. Pause one first", gb(p.Used), gb(p.Limit))
 	case p.Unit == protocol.CloudPlaceMemory:
 		return fmt.Sprintf("Your running sandboxes use %s of %s GB of memory. Pause one first", gb(p.Used), gb(p.Limit))
 	case p.Scope == protocol.CloudPlaceWorkspace:
@@ -130,15 +141,16 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	if err := lockCloudServicesTx(ctx, tx, candidates); err != nil {
 		return nil, nil, err
 	}
-	var running, kept, own, ownRunning, ownMB int
+	var running, kept, own, ownRunning, ownMB, planMB int
 	if err := tx.QueryRow(ctx, `SELECT
 			COUNT(*) FILTER (WHERE workspace_id = $1 AND state NOT IN ('paused','killing')),
 			COUNT(*) FILTER (WHERE workspace_id = $1),
 			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread'),
 			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND `+cloudOwnRuns+`),
-			COALESCE(SUM(memory_mb) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND `+cloudOwnRuns+`), 0)
+			COALESCE(SUM(memory_mb) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND `+cloudOwnRuns+`), 0),
+			COALESCE(SUM(memory_mb) FILTER (WHERE $3 AND workspace_id = $1 AND `+cloudPlanRuns+`), 0)
 		FROM cloud_sandboxes WHERE state NOT IN ('killed','failed') AND (workspace_id = $1 OR owner_user_id = $2)`,
-		s.WorkspaceID, person).Scan(&running, &kept, &own, &ownRunning, &ownMB); err != nil {
+		s.WorkspaceID, person, limits.PlanMemoryMB > 0).Scan(&running, &kept, &own, &ownRunning, &ownMB, &planMB); err != nil {
 		return nil, nil, fmt.Errorf("count cloud places: %w", err)
 	}
 	tooMany := func(message string, n int) (*CloudServiceAdmission, *cloudRefusal, error) {
@@ -146,7 +158,7 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	}
 	// The kept ones first: no pause makes room for them, so nobody waits for that.
 	switch {
-	case (limits.PersonRunning > 0 || limits.PersonMemoryMB > 0) && person == "" && s.Kind == string(protocol.CloudSandboxKindThread): // else it would have no limit
+	case (limits.PersonRunning > 0 || limits.PersonMemoryMB > 0 || limits.PlanMemoryMB > 0) && person == "" && s.Kind == string(protocol.CloudSandboxKindThread): // else it would have no limit
 		return nil, &cloudRefusal{code: protocol.CloudErrUnavailable, reason: protocol.CloudEndProviderUnavailable, message: "nobody is known whose sandbox this would be"}, nil
 	case limits.PersonKept > 0 && person != "" && own >= limits.PersonKept:
 		return tooMany(fmt.Sprintf("You have %d sandboxes. End one to start a new one", own), own)
@@ -188,6 +200,12 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 		if workspace != nil {
 			waitFor(workspace)
 			continue
+		}
+		if person != "" && !c.Own {
+			if p := planPlace(planMB, limits.PlanMemoryMB, c.MemoryMB); p != nil {
+				waitFor(p)
+				continue
+			}
 		}
 		busy := fullPlace(protocol.CloudPlaceService, live, c.MaxRunning, liveMB, c.MaxMemoryMB, c.MemoryMB)
 		if busy == nil {

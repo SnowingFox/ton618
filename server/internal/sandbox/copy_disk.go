@@ -426,7 +426,10 @@ func (s *Service) copiesMadeRoom(ctx context.Context, full *db.CloudPlace) bool 
 
 // admitWake asks for the place of a wake.
 func (s *Service) admitWake(ctx context.Context, req StartRequest, e *svcEntry, r db.CloudSandboxRow) (db.CloudAdmissionOutcome, error) {
-	limits := s.limitsFor(r.OwnerUserID)
+	limits, err := s.limitsIn(ctx, r.WorkspaceID, r.OwnerUserID)
+	if err != nil {
+		return db.CloudAdmissionOutcome{}, err
+	}
 	ask := func(waits bool) (db.CloudAdmissionOutcome, error) {
 		limits.Waits = waits
 		return s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, s.serviceAdmission(e), limits,

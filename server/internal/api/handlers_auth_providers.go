@@ -103,8 +103,7 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	// Authenticated Desktop auto-enrollment (no manual pairing code needed when signed in)
 	api.Post("/devices/enroll", s.handleEnrollDesktopDevice)
 
-	// Billing policy, Stripe-ready checkout/portal & webhook
-	api.Patch("/billing/policy", s.handleUpdateBillingPolicy)
+	// Stripe-ready checkout/portal & webhook
 	api.Post("/billing/checkout/credits", s.handleBillingCheckoutCredits)
 	api.Post("/billing/checkout/plan", s.handleBillingCheckoutPlan)
 	api.Post("/billing/portal", s.handleBillingPortal)

@@ -83,11 +83,11 @@ func (c *Coordinator) retryByEdit(ctx context.Context, old protocol.TurnRecord, 
 	if !ok {
 		return protocol.TurnRecord{}, err
 	}
-	thread, err := c.store.GetThread(ctx, old.ThreadID)
-	if err != nil {
-		return protocol.TurnRecord{}, err
+	thread, gerr := c.store.GetThread(ctx, old.ThreadID)
+	if gerr != nil {
+		return protocol.TurnRecord{}, gerr
 	}
-	if _, err := c.enqueue(ctx, qs, thread, asRetry(thread, old, input)); err != nil {
+	if _, err := c.enqueue(ctx, qs, thread, asRetry(thread, old, input), err); err != nil {
 		return protocol.TurnRecord{}, err
 	}
 	c.broadcastThreadSnapshot(ctx, old.ThreadID)

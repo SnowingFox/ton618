@@ -232,7 +232,7 @@ func cloudGateMessage(err error) string {
 		return strings.TrimPrefix(msg, sandbox.ErrOutOfCredits.Error()+": ")
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
-	case protocol.CloudErrLimitReached, protocol.CloudErrWorkElsewhere:
+	case protocol.CloudErrLimitReached, protocol.CloudErrWorkElsewhere, protocol.CloudErrPlanSize:
 		return msg
 	case protocol.CloudErrFull:
 		return "Cloud has no room for this sandbox right now. Try again later"
@@ -330,7 +330,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
 		ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
 		Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
-		Progress: emit, Waits: true, OnlyKept: proj != nil && c.OnlyKeptSandbox(ctx, owner.ID, *proj),
+		WaitThread: thread.ID, Progress: emit, Waits: true, OnlyKept: proj != nil && c.OnlyKeptSandbox(ctx, owner.ID, *proj),
 	}
 	ensure := func() (err error) {
 		st, err = svc.Ensure(ctx, req)
@@ -409,7 +409,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		info.SnapshotBranch, info.SnapshotCommit = st.Snapshot.Branch, st.Snapshot.SourceCommit
 	}
 	if info.ServiceName == "" {
-		for _, s := range svc.ServiceSummaries() {
+		for _, s := range svc.ServiceSummaries(owner.WorkspaceID) {
 			if s.ID == st.Row.ServiceID {
 				info.ServiceName = s.Name
 			}

@@ -36,7 +36,8 @@ func (e *WorkspaceInUseError) Error() string { return "organization in use: " + 
 
 // DeleteWorkspace deletes an organization with everything in it, in one transaction (TON-622). Nobody loses their account:
 // whoever has it as their home, or is signed in there, moves to another of their organizations, and gets a personal one if
-// they have none. person asked for it and needs another one to go to.
+// they have none. person asked for it and needs another one to go to. A sandbox service of its own stays: the operator set it
+// up, and the reconciler still deletes the snapshots there. What it asked about Enterprise stays for the operator too.
 func (d *DB) DeleteWorkspace(ctx context.Context, id, person string) (out WorkspaceDeletion, err error) {
 	if id == DefaultWorkspaceID {
 		return out, &WorkspaceInUseError{WorkspaceBuiltIn}
@@ -182,8 +183,8 @@ func movePeopleOutTx(ctx context.Context, tx pgx.Tx, id string) error {
 			sql  string
 			args []any
 		}{
-			{`INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at)
-				VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, 'ask_before_credits', $4, $4)`,
+			{`INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at)
+				VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, $4, $4)`,
 				[]any{own, MakeWorkspaceSlug(name), name + "'s Workspace", time.Now().UTC()}},
 			{`INSERT INTO workspace_members (workspace_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', NOW())`, []any{own, h.ID}},
 			{`INSERT INTO billing_accounts (workspace_id, updated_at) VALUES ($1, NOW()) ON CONFLICT DO NOTHING`, []any{own}},

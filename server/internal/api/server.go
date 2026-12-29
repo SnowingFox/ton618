@@ -361,6 +361,7 @@ func NewServer(deps Dependencies) *Server {
 	if deps.DB != nil && deps.BlobStore != nil {
 		s.drive = drive.NewService(deps.DB, deps.BlobStore, drive.Options{
 			DefaultWorkspaceQuotaBytes: deps.Config.DriveQuotaBytes,
+			PlanQuota:                  s.planDriveQuota,
 			OnChanged:                  s.broadcastDriveUpdated,
 		})
 	}
@@ -371,6 +372,10 @@ func NewServer(deps Dependencies) *Server {
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
 		s.coordinator.SetQueuedSenderCheck(s.checkQueuedSender)
+		if s.ledger != nil {
+			s.coordinator.SetWorkPause(s.workPause)
+			s.ledger.SetOnChange(func(string) { s.coordinator.LookAtPausedAgain() })
+		}
 		s.coordinator.SetOnTurnHoldChanged(s.auditTurnHold)
 		if s.drive != nil {
 			s.coordinator.SetDriveSyncer(s.drive)

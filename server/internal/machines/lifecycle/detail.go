@@ -288,7 +288,7 @@ func planSizeLock(a billing.AccountView, s machines.Size) (bool, string) {
 		if a.BalanceMicros <= 0 {
 			return true, "Choose a plan or add balance to start cloud machines"
 		}
-		rank, memCap, maxSize = planRanks["lite"], billing.BalanceOnlyMemoryCapGB, ""
+		rank = planRanks["lite"] // pay as you go has the plan's own largest size
 	}
 	if min, ok := planRanks[s.MinPlan]; !ok || min > rank {
 		return true, fmt.Sprintf("The %s size needs the %s plan or higher", s.Label, titleCase(s.MinPlan))

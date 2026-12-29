@@ -104,11 +104,11 @@ func TestBillingCheckoutModes(t *testing.T) {
 				t.Fatalf("%s: owner on %s: %d %s", name, path, rec.Code, rec.Body)
 			}
 		}
-		if rec := call(cfg, "", http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusForbidden {
+		if rec := call(cfg, "", http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("%s: owner overdraft: %d %s", name, rec.Code, rec.Body)
 		}
 		after := account()
-		if after.BalanceMicros != before.BalanceMicros || after.PlanID != before.PlanID || after.OutOfCreditsPolicy != before.OutOfCreditsPolicy {
+		if after.BalanceMicros != before.BalanceMicros || after.PlanID != before.PlanID {
 			t.Fatalf("%s: account changed: before %+v after %+v", name, before, after)
 		}
 		if got := checkoutMode(cfg); got != "unavailable" {

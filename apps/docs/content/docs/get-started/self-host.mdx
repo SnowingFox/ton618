@@ -124,7 +124,8 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_BILLING` | `on` for a `jwt` server with Stripe or a standalone Official gateway (`TON618_OFFICIAL_GATEWAY_URL`); otherwise `off` | `on`: credits gate Official models and cloud machines. `off`: usage is still recorded, but nothing is ever gated. |
+| `TON618_BILLING` | `on` for a `jwt` server with Stripe or a standalone Official gateway (`TON618_OFFICIAL_GATEWAY_URL`); otherwise `off` | `on`: credits, [plan limits and spending caps](/docs/account/billing) hold for Official models and Cloud. `off`: usage is still recorded, but no credits, plan limit or cap stops anything. |
+| `TON618_BILLING_FLOOR_USD` | `-10` | How far below zero a balance may go while a turn that began with credits finishes, in dollars. There a running turn stops at its next model call. `0`: it stops as soon as the balance is used up. |
 | `TON618_BILLING_DEFAULT_PLAN` | `lite` in `local` mode, none in `jwt` mode | Plan untouched workspaces start on (on first use) while they have never changed plan. `free` keeps them on Free. |
 | `TON618_OFFICIAL_OWNER_USER_ID` | None | The operator in `jwt` mode: the only user who may grant credits and plans by hand. In `local` mode the local owner is the operator. |
 | `TON618_OFFICIAL_FREE_USD` | `1` | Free Official models per person and calendar month (UTC), over all their workspaces, in dollars. They pay before credits. `0` turns them off. Works only with a standalone Official gateway (`TON618_OFFICIAL_GATEWAY_URL`) and `TON618_BILLING=on`. |

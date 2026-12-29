@@ -13,6 +13,13 @@ import (
 
 // admitBilling checks credit admission of the workspace and the person before creating or resuming a sandbox.
 func (s *Service) admitBilling(ctx context.Context, workspaceID, userID string) (code string, err error) {
+	if s.OwnService(workspaceID) {
+		return "", nil
+	}
+	return s.askBilling(ctx, workspaceID, userID)
+}
+
+func (s *Service) askBilling(ctx context.Context, workspaceID, userID string) (code string, err error) {
 	if ok, c, msg := s.billing.AdmitSandbox(ctx, workspaceID, userID); !ok {
 		if c == "" {
 			c = protocol.CloudErrOutOfCredits
@@ -25,11 +32,18 @@ func (s *Service) admitBilling(ctx context.Context, workspaceID, userID string) 
 	return "", nil
 }
 
-// admitUse asks billing before r runs for its person. The refusal is an event of the sandbox and says nothing against it.
-func (s *Service) admitUse(ctx context.Context, r db.CloudSandboxRow) error {
-	code, err := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID)
+// admitUse asks billing before r runs for its person. The refusal is an event of the sandbox and says nothing against it. A turn
+// that waits asks again, so its refusal is no event.
+func (s *Service) admitUse(ctx context.Context, r db.CloudSandboxRow, waits bool) error {
+	if s.onOwnService(r) {
+		return nil
+	}
+	code, err := s.askBilling(ctx, r.WorkspaceID, r.OwnerUserID)
 	if err == nil {
 		return nil
+	}
+	if waits {
+		return creditsErr(code, r, err)
 	}
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": err.Error()}})
 	return &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: err, transient: true}
@@ -61,14 +75,14 @@ func (s *Service) hasDisk(e *svcEntry, percent float64) bool {
 	return e.diskFree == nil || *e.diskFree >= percent
 }
 
-// orderedHealthyServices returns enabled, healthy services sorted with prefer first, then by
+// orderedHealthyServices returns the enabled, healthy services for a workspace, sorted with prefer first, then by
 // priority. Per-service MaxRunning caps are enforced atomically in Postgres under advisory locks
 // (TON-272), not via an unlocked pre-read.
-func (s *Service) orderedHealthyServices(prefer string, exclude map[string]bool) []*svcEntry {
+func (s *Service) orderedHealthyServices(workspaceID, prefer string, exclude map[string]bool) []*svcEntry {
 	now := s.now()
 	var out []*svcEntry
 	for _, e := range s.entries() {
-		if e == nil || exclude[e.row.ID] || !s.healthy(e, now) {
+		if e == nil || exclude[e.row.ID] || !s.servesWorkspace(e, workspaceID) || !s.healthy(e, now) {
 			continue
 		}
 		out = append(out, e)
@@ -97,7 +111,7 @@ func (s *Service) serviceAdmissions(entries []*svcEntry, sizeID string) []db.Clo
 func (s *Service) serviceAdmission(e *svcEntry) db.CloudServiceAdmission {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return db.CloudServiceAdmission{ServiceID: e.row.ID, Provider: e.row.Provider, MaxRunning: e.row.MaxRunning, MaxMemoryMB: e.balance.MemoryMB}
+	return db.CloudServiceAdmission{ServiceID: e.row.ID, Provider: e.row.Provider, MaxRunning: e.row.MaxRunning, MaxMemoryMB: e.balance.MemoryMB, Own: e.row.WorkspaceID != ""}
 }
 
 // sizeAt is the size a sandbox really gets at a service.

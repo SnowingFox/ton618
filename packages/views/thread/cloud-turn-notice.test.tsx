@@ -221,13 +221,27 @@ describe("what is not Cloud stays as it was", () => {
 
 describe("a turn that waits for its place (TON-424)", () => {
   const wait = (p: Partial<CheckoutPlace>): CheckoutPlace => ({ scope: "person", unit: "memory", until: "", ...p });
-  test("one short line with Stop; its tooltip says how much is in use, or only that Cloud is busy", () => {
-    expect(plain(html(<CloudPlaceNotice place={wait({ unit: "count", used: 16, limit: 16 })} threadId="th" />))).toBe("Waits for a free sandbox Stop");
+  test("one short line with Cancel; its tooltip says how much is in use, or only that Cloud is busy", () => {
+    expect(plain(html(<CloudPlaceNotice place={wait({ unit: "count", used: 16, limit: 16 })} threadId="th" />))).toBe("Waiting for a machine Cancel");
+    expect(plain(html(<CloudPlaceNotice place={wait({ scope: "workspace", ahead: 0 })} threadId="th" />))).toBe("Waiting for a machine Cancel");
+    expect(plain(html(<CloudPlaceNotice place={wait({ scope: "workspace", ahead: 2 })} threadId="th" />)).replace(/\s+/g, " ")).toMatch(/^Waiting for a machine · 2 ahead of you Cancel$/);
+    expect(placeHint(wait({ scope: "workspace", usedMb: 8192, limitMb: 8192 }))).toBe("The machines of this workspace use 8 of the 8 GB in its plan. This one starts by itself when there is room.");
     expect(placeHint(wait({ usedMb: 200_704, limitMb: 204_800 }))).toBe("Your cloud threads use 196 of 200 GB. This one starts by itself when one is done.");
     expect(placeHint(wait({ unit: "count", used: 16, limit: 16 }))).toBe("16 of 16 sandboxes are running. This one starts by itself when one is done.");
     expect(placeHint(wait({ scope: "workspace", unit: "count", used: 5, limit: 5 }))).toBe("5 of 5 sandboxes are running in this workspace. This one starts by itself when one is done.");
     expect(placeHint(wait({ unit: "count", limit: 3 }))).toBe("Your cloud threads are all working. This one starts by itself when one is done."); // an older server
     expect(placeHint(wait({ scope: "service" }))).toBe("Cloud is busy right now. This thread starts by itself when there is room.");
+  });
+  test("without credits it says so, and who can add some", () => {
+    const pause = { code: "out_of_credits" as const, message: "Paused, no credits", raisedBy: [{ userId: "a", name: "Ada" }, { userId: "b", name: "Bo" }] };
+    expect(plain(html(<CloudPlaceNotice place={wait({ scope: "credits", unit: "count", pause })} threadId="th" />))).toBe("Paused, no credits Cancel");
+    expect(placeHint(wait({ scope: "credits", unit: "count", pause }))).toBe("It goes on by itself after a top-up. Ada or Bo can add credits.");
+    expect(placeHint(wait({ scope: "credits", unit: "count", pause: { ...pause, code: "member_cap", resetsAt: "2027-01-01T00:00:00Z", raisedBy: undefined } }))).toBe("It goes on by itself after a higher cap, or on Jan 1.");
+  });
+  test("it stays on the page however long it lasts", () => {
+    const status = { phase: "preparing", updatedAt: "2026-12-20T08:00:00Z", startedAt: "2026-12-20T08:00:00Z", steps: [{ id: "sandbox_place_wait", label: "Waiting", status: "running" }], place: wait({ scope: "workspace", ahead: 1 }) } as ThreadCheckoutStatus;
+    expect(setupEnvironmentView(status, { isCloud: true, now: Date.parse("2026-12-20T12:00:00Z") })?.place?.ahead).toBe(1);
+    expect(setupEnvironmentView({ ...status, place: undefined }, { isCloud: true, now: Date.parse("2026-12-20T12:00:00Z") })).toBeNull();
   });
   test("it replaces the setup steps while it lasts", () => {
     const at = new Date().toISOString();
