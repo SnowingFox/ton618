@@ -2,7 +2,7 @@ import * as React from "react";
 import { X } from "lucide-react";
 import type { GatewayRequestLog } from "@ton618/core";
 import { useGatewayRequests } from "@ton618/core";
-import { Button, ModelLogo } from "@ton618/ui";
+import { Button, ModelLogo, Pressable } from "@ton618/ui";
 import { formatTokenCount } from "../settings/usage/usage-model";
 import { formatLatency, formatMicros, formatTimestamp } from "./admin-format";
 import {
@@ -15,6 +15,7 @@ import {
   useCursorRows,
   type AdminColumn,
 } from "./admin-shared";
+import { RunLink } from "./run-links";
 
 type StatusFilter = "all" | "errors";
 
@@ -28,7 +29,7 @@ function principalLabel(r: GatewayRequestLog): string {
   return r.principalKind === "turn" ? "turn token" : r.principalKind;
 }
 
-export function AdminGatewayPage(): React.JSX.Element {
+export function AdminGatewayPage({ title = "Gateway" }: { title?: string }): React.JSX.Element {
   const [apiKeyId, setApiKeyId] = React.useState<string>("");
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const query = useGatewayRequests({ apiKeyId: apiKeyId || undefined });
@@ -51,18 +52,16 @@ export function AdminGatewayPage(): React.JSX.Element {
       className: "w-[152px]",
       cell: (r) =>
         r.apiKeyId ? (
-          <button
+          <Pressable
             type="button"
             title={`Only show ${r.apiKeyId}`}
             onClick={() => setApiKeyId(r.apiKeyId ?? "")}
             className="max-w-full cursor-pointer truncate font-mono text-[11px] text-foreground underline-offset-2 hover:underline"
           >
             {r.apiKeyId}
-          </button>
+          </Pressable>
         ) : r.turnId ? (
-          <CellLink to={`/admin/runs/${r.turnId}`} className="text-muted-foreground-1">
-            {principalLabel(r)}
-          </CellLink>
+          <RunLink id={r.turnId} className="text-muted-foreground-1">{principalLabel(r)}</RunLink>
         ) : (
           <span className="text-muted-foreground-1">{principalLabel(r)}</span>
         ),
@@ -137,7 +136,7 @@ export function AdminGatewayPage(): React.JSX.Element {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
-        title="Gateway"
+        title={title}
         description="Every model call through the official gateway and route proxies, newest first."
         actions={
           <div className="flex flex-wrap items-center gap-2">

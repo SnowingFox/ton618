@@ -19,7 +19,7 @@ func TestPushRefusalSaysWhatToDo(t *testing.T) {
 		noAccess     bool // a person has to give the account the access: the sandbox gets its date
 	}{
 		"workflow file": {" ! [remote rejected] HEAD -> feat/x (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)", ".github/workflows/ci.yml", true, false},
-		"disconnected":  {"ton618: no credential for github.com/acme/api: Ada has to connect GitHub to use acme/api: Settings → Account → Integrations → GitHub\nfatal: could not read Username for 'https://github.com'", "Ada has to connect GitHub", true, false}, // the text alone doesn't tell (pushProblem)
+		"disconnected":  {"ton618: no credential for github.com/acme/api: Ada has to connect GitHub to use acme/api: Settings → Integrations → GitHub\nfatal: could not read Username for 'https://github.com'", "Ada has to connect GitHub", true, false}, // the text alone doesn't tell (pushProblem)
 		"may only read": {"remote: Permission to acme/api.git denied to bob.\nfatal: unable to access 'https://github.com/acme/api.git/': The requested URL returned error: 403", "can't push to this repository", true, true},
 		"signed out":    {"remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/acme/api.git/'", "reconnect their account", true, true},
 		"gone":          {"remote: Repository not found.\nfatal: repository 'https://github.com/acme/api.git/' not found", "doesn't exist any more", true, true},

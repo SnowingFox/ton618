@@ -15,18 +15,21 @@ import {
   HarnessLogo,
   ProviderLogo,
   SettingsCard,
+  SettingsLookProvider,
   SettingsSection,
   SpinningLoader,
   ViewTabs,
+  buttonVariants,
   cn,
   toast,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/format";
 import { describeSubscription, mergeSubscriptions } from "./models/model-catalog";
 import { sandboxesPath } from "../cloud/cloud-model";
-import { useNavigation } from "../navigation";
+import { AppLink, useNavigation } from "../navigation";
 import { QuotaWindows } from "./quota-windows";
 import { SettingsPageHeader, StatusDot } from "./settings-page-header";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 import { UsageCreditsNotice } from "../billing/credits-notice";
 import { BudgetCard } from "./usage/budget-card";
 import { SandboxesSection } from "./usage/sandboxes-section";
@@ -61,6 +64,7 @@ export function UsageSettings(): React.JSX.Element {
 
 function UsageTabs(): React.JSX.Element {
   const nav = useNavigation();
+  const { canAdmin } = settingsRole(useSettingsWorkspace());
   // `#sandboxes` and `?sandbox=` are in messages and bookmarks from before there were tabs.
   const tab: UsageTab = nav.hash === "#sandboxes" || nav.searchParams.has("sandbox") ? "sandboxes" : "models";
   // A tab that was opened stays, with its ranges and filters.
@@ -75,10 +79,13 @@ function UsageTabs(): React.JSX.Element {
 
   return (
     <div className="@container flex min-w-0 flex-col gap-6">
-      <SettingsPageHeader
-        title="Usage"
-        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
-      />
+      {/* The title of every settings page; the cards below keep their own look. */}
+      <SettingsLookProvider value="page">
+        <SettingsPageHeader
+          title="Usage"
+          actions={canAdmin && <AppLink to="/settings/usage/people" className={buttonVariants({ size: "sm", variant: "ghost" })}>People</AppLink>}
+        />
+      </SettingsLookProvider>
 
       <ViewTabs
         label="Usage"

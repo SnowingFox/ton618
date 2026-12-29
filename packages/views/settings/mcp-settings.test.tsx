@@ -14,6 +14,7 @@ import {
 } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
+import { InstructionsSettings } from "./instructions-settings";
 import { McpSettings } from "./mcp-settings";
 
 // TON-126: shared skills and MCP servers are read-only for plain members, with one quiet line.
@@ -67,6 +68,7 @@ function render(role: "owner" | "admin" | "member"): string {
                 [workspaceKeys.skills, SKILLS],
               ]}
             />
+            <InstructionsSettings />
             <McpSettings />
           </TooltipProvider>
         </CoreProvider>

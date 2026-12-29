@@ -65,7 +65,7 @@ func TestGitAccessHelpNamesThePersonAndTheFix(t *testing.T) {
 		person, repo string
 		contains     []string
 	}{
-		{f.dan, gitHubPrivate, []string{"Dan has to connect GitHub", "acme/api", "Settings → Account → Integrations"}},
+		{f.dan, gitHubPrivate, []string{"Dan has to connect GitHub", "acme/api", "Settings → Integrations"}},
 		{f.eve, gitHubPrivate, []string{"Eve's GitHub account (@eve-gh)", "isn't installed on acme, or that account has no access"}},
 	} {
 		a, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: c.person, RepoURL: c.repo, Shared: true})
@@ -109,7 +109,7 @@ func TestGitAccessAnswerSaysYouToThePersonThemself(t *testing.T) {
 		return msg
 	}
 	for _, c := range []struct{ person, name, repo, want string }{
-		{f.dan, "Dan", gitHubPrivate, "Connect GitHub to use acme/api: Settings → Account → Integrations → GitHub"},
+		{f.dan, "Dan", gitHubPrivate, "Connect GitHub to use acme/api: Settings → Integrations → GitHub"},
 		{f.eve, "Eve", gitHubPrivate, "You can't use acme/api: the ton618 GitHub App isn't installed on acme, or your GitHub account (@eve-gh) has no access to it"},
 	} {
 		if got := ask(f.session(c.person), c.person, c.repo); got != c.want {

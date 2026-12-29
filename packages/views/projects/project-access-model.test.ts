@@ -26,7 +26,7 @@ describe("folderAccessView (TON-369, TON-408)", () => {
   });
 
   test("no access: only this device, the reason and one action", () => {
-    const check = refused("no_access", "Connect GitHub to use acme/story: Settings → Account → Integrations → GitHub");
+    const check = refused("no_access", "Connect GitHub to use acme/story: Settings → Integrations → GitHub");
     check.check.fix = "connect_github";
     expect(view(check)).toEqual({
       runsOn: "Only this device",

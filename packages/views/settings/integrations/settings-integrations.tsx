@@ -40,7 +40,7 @@ export function useIsCodeProvider(id: string): boolean | undefined {
 
 /**
  * The integrations in their fixed order (never by status). Another package adds one, or puts it in the place of another,
- * with `settingsIntegrations.add({ … })`. MCP servers live under Settings → Instructions & MCP.
+ * with `settingsIntegrations.add({ … })`. MCP servers live under Settings → MCP.
  */
 export const settingsIntegrations = extendableList<SettingsIntegration>([
   {

@@ -36,7 +36,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}
-		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || isPublicPreviewStatusPath(r.Method, r.URL.Path) || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
+		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || isPublicPreviewStatusPath(r.Method, r.URL.Path) || isPublicPicturePath(r.Method, r.URL.Path) || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -423,7 +423,7 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeRead}
 	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
 		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") || strings.HasPrefix(p, "/invite-links/") ||
-		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
+		p == "/auth/me/picture" || p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
 		// Sessions (TON-118) are refused to every API key in the handler as well.
 		// The person's own account: mint a `ton login` session, create a workspace, switch,
 		// accept or decline invitations, open or accept an invite link (TON-197). A key does

@@ -40,7 +40,7 @@ function settings(path: string, codeProvider?: { id: string; name: string } | nu
 }
 const rowsOn = (path: string, codeProvider?: { id: string; name: string } | null) => [...settings(path, codeProvider).matchAll(/href="([^"]+)" data-slot="integration-row"|data-slot="integration-row"[^>]*href="([^"]+)"/g)].map((m) => m[1] ?? m[2]);
 const moved = (pathname: string) => legacySettingsRedirect({ pathname, search: "", hash: "" })?.pathname;
-const found = (query: string) => settingsNavigation("workspace", query).rows.map((row) => `${row.title} ${row.path}`);
+const found = (query: string) => settingsNavigation(query).rows.map((row) => `${row.title} ${row.path}`);
 
 describe("the integrations in Settings", () => {
   test("no two of ours share an address, and none has an address that is in use", () => {
@@ -89,7 +89,7 @@ describe("the integrations in Settings", () => {
     expect(rowsOn(page, null)).toEqual([]);
     expect(settings(`${page}/github`, { id: "forge", name: "Forge" })).not.toContain("Your account");
     const none = integrationsWhere((entry) => entry.scope !== "account");
-    expect(settingsNavigation("account", "", false, none).groups.flatMap((g) => g.pages).map((p) => p.slug)).not.toContain("account-integrations");
+    expect(settingsNavigation("", { integrations: none }).groups.flatMap((g) => g.pages).map((p) => p.slug)).not.toContain("account-integrations");
   });
 
   test("the older addresses of GitLab lead to the list", () => {
@@ -112,7 +112,7 @@ describe("the integrations in Settings", () => {
       return integrationsWhere((e) => (e === entry ? shown : true));
     };
     const movedWith = (pathname: string, shown: ReturnType<typeof inPlace>) => legacySettingsRedirect({ pathname, search: "", hash: "" }, shown)?.pathname;
-    const foundWith = (query: string, shown: ReturnType<typeof inPlace>) => settingsNavigation("account", query, false, shown).rows.map((row) => row.path);
+    const foundWith = (query: string, shown: ReturnType<typeof inPlace>) => settingsNavigation(query, { integrations: shown }).rows.map((row) => row.path);
 
     test("yes: as without the question", () => {
       const shown = inPlace(true);

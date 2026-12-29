@@ -87,6 +87,11 @@ describe("parseUsdToMicros", () => {
     expect(parseUsdToMicros("5.0000001")).toBeNull();
     expect(parseUsdToMicros("five")).toBeNull();
   });
+
+  test("a comma stands only between groups of three digits (TON-622)", () => {
+    for (const refused of ["12,50", "7,5", "1,00", ",500", "1,0000", "1,000,00", "12,50.00", "1000,000", "1.000,50"]) expect(parseUsdToMicros(refused)).toBeNull();
+    expect(parseUsdToMicros("$12,345,678.90")).toBe(12_345_678_900_000);
+  });
 });
 
 describe("percentile tiles", () => {

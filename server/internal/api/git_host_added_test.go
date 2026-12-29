@@ -50,7 +50,7 @@ func (h *madeUpHost) took(prefix string) (n int) {
 func (h *madeUpHost) ID() string                     { return "example" }
 func (h *madeUpHost) Match(ref githost.RepoRef) bool { return ref.Host == "code.example.test" }
 func (h *madeUpHost) About(githost.RepoRef) githost.Integration {
-	return githost.Integration{Name: "Example Code", Account: "Example Code account", Page: "Settings → Account → Integrations → Example Code",
+	return githost.Integration{Name: "Example Code", Account: "Example Code account", Page: "Settings → Integrations → Example Code",
 		Fix: protocol.CheckoutFixConnectHost, Button: protocol.FixButton{Label: "Connect Example Code", Page: "/settings/account/integrations/example-code"}}
 }
 func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities {
@@ -172,7 +172,7 @@ func TestAnAddedHostAnswersForItself(t *testing.T) {
 		t.Errorf("ada's account in a turn that bob caused: %v", h.calls)
 	}
 	b := ask(f.bob, f.bob)
-	if b.Usable || b.Token != "" || b.Message != "Bob has to connect Example Code to use team/app: Settings → Account → Integrations → Example Code" ||
+	if b.Usable || b.Token != "" || b.Message != "Bob has to connect Example Code to use team/app: Settings → Integrations → Example Code" ||
 		b.Fix != protocol.CheckoutFixConnectHost || b.Button == nil || b.Button.Label != "Connect Example Code" {
 		t.Errorf("bob: %q, fix %q, button %+v", b.Message, b.Fix, b.Button)
 	}

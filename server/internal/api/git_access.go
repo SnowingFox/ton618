@@ -144,7 +144,7 @@ func gitHostProblem(host string, err error) string {
 	case gitHostLimits(err):
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
-		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
+		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Integrations → GitHub"
 	}
 	return host + " didn't answer. Try again"
 }

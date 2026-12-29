@@ -148,7 +148,7 @@ export const runCreatePRCommand = async (
     if (ghRes.exitCode !== 0) {
       throw new SilentError(
         `${refusal ? `${refusal}\n` : ''}gh pr create on this computer failed too: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
-          'Connect GitHub in Settings → Account → Integrations → GitHub, or sign in to gh on this computer.'
+          'Connect GitHub in Settings → Integrations → GitHub, or sign in to gh on this computer.'
       );
     }
     prUrl = extractPRUrlFromGhOutput(ghRes.stdout);

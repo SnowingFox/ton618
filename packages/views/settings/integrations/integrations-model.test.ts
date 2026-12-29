@@ -66,9 +66,9 @@ describe("integrations model", () => {
 });
 
 describe("settings registry", () => {
-  test("Integrations sits in Workspace right after Workspace & Members", () => {
-    const workspace = SETTINGS_PAGES.filter((p) => p.group === "workspace").map((p) => p.slug);
-    expect(workspace.indexOf("integrations")).toBe(workspace.indexOf("workspace") + 1);
+  test("Integrations of the organization sits right after Members", () => {
+    const organization = SETTINGS_PAGES.filter((p) => p.group === "organization").map((p) => p.slug);
+    expect(organization.indexOf("integrations")).toBe(organization.indexOf("members") + 1);
     expect(SETTINGS_PAGES.some((p) => p.slug === "github")).toBe(false);
     // Lark / Feishu now lives under Integrations; there is no separate Connectors entry.
     expect(SETTINGS_PAGES.some((p) => p.slug === "connectors")).toBe(false);
@@ -76,7 +76,7 @@ describe("settings registry", () => {
 
   test("sub-pages light up their parent entry", () => {
     expect(activeSettingsPage("/settings/account/integrations/github")?.slug).toBe("account-integrations");
-    expect(activeSettingsPage("/settings/account")?.slug).toBe("account");
+    expect(activeSettingsPage("/settings/account")?.slug).toBe("profile");
     expect(activeSettingsPage("/settings/integrations/lark")?.slug).toBe("integrations");
     expect(activeSettingsPage("/settings/integrations")?.slug).toBe("integrations");
   });

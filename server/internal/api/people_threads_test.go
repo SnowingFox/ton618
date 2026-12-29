@@ -283,7 +283,7 @@ func TestAdminRoutesAreTheOperators(t *testing.T) {
 	}
 	for route, want := range map[string]int{
 		"GET /overview": 200, "GET /usage-overview": 200, "GET /events": 200, "GET /runs": 200, "GET /stability": 200, "GET /gateway": 200, "GET /audit": 200,
-		"GET /usage-overview?scope=all": 403, "GET /machines": 403, "GET /machines/m/metrics": 403, "GET /storage": 403, "GET /users": 403, "PATCH /users/u": 403,
+		"GET /usage-overview?scope=all": 403, "GET /machines": 403, "GET /machines/m/metrics": 403, "GET /storage": 403, "GET /users": 403, "PATCH /users/u": 403, "GET /enterprise-requests": 403,
 		"POST /billing/topup": 403, "POST /billing/plan": 403, "GET /cloud": 403, "GET /cloud/sandboxes": 403, "GET /cloud/kept": 403, "GET /turn-hold": 403, "POST /turn-hold": 403,
 	} {
 		method, path, _ := strings.Cut(route, " ")

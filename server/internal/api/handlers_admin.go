@@ -20,8 +20,8 @@ import (
 func (s *Server) mountAdminRoutes(api chi.Router) {
 	api.Route("/admin", func(r chi.Router) {
 		r.Use(s.requireAdmin)
-		// Reports on the caller's own workspace, also for its owners and admins: they have no other place for them yet
-		// (TON-622). The /admin page itself is the operator's only.
+		// Reports on the caller's own workspace, also for its owners and admins: Settings shows them there (TON-622).
+		// The /admin page itself is the operator's only.
 		r.Get("/overview", s.handleAdminOverview)
 		r.Get("/usage-overview", s.handleAdminUsageOverview) // scope=all: the operator
 		r.Get("/events", s.handleAdminEvents)

@@ -62,10 +62,19 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	api.Delete("/auth/sessions/{id}", s.handleRevokeSession)
 	api.Post("/auth/sessions/revoke-others", s.handleRevokeOtherSessions)
 
+	// Your own name and picture (TON-622)
+	api.Patch("/auth/me", s.handleUpdateOwnProfile)
+	api.Post("/auth/me/picture", s.handleSetOwnPicture)
+	api.Delete("/auth/me/picture", s.handleRemoveOwnPicture)
+	api.Get("/pictures/{name}", s.handleGetPicture)
+
 	// Workspaces, Members & Invitations
 	api.Get("/workspaces", s.handleListWorkspaces)
 	api.Post("/workspaces", s.handleCreateWorkspace)
 	api.Patch("/workspaces/{id}", s.handleUpdateWorkspace)
+	api.Delete("/workspaces/{id}", s.handleDeleteOrganization)
+	api.Post("/workspaces/{id}/logo", s.handleSetOrganizationLogo)
+	api.Delete("/workspaces/{id}/logo", s.handleRemoveOrganizationLogo)
 	api.Post("/workspaces/switch", s.handleSwitchWorkspace)
 	api.Get("/workspaces/{id}/members", s.handleListWorkspaceMembers)
 	api.Patch("/workspaces/{id}/members/{userId}", s.handleUpdateWorkspaceMember)
@@ -673,7 +682,8 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		if name != "" {
 			namePtr = &name
 		}
-		if in.AvatarURL != "" {
+		if in.AvatarURL != "" && !strings.Contains(in.AvatarURL, picturesPath) {
+			// A picture of this server comes only through its upload, or somebody could name another person's and delete it.
 			av := strings.TrimSpace(in.AvatarURL)
 			avatarPtr = &av
 		}

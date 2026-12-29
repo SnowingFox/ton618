@@ -154,11 +154,14 @@ describe("Billing and Usage modes (TON-214)", () => {
     const qc = seedClient(account);
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml).toContain("Payments aren’t set up yet");
-    expect(billingHtml).toContain("Paid plans open once payments are set up on this server.");
-    expect(billingHtml).toContain("Included machine minutes");
-    expect(billingHtml).toContain("Included model credits");
-    expect(billingHtml).toContain("Model credits");
+    // Payments aren't connected: it says so once, and the buttons are off.
+    expect(billingHtml).toContain("Payments aren’t open yet");
+    expect(billingHtml).toMatch(/<button[^>]*disabled=""[^>]*>Add credits/);
+    expect(billingHtml.match(/>Not available yet</g)).toHaveLength(3);
+    expect(billingHtml).toContain("Machine minutes");
+    expect(billingHtml).toContain("Memory at once");
+    expect(billingHtml).toContain("Contact us");
+    expect(billingHtml).toContain("Credits");
     expect(billingHtml).toContain(">$0</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).not.toContain(">$0.00</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).toContain("$20");
@@ -191,14 +194,12 @@ describe("Billing and Usage modes (TON-214)", () => {
     const qc = seedClient(account, true);
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml).toContain("Included machine minutes");
     expect(billingHtml).toContain("Machine minutes");
     expect(billingHtml).toContain("Included");
     expect(billingHtml).not.toContain("Payments aren");
-    expect(billingHtml).not.toContain("Paid plans open once payments are set up");
-    expect(billingHtml).not.toContain("Included model credits");
-    expect(billingHtml).not.toContain("Model credits");
-    expect(billingHtml).not.toContain("official model credits");
+    expect(billingHtml).not.toContain("Add credits");
+    expect(billingHtml).not.toContain("Contact us");
+    expect(billingHtml).not.toContain(">Credits<");
     expect(billingHtml).not.toContain("Switch to Free");
     expect(billingHtml).not.toContain("Current plan");
     expect(billingHtml).not.toContain("$200");

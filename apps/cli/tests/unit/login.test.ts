@@ -222,7 +222,7 @@ describe('ton login & logout', () => {
           expect(Boolean(out.warning)).toBe(!c.revoked);
         } else {
           expect(stdout).toMatch(c.text);
-          if (!c.revoked) expect(stdout).toContain('Settings > Account > Sessions');
+          if (!c.revoked) expect(stdout).toContain('Settings > Profile > Sessions');
         }
       }
     }

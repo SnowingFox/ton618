@@ -92,11 +92,37 @@ forms inside cards use the default 32px.
 
 `text-micro` 11/15 (meta, pills) · `text-caption` 12/16 (descriptions, row meta) ·
 `text-label` 13/18 (row titles, section headers) · `text-body` 14/20 · `text-title-sm` 16 ·
-`text-title` 18 (settings page titles) · `text-title-lg` 20 (wizard titles) ·
+`text-title` 18 · `text-title-lg` 20 (wizard titles) ·
 `text-display-sm` 24 (prices, editorial headings). Titles `font-semibold
 tracking-[-0.02em]`. Numbers that change are `tabular-nums` (sans); `font-mono` is for
 code, paths and keys only. Text colours: `text-foreground` → `muted-foreground-1`
 (secondary) → `-2` (descriptions) → `-3` (disabled / placeholders).
+
+## Settings pages
+
+Settled with the owner on 2026-12-29 (TON-622). A new page of settings follows this; `SettingsPage`,
+`SettingsSection`, `SettingsCard` and `SettingsRow` already draw it (`SettingsLookProvider value="page"`).
+Usage keeps its own cards inside the same frame.
+
+- **Frame.** The list stands where the sidebar is, with its width: back arrow, search, rows of 28px, 16px
+  between groups, and the person with their organization at the bottom. One list for everything, no second tab
+  bar, no switch that changes the list. Below 768px the list is a page of its own, and each page has a way back.
+- **Entries.** One word, no "&", and only with a real page behind it. Groups: your own (no label), Organization,
+  System. A page that few people need is a link row on the page it belongs to, not a new entry. An address that
+  changes gets a line in `MOVED` (`settings-registry.ts`).
+- **Column.** 768px wide with 24px at the sides, 64px above the title. Title 22px medium, with at most two
+  actions on its right. 40px between sections; a section title is 14px medium. Tables may use 944px.
+- **Rows.** A card with rows of at least 64px: name and at most one short line left, control right. Both lines
+  are 13px. Hairlines stop 16px before the edges. A name says what it is ("Logo", "Name"), never "Manage your …".
+- **Controls.** A choice is `SelectTrigger variant="quiet"`: text and a chevron, no frame. On or off is a
+  `Switch`. Text is a `SavedTextField` of 224px or 128px that saves when it is left or with Enter; there is no
+  Save button. Buttons are `size="sm"`, `outline` for the one action of a card and `ghost` for the rest.
+- **Text.** A sentence only when the person has to act now, or would lose something. No sentence under a page
+  title. An empty list says "No keys yet". What isn't open yet says so in the line of its row, and its button is
+  off. A saved change needs no toast: the control shows it.
+- **Delete** stands last, under "Danger zone", and asks for the name when it is for everyone.
+- **Motion.** Hover 100ms, colour only. A page comes in with `ton-pane-in`. Loading rows have the height of the
+  real ones, so nothing jumps, also not when the page changes.
 
 ## Pills
 

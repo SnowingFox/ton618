@@ -100,6 +100,7 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Kind                    *string `json:"kind"`
 		DefaultThreadVisibility *string `json:"defaultThreadVisibility"`
 		AllowPrivateThreads     *bool   `json:"allowPrivateThreads"`
+		IssuePrefix             *string `json:"issuePrefix"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -117,6 +118,12 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DefaultThreadVisibility != nil && (*in.DefaultThreadVisibility == "workspace" || *in.DefaultThreadVisibility == "private") {
 		patch.DefaultThreadVisibility = in.DefaultThreadVisibility
+	}
+	if in.IssuePrefix != nil {
+		if err := setIssuePrefix(&patch, *in.IssuePrefix); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
 	}
 	ws, err := s.db.UpdateWorkspace(r.Context(), id, patch)
 	if err != nil {

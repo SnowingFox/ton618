@@ -17,6 +17,7 @@ import {
   useCursorRows,
   type AdminColumn,
 } from "./admin-shared";
+import { MachineLink, useAdminLinks } from "./run-links";
 
 type RunFilter = "" | "running" | "completed" | "failed" | "cancelled";
 
@@ -57,9 +58,7 @@ const COLUMNS: AdminColumn<AdminRun>[] = [
     skeleton: "w-16",
     cell: (r) =>
       r.machineId ? (
-        <CellLink to={`/admin/machines/${r.machineId}`} className="font-mono text-[11px]">
-          {r.machineId.slice(0, 8)}
-        </CellLink>
+        <MachineLink id={r.machineId} className="font-mono text-[11px]">{r.machineId.slice(0, 8)}</MachineLink>
       ) : (
         <span className="text-muted-foreground-2">{r.targetKind}</span>
       ),
@@ -112,8 +111,9 @@ const COLUMNS: AdminColumn<AdminRun>[] = [
   },
 ];
 
-export function AdminRunsPage(): React.JSX.Element {
+export function AdminRunsPage({ title = "Executions" }: { title?: string }): React.JSX.Element {
   const nav = useNavigation();
+  const { runs } = useAdminLinks();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlStatus = parseRunFilter(searchParams.get("status"));
   const [status, setStatus] = React.useState<RunFilter>(urlStatus);
@@ -139,7 +139,7 @@ export function AdminRunsPage(): React.JSX.Element {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
-        title="Executions"
+        title={title}
         description="Agent runs across every thread and machine. Open one for its trace."
         actions={<Segmented label="Status" options={STATUS_FILTERS} value={status} onChange={handleStatusChange} />}
       />
@@ -151,8 +151,8 @@ export function AdminRunsPage(): React.JSX.Element {
         error={query.error}
         skeletonRows={10}
         empty={status ? `No ${status} runs.` : "No runs yet."}
-        onRowClick={(r) => nav.push(`/admin/runs/${r.turnId}`)}
-        rowHref={(r) => `/admin/runs/${r.turnId}`}
+        onRowClick={(r) => nav.push(`${runs}/${r.turnId}`)}
+        rowHref={(r) => `${runs}/${r.turnId}`}
         minWidth={1100}
         footer={<LoadMoreFooter noun="runs" {...footer} />}
       />

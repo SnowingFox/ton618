@@ -1,6 +1,20 @@
-import type * as React from "react"
+import * as React from "react"
 
 import { cn } from "../../lib/utils"
+
+/**
+ * `page` (TON-622): the look of Settings, with 64px rows, both lines at 13px, hairlines that stop
+ * 16px before the edge and 14px section titles. `compact` is that of drawers, dialogs, Usage and Admin.
+ */
+export type SettingsLook = "compact" | "page"
+
+const SettingsLookContext = React.createContext<SettingsLook>("compact")
+
+export const SettingsLookProvider = SettingsLookContext.Provider
+
+export function useSettingsLook(): SettingsLook {
+  return React.useContext(SettingsLookContext)
+}
 
 export interface SettingsSectionProps extends Omit<React.ComponentProps<"section">, "title"> {
   title?: React.ReactNode
@@ -28,20 +42,22 @@ function SettingsSection({
   children,
   ...props
 }: SettingsSectionProps) {
+  const page = useSettingsLook() === "page"
   return (
     <section
       data-slot="settings-section"
-      className={cn("flex flex-col gap-2.5", className)}
+      data-titled={title ? "" : undefined}
+      className={cn("flex min-w-0 flex-col", page ? "scroll-mt-10 gap-3" : "gap-2.5", className)}
       {...props}
     >
       {(title || description || action) && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-0.5">
+        <div className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-0.5", page && "min-h-7 px-0")}>
           <div className="flex min-w-0 flex-col gap-0.5">
             {title && (
               <h2
                 className={cn(
                   "flex items-center gap-1.5",
-                  tone === "muted" ? "text-caption font-normal text-muted-foreground-2" : "text-label font-medium text-foreground"
+                  tone === "muted" ? "text-caption font-normal text-muted-foreground-2" : cn("font-medium text-foreground", page ? "text-body" : "text-label")
                 )}
               >
                 <span>{title}</span>
@@ -53,7 +69,7 @@ function SettingsSection({
               </h2>
             )}
             {description && (
-              <p className="text-caption text-muted-foreground-2">{description}</p>
+              <p className={cn("text-muted-foreground-2", page ? "text-label" : "text-caption")}>{description}</p>
             )}
           </div>
           {action && <div className="shrink-0">{action}</div>}
@@ -73,15 +89,22 @@ function SettingsSection({
 export const CARD_CLASS =
   "rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
 
+/** A hairline above every row but the first, 16px in from both edges. */
+const INSET_HAIRLINES =
+  "[&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-4 [&>*+*]:before:top-0 [&>*+*]:before:h-[0.5px] [&>*+*]:before:bg-border-1 [&>*+*]:before:content-['']"
+
 /**
  * Grouped settings card: the card surface with 0.5px border-1 row dividers.
  */
 function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
+  const page = useSettingsLook() === "page"
   return (
     <div
       data-slot="settings-card"
       className={cn(
-        "divide-y-[0.5px] divide-border-1 overflow-hidden",
+        "overflow-hidden",
+        // On a phone the cards are wider than the titles, so that the rows have room.
+        page ? cn(INSET_HAIRLINES, "max-md:-mx-4") : "divide-y-[0.5px] divide-border-1",
         CARD_CLASS,
         className
       )}
@@ -116,6 +139,7 @@ function SettingsRow({
   children,
   ...props
 }: SettingsRowProps) {
+  const page = useSettingsLook() === "page"
   const roomy = size === "roomy"
   return (
     <div
@@ -123,27 +147,30 @@ function SettingsRow({
       className={cn(
         "flex px-4 text-label",
         roomy ? "py-4" : "py-3",
-        stacked ? "flex-col gap-3" : "items-center justify-between gap-4",
+        page && "min-h-16",
+        stacked ? "flex-col gap-3" : cn("items-center justify-between", page ? "gap-6" : "gap-4"),
         className
       )}
       {...props}
     >
-      <div className="flex min-w-0 items-start gap-2.5">
+      <div className={cn("flex min-w-0", page ? "items-center gap-3" : "items-start gap-2.5")}>
         {icon && (
-          <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground-1">
+          <span className={cn("flex shrink-0 items-center text-muted-foreground-1", !page && "mt-0.5")}>
             {icon}
           </span>
         )}
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="font-medium text-foreground">{title}</div>
           {description && (
-            <div className={cn("leading-relaxed text-muted-foreground-2", roomy ? "text-label" : "text-caption")}>
+            <div className={cn("text-muted-foreground-2", page ? "text-label" : roomy ? "text-label leading-relaxed" : "text-caption leading-relaxed")}>
               {description}
             </div>
           )}
         </div>
       </div>
-      {control && <div className={cn("shrink-0", stacked && "w-full")}>{control}</div>}
+      {control && (
+        <div className={cn("shrink-0", stacked ? "w-full" : page && "-my-1 flex items-center justify-end gap-2")}>{control}</div>
+      )}
       {children}
     </div>
   )

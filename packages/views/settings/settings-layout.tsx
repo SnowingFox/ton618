@@ -1,153 +1,144 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ArrowLeft, ChevronLeft } from "lucide-react";
-import { usePlatform } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { usePlatform, useWorkspaceStore } from "@ton618/core";
+import { SettingsLookProvider, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
-import { AccountSettings } from "./account-settings";
+import { ApiSettings } from "./api-keys-settings";
 import { AppearanceSettings } from "./appearance-settings";
-import { ApiKeysSettings } from "./api-keys-settings";
 import { BillingSettings } from "./billing-settings";
-import { GitSettings, MachinesSettings } from "./machines-settings";
+import { DevicesSettings } from "./devices-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
+import { GitSettings } from "./git-settings";
 import { GitHubAppCallback } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
+import { InstructionsSettings } from "./instructions-settings";
 import { AccountIntegrationsPage, IntegrationPagePlaceholder, IntegrationsPage } from "./integrations/integrations-page";
 import { integrationAddresses, integrationPath, useShownIntegrations } from "./integrations/settings-integrations";
 import { McpSettings } from "./mcp-settings";
+import { MembersSettings } from "./members-settings";
 import { ModelsSettings } from "./models-settings";
+import { OrganizationSettings } from "./organization-settings";
+import { ORGANIZATION_REPORTS, OrganizationReport, isOrganizationReport } from "./organization-reports";
+import { ProfileSettings } from "./profile-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
 import { SettingsErrorBoundary } from "./settings-error-boundary";
+import { SettingsNavigation } from "./settings-navigation";
+import { activeSettingsPage, legacySettingsRedirect, settingsHeading, settingsScope } from "./settings-registry";
+import { useSettingsWorkspace } from "./settings-workspace";
 import { ShortcutsSettings } from "./shortcuts-settings";
 import { UpdatesSettings } from "./updates-settings";
 import { UsageSettings } from "./usage-settings";
-import { SettingsNavigation } from "./settings-navigation";
-import { activeSettingsPage, legacySettingsRedirect, settingsIndex, settingsScope } from "./settings-registry";
-import { SettingsScopeSwitcher } from "./settings-scope-switcher";
-import { useSettingsWorkspace } from "./settings-workspace";
-import { WorkspaceSettings } from "./workspace-settings";
 
 export { activeSettingsPage } from "./settings-registry";
 
+/**
+ * The page side of Settings (TON-622). The list stands in the shell where the app's sidebar is
+ * (`SettingsNavigation`); below `md` the list is the page at /settings, and every other page has a way back.
+ */
 export function SettingsLayout(): React.JSX.Element {
   const nav = useNavigation();
   const location = useLocation();
   const platform = usePlatform();
   const compact = useMediaQuery(COMPACT_QUERY);
   const path = nav.pathname.toLowerCase().replace(/\/+$/, "");
-  const atIndex = path === "/settings";
   const integrations = useShownIntegrations();
-  const scope = settingsScope(nav.pathname, nav.searchParams.get("scope"), integrations);
+  const scope = settingsScope(nav.pathname, integrations);
   const page = activeSettingsPage(nav.pathname, integrations);
   const workspace = useSettingsWorkspace();
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
   const redirect = legacySettingsRedirect(location, integrations);
   if (redirect) return <Navigate to={redirect} replace />;
+  if (compact && path === "/settings") return <SettingsNavigation touch />;
 
   const nested = page && path !== page.path;
-  const wideContent = page?.slug === "usage" || page?.slug === "billing";
-  const showList = compact && atIndex;
-  const backTo = !compact || atIndex ? "/new" : nested ? page.path : settingsIndex(scope);
-  const backLabel = backTo === "/new" ? "Back to app" : nested ? page.title : "All settings";
-
-  // Remount forms, dialogs and one-time secrets on a context change, without
+  // Remount forms, dialogs and one-time secrets when the organization or the person changes, without
   // navigating away from the current URL. A one-shot OAuth callback must not replay.
-  const paneKey = scope === "workspace" && path !== "/settings/github-app/callback"
-    ? workspace.id
-    : scope;
+  const paneKey = path === "/settings/github-app/callback" ? scope : `${reader}:${scope === "workspace" ? workspace.id : scope}`;
   const { search, hash } = location;
-  const routes = (
-    <SettingsErrorBoundary key={paneKey} resetKey={nav.pathname}>
-      <Routes>
-        <Route index element={<Navigate to={{ pathname: scope === "workspace" ? "workspace" : "general", search, hash }} replace />} />
-        <Route path="general" element={<GeneralSettings />} />
-        <Route path="account" element={<AccountSettings />} />
-        <Route path="account/integrations" element={<AccountIntegrationsPage />} />
-        <Route path="workspace" element={<WorkspaceSettings />} />
-        <Route path="appearance" element={<AppearanceSettings />} />
-        <Route path="shortcuts" element={<ShortcutsSettings />} />
-        <Route path="models" element={<ModelsSettings />} />
-        <Route path="harnesses" element={<HarnessesSettings />} />
-        <Route path="mcp" element={<McpSettings />} />
-        <Route path="integrations" element={<IntegrationsPage />} />
-        {integrations.all().map((entry) =>
-          integrations.unsure(entry) ? (
-            integrationAddresses(entry, integrations).map((address) => (
-              <Route key={address} path={address.slice("/settings/".length)} element={<IntegrationPagePlaceholder />} />
-            ))
-          ) : (
-            <Route key={entry.id} path={integrationPath(entry).slice("/settings/".length)} element={<entry.Page />} />
-          ),
-        )}
-        <Route path="machines" element={<MachinesSettings />} />
-        <Route path="git" element={<GitSettings />} />
-        <Route path="api-keys" element={<ApiKeysSettings />} />
-        <Route path="github-app/callback" element={<GitHubAppCallback />} />
-        <Route path="usage" element={<UsageSettings />} />
-        <Route path="billing" element={<BillingSettings />} />
-        <Route path="diagnostics" element={<DiagnosticsSettings />} />
-        <Route path="updates" element={<UpdatesSettings />} />
-        {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
-        <Route path="*" element={<Navigate to={{ pathname: "/settings/general", search, hash }} replace />} />
-      </Routes>
-    </SettingsErrorBoundary>
-  );
+  const report = isOrganizationReport(path);
+  const usage = page?.slug === "usage" && !report;
 
   return (
-    <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
-      <header
-        className={cn(
-          "desktop-drag-region grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center border-b-[0.5px] border-border-1 px-2 md:grid-cols-[1fr_auto_1fr] md:px-3",
-          platform.isDesktop && platform.os === "macos" && "pl-[74px] md:pl-3",
-        )}
+    <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {compact ? (
+        <div className={cn("flex h-11 shrink-0 items-center px-2", platform.isDesktop && platform.os === "macos" && "pl-[74px]")}>
+          <AppLink
+            to={nested ? page.path : "/settings"}
+            className="flex h-11 min-w-0 items-center gap-2 rounded-[6px] px-2 text-body font-medium text-muted-foreground-1 outline-none active:bg-row-active focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset"
+          >
+            <ArrowLeft className="size-4 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{nested ? settingsHeading(page) : "Settings"}</span>
+          </AppLink>
+        </div>
+      ) : (
+        // The window is dragged by it; it is not over the page, where it would take the clicks.
+        platform.isDesktop && <div className="desktop-drag-region h-6 shrink-0" />
+      )}
+      <div
+        key={nav.pathname}
+        data-slot="settings-scroll"
+        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
       >
-        <AppLink
-          to={backTo}
-          aria-label={backLabel}
+        <div
           className={cn(
-            "desktop-no-drag inline-flex size-10 items-center justify-center gap-1.5 justify-self-start rounded-md text-[12.5px] text-muted-foreground-1 transition-colors hover:bg-row-hover hover:text-foreground md:h-8 md:w-fit md:px-2",
-            platform.isDesktop && platform.os === "macos" && "md:ml-[64px]",
+            "@container ton-pane-in mx-auto w-full min-w-0 px-4 pt-2 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-6",
+            platform.isDesktop ? "md:pt-10" : "md:pt-16",
+            // The cards of Usage keep the width they were made for, and tables need it.
+            usage || report ? "max-w-[944px]" : "max-w-3xl",
           )}
         >
-          <ArrowLeft className="size-4 md:size-3.5" />
-          <span className="max-md:hidden">{backLabel}</span>
-        </AppLink>
-        <div className="flex min-w-0 justify-center">
-          <SettingsScopeSwitcher scope={scope} index={showList} workspace={workspace} />
+          {!compact && nested && (
+            <AppLink
+              to={page.path}
+              className="mb-3 -ml-1 inline-flex h-7 items-center gap-1 rounded-[6px] px-1 text-label font-medium text-muted-foreground-1 transition-colors duration-100 hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" strokeWidth={1.75} /> {settingsHeading(page)}
+            </AppLink>
+          )}
+          <SettingsLookProvider value={usage ? "compact" : "page"}>
+            <SettingsErrorBoundary key={paneKey} resetKey={nav.pathname}>
+              <Routes>
+                <Route index element={<Navigate to={{ pathname: "/settings/general", search, hash }} replace />} />
+                <Route path="general" element={<GeneralSettings />} />
+                <Route path="appearance" element={<AppearanceSettings />} />
+                <Route path="profile" element={<ProfileSettings />} />
+                <Route path="shortcuts" element={<ShortcutsSettings />} />
+                <Route path="models" element={<ModelsSettings />} />
+                <Route path="harnesses" element={<HarnessesSettings />} />
+                <Route path="instructions" element={<InstructionsSettings />} />
+                <Route path="mcp" element={<McpSettings />} />
+                <Route path="account/integrations" element={<AccountIntegrationsPage />} />
+                <Route path="api" element={<ApiSettings />} />
+                <Route path="devices" element={<DevicesSettings />} />
+                <Route path="git" element={<GitSettings />} />
+                <Route path="organization" element={<OrganizationSettings />} />
+                <Route path="members" element={<MembersSettings />} />
+                <Route path="integrations" element={<IntegrationsPage />} />
+                {integrations.all().map((entry) =>
+                  integrations.unsure(entry) ? (
+                    integrationAddresses(entry, integrations).map((address) => (
+                      <Route key={address} path={address.slice("/settings/".length)} element={<IntegrationPagePlaceholder />} />
+                    ))
+                  ) : (
+                    <Route key={entry.id} path={integrationPath(entry).slice("/settings/".length)} element={<entry.Page />} />
+                  ),
+                )}
+                {ORGANIZATION_REPORTS.map(({ path: at, page: element }) => (
+                  <Route key={at} path={at} element={<OrganizationReport path={at}>{element}</OrganizationReport>} />
+                ))}
+                <Route path="github-app/callback" element={<GitHubAppCallback />} />
+                <Route path="billing" element={<BillingSettings />} />
+                <Route path="usage" element={<UsageSettings />} />
+                <Route path="diagnostics" element={<DiagnosticsSettings />} />
+                <Route path="updates" element={<UpdatesSettings />} />
+                {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
+                <Route path="*" element={<Navigate to={{ pathname: "/settings/general", search, hash }} replace />} />
+              </Routes>
+            </SettingsErrorBoundary>
+          </SettingsLookProvider>
         </div>
-        <div className="w-10 md:hidden" />
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        {(!compact || showList) && (
-          <SettingsNavigation
-            key={scope}
-            scope={scope}
-            activePath={compact ? undefined : page?.path}
-            compact={compact}
-          />
-        )}
-        {!showList && (
-          <div
-            key={nav.pathname}
-            className="min-w-0 flex-1 overflow-y-auto overscroll-contain bg-chrome/65 px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] md:px-6 md:py-8 lg:px-10"
-          >
-            <div className={cn(
-              "mx-auto min-w-0 pb-6 [&_[data-slot=settings-section]_h2]:text-muted-foreground-1",
-              wideContent ? "max-w-4xl" : "max-w-[680px]",
-            )}>
-              {!compact && nested && (
-                <AppLink
-                  to={page.path}
-                  className="mb-4 inline-flex items-center gap-1 text-caption text-muted-foreground-1 hover:text-foreground"
-                >
-                  <ChevronLeft className="size-3.5" /> {page.title}
-                </AppLink>
-              )}
-              {routes}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

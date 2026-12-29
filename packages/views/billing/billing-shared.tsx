@@ -2,7 +2,6 @@ export { billingCheckoutAvailable } from "./billing-checkout-model";
 export {
   ANNUAL_DISCOUNT_PERCENT,
   BillingIntervalToggle,
-  BillingSegmentedMeter,
   BillingUnavailableNotice,
   CORE_PLAN_IDS,
   FALLBACK_PLANS,
@@ -16,10 +15,6 @@ export {
   openBillingExternalUrl,
   type BillingInterval,
 } from "./billing-plans-model";
-export { PlanAllowancesCard } from "./plan-allowances-card";
 export { PlanComparisonGrid } from "./plan-comparison-grid";
 export { AddCreditsDialog } from "./add-credits-dialog";
-export {
-  BILLING_LEDGER_COLUMNS,
-  BillingLedgerTable,
-} from "./billing-policy-ledger";
+export { BillingHistory } from "./billing-history";

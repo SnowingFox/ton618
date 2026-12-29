@@ -86,7 +86,7 @@ export function IntegrationRow({
       <IntegrationIconTile>{icon}</IntegrationIconTile>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-medium text-foreground">{title}</span>
-        {detail && <span className="truncate text-caption text-muted-foreground-2">{detail}</span>}
+        {detail && <span className="truncate text-label text-muted-foreground-2">{detail}</span>}
       </div>
       <IntegrationStatusPill status={status} />
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />

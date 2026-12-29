@@ -1,22 +1,20 @@
 import {
   integrationAt,
   integrationMovedTo,
-  integrationNames,
   integrationPath,
   integrationsOf,
   integrationSearchRows,
   type ShownIntegrations,
 } from "./integrations/settings-integrations";
 
+/** Whose settings a page has: the person's own in every organization, or those of the organization that is open. */
 export type SettingsScope = "account" | "workspace";
 
+/** The one list of Settings. The first group has no label. */
 export const SETTINGS_GROUPS = [
-  { id: "preferences", label: "Preferences", scope: "account" },
-  { id: "system", label: "System", scope: "account" },
-  { id: "workspace", label: "Workspace", scope: "workspace" },
-  { id: "harnesses", label: "Agents", scope: "workspace" },
-  { id: "machines", label: "Development", scope: "workspace" },
-  { id: "administration", label: "Administration", scope: "workspace" },
+  { id: "own", label: "" },
+  { id: "organization", label: "Organization" },
+  { id: "system", label: "System" },
 ] as const;
 
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
@@ -27,98 +25,75 @@ interface SettingsRow {
   path?: string;
   /** Only on a site with ads. */
   needsAds?: boolean;
+  /** Only for the owners and admins of the organization. */
+  adminOnly?: boolean;
 }
 
 export interface SettingsPageEntry {
   slug: string;
   path: string;
   group: SettingsGroupId;
+  /** Pages of the organization start again when another one is opened. */
+  scope: SettingsScope;
+  /** One word, no "&". */
   title: string;
-  /** What the search reads of the page. A function where it depends on the integrations that are shown. */
-  description: string | ((integrations?: ShownIntegrations) => string);
+  /** The title on the page and on a desktop tab, where "General" alone would not say enough. */
+  heading?: string;
+  /** What the search finds on the page. A function where it depends on the integrations that are shown. */
   rows: readonly SettingsRow[] | ((integrations?: ShownIntegrations) => readonly SettingsRow[]);
 }
 
 export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
-    slug: "account",
-    path: "/settings/account",
-    group: "preferences",
-    title: "Account",
-    description: "Your profile, password and sessions in browsers, the desktop app and the CLI.",
-    rows: [
-      { title: "Account profile", keywords: ["email address", "account name"] },
-      { title: "Password", keywords: ["change password", "security"] },
-      { title: "Sessions", keywords: ["sessions", "sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
-    ],
-  },
-  {
-    slug: "account-integrations",
-    path: "/settings/account/integrations",
-    group: "preferences",
-    title: "Integrations",
-    description: (integrations) =>
-      `Your own ${integrationNames("account", integrations)} accounts. Agents working for you clone, push and open pull requests with them.`,
-    rows: (integrations) => integrationSearchRows("account", integrations),
-  },
-  {
     slug: "general",
     path: "/settings/general",
-    group: "preferences",
+    group: "own",
+    scope: "account",
     title: "General",
-    description: "Composer defaults, keyboard behavior, and welcome suggestions.",
     rows: [
-      { title: "Default harness", keywords: ["claude", "codex", "opencode", "agent"] },
-      { title: "Default reasoning effort", keywords: ["effort", "thinking", "high", "max"] },
-      { title: "Send message with Enter", keywords: ["enter", "submit", "composer", "keyboard"] },
-      { title: "Model picker grouping", keywords: ["route", "provider", "list", "group"] },
+      { title: "Harness", keywords: ["claude", "codex", "opencode", "agent", "default"] },
+      { title: "Reasoning", keywords: ["effort", "thinking", "high", "max"] },
+      { title: "Send with Enter", keywords: ["enter", "submit", "composer", "keyboard"] },
+      { title: "Model list", keywords: ["route", "provider", "group", "model picker"] },
       { title: "Welcome suggestions", keywords: ["pills", "home", "onboarding"] },
       { title: "Ads above the message box", keywords: ["ads", "advertising", "sponsored", "sample ad", "composer"], needsAds: true },
     ],
   },
   {
-    slug: "workspace",
-    path: "/settings/workspace",
-    group: "workspace",
-    title: "Workspace & Members",
-    description: "Workspace name, thread privacy defaults, members, invite links and email invitations.",
+    slug: "appearance",
+    path: "/settings/appearance",
+    group: "own",
+    scope: "account",
+    title: "Appearance",
     rows: [
-      { title: "Workspace profile", keywords: ["workspace name", "rename", "slug", "team", "personal"] },
-      { title: "Default thread visibility", keywords: ["threads", "private", "privacy", "sharing"] },
-      { title: "Allow private threads", keywords: ["privacy", "visibility"] },
-      { title: "Members & roles", keywords: ["members", "owner", "admin", "member", "team", "permissions"] },
-      { title: "Invite link", keywords: ["invite", "link", "share", "join", "teammate", "revoke"] },
-      { title: "Invitations", keywords: ["invite", "email", "join", "teammate"] },
+      { title: "Theme", keywords: ["light", "dark", "system", "night", "mode"] },
+      { title: "Code size", keywords: ["mono", "font", "size", "terminal", "px"] },
+      { title: "Diff layout", keywords: ["unified", "split", "side by side", "patch", "diff view"] },
+      { title: "Diff colors", keywords: ["red", "green", "blue", "orange", "colorblind", "palette"] },
+      { title: "Background", keywords: ["grain", "texture", "noise", "none", "effect"] },
     ],
   },
   {
-    slug: "integrations",
-    path: "/settings/integrations",
-    group: "workspace",
-    title: "Integrations",
-    description: (integrations) => `${integrationNames("workspace", integrations)}, shared by the workspace.`,
-    rows: (integrations) => integrationSearchRows("workspace", integrations),
-  },
-  {
-    slug: "appearance",
-    path: "/settings/appearance",
-    group: "preferences",
-    title: "Appearance",
-    description: "Light/dark mode, code typography, diff colors, and textures.",
+    slug: "profile",
+    path: "/settings/profile",
+    group: "own",
+    scope: "account",
+    title: "Profile",
     rows: [
-      { title: "Theme mode", keywords: ["light", "dark", "system", "night"] },
-      { title: "Code font size", keywords: ["mono", "font", "size", "terminal", "px"] },
-      { title: "Diff layout", keywords: ["unified", "split", "side by side", "patch", "diff view"] },
-      { title: "Diff palette", keywords: ["red", "green", "blue", "orange", "colorblind"] },
-      { title: "Background effect", keywords: ["grain", "texture", "noise", "none"] },
+      { title: "Picture", keywords: ["avatar", "photo", "image", "account"] },
+      { title: "Name", keywords: ["account name", "display name", "account"] },
+      { title: "Email", keywords: ["email address", "account"] },
+      { title: "Sign-in", keywords: ["github", "google", "sso", "connected", "method", "login"] },
+      { title: "Password", keywords: ["change password", "security"] },
+      { title: "Sessions", keywords: ["sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
     ],
   },
   {
     slug: "shortcuts",
     path: "/settings/shortcuts",
-    group: "preferences",
+    group: "own",
+    scope: "account",
     title: "Shortcuts",
-    description: "Keyboard shortcuts for navigation, threads, and the composer.",
     rows: [
       { title: "Command palette", keywords: ["cmd+k", "search", "quick"] },
       { title: "New thread", keywords: ["cmd+n", "create"] },
@@ -129,123 +104,183 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
     slug: "models",
     path: "/settings/models",
-    group: "harnesses",
-    title: "Models & Connections",
-    description: "Provider connections, local relay status, and available models.",
+    group: "own",
+    scope: "workspace",
+    title: "Models",
     rows: [
-      { title: "Your connections", keywords: ["connections", "claude", "codex", "openrouter", "anthropic", "openai", "byok", "api key", "endpoint", "check", "probe", "5h", "7d", "quota"] },
-      { title: "Gateway relay", keywords: ["gateway", "relay", "daemon", "ton618-daemon", "magpie", "127.0.0.1", "3425", "proxy"] },
-      { title: "Models", keywords: ["models", "catalog", "provider", "filter", "search", "harness", "compatibility"] },
+      { title: "Connections", keywords: ["claude", "codex", "openrouter", "anthropic", "openai", "byok", "api key", "endpoint", "check", "probe", "5h", "7d", "quota"] },
+      { title: "Gateway", keywords: ["relay", "daemon", "ton618-daemon", "magpie", "127.0.0.1", "3425", "proxy"] },
+      { title: "Models", keywords: ["catalog", "provider", "filter", "search", "harness", "compatibility"] },
     ],
   },
   {
     slug: "harnesses",
     path: "/settings/harnesses",
-    group: "harnesses",
+    group: "own",
+    scope: "workspace",
     title: "Harnesses",
-    description: "Install state of Claude Code, Codex and OpenCode on every devbox.",
     rows: [
-      { title: "Claude Code CLI", keywords: ["claude", "binary", "version", "anthropic", "install"] },
-      { title: "Codex CLI", keywords: ["codex", "binary", "version", "openai", "install"] },
-      { title: "OpenCode CLI", keywords: ["opencode", "binary", "version", "install"] },
-      { title: "Install now", keywords: ["install", "npm", "setup", "missing", "progress"] },
+      { title: "Claude Code", keywords: ["claude", "binary", "version", "anthropic", "install", "cli"] },
+      { title: "Codex", keywords: ["codex", "binary", "version", "openai", "install", "cli"] },
+      { title: "OpenCode", keywords: ["opencode", "binary", "version", "install", "cli"] },
+      { title: "Install", keywords: ["npm", "setup", "missing", "progress"] },
+    ],
+  },
+  {
+    slug: "instructions",
+    path: "/settings/instructions",
+    group: "own",
+    scope: "workspace",
+    title: "Instructions",
+    rows: [
+      { title: "Skills", keywords: ["skill.md", "import", "claude", "codex", "agents", "sync", "cloud", "shared"] },
+      { title: "Instruction files", keywords: ["claude.md", "agents.md", "system prompt", "repository"] },
     ],
   },
   {
     slug: "mcp",
     path: "/settings/mcp",
-    group: "harnesses",
-    title: "Instructions & MCP",
-    description: "Shared Skills, local CLI import (Claude Code, Codex, ~/.agents), and MCP servers.",
+    group: "own",
+    scope: "workspace",
+    title: "MCP",
+    rows: [{ title: "Servers", keywords: ["mcp", "stdio", "http", "sse", "streamable_http", "tools", "import"] }],
+  },
+  {
+    slug: "account-integrations",
+    path: "/settings/account/integrations",
+    group: "own",
+    scope: "account",
+    title: "Integrations",
+    rows: (integrations) => integrationSearchRows("account", integrations),
+  },
+  {
+    slug: "api",
+    path: "/settings/api",
+    group: "own",
+    scope: "workspace",
+    title: "API",
     rows: [
-      { title: "Shared skills & import", keywords: ["skills", "skill.md", "import", "claude", "codex", "agents", "sync", "cloud"] },
-      { title: "MCP servers", keywords: ["stdio", "http", "sse", "streamable_http", "tools", "import"] },
-      { title: "Workspace instructions", keywords: ["claude.md", "agents.md", "system prompt"] },
+      { title: "Keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
+      { title: "Models API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages", "official"] },
+      { title: "Requests", path: "/settings/api/requests", keywords: ["gateway", "log", "latency", "errors"], adminOnly: true },
     ],
   },
   {
-    slug: "machines",
-    path: "/settings/machines",
-    group: "machines",
+    slug: "devices",
+    path: "/settings/devices",
+    group: "own",
+    scope: "workspace",
     title: "Devices",
-    description: "Default place to run, connected devices, Cloud.",
     rows: [
-      { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine"] },
-      { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded", "paired", "device"] },
+      { title: "Default device", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine", "target"] },
+      { title: "Connected devices", keywords: ["daemon", "ton618-daemon", "embedded", "paired", "node"] },
     ],
   },
   {
     slug: "git",
     path: "/settings/git",
-    group: "machines",
-    title: "Git & Worktrees",
-    description: "Worktree isolation and a link to diff display preferences.",
+    group: "own",
+    scope: "workspace",
+    title: "Git",
+    rows: [{ title: "Worktrees", keywords: ["branch", "worktree", "isolation"] }],
+  },
+  {
+    slug: "organization",
+    path: "/settings/organization",
+    group: "organization",
+    scope: "workspace",
+    title: "General",
+    heading: "Organization",
     rows: [
-      { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
+      { title: "Logo", keywords: ["image", "picture", "workspace"] },
+      { title: "Name", keywords: ["workspace name", "rename", "team", "personal"] },
+      { title: "Organization ID", keywords: ["workspace id", "slug", "support"] },
+      { title: "Issue prefix", keywords: ["issues", "number", "code"] },
+      { title: "New work starts as", keywords: ["threads", "captains", "private", "privacy", "sharing", "visibility", "default"] },
+      { title: "Private work", keywords: ["allow private threads", "privacy", "visibility"] },
+      { title: "Delete organization", keywords: ["remove workspace", "danger"] },
+      { title: "Audit log", path: "/settings/organization/audit", keywords: ["audit", "denied", "security", "log"], adminOnly: true },
     ],
   },
   {
-    slug: "api-keys",
-    path: "/settings/api-keys",
-    group: "administration",
-    title: "API keys",
-    description: "Keys for the Ton618 API and the official model gateway.",
+    slug: "members",
+    path: "/settings/members",
+    group: "organization",
+    scope: "workspace",
+    title: "Members",
     rows: [
-      { title: "Your API keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
-      { title: "Official API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages"] },
+      { title: "Members", keywords: ["owner", "admin", "member", "team", "permissions", "roles"] },
+      { title: "Invite link", keywords: ["invite", "link", "share", "join", "teammate", "revoke"] },
+      { title: "Invitations", keywords: ["invite", "email", "join", "teammate"] },
+    ],
+  },
+  {
+    slug: "integrations",
+    path: "/settings/integrations",
+    group: "organization",
+    scope: "workspace",
+    title: "Integrations",
+    rows: (integrations) => [
+      ...integrationSearchRows("workspace", integrations),
+      { title: "Permissions", path: "/settings/integrations/permissions", keywords: ["grants", "connector accounts", "access"], adminOnly: true },
+    ],
+  },
+  {
+    slug: "billing",
+    path: "/settings/billing",
+    group: "organization",
+    scope: "workspace",
+    title: "Billing",
+    rows: [
+      { title: "Plan", keywords: ["free", "lite", "pro", "max", "subscription", "upgrade", "enterprise"] },
+      { title: "Balance", keywords: ["credits", "topup", "recharge", "stripe", "payment", "add credits"] },
+      { title: "Limits", keywords: ["cap", "limit", "spend", "per person", "members"] },
+      { title: "History", keywords: ["ledger", "invoices", "transactions"] },
+      { title: "Spending", path: "/settings/billing/spending", keywords: ["daily spend", "by model", "by machine", "by thread", "by member"], adminOnly: true },
     ],
   },
   {
     slug: "usage",
     path: "/settings/usage",
-    group: "administration",
-    title: "Usage & Quotas",
-    description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
+    group: "organization",
+    scope: "workspace",
+    title: "Usage",
     rows: [
       { title: "What's left", keywords: ["credits", "remaining", "runs out", "reset", "period", "billing"] },
       { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
-      { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
+      { title: "Turns and sessions", keywords: ["tokens", "usd", "cost", "spend", "cache", "overview"] },
       { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
       { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
       { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
       { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
       { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
       { title: "Subscription limits", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
-    ],
-  },
-  {
-    slug: "billing",
-    path: "/settings/billing",
-    group: "administration",
-    title: "Billing",
-    description: "Plans, machine minutes, and ledger.",
-    rows: [
-      { title: "Plan & allowances", keywords: ["plan", "free", "lite", "pro", "max", "subscription", "upgrade"] },
-      { title: "Credits & top-up", keywords: ["credits", "balance", "topup", "recharge", "stripe", "payment"] },
-      { title: "Billing ledger", keywords: ["ledger", "invoices", "history", "transactions"] },
+      { title: "People", path: "/settings/usage/people", keywords: ["per person", "members", "who", "active", "team"], adminOnly: true },
     ],
   },
   {
     slug: "diagnostics",
     path: "/settings/diagnostics",
     group: "system",
+    scope: "account",
     title: "Diagnostics",
-    description: "Server health, WebSocket status, and runtime environment.",
     rows: [
-      { title: "Server health", keywords: ["api", "status", "version", "backend"] },
-      { title: "WebSocket stream", keywords: ["ws", "realtime", "events"] },
-      { title: "Object storage", keywords: ["storage", "blob", "r2", "s3", "cloudflare", "aws", "local", "attachments", "drive"] },
-      { title: "Local daemon bridge", keywords: ["electron", "desktop", "pid", "restart"] },
+      { title: "Server", keywords: ["api", "status", "version", "backend", "health"] },
+      { title: "Live updates", keywords: ["ws", "websocket", "realtime", "events", "stream"] },
+      { title: "Storage", keywords: ["object storage", "blob", "r2", "s3", "cloudflare", "aws", "local", "attachments", "drive"] },
+      { title: "Local daemon", keywords: ["electron", "desktop", "pid", "restart"] },
+      { title: "Executions", path: "/settings/diagnostics/executions", keywords: ["runs", "trace", "turns", "failed", "duration"], adminOnly: true },
+      { title: "Stability", path: "/settings/diagnostics/stability", keywords: ["failures", "error codes", "oom", "machine errors"], adminOnly: true },
     ],
   },
   {
     slug: "updates",
     path: "/settings/updates",
     group: "system",
+    scope: "account",
     title: "Updates",
-    description: "Version info, automatic update checks, downloads, and release notes.",
     rows: [
-      { title: "Current version", keywords: ["version", "release", "changelog"] },
+      { title: "Version", keywords: ["release", "changelog", "current version"] },
       { title: "Automatic updates", keywords: ["auto", "background", "download", "updates"] },
       { title: "Check for updates", keywords: ["check", "update", "install", "restart", "upgrade"] },
     ],
@@ -253,7 +288,11 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
 ];
 
 const MOVED: Readonly<Record<string, string>> = {
-  "/settings/devboxes": "/settings/machines",
+  "/settings/account": "/settings/profile",
+  "/settings/workspace": "/settings/organization",
+  "/settings/machines": "/settings/devices",
+  "/settings/devboxes": "/settings/devices",
+  "/settings/api-keys": "/settings/api",
   "/settings/account/integrations/gitlab": "/settings/account/integrations",
   "/settings/integrations/git-hosts": "/settings/account/integrations",
 };
@@ -283,50 +322,55 @@ export function activeSettingsPage(pathname: string, integrations?: ShownIntegra
       : integration
         ? integrationPath(integration)
         : movedTo(path, integrations) ?? path;
-  // The longest match wins: /settings/account/integrations is its own page, not part of Account.
+  // The longest match wins: /settings/account/integrations is a page of its own.
   return SETTINGS_PAGES.filter((page) => target === page.path || target.startsWith(`${page.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-export function settingsScope(pathname: string, indexScope?: string | null, integrations?: ShownIntegrations): SettingsScope {
-  if (/^\/settings\/?$/i.test(pathname) && indexScope === "workspace") return "workspace";
-  const page = activeSettingsPage(pathname, integrations);
-  return SETTINGS_GROUPS.find((group) => group.id === page?.group)?.scope ?? "account";
+export function settingsScope(pathname: string, integrations?: ShownIntegrations): SettingsScope {
+  return activeSettingsPage(pathname, integrations)?.scope ?? "account";
 }
 
-export function settingsIndex(scope: SettingsScope): string {
-  return scope === "workspace" ? "/settings?scope=workspace" : "/settings";
+/** The name of a page on the page itself and on a desktop tab. */
+export function settingsHeading(page: Pick<SettingsPageEntry, "title" | "heading">): string {
+  return page.heading ?? page.title;
 }
 
-/** With a query, group results by destination scope instead of filtering the current sidebar. */
-export function settingsNavigation(scope: SettingsScope, search: string, hasAds = false, integrations?: ShownIntegrations) {
+/** The name of the page at an address, also an old one, for a desktop tab. */
+export function settingsPageName(pathname: string): string | undefined {
+  const page = activeSettingsPage(pathname);
+  return page && settingsHeading(page);
+}
+
+export interface SettingsHit {
+  page: SettingsPageEntry;
+  title: string;
+  path: string;
+}
+
+/** The list, and with a search the pages and single settings that match it. */
+export function settingsNavigation(
+  search: string,
+  { ads = false, admin = false, integrations }: { ads?: boolean; admin?: boolean; integrations?: ShownIntegrations } = {},
+) {
   const query = search.trim().toLowerCase();
-  const groups: { label: string; pages: SettingsPageEntry[] }[] = [];
-  const rows: { page: SettingsPageEntry; title: string; path: string; scope: SettingsScope }[] = [];
+  const rows: SettingsHit[] = [];
   const matches = (value: string) => value.toLowerCase().includes(query);
-  for (const group of SETTINGS_GROUPS) {
-    if (!query && group.scope !== scope) continue;
-    const pages = SETTINGS_PAGES.filter((page) => {
+  const groups = SETTINGS_GROUPS.map((group) => ({
+    ...group,
+    pages: SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
       if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
-      const description = typeof page.description === "function" ? page.description(integrations) : page.description;
-      const hits = pageRows.filter((row) => (hasAds || !row.needsAds) && (matches(row.title) || row.keywords.some(matches)));
-      for (const row of hits) {
-        rows.push({ page, title: row.title, path: row.path ?? page.path, scope: group.scope });
-      }
-      return hits.length > 0 || [page.title, description, group.label].some(matches);
-    });
-    if (!pages.length) continue;
-    const label = query ? (group.scope === "account" ? "Account" : "Workspace") : group.label;
-    const section = groups.find((g) => g.label === label);
-    if (section) section.pages.push(...pages);
-    else groups.push({ label, pages });
-  }
+      const hits = pageRows.filter((row) => (ads || !row.needsAds) && (admin || !row.adminOnly) && (matches(row.title) || row.keywords.some(matches)));
+      for (const row of hits) rows.push({ page, title: row.title, path: row.path ?? page.path });
+      return hits.length > 0 || matches(page.title) || matches(settingsHeading(page)) || (group.label !== "" && matches(group.label));
+    }),
+  })).filter((group) => group.pages.length > 0);
   // Enter prefers a matching page title over incidental keywords on another page.
   const direct = query && groups.flatMap((group) => group.pages)
-    .find((page) => page.title.toLowerCase().startsWith(query));
+    .find((page) => settingsHeading(page).toLowerCase().startsWith(query) || page.title.toLowerCase().startsWith(query));
   const destination = direct ? direct.path : rows[0]?.path ?? groups[0]?.pages[0]?.path;
   return { groups, rows: rows.slice(0, 8), destination };
 }

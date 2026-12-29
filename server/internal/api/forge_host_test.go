@@ -63,7 +63,7 @@ func (h *forge) token(person string) string {
 func (h *forge) ID() string                     { return "forge" }
 func (h *forge) Match(ref githost.RepoRef) bool { return ref.Host == "forge.example.com" }
 func (h *forge) About(githost.RepoRef) githost.Integration {
-	return githost.Integration{Name: "Forge", Account: "Forge account", Page: "Settings → Account → Integrations → Forge",
+	return githost.Integration{Name: "Forge", Account: "Forge account", Page: "Settings → Integrations → Forge",
 		Fix: protocol.CheckoutFixConnectHost, Button: protocol.FixButton{Label: "Connect Forge", Page: "/settings/account/integrations/forge"}}
 }
 

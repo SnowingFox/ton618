@@ -5,7 +5,7 @@ import { useLocation } from "react-router-dom";
 import { AppLink } from "../navigation";
 import { parseManifestCallback } from "./github-model";
 
-// The GitHub settings live in Settings → Account → Integrations → GitHub
+// The GitHub settings live in Settings → Integrations → GitHub
 // (integrations/github-integration-page.tsx). This file keeps the self-host manifest callback.
 
 /** /settings/github-app/callback: GitHub's manifest redirect. Completes the registration. */

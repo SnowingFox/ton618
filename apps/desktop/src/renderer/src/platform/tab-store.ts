@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createCoreZustandStorage, newId } from "@ton618/core";
+import { settingsPageName } from "@ton618/views";
 
 export interface DesktopTab {
   id: string;
@@ -62,14 +63,7 @@ export function deriveTabTitle(path: string, explicitTitle?: string): string {
   if (pathname.startsWith("/devices") || pathname.startsWith("/machines") || pathname.startsWith("/devboxes")) return "Devices";
   if (pathname.startsWith("/admin")) return "Admin";
   if (pathname.startsWith("/projects")) return "Projects";
-  if (pathname.startsWith("/settings/appearance")) return "Appearance";
-  if (pathname.startsWith("/settings/providers")) return "Providers";
-  if (pathname.startsWith("/settings/harnesses")) return "Harnesses";
-  if (pathname.startsWith("/settings/mcp")) return "MCP Servers";
-  if (pathname.startsWith("/settings/nodes") || pathname.startsWith("/settings/daemon")) {
-    return "Nodes";
-  }
-  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.startsWith("/settings")) return settingsPageName(pathname) ?? "Settings";
   return "TON 618";
 }
 

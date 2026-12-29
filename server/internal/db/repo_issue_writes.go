@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,21 +66,22 @@ func allocateIssueCodeTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID 
 	}
 
 	var nextNum int
+	var ownPrefix string
 	if err := tx.QueryRow(ctx, `
-		SELECT next_issue_number
+		SELECT next_issue_number, issue_prefix
 		FROM workspaces
 		WHERE id = $1
 		FOR UPDATE
-	`, workspaceID).Scan(&nextNum); err != nil {
+	`, workspaceID).Scan(&nextNum, &ownPrefix); err != nil {
 		return "", "", 0, mapNotFound(err)
 	}
 	if nextNum < 1 {
 		nextNum = 1
 	}
 
-	const fallbackPrefix = "ISS"
+	prefix := cmp.Or(ownPrefix, DefaultIssuePrefix)
 	for {
-		cand := fmt.Sprintf("%s-%d", fallbackPrefix, nextNum)
+		cand := fmt.Sprintf("%s-%d", prefix, nextNum)
 		var exists bool
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS (SELECT 1 FROM issues WHERE workspace_id = $1 AND code = $2)
@@ -119,7 +121,7 @@ func upsertAssignedThreadLinkTx(ctx context.Context, tx pgx.Tx, issueID, threadI
 }
 
 // CreateIssue atomically allocates the next sequential issue number/code for the target project
-// (or workspace fallback prefix "ISS") and inserts the issue. When AssignedThreadID is set, a
+// (or that of the workspace) and inserts the issue. When AssignedThreadID is set, a
 // thread link row is also upserted inside the same transaction. DueAt accepts RFC3339 or
 // YYYY-MM-DD (see ParseIssueDueAt). The transaction also writes the created event, parent_set /
 // sub_issue_added for a parent and assignee_changed for an assignee, attributed to the actor

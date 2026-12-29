@@ -154,44 +154,6 @@ export function applyCheckoutResult(
   options.onInstantSuccess?.(result.account);
 }
 
-const SEGMENTS = 20;
-
-export function BillingSegmentedMeter({
-  share,
-  className,
-}: {
-  share: number;
-  className?: string;
-}): React.JSX.Element {
-  const clamped = Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 0;
-  const filled = Math.round(clamped * SEGMENTS);
-  const fill =
-    clamped >= 0.9
-      ? "bg-destructive"
-      : clamped >= 0.75
-        ? "bg-warning"
-        : "bg-foreground/75";
-  return (
-    <span
-      role="meter"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped * 100)}
-      className={cn("flex h-2 w-full gap-0.5", className)}
-    >
-      {Array.from({ length: SEGMENTS }, (_, i) => (
-        <span
-          key={i}
-          className={cn(
-            "h-full flex-1 rounded-[2px] transition-colors duration-300",
-            i < filled ? fill : "bg-secondary",
-          )}
-        />
-      ))}
-    </span>
-  );
-}
-
 export function BillingIntervalToggle({
   value,
   onChange,

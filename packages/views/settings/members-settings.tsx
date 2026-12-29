@@ -1,9 +1,7 @@
 import * as React from "react";
 import {
   Mail,
-  Send,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   useAuthProviders,
@@ -17,10 +15,7 @@ import {
 import {
   Button,
   DotGridLoader,
-  IconTile,
   Input,
-  Label,
-  Pill,
   Select,
   SelectContent,
   SelectItem,
@@ -32,8 +27,8 @@ import {
   toast,
 } from "@ton618/ui";
 import { SettingsAvatar } from "./settings-identity";
-import { useSettingsWorkspace } from "./settings-workspace";
-import { WorkspaceProfile } from "./workspace-profile";
+import { SettingsPage } from "./settings-page";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 import { WorkspaceInviteLinks } from "./workspace-invite-links";
 
 function formatDate(iso?: string): string {
@@ -47,8 +42,10 @@ function formatDate(iso?: string): string {
   });
 }
 
-export function WorkspaceSettings(): React.JSX.Element {
-  const { current: workspace, me, loading } = useSettingsWorkspace();
+/** Settings → Organization → Members. */
+export function MembersSettings(): React.JSX.Element {
+  const selection = useSettingsWorkspace();
+  const { current: workspace, me, loading } = selection;
   const providers = useAuthProviders();
   const workspaceId = workspace?.id;
   const membersQuery = useWorkspaceMembers(workspaceId);
@@ -59,13 +56,7 @@ export function WorkspaceSettings(): React.JSX.Element {
   const createInvitation = useCreateWorkspaceInvitation();
   const revokeInvitation = useRevokeWorkspaceInvitation();
 
-  const effectiveRole = workspace?.role ?? (me?.workspaceId === workspaceId ? me?.role : undefined);
-  const canAdmin =
-    me?.kind === "local_owner" ||
-    effectiveRole === "owner" ||
-    effectiveRole === "admin";
-  const canManageOwners =
-    me?.kind === "local_owner" || effectiveRole === "owner";
+  const { canAdmin, isOwner: canManageOwners } = settingsRole(selection);
 
   const [confirmRemoveUserId, setConfirmRemoveUserId] = React.useState<string | null>(
     null,
@@ -107,27 +98,24 @@ export function WorkspaceSettings(): React.JSX.Element {
 
   if (!workspace && !loading) {
     return (
-      <p role="alert" className="text-caption text-muted-foreground-1">
-        Couldn’t load this workspace. Choose a workspace from the menu above.
-      </p>
+      <SettingsPage title="Members">
+        <p role="alert" className="text-label text-muted-foreground-1">This organization couldn’t be loaded. Choose one at the bottom of the list.</p>
+      </SettingsPage>
     );
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <WorkspaceProfile workspace={workspace} canAdmin={canAdmin} />
-
-      <SettingsSection title="Members" count={membersQuery.data?.length}>
+    <SettingsPage title="Members">
         <SettingsCard>
           {loading || membersQuery.isLoading ? (
             <RowsSkeleton count={2} />
           ) : membersQuery.isError ? (
             <div className="px-4 py-6 text-caption text-destructive">
-              {membersQuery.error?.message || "Could not load workspace members."}
+              {membersQuery.error?.message || "The members couldn’t be loaded."}
             </div>
           ) : members.length === 0 ? (
             <div className="px-4 py-8 text-center text-caption text-muted-foreground-2">
-              No members found for this workspace.
+              Nobody is here yet
             </div>
           ) : (
             members.map((member) => {
@@ -146,7 +134,7 @@ export function WorkspaceSettings(): React.JSX.Element {
               return (
                 <div
                   key={member.userId}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  className="flex min-h-16 items-center justify-between gap-3 px-4 py-3"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <SettingsAvatar person={member} size={32} />
@@ -156,18 +144,11 @@ export function WorkspaceSettings(): React.JSX.Element {
                           {member.name || member.email}
                         </span>
                         {isSelf && (
-                          <Pill tone="outline" size="sm">
-                            You
-                          </Pill>
+                          <span className="shrink-0 text-label text-muted-foreground-2">you</span>
                         )}
                       </div>
-                      <span className="truncate text-micro text-muted-foreground-2">
-                        {[member.email, member.githubLogin && `@${member.githubLogin}`].filter(Boolean).join(" · ")}
-                        {member.joinedAt && (
-                          <span className={member.email || member.githubLogin ? "max-sm:hidden" : undefined}>
-                            {member.email || member.githubLogin ? " · " : ""}Joined {formatDate(member.joinedAt)}
-                          </span>
-                        )}
+                      <span className="truncate text-label text-muted-foreground-2">
+                        {member.email || (member.githubLogin && `@${member.githubLogin}`)}
                       </span>
                     </div>
                   </div>
@@ -198,8 +179,9 @@ export function WorkspaceSettings(): React.JSX.Element {
                       >
                         <SelectTrigger
                           size="sm"
+                          variant="quiet"
                           aria-label={`Role for ${member.name || member.email}`}
-                          className="w-24 capitalize sm:w-28"
+                          className="capitalize"
                         >
                           <SelectValue>{member.role}</SelectValue>
                         </SelectTrigger>
@@ -210,9 +192,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                         </SelectContent>
                       </Select>
                     ) : (
-                      <Pill tone="neutral" className="capitalize">
-                        {member.role}
-                      </Pill>
+                      <span className="px-2 text-label text-muted-foreground-2 capitalize">{member.role}</span>
                     )}
 
                     {canRemove &&
@@ -220,7 +200,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                         <div className="flex items-center gap-1">
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             variant="ghost"
                             disabled={removeMember.isPending}
                             onClick={() => setConfirmRemoveUserId(null)}
@@ -229,7 +209,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                           </Button>
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             variant="destructive"
                             disabled={removeMember.isPending}
                             onClick={() => {
@@ -255,15 +235,16 @@ export function WorkspaceSettings(): React.JSX.Element {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon-xs"
+                          size="icon-sm"
+                          className="-mr-1.5 text-muted-foreground-2"
                           aria-label={
                             isSelf
-                              ? "Leave workspace"
+                              ? "Leave the organization"
                               : `Remove ${member.name || member.email}`
                           }
                           onClick={() => setConfirmRemoveUserId(member.userId)}
                         >
-                          <Trash2 className="size-3.5 text-muted-foreground-2 hover:text-destructive" />
+                          <Trash2 />
                         </Button>
                       ))}
                   </div>
@@ -272,7 +253,6 @@ export function WorkspaceSettings(): React.JSX.Element {
             })
           )}
         </SettingsCard>
-      </SettingsSection>
 
       {/* Invite links (TON-197): admins only, the list holds usable links. */}
       {canAdmin && <WorkspaceInviteLinks workspaceId={workspaceId} />}
@@ -280,45 +260,30 @@ export function WorkspaceSettings(): React.JSX.Element {
       {/* Invitations */}
       <SettingsSection
         title="Invitations"
-        description={
-          inviteEmails
-            ? "Invite teammates by email."
-            : "Invite teammates by email address. This server doesn't send email, so they see the invitation when they sign in with that address. Use an invite link to share it yourself."
-        }
+        description={providers.data && !inviteEmails ? "This server sends no email. They find it when they sign in with the address." : undefined}
       >
         <SettingsCard>
           {canAdmin && (
             <form
               onSubmit={handleSendInvite}
-              className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-end"
+              className="flex min-h-16 flex-wrap items-center gap-2 px-4 py-3"
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <Label htmlFor="ws-invite-email" className="text-micro text-muted-foreground-2">
-                  Email address
-                </Label>
                 <Input
-                  id="ws-invite-email"
-                  className="h-7"
+                  aria-label="Email address"
+                  className="h-7 min-w-48 flex-1"
                   type="email"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   placeholder="teammate@company.com"
                   required
                 />
-              </div>
-
-              <div className="flex items-end gap-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="ws-invite-role" className="text-micro text-muted-foreground-2">
-                    Role
-                  </Label>
                   <Select
                     value={inviteRole}
                     onValueChange={(v) => {
                       if (v === "member" || v === "admin") setInviteRole(v);
                     }}
                   >
-                    <SelectTrigger size="sm" id="ws-invite-role" className="w-28 capitalize">
+                    <SelectTrigger size="sm" variant="quiet" aria-label="Role of the new member" className="capitalize">
                       <SelectValue>{inviteRole}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -326,9 +291,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                       <SelectItem value="admin">Admin</SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
-
-                <Button variant="plate" size="sm"
+                <Button variant="outline" size="sm"
                   type="submit"
                   disabled={createInvitation.isPending || !inviteEmail.trim() || !workspaceId}
                 >
@@ -338,44 +301,28 @@ export function WorkspaceSettings(): React.JSX.Element {
                       <span>Sending…</span>
                     </>
                   ) : (
-                    <>
-                      <Send className="size-3.5" />
-                      <span>{inviteEmails ? "Send invite" : "Invite"}</span>
-                    </>
+                    <span>Invite</span>
                   )}
                 </Button>
-              </div>
             </form>
           )}
 
           {loading || invitationsQuery.isLoading ? (
             <RowsSkeleton count={1} />
           ) : invitations.length === 0 ? (
-            <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
-              No pending invitations.
-            </div>
+            canAdmin ? null : <p className="flex min-h-16 items-center px-4 text-label text-muted-foreground-2">Nobody is invited</p>
           ) : (
             invitations.map((inv) => (
               <div
                 key={inv.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                className="flex min-h-16 items-center justify-between gap-3 px-4 py-3"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <IconTile className="rounded-full text-muted-foreground-1">
-                    <Mail className="size-3.5" />
-                  </IconTile>
+                  <Mail className="size-4 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-label font-medium text-foreground">
-                        {inv.email}
-                      </span>
-                      <Pill tone="outline" className="capitalize">
-                        {inv.role}
-                      </Pill>
-                    </div>
-                    <span className="truncate text-micro text-muted-foreground-2">
-                      {inv.invitedByName ? `Invited by ${inv.invitedByName} · ` : ""}
-                      Expires {formatDate(inv.expiresAt)}
+                    <span className="truncate text-label font-medium text-foreground">{inv.email}</span>
+                    <span className="truncate text-label text-muted-foreground-2">
+                      <span className="capitalize">{inv.role}</span>, until {formatDate(inv.expiresAt)}
                     </span>
                   </div>
                 </div>
@@ -384,7 +331,8 @@ export function WorkspaceSettings(): React.JSX.Element {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="xs"
+                    size="sm"
+                    className="-mr-1.5"
                     disabled={revokeInvitation.isPending}
                     onClick={() => {
                       if (!workspaceId) return;
@@ -398,8 +346,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                       );
                     }}
                   >
-                    <X className="size-3.5" />
-                    <span>Revoke</span>
+                    Revoke
                   </Button>
                 )}
               </div>
@@ -407,17 +354,18 @@ export function WorkspaceSettings(): React.JSX.Element {
           )}
         </SettingsCard>
       </SettingsSection>
-    </div>
+    </SettingsPage>
   );
 }
 
 function RowsSkeleton({ count }: { count: number }): React.JSX.Element {
   return (
-    <div className="divide-y-[0.5px] divide-border-1" aria-hidden="true">
+    <>
       {Array.from({ length: count }, (_, idx) => (
         <div
           key={idx}
-          className="flex items-center justify-between gap-4 px-4 py-3"
+          aria-hidden="true"
+          className="flex min-h-16 items-center justify-between gap-4 px-4 py-3"
         >
           <div className="flex items-center gap-3">
             <Skeleton className="size-8 rounded-full" />
@@ -429,6 +377,6 @@ function RowsSkeleton({ count }: { count: number }): React.JSX.Element {
           <Skeleton className="h-7 w-24 rounded-md" />
         </div>
       ))}
-    </div>
+    </>
   );
 }

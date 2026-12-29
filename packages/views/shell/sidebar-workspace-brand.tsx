@@ -162,12 +162,12 @@ export function SidebarWorkspaceBrand({
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
-              nav.push("/settings/workspace");
+              nav.push("/settings/members");
               onCloseMobile?.();
             }}
           >
             <Users className="size-3.5" />
-            Workspace &amp; Members
+            Members
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

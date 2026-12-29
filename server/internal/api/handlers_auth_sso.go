@@ -508,7 +508,7 @@ func (s *Server) upsertIdentityAndSyncProfile(
 		avatarPtr = &avatarURL
 	}
 	if namePtr != nil || avatarPtr != nil {
-		if updated, err := s.db.UpdateUserProfile(ctx, u.ID, namePtr, avatarPtr); err == nil {
+		if updated, err := s.db.SyncUserProfile(ctx, u.ID, namePtr, avatarPtr); err == nil {
 			u = updated
 		}
 	}

@@ -35,7 +35,8 @@ import {
   shortVersion,
   type HarnessCellState,
 } from "./harnesses/harness-matrix";
-import { SettingsPageHeader, StatusDot } from "./settings-page-header";
+import { SettingsPage } from "./settings-page";
+import { StatusDot } from "./settings-page-header";
 
 /** Devbox column + one fixed column per harness. */
 const GRID = "grid grid-cols-[minmax(11rem,1fr)_repeat(3,8.75rem)] items-center";
@@ -80,35 +81,34 @@ export function HarnessesSettings(): React.JSX.Element {
         ),
       );
       const failed = results.filter((ok) => !ok).length;
-      if (failed === 0) toast.success(`Checked ${targets.length} ${targets.length === 1 ? "devbox" : "devboxes"}`);
-      else toast.error(`${failed} of ${targets.length} devboxes could not be checked`);
+      if (failed === 0) toast.success(`Checked ${targets.length} ${targets.length === 1 ? "device" : "devices"}`);
+      else toast.error(`${failed} of ${targets.length} devices could not be checked`);
     } finally {
       setProbingAll(false);
     }
   };
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-6">
-      <SettingsPageHeader
-        title="Harnesses"
-        description="Coding CLIs on each devbox. Install missing ones in place."
-        actions={
+    <SettingsPage
+      title="Harnesses"
+      className="@container"
+      actions={
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             disabled={probingAll || targets.length === 0}
             onClick={() => void handleProbeAll()}
           >
             <RefreshCw className={cn("size-3.5", probingAll && "animate-spin")} />
-            <span>Probe all</span>
+            <span>Check all</span>
           </Button>
         }
-      />
+    >
 
       {targetsQuery.isError && !targetsQuery.data ? (
         <MatrixMessage
-          title="Couldn't load devboxes"
+          title="Couldn't load devices"
           body={targetsQuery.error?.message ?? "The server did not respond."}
           action={
             <Button type="button" variant="outline" size="xs" onClick={() => void targetsQuery.refetch()}>
@@ -121,8 +121,8 @@ export function HarnessesSettings(): React.JSX.Element {
         <MatrixSkeleton />
       ) : targets.length === 0 ? (
         <MatrixMessage
-          title="No devices or devboxes yet"
-          body="Cloud sandboxes come with the harnesses installed. This page installs them on computers and devboxes you connect."
+          title="No devices yet"
+          body="Sandboxes come with every harness."
           action={
             <AppLink to="/devices" className={buttonVariants({ variant: "outline", size: "xs" })}>
               Open Devices
@@ -131,44 +131,9 @@ export function HarnessesSettings(): React.JSX.Element {
           }
         />
       ) : (
-        <>
-          <HarnessSummary targets={targets} />
-          <HarnessMatrix targets={targets} jobs={jobs} />
-        </>
+        <HarnessMatrix targets={targets} jobs={jobs} />
       )}
-    </div>
-  );
-}
-
-function HarnessSummary({ targets }: { targets: readonly ExecutionTarget[] }): React.JSX.Element {
-  return (
-    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card @lg:grid-cols-3 @lg:divide-x-[0.5px] @lg:divide-y-0">
-      {HARNESS_ORDER.map((harness) => {
-        const installed = countInstalled(targets, harness);
-        return (
-          <div
-            key={harness}
-            className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5 @lg:flex-col @lg:items-start @lg:justify-start @lg:gap-1 @lg:py-3"
-          >
-            <div className="flex items-center gap-2">
-              <HarnessLogo harness={harness} size={14} />
-              <span className="truncate text-label font-medium text-foreground">
-                {HARNESS_META[harness].label}
-              </span>
-            </div>
-            <span className="shrink-0 text-caption text-muted-foreground-2 tabular-nums">
-              {installed === 0
-                ? "Not installed anywhere"
-                : targets.length === 1
-                  ? "Installed"
-                  : installed === targets.length
-                    ? `On all ${targets.length} devboxes`
-                    : `On ${installed} of ${targets.length} devboxes`}
-            </span>
-          </div>
-        );
-      })}
-    </div>
+    </SettingsPage>
   );
 }
 
@@ -195,7 +160,7 @@ function HarnessMatrix({
       <div className="hidden overflow-x-auto @xl:block">
         <div className="min-w-[560px]">
           <div className={cn(GRID, "h-9 border-b-[0.5px] border-border-1 text-micro font-medium text-muted-foreground-2")}>
-            <span className="px-4">Devbox</span>
+            <span className="px-4">Device</span>
             {HARNESS_ORDER.map((harness) => (
               <span key={harness} className="flex items-center gap-1.5 px-3">
                 <HarnessLogo harness={harness} size={12} />

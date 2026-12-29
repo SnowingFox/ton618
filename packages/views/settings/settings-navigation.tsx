@@ -1,52 +1,39 @@
 import * as React from "react";
-import {
-  Activity, ArrowDownCircle, BarChart3, Blocks, ChevronRight, CircleUser, Cpu,
-  CreditCard, GitBranch, KeyRound, Keyboard, Palette, Plug, Search, Server,
-  SlidersHorizontal, Sparkles, Users, X,
-} from "lucide-react";
+import { ArrowLeft, Search, X } from "lucide-react";
 import { usePlatform, useUpdaterStore } from "@ton618/core";
-import { Button, Input, Kbd, cn } from "@ton618/ui";
+import { Button, Input, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
+import { SidebarScrollArea } from "../shell/sidebar-scroll-area";
 import { useShownIntegrations } from "./integrations/settings-integrations";
-import { settingsNavigation, type SettingsScope } from "./settings-registry";
+import { SettingsAccountRow } from "./settings-account-row";
+import { settingsPageIcon } from "./settings-page-icons";
+import { activeSettingsPage, settingsNavigation } from "./settings-registry";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 
-const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  general: SlidersHorizontal,
-  account: CircleUser,
-  workspace: Users,
-  integrations: Blocks,
-  "account-integrations": Blocks,
-  appearance: Palette,
-  shortcuts: Keyboard,
-  models: Sparkles,
-  harnesses: Cpu,
-  mcp: Plug,
-  machines: Server,
-  git: GitBranch,
-  "api-keys": KeyRound,
-  usage: BarChart3,
-  billing: CreditCard,
-  diagnostics: Activity,
-  updates: ArrowDownCircle,
-};
-
+/**
+ * The list of Settings (TON-622). From `md` up it stands where the app's sidebar is, with the same
+ * width; on a phone it is a page of its own (`touch`), with taller rows.
+ */
 export function SettingsNavigation({
-  scope, activePath, compact,
+  backTo = "/new", touch = false, className,
 }: {
-  scope: SettingsScope;
-  activePath?: string;
-  compact: boolean;
+  /** Where the arrow leads. */
+  backTo?: string;
+  touch?: boolean;
+  className?: string;
 }): React.JSX.Element {
   const nav = useNavigation();
-  const { answerAds } = usePlatform();
+  const platform = usePlatform();
+  const { answerAds } = platform;
   const updateState = useUpdaterStore((s) => s.status.state);
   const hasPendingUpdate = updateState === "downloaded" || updateState === "available";
+  const integrations = useShownIntegrations();
   const [search, setSearch] = React.useState("");
   const clearSearch = () => setSearch("");
   const searchRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
-    if (compact) return;
+    if (touch) return;
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.defaultPrevented || event.isComposing ||
           event.ctrlKey || event.metaKey || event.altKey) return;
@@ -59,29 +46,43 @@ export function SettingsNavigation({
     };
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
-  }, [compact]);
+  }, [touch]);
 
-  const { groups, rows, destination } = settingsNavigation(
-    scope,
-    search,
-    Boolean(answerAds?.live || answerAds?.sample),
-    useShownIntegrations(),
+  const { groups, rows, destination } = settingsNavigation(search, {
+    ads: Boolean(answerAds?.live || answerAds?.sample),
+    admin: settingsRole(useSettingsWorkspace()).canAdmin,
+    integrations,
+  });
+  const activePath = touch ? undefined : activeSettingsPage(nav.pathname, integrations)?.path;
+  const rowClass = cn(
+    "flex shrink-0 items-center gap-2 rounded-[6px] px-2 font-medium outline-none transition-colors duration-100 select-none focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset motion-reduce:transition-none",
+    touch ? "h-11 text-body active:bg-row-active" : "h-7 text-label",
   );
+  const idle = "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground";
 
   return (
     <nav
       aria-label="Settings"
-      className={cn(
-        "flex min-h-0 flex-col gap-3 pt-4 select-none",
-        compact ? "flex-1 px-4" : "w-[240px] shrink-0 border-r-[0.5px] border-border-1 px-3",
-      )}
+      data-slot="settings-navigation"
+      className={cn("flex min-h-0 flex-col text-sidebar-foreground", touch ? "flex-1" : "h-full bg-chrome", className)}
     >
-      <div className="relative flex shrink-0 items-center">
-        <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
+      <div
+        className={cn(
+          "desktop-drag-region flex h-11 shrink-0 items-center px-2",
+          platform.isDesktop && platform.os === "macos" && "pl-[74px]",
+        )}
+      >
+        <AppLink to={backTo} aria-label="Leave Settings" className={cn(rowClass, idle, "desktop-no-drag min-w-0 flex-1")}>
+          <ArrowLeft className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="truncate">Settings</span>
+        </AppLink>
+      </div>
+      <div className="relative flex shrink-0 items-center px-2 pb-1">
+        <Search className="pointer-events-none absolute left-4 size-3.5 text-muted-foreground-2" strokeWidth={1.75} />
         <Input
           ref={searchRef}
           type="search"
-          aria-keyshortcuts={compact ? undefined : "/"}
+          aria-keyshortcuts={touch ? undefined : "/"}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
@@ -92,106 +93,62 @@ export function SettingsNavigation({
               clearSearch();
             }
           }}
-          aria-label="Search all settings"
-          placeholder="Search all settings"
+          aria-label="Search settings"
+          placeholder="Search settings"
           className={cn(
-            "peer h-8 rounded-[7px] border-border-1 bg-card px-8 text-[12.5px] [&::-webkit-search-cancel-button]:hidden",
-            compact && "h-10 rounded-lg text-[16px]",
+            "bg-card px-7.5 [&::-webkit-search-cancel-button]:hidden",
+            touch ? "h-10 text-[16px]" : "h-7",
           )}
         />
-        {!compact && !search && (
-          <Kbd aria-hidden="true" className="absolute right-2 h-[18px] min-w-[17px] border-[0.5px] bg-secondary/50 font-normal text-muted-foreground-2 peer-focus:hidden">
-            /
-          </Kbd>
-        )}
         {search && (
-          <Button
-            size="icon-xs" variant="ghost" aria-label="Clear search"
-            className="absolute right-1 text-muted-foreground-2"
-            onClick={clearSearch}
-          >
+          <Button size="icon-xs" variant="ghost" aria-label="Clear search" className="absolute right-3 text-muted-foreground-2" onClick={clearSearch}>
             <X className="size-3.5" />
           </Button>
         )}
       </div>
-      <div
-        key={search.trim() ? "results" : scope}
-        className="scroll-fade-y -mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-      >
-        {!groups.length && (
-          <div className="py-6 text-center text-caption text-muted-foreground-2">
-            No matching settings
-          </div>
-        )}
-        {groups.map((group, index) => (
-          <div key={group.label} className="flex flex-col gap-1">
-            {(index > 0 || search.trim()) && (
-              <div className="px-2.5 text-[11px] font-medium text-muted-foreground-2">
-                {group.label}
-              </div>
-            )}
-            <div className={cn(
-              "flex flex-col",
-              compact
-                ? "divide-y divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
-                : "gap-0.5",
-            )}>
-              {group.pages.map((page) => {
-                const Icon = PAGE_ICONS[page.slug] ?? SlidersHorizontal;
-                const active = activePath === page.path;
-                return (
-                  <AppLink
-                    key={page.slug}
-                    to={page.path}
-                    onClick={clearSearch}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "flex min-w-0 items-center gap-2.5 transition-colors",
-                      compact
-                        ? "min-h-12 px-3 text-label text-foreground active:bg-secondary"
-                        : "h-[30px] rounded-[6px] px-2.5 text-[13px] font-normal",
-                      !compact && (active
-                        ? "bg-secondary font-medium text-foreground"
-                        : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground"),
-                    )}
-                  >
-                    <Icon className={cn("shrink-0", compact ? "size-4 text-muted-foreground-1" : "size-3.5")} />
-                    <span className="min-w-0 flex-1 truncate">{page.title}</span>
-                    {page.slug === "updates" && hasPendingUpdate && (
-                      <span aria-label="Update available" className="size-1.5 shrink-0 rounded-full bg-success" />
-                    )}
-                    {compact && <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />}
-                  </AppLink>
-                );
-              })}
-            </div>
+      <SidebarScrollArea contentClassName="flex flex-col gap-4 px-2 pt-1 pb-3">
+        {!groups.length && <div className="px-2 py-1.5 text-label text-muted-foreground-2">No matching settings</div>}
+        {groups.map((group) => (
+          <div key={group.id} className="flex flex-col gap-px">
+            {group.label && <GroupLabel>{group.label}</GroupLabel>}
+            {group.pages.map((page) => {
+              const Icon = settingsPageIcon(page.slug);
+              const active = activePath === page.path;
+              return (
+                <AppLink
+                  key={page.slug}
+                  to={page.path}
+                  onClick={clearSearch}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(rowClass, active ? "bg-row-active text-foreground" : idle)}
+                >
+                  <Icon className={cn("shrink-0", touch ? "size-4" : "size-3.5")} strokeWidth={1.75} />
+                  <span className="min-w-0 flex-1 truncate">{page.title}</span>
+                  {page.slug === "updates" && hasPendingUpdate && (
+                    <span aria-label="Update available" className="size-1.5 shrink-0 rounded-full bg-success" />
+                  )}
+                </AppLink>
+              );
+            })}
           </div>
         ))}
-
         {rows.length > 0 && (
-          <div className="flex flex-col gap-0.5 border-t border-border-1 pt-3">
-            <div className="px-2.5 text-[11px] font-medium text-muted-foreground-2">
-              Matching options
-            </div>
+          <div className="flex flex-col gap-px">
+            <GroupLabel>On the pages</GroupLabel>
             {rows.map((hit) => (
-              <AppLink
-                key={`${hit.page.slug}-${hit.title}`}
-                to={hit.path}
-                onClick={clearSearch}
-                className={cn(
-                  "flex flex-col rounded-md px-2 py-1.5 transition-colors hover:bg-secondary",
-                  compact && "min-h-12 justify-center active:bg-secondary",
-                )}
-              >
-                <span className="truncate text-caption font-medium">{hit.title}</span>
-                <span className="truncate text-micro text-muted-foreground-2">
-                  {hit.scope === "account" ? "Account" : "Workspace"} · {hit.page.title}
-                </span>
+              <AppLink key={`${hit.page.slug}-${hit.title}`} to={hit.path} onClick={clearSearch} className={cn(rowClass, idle)}>
+                <span className="min-w-0 truncate">{hit.title}</span>
+                <span className="ml-auto shrink-0 text-caption font-normal text-muted-foreground-2">{hit.page.heading ?? hit.page.title}</span>
               </AppLink>
             ))}
           </div>
         )}
-      </div>
+      </SidebarScrollArea>
+      <SettingsAccountRow touch={touch} />
     </nav>
   );
+}
+
+function GroupLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return <div className="flex h-7 items-center px-2 text-caption font-medium text-muted-foreground-2 select-none">{children}</div>;
 }
