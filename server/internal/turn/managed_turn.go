@@ -447,9 +447,10 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		} else {
 			answers = db.ChatAnswersFor(l.thread, l.turnRecord.ID, db.ChatAnswerNotStarted, "", launchErr.Error(), l.turnRecord.Source)
 		}
+		money := c.moneyStopOf(ctx, l.m, l.thread, code)
 		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
-			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), ErrorKind: string(turnerror.OfCode(code)), CompletedAt: completedAt,
+			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), ErrorKind: string(turnerror.OfCode(code)), ResetsAt: money.resetsAt, RaisedBy: money.raisedBy, CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}

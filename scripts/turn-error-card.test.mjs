@@ -27,14 +27,14 @@ const thread = (id, n, patch = {}) => ({
 const LIMIT = { code: "user_gateway_error", message: "Your gateway (Example): API Error: Request rejected (429) · quota usage limit has been reached", errorKind: "usage_limit" };
 
 /** The thread's last turn failed with `error`; `block: false` is a turn without an error block. */
-function detail(t, error, { block = true } = {}) {
-  const turn = { id: `turn-${t.id}`, threadId: t.id, userMessage: "Upgrade the SDK", senderUserId: "u-me", harness: t.harness, modelKey: MODELS[0].key, routeId: "r", status: "failed", errorCode: error.code, errorMessage: error.message, startedAt: at, completedAt: at };
+function detail(t, error, { block = true, turnPatch } = {}) {
+  const turn = { id: `turn-${t.id}`, threadId: t.id, userMessage: "Upgrade the SDK", senderUserId: "u-me", harness: t.harness, modelKey: MODELS[0].key, routeId: "r", status: "failed", errorCode: error.code, errorMessage: error.message, startedAt: at, completedAt: at, ...turnPatch };
   return { thread: t, latestSeq: 5, totalTurns: 1, liveActive: false, turns: [turn], blocks: block ? [{ id: `e-${t.id}`, turnId: turn.id, seq: 3, kind: "error", createdAt: at, updatedAt: at, ...error }] : [] };
 }
 
-async function run({ error = LIMIT, patch, block, path = "/threads/th-a", width = 1440, others = [] }, body) {
+async function run({ error = LIMIT, patch, block, turnPatch, role = "owner", path = "/threads/th-a", width = 1440, others = [] }, body) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
-  const all = { "th-a": detail(thread("th-a", 1, patch), error, { block }), cap: detail(thread("cap", 4, { isCaptain: true }), error), ...Object.fromEntries(others.map((d) => [d.thread.id, d])) };
+  const all = { "th-a": detail(thread("th-a", 1, patch), error, { block, turnPatch }), cap: detail(thread("cap", 4, { isCaptain: true }), error), ...Object.fromEntries(others.map((d) => [d.thread.id, d])) };
   const posts = [];
   const errors = [];
   await context.routeWebSocket(/.*/, () => {});
@@ -46,9 +46,11 @@ async function run({ error = LIMIT, patch, block, path = "/threads/th-a", width 
     if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: '<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>' });
     if (request.method() !== "GET") {
       posts.push([p, request.postDataJSON()]);
-      return route.fulfill({ json: {} });
+      // A send is answered with the new turn, as the server does.
+      const sent = /^\/api\/threads\/([^/]+)\/turns$/.exec(p);
+      return route.fulfill({ json: sent ? { id: "turn-new", threadId: sent[1], userMessage: request.postDataJSON().message, harness: "claude-code", modelKey: MODELS[0].key, routeId: "r", status: "running", startedAt: new Date().toISOString() } : {} });
     }
-    if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role: "owner", name: "Me" } });
+    if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me" } });
     if (p === "/api/models") return route.fulfill({ json: MODELS });
     if (p === "/api/threads") return route.fulfill({ json: Object.values(all).map((d) => d.thread) });
     const id = /^\/api\/threads\/([^/]+)$/.exec(p)?.[1];
@@ -148,6 +150,37 @@ describe.skipIf(!hasChromium())("the card of a failed turn (TON-618)", () => {
     expect(turnsSent(posts).map(([p]) => p)).toEqual(["/api/threads/th-a/turns/turn-th-a/retry"]);
     expect(await buttons()).toEqual(["Retry", "Use a different model"]); // the page's card knows nothing of it
   }), 20_000);
+
+  describe("credits and spending caps", () => {
+    const people = { raisedBy: [{ userId: "a", name: "Ada" }, { userId: "b", name: "Bo" }], resetsAt: "2096-01-01T00:00:00Z" };
+    const cap = { code: "member_cap", message: "A personal spending cap is reached. New work of this person waits until Jan 1, or until an owner or admin raises it", errorKind: "unknown", ...people };
+
+    test("an admin can raise the cap from the card; the others read whom to ask", async () => {
+      await run({ error: cap }, async ({ page, card, buttons }) => {
+        expect(await card.innerText()).toContain("Ada or Bo can raise it. It starts again on Jan 1.");
+        expect(await card.innerText()).not.toContain("$");
+        expect(await buttons()).toEqual(["Raise the cap", "Use a different model", "Retry"]);
+        await card.getByRole("button", { name: "Raise the cap" }).click();
+        await page.waitForURL("**/settings/billing");
+      });
+      await run({ error: cap, role: "member" }, async ({ card, buttons }) => {
+        expect(await card.innerText()).toContain("Ada or Bo can raise it.");
+        expect(await buttons()).toEqual(["Use a different model", "Retry"]);
+      });
+    }, 30_000);
+
+    test("a stopped sandbox goes on with a message, and drops nothing", () => run({
+      role: "member", turnPatch: { sandboxRequestId: "req_1" },
+      error: { code: "organization_cap", message: "The spending cap of this workspace is reached, so the agent stopped. The files are kept. Send a message to continue once it is raised, or on Jan 1. Ada or Bo can raise it.", ...people },
+    }, async ({ page, card, posts, buttons }) => {
+      expect(await card.innerText()).toMatch(/The workspace's spending cap is reached\s+Ada or Bo can raise it\. It starts again on Jan 1\. The files are kept\./);
+      expect(await buttons()).toEqual(["Continue"]);
+      await card.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
+      expect(turnsSent(posts)).toHaveLength(1);
+      expect(turnsSent(posts)[0]).toMatchObject(["/api/threads/th-a/turns", { message: "Continue where you stopped." }]);
+    }), 20_000);
+  });
 
   test("in a captain chat and on a phone the card has the same look, keeps its text and fits", async () => {
     const error = { code: "user_gateway_error", message: `Your gateway (Example): API Error: 403 ${"model-not-allowed".repeat(12)}`, errorKind: "model_access" };

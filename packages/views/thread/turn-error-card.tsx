@@ -1,9 +1,12 @@
 import * as React from "react";
-import { useCompactThread, type ErrorBlock, type Thread, type TurnRecord } from "@ton618/core";
+import { useAuthMe, useCompactThread, type ErrorBlock, type Thread, type TurnRecord } from "@ton618/core";
 import { ErrorCard, ErrorCardAction, cn, toast } from "@ton618/ui";
+import { canManageBilling } from "../billing/billing-plans-model";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openModelPicker } from "../model-picker/model-picker";
 import { useOptionalNavigation } from "../navigation";
+import { ButtonSendContext } from "./button-send";
+import { CONTINUE_MESSAGE } from "./cloud-turn-notice";
 import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { formatModelDisplayName } from "./thread-metrics";
@@ -11,7 +14,7 @@ import { useThreadReadOnly } from "./thread-read-only";
 import { useThreadModel } from "./thread-run-settings";
 import { turnErrorCopy, type TurnErrorCopy, type TurnErrorFix } from "./turn-error-model";
 
-export type TurnErrorFactsOfBlock = Pick<ErrorBlock, "code" | "message" | "errorKind" | "resetsAt">;
+export type TurnErrorFactsOfBlock = Pick<ErrorBlock, "code" | "message" | "errorKind" | "resetsAt" | "raisedBy">;
 
 export interface TurnErrorCardProps {
   turn: TurnRecord;
@@ -29,8 +32,8 @@ export function TurnErrorCard(props: TurnErrorCardProps): React.JSX.Element {
   return props.current && !readOnly ? <CurrentErrorCard {...props} /> : <Card {...props} copy={copyOf(props)} />;
 }
 
-function copyOf({ turn, error }: TurnErrorCardProps, more: { canCompact?: boolean; now?: number } = {}): TurnErrorCopy {
-  return turnErrorCopy({ code: error.code, message: error.message, kind: error.errorKind, resetsAt: error.resetsAt, modelKey: turn.modelKey, ...more });
+function copyOf({ turn, error }: TurnErrorCardProps, more: { canCompact?: boolean; canManage?: boolean; now?: number } = {}): TurnErrorCopy {
+  return turnErrorCopy({ code: error.code, message: error.message, kind: error.errorKind, resetsAt: error.resetsAt, raisedBy: error.raisedBy, requestId: turn.sandboxRequestId ?? turn.sandboxStatus?.requestId, modelKey: turn.modelKey, ...more });
 }
 
 function Card({ turn, error, current, copy, actions }: TurnErrorCardProps & { copy: TurnErrorCopy; actions?: React.ReactNode }): React.JSX.Element {
@@ -59,10 +62,12 @@ function CurrentErrorCard(props: TurnErrorCardProps): React.JSX.Element {
   const model = useThreadModel();
   const compact = useCompactThread();
   const [funding, setFunding] = React.useState(false);
+  const send = React.useContext(ButtonSendContext);
+  const me = useAuthMe().data;
   const now = useNowAfter(error.resetsAt);
   // `/compact` is a command of Claude Code. Another agent would read it as a message.
   const canCompact = model.harness === "claude-code" && turn.harness === "claude-code" && !model.sideThread;
-  const copy = copyOf(props, { canCompact, now });
+  const copy = copyOf(props, { canCompact, canManage: Boolean(me) && canManageBilling(me), now });
   const other = Boolean(model.modelKey) && (model.modelKey !== turn.modelKey || (Boolean(turn.routeId) && model.routeId !== turn.routeId) || model.harness !== turn.harness);
 
   const run = (fix: TurnErrorFix): (() => void) | undefined => {
@@ -75,10 +80,13 @@ function CurrentErrorCard(props: TurnErrorCardProps): React.JSX.Element {
     const onClick = run(fix);
     return onClick ? [{ label: fix.label, onClick, disabled: Boolean(fix.compact) && compact.isPending }] : [];
   });
-  const again = onRetry && (other || copy.retry !== "otherModel")
+  const goOn = copy.retry === "continue";
+  const again = goOn
+    ? send ? [{ label: "Continue", onClick: () => send(CONTINUE_MESSAGE, { planMode: turn.planMode }) }] : []
+    : onRetry && (other || copy.retry !== "otherModel")
     ? [{ label: retrying ? "Retrying" : other && model.modelKey !== turn.modelKey ? `Retry with ${formatModelDisplayName(model.modelKey)}` : "Retry", onClick: onRetry, disabled: retrying, title: "Send this message again" }]
     : [];
-  const actions = (other || copy.retry === "main" ? [...again, ...fixes] : [...fixes, ...again]).slice(0, 3);
+  const actions = ((other && !goOn) || copy.retry === "main" ? [...again, ...fixes] : [...fixes, ...again]).slice(0, 3);
   const credits = copy.fixes.find((fix) => fix.addCredits)?.addCredits;
   return (
     <>

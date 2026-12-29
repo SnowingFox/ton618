@@ -294,6 +294,7 @@ export interface TurnFailedEvent {
   message: string;
   errorKind?: TurnErrorKind;
   resetsAt?: string;
+  raisedBy?: { userId: string; name: string }[];
   completedAt?: string;
 }
 

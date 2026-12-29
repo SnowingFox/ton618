@@ -429,6 +429,7 @@ export function reduceTurnLifecycleEvent(
         message: event.message,
         errorKind: event.errorKind,
         resetsAt: event.resetsAt,
+        raisedBy: event.raisedBy,
         createdAt: ts,
         updatedAt: ts,
       };

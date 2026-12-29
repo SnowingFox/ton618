@@ -122,18 +122,6 @@ describe("cloud codes", () => {
     expect(p.tone).toBe("neutral");
     expect(p.details.map((d) => d.label)).toEqual(["Code"]);
   });
-  test("a spending cap says who can raise it, and never asks for credits (TON-626)", () => {
-    const message = "A personal spending cap is reached, so the agent stopped. The files are kept. Send a message to continue once it is raised. Ada can raise it.";
-    for (const code of ["member_cap", "organization_cap"]) {
-      const p = cloudProblem({ code, message });
-      expect([isCloudProblem(code, true), p.text, p.tone, p.fix]).toEqual([true, message, "neutral", "continue"]);
-      expect(cloudProblem({ code }).text).toContain("spending cap is reached");
-      const t = turn({ errorCode: code, errorMessage: message, sandboxRequestId: "req_1" });
-      const out = plain(html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />));
-      expect(out).toContain("Ada can raise it.");
-      expect(out).not.toContain("Add credits");
-    }
-  });
   test("the longest run: how long it was is the line, the rest its tooltip", () => {
     const p = (message: string) => cloudProblem({ code: "run_limit_reached", message });
     const free = p("On free Cloud time a sandbox runs for at most 1 hour without a pause, so the agent stopped. The files are kept. Send a message to continue.");
@@ -142,8 +130,8 @@ describe("cloud codes", () => {
     expect(p("Something else").text).toBe("Paused after the longest run");
   });
   test("a code that machines share is Cloud's only in a cloud turn", () => {
-    expect([isCloudProblem("out_of_credits", false), isCloudProblem("out_of_credits", true), isCloudProblem("cloud_full", false)]).toEqual([false, true, true]);
-    for (const code of ["user_gateway_error", "device_offline", "toString", undefined]) expect(isCloudProblem(code, true)).toBe(false);
+    expect([isCloudProblem("limit_reached", false), isCloudProblem("limit_reached", true), isCloudProblem("cloud_full", false)]).toEqual([false, true, true]);
+    for (const code of ["user_gateway_error", "device_offline", "out_of_credits", "member_cap", "toString", undefined]) expect(isCloudProblem(code, true)).toBe(false);
   });
 });
 
@@ -217,12 +205,12 @@ describe("what is not Cloud stays as it was", () => {
     expect(out).not.toContain('data-slot="turn-retry"');
     expect(out).not.toContain('data-slot="notice"');
   });
-  test("a managed machine without credits keeps its card, also where the caller says cloud", () => {
+  test("credits and caps have a card, in Cloud and on a managed machine (TON-618)", () => {
     const t = turn({ errorCode: "out_of_credits", errorMessage: "Out of credits" });
     const out = html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />);
     expect(out).toContain('data-slot="turn-error-card"');
     expect(out).not.toContain('data-slot="notice"');
-    expect(html(<TurnView threadId="th" isCloud turn={{ ...t, sandboxRequestId: "req_1" }} blocks={[errorBlock(t)]} />)).toContain('data-slot="notice"');
+    expect(html(<TurnView threadId="th" isCloud turn={{ ...t, sandboxRequestId: "req_1" }} blocks={[errorBlock(t)]} />)).toContain('data-slot="turn-error-card"');
   });
   test("a checkout that failed on a device keeps its line", () => {
     const t = turn({ errorCode: "checkout_failed", errorMessage: "Couldn't clone acme/web: permission denied" });

@@ -135,6 +135,8 @@ func mac(payload string, key []byte) []byte {
 // run-time error UX keys off these only.
 const (
 	CodeOutOfCredits        = "out_of_credits"          // 402: the workspace's credits can't cover the call
+	CodeMemberCap           = "member_cap"              // 402: the caller's own spending cap of the month is reached
+	CodeOrganizationCap     = "organization_cap"        // 402: the workspace's
 	CodeFreeModelsUsedUp    = "free_models_used_up"     // 402: the calls of this month cost what the service allows
 	CodeFreeModelsTooLittle = "free_models_too_little"  // 402: the call costs more than what is left; a cheaper one may run
 	CodeRateLimited         = "rate_limited"            // 429: the caller's own rate limit

@@ -2,6 +2,7 @@ import { formatWaitingUntil, type TurnErrorKind } from "@ton618/core";
 import type { ErrorCardTone, NoticeDetail } from "@ton618/ui";
 import { machineFailureCopy } from "../machines/machine-model";
 import { routeErrorCopy } from "./route-error-copy";
+import { isMoneyStop, moneyStopCopy, type MoneyStopFacts } from "./money-stop-copy";
 import { formatModelDisplayName } from "./thread-metrics";
 
 /** A server update (restart, crash, drain cap) ended the turn, not the user (TON-145). */
@@ -281,11 +282,14 @@ export interface TurnErrorCopy {
   details: NoticeDetail[];
   /** In order: the main one first. */
   fixes: TurnErrorFix[];
-  /** Whether Retry comes before the fixes, after them, or only once another model is picked. */
-  retry: "main" | "quiet" | "otherModel";
+  /**
+   * Whether Retry comes before the fixes, after them, or only once another model is picked. `continue`: a message goes on
+   * with the turn instead, because Retry would drop what the agent did.
+   */
+  retry: "main" | "quiet" | "otherModel" | "continue";
 }
 
-export interface TurnErrorFacts {
+export interface TurnErrorFacts extends Pick<MoneyStopFacts, "raisedBy" | "requestId" | "canManage"> {
   code?: string;
   message?: string;
   /** From the server. Missing on a turn whose error block an older server sent, or that has none. */
@@ -308,6 +312,7 @@ export function turnErrorCopy(facts: TurnErrorFacts): TurnErrorCopy {
   const message = facts.message?.trim() ?? "";
   const model: NoticeDetail[] = modelKey?.trim() ? [{ label: "Model", value: formatModelDisplayName(modelKey) }] : [];
 
+  if (code && isMoneyStop(code)) return moneyStopCopy({ ...facts, code, message });
   const route = routeErrorCopy(code, message);
   if (route) {
     const { retry, ...fix } = route.action;
@@ -322,13 +327,12 @@ export function turnErrorCopy(facts: TurnErrorFacts): TurnErrorCopy {
   }
   const machine = machineFailureCopy(code);
   if (machine) {
-    const credits = code === "out_of_credits" ? "machine" : code === "model_out_of_credits" ? "llm" : undefined;
     return {
-      tone: credits ? "neutral" : "error",
+      tone: "error",
       title: machine.title,
       text: machine.body,
       details: message && message !== machine.title ? [{ label: "Message", value: message }] : [],
-      fixes: [credits ? { label: "Add credits", addCredits: credits } : { label: machine.link.label, href: machine.link.to }],
+      fixes: [{ label: machine.link.label, href: machine.link.to }],
       retry: "quiet",
     };
   }

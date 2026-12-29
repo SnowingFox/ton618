@@ -5,6 +5,7 @@ import { cloudProblem, isCloudProblem } from "./cloud-problem";
 import { CloudTurnNotice } from "./cloud-turn-notice";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import type { TurnSegment } from "./transcript-segments";
+import { isMoneyStop } from "./money-stop-copy";
 import { CheckoutFailedLine, TurnErrorCard, type TurnErrorFactsOfBlock } from "./turn-error-card";
 
 export interface TurnNotices {
@@ -17,8 +18,8 @@ export interface TurnNotices {
 }
 
 /**
- * What a failed turn says: a quiet line for Cloud (TON-425) and blocked permissions (TON-535), the setup's line for a
- * repository that couldn't be checked out, and a card for everything else (TON-618). One event is one of them, and only the
+ * What a failed turn says: a quiet line for Cloud (TON-425), except where credits or a cap stopped it, one for blocked
+ * permissions (TON-535), the setup's line for a repository that couldn't be checked out, and a card for everything else (TON-618). One event is one of them, and only the
  * last carries actions.
  */
 export function turnNotices({ turn, setupView, setupThread, setupFailedLive, segments, onRetry, canContinue, retrying, targetId, cwd }: {
@@ -45,7 +46,7 @@ export function turnNotices({ turn, setupView, setupThread, setupFailedLive, seg
     const { code, message } = error;
     const retry = final ? onRetry : undefined;
     // The setup line of a live turn has said it already.
-    if (setupFailedLive && (code === "checkout_failed" || isCloudProblem(code, cloudTurn))) return null;
+    if (setupFailedLive && (code === "checkout_failed" || isCloudProblem(code, cloudTurn) || (cloudTurn && isMoneyStop(code)))) return null;
     if (code === "checkout_failed") {
       return <CheckoutFailedLine message={message} setupView={setupView} setupThread={setupThread} />;
     }

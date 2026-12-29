@@ -20,6 +20,7 @@ export function pauseHint(pause: WorkPause): string {
   return `It goes on by itself after ${change}${day ? `, or on ${day}` : ""}.${who}`;
 }
 
-function listed(names: readonly string[]): string {
+/** "Ada", "Ada or Bo", "Ada, Bo or Cy" */
+export function listed(names: readonly string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 }

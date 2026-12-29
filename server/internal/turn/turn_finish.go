@@ -274,6 +274,7 @@ func (c *Coordinator) finishTurn(
 		if !ours {
 			classified = c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage, outcome.Failure)
 		}
+		money := c.moneyStopOf(ctx, m, thread, classified.Code)
 		end(protocol.TurnStatusFailed, classified.Code, classified.Message, protocol.ThreadStatusError)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
@@ -281,7 +282,8 @@ func (c *Coordinator) finishTurn(
 			Code:        classified.Code,
 			Message:     classified.Message,
 			ErrorKind:   string(classified.Kind),
-			ResetsAt:    classified.ResetsAt,
+			ResetsAt:    firstNonEmptyStr(money.resetsAt, classified.ResetsAt),
+			RaisedBy:    money.raisedBy,
 			CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)

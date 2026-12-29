@@ -306,6 +306,8 @@ export interface ErrorBlock extends ChatBlockBase {
   errorKind?: TurnErrorKind;
   /** When the limit that stopped it ends (RFC 3339), if the provider said so. */
   resetsAt?: string;
+  /** Who can add the credits or raise the cap that stopped it. */
+  raisedBy?: { userId: string; name: string }[];
 }
 
 export type ChatBlock =

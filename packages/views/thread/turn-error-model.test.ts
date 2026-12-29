@@ -244,7 +244,6 @@ describe("turnErrorCopy (TON-618)", () => {
       .toEqual([{ label: "Reconnect", href: "/settings/models?connect=claude" }]);
     expect(turnErrorCopy({ code: "upstream_auth_failed", message: "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 nope" }))
       .toMatchObject({ title: "OpenRouter rejected the API key", fixes: [{ label: "Update key" }], details: [{ label: "Message", value: "API Error: 401 nope" }] });
-    expect(turnErrorCopy({ code: "model_out_of_credits" }).fixes).toEqual([{ label: "Add credits", addCredits: "llm" }]);
     expect(turnErrorCopy({ code: "machine_unavailable" }).fixes).toEqual([{ label: "Open devices", href: "/devices" }]);
     expect(turnErrorCopy({ code: "device_offline" })).toMatchObject({ tone: "neutral", retry: "main", fixes: [] });
   });
