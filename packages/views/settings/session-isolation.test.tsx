@@ -144,7 +144,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
     const queryClient = createDefaultQueryClient();
     seedUserAState(queryClient);
 
-    let pathname = "/settings/account";
+    let pathname = "/settings/profile";
     let triggerSignOut: (() => Promise<void>) | null = null;
     let tabsAfter: Record<string, unknown> = {};
 
@@ -171,7 +171,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
         queryClient={queryClient}
         autoConnectWorkspaceEvents={false}
       >
-        <MemoryRouter initialEntries={["/settings/account"]}>
+        <MemoryRouter initialEntries={["/settings/profile"]}>
           <Harness />
         </MemoryRouter>
       </CoreProvider>,

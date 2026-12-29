@@ -1,8 +1,10 @@
 import * as React from "react";
 import { useIntegrations, type IntegrationSummary } from "@ton618/core";
 import { SettingsCard, Skeleton } from "@ton618/ui";
+import { SettingsLinkRow } from "../settings-link-row";
 import { SettingsPage } from "../settings-page";
 import type { SettingsScope } from "../settings-registry";
+import { settingsRole, useSettingsWorkspace } from "../settings-workspace";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
 import { integrationPath, integrationsOf, useShownIntegrations } from "./settings-integrations";
 
@@ -75,6 +77,9 @@ export function IntegrationsPage(): React.JSX.Element {
   return (
     <SettingsPage title="Integrations">
       <IntegrationList scope="workspace" />
+      {settingsRole(useSettingsWorkspace()).canAdmin && (
+        <SettingsCard><SettingsLinkRow to="/settings/integrations/permissions" title="Permissions" description="Who may use which account" /></SettingsCard>
+      )}
     </SettingsPage>
   );
 }

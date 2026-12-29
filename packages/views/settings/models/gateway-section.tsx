@@ -106,7 +106,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
 
   if (officialOff) return null;
   return (
-    <SettingsSection ref={ref} className="scroll-mt-6" title="Official gateway">
+    <SettingsSection ref={ref} className="scroll-mt-6" title="Official">
       <SettingsCard>
         <div className="flex items-center gap-3 px-4 py-3.5">
           <span className="flex size-9 shrink-0 items-center justify-center">
@@ -114,17 +114,17 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-label font-medium text-foreground">
-              TON 618 Official Gateway
+              Official models
             </span>
-            <span className="text-caption text-muted-foreground-2">
+            <span className="text-label text-muted-foreground-2">
               {checking
-                ? "Checking official gateway…"
+                ? "Checking"
                 : noneForMe
                   ? "It has no models for you yet. Your own subscriptions and API keys work without it."
                   : listMissing
                     ? "Your models couldn't be loaded, so it isn't known what it has for you. Refresh to try again."
                   : officialActive
-                  ? `Models with no key of your own, at provider list price, billed to ${account?.modelFree ? "your free monthly allowance, then to workspace credits" : "workspace credits"}.`
+                  ? "Without a key of your own, at list price"
                   : officialConfigured
                     ? (status?.officialReason ??
                       "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
@@ -184,11 +184,6 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 <span>Billing</span>
                 <ArrowRight className="size-3" />
               </AppLink>
-            </StatusLine>
-            <StatusLine label="Scope">
-              <span className="text-caption text-muted-foreground-1">
-                Workspace-wide · Web &amp; Desktop
-              </span>
             </StatusLine>
             {officialMakers.length > 0 && (
               <StatusLine label="Models">

@@ -28,7 +28,7 @@ export function SettingsPageHeader({
         >
           {title}
         </Title>
-        {description && (
+        {description && !page && (
           <p className="text-caption text-muted-foreground-2">{description}</p>
         )}
       </div>

@@ -78,9 +78,9 @@ const QUERY = "?from=mail&next=%2Fsetup#link%2Faccount";
 
 describe("unknown addresses arrive after one redirect", () => {
   for (const [from, to] of [
-    ["/settings/members", "/settings/general"],
+    ["/settings/people", "/settings/general"],
     ["/settings/members/invite", "/settings/general"],
-    // Under a page of the workspace scope, and with the scope in the query.
+    // Under a page of the organization.
     ["/settings/models/unknown", "/settings/general"],
     ["/settings/integrations/unknown", "/settings/general"],
     ["/admin/unknown", "/admin/overview"],
@@ -93,9 +93,17 @@ describe("unknown addresses arrive after one redirect", () => {
     });
   }
 
-  test("/settings with the workspace scope", async () => {
-    expect(await visited("/settings/members?scope=workspace")).toEqual(["/settings/members?scope=workspace", "/settings/general?scope=workspace"]);
-    expect(await visited("/settings?scope=workspace")).toEqual(["/settings?scope=workspace", "/settings/workspace?scope=workspace"]);
+  test("/settings, also with the scope of older links", async () => {
+    expect(await visited("/settings")).toEqual(["/settings", "/settings/general"]);
+    expect(await visited("/settings?scope=workspace")).toEqual(["/settings?scope=workspace", "/settings/general?scope=workspace"]);
+  });
+
+  test("the addresses from before the one list", async () => {
+    for (const [from, to] of [
+      ["account", "profile"], ["workspace", "organization"], ["machines", "devices"], ["devboxes", "devices"], ["api-keys", "api"],
+    ]) {
+      expect(await visited(`/settings/${from}${QUERY}`)).toEqual([`/settings/${from}${QUERY}`, `/settings/${to}${QUERY}`]);
+    }
   });
 
   test("/admin", async () => {
@@ -103,7 +111,7 @@ describe("unknown addresses arrive after one redirect", () => {
   });
 
   test("known addresses stay", async () => {
-    for (const path of ["/settings/general", "/settings/account/integrations", "/admin/overview", "/admin/updates"]) {
+    for (const path of ["/settings/general", "/settings/members", "/settings/account/integrations", "/settings/usage/people", "/admin/overview", "/admin/updates"]) {
       expect(await visited(path)).toEqual([path]);
     }
   });

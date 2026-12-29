@@ -31,7 +31,7 @@ describe("the ads switch in Settings", () => {
   });
 
   test("the settings search finds it only there", () => {
-    expect(settingsNavigation("account", "sponsored", true).rows.map((r) => r.title)).toEqual(["Ads above the message box"]);
-    expect(settingsNavigation("account", "sponsored").rows).toEqual([]);
+    expect(settingsNavigation("sponsored", { ads: true }).rows.map((r) => r.title)).toEqual(["Ads above the message box"]);
+    expect(settingsNavigation("sponsored").rows).toEqual([]);
   });
 });

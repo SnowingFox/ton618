@@ -21,7 +21,9 @@ import {
 } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
 import { StorageStatusIndicator } from "../common/storage-status";
+import { SettingsLinkRow } from "./settings-link-row";
 import { SettingsPage } from "./settings-page";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 
 export function DiagnosticsSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -30,6 +32,7 @@ export function DiagnosticsSettings(): React.JSX.Element {
   const adminStorageQuery = useAdminStorage({ retry: false });
   const bootstrapQuery = useBootstrap();
   const wsStatus = useWorkspaceWsStatus();
+  const { canAdmin } = settingsRole(useSettingsWorkspace());
 
   const [daemonStatus, setDaemonStatus] =
     React.useState<PlatformDaemonStatus | null>(null);
@@ -226,6 +229,15 @@ export function DiagnosticsSettings(): React.JSX.Element {
                 </div>
               }
             />
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      {canAdmin && (
+        <SettingsSection title="Work">
+          <SettingsCard>
+            <SettingsLinkRow to="/settings/diagnostics/executions" title="Executions" description="Every run, step by step" />
+            <SettingsLinkRow to="/settings/diagnostics/stability" title="Stability" description="Where runs and sandboxes fail" />
           </SettingsCard>
         </SettingsSection>
       )}

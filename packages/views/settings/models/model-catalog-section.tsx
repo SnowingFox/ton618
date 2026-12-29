@@ -50,10 +50,7 @@ export function ModelCatalogSection(): React.JSX.Element {
   const total = groups.reduce((n, g) => n + g.models.length, 0);
 
   return (
-    <SettingsSection
-      title="Models"
-      description="Everything you can pick in the composer, grouped by how it is reached."
-    >
+    <SettingsSection title="All models">
       <div className="flex flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         {/* Toolbar: search + provider rail */}
         <div className="flex flex-col gap-2 border-b-[0.5px] border-border-1 p-2">

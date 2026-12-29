@@ -25,6 +25,8 @@ interface SettingsRow {
   path?: string;
   /** Only on a site with ads. */
   needsAds?: boolean;
+  /** Only for the owners and admins of the organization. */
+  adminOnly?: boolean;
 }
 
 export interface SettingsPageEntry {
@@ -160,6 +162,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     rows: [
       { title: "Keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
       { title: "Models API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages", "official"] },
+      { title: "Requests", path: "/settings/api/requests", keywords: ["gateway", "log", "latency", "errors"], adminOnly: true },
     ],
   },
   {
@@ -196,6 +199,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "New work starts as", keywords: ["threads", "captains", "private", "privacy", "sharing", "visibility", "default"] },
       { title: "Private work", keywords: ["allow private threads", "privacy", "visibility"] },
       { title: "Delete organization", keywords: ["remove workspace", "danger"] },
+      { title: "Audit log", path: "/settings/organization/audit", keywords: ["audit", "denied", "security", "log"], adminOnly: true },
     ],
   },
   {
@@ -216,7 +220,10 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "organization",
     scope: "workspace",
     title: "Integrations",
-    rows: (integrations) => integrationSearchRows("workspace", integrations),
+    rows: (integrations) => [
+      ...integrationSearchRows("workspace", integrations),
+      { title: "Permissions", path: "/settings/integrations/permissions", keywords: ["grants", "connector accounts", "access"], adminOnly: true },
+    ],
   },
   {
     slug: "billing",
@@ -229,6 +236,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "Balance", keywords: ["credits", "topup", "recharge", "stripe", "payment", "add credits"] },
       { title: "Limits", keywords: ["cap", "limit", "spend", "per person", "members"] },
       { title: "History", keywords: ["ledger", "invoices", "transactions"] },
+      { title: "Spending", path: "/settings/billing/spending", keywords: ["daily spend", "by model", "by machine", "by thread", "by member"], adminOnly: true },
     ],
   },
   {
@@ -247,6 +255,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
       { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
       { title: "Subscription limits", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
+      { title: "People", path: "/settings/usage/people", keywords: ["per person", "members", "who", "active", "team"], adminOnly: true },
     ],
   },
   {
@@ -260,6 +269,8 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "Live updates", keywords: ["ws", "websocket", "realtime", "events", "stream"] },
       { title: "Storage", keywords: ["object storage", "blob", "r2", "s3", "cloudflare", "aws", "local", "attachments", "drive"] },
       { title: "Local daemon", keywords: ["electron", "desktop", "pid", "restart"] },
+      { title: "Executions", path: "/settings/diagnostics/executions", keywords: ["runs", "trace", "turns", "failed", "duration"], adminOnly: true },
+      { title: "Stability", path: "/settings/diagnostics/stability", keywords: ["failures", "error codes", "oom", "machine errors"], adminOnly: true },
     ],
   },
   {
@@ -338,7 +349,10 @@ export interface SettingsHit {
 }
 
 /** The list, and with a search the pages and single settings that match it. */
-export function settingsNavigation(search: string, hasAds = false, integrations?: ShownIntegrations) {
+export function settingsNavigation(
+  search: string,
+  { ads = false, admin = false, integrations }: { ads?: boolean; admin?: boolean; integrations?: ShownIntegrations } = {},
+) {
   const query = search.trim().toLowerCase();
   const rows: SettingsHit[] = [];
   const matches = (value: string) => value.toLowerCase().includes(query);
@@ -349,7 +363,7 @@ export function settingsNavigation(search: string, hasAds = false, integrations?
       if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
-      const hits = pageRows.filter((row) => (hasAds || !row.needsAds) && (matches(row.title) || row.keywords.some(matches)));
+      const hits = pageRows.filter((row) => (ads || !row.needsAds) && (admin || !row.adminOnly) && (matches(row.title) || row.keywords.some(matches)));
       for (const row of hits) rows.push({ page, title: row.title, path: row.path ?? page.path });
       return hits.length > 0 || matches(page.title) || matches(settingsHeading(page)) || (group.label !== "" && matches(group.label));
     }),

@@ -8,6 +8,7 @@ import { useShownIntegrations } from "./integrations/settings-integrations";
 import { SettingsAccountRow } from "./settings-account-row";
 import { settingsPageIcon } from "./settings-page-icons";
 import { activeSettingsPage, settingsNavigation } from "./settings-registry";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 
 /**
  * The list of Settings (TON-622). From `md` up it stands where the app's sidebar is, with the same
@@ -47,7 +48,11 @@ export function SettingsNavigation({
     return () => window.removeEventListener("keydown", focusSearch);
   }, [touch]);
 
-  const { groups, rows, destination } = settingsNavigation(search, Boolean(answerAds?.live || answerAds?.sample), integrations);
+  const { groups, rows, destination } = settingsNavigation(search, {
+    ads: Boolean(answerAds?.live || answerAds?.sample),
+    admin: settingsRole(useSettingsWorkspace()).canAdmin,
+    integrations,
+  });
   const activePath = touch ? undefined : activeSettingsPage(nav.pathname, integrations)?.path;
   const rowClass = cn(
     "flex shrink-0 items-center gap-2 rounded-[6px] px-2 font-medium outline-none transition-colors duration-100 select-none focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset motion-reduce:transition-none",

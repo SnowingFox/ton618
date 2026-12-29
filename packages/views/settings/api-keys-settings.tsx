@@ -39,7 +39,9 @@ import {
   gatewayCurlSnippet,
   normalizeScopes,
 } from "./api-keys-model";
+import { SettingsLinkRow } from "./settings-link-row";
 import { SettingsPage } from "./settings-page";
+import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 
 /** Settings → API. */
 export function ApiSettings(): React.JSX.Element {
@@ -47,6 +49,7 @@ export function ApiSettings(): React.JSX.Element {
   const keysQuery = useApiKeys();
   // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official API section.
   const officialOff = Boolean(useGatewayStatus().data?.officialOff);
+  const { canAdmin } = settingsRole(useSettingsWorkspace());
   const [createOpen, setCreateOpen] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedApiKey | null>(null);
 
@@ -93,6 +96,10 @@ export function ApiSettings(): React.JSX.Element {
             </div>
           </SettingsCard>
         </SettingsSection>
+      )}
+
+      {canAdmin && (
+        <SettingsCard><SettingsLinkRow to="/settings/api/requests" title="Requests" description="Every model call with a key" /></SettingsCard>
       )}
 
       <CreateApiKeyDialog

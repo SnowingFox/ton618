@@ -9,6 +9,7 @@ import { DeleteOrganizationRow } from "./delete-organization";
 import { PictureControl } from "./picture-control";
 import { SavedTextField } from "./saved-text-field";
 import { WorkspaceBadge } from "./settings-identity";
+import { SettingsLinkRow } from "./settings-link-row";
 import { SettingsPage } from "./settings-page";
 import { settingsRole, useSettingsWorkspace } from "./settings-workspace";
 
@@ -28,6 +29,7 @@ export function OrganizationSettings(): React.JSX.Element {
     <SettingsPage title="Organization">
       <Identity workspace={workspace} canAdmin={canAdmin} />
       <Sharing workspace={workspace} canAdmin={canAdmin} />
+      {canAdmin && <SettingsCard><SettingsLinkRow to="/settings/organization/audit" title="Audit log" description="What was allowed and denied" /></SettingsCard>}
       {workspace && isOwner && <DeleteOrganizationRow workspace={workspace} workspaces={selection.workspaces} />}
     </SettingsPage>
   );
@@ -135,7 +137,7 @@ function Sharing({ workspace, canAdmin }: { workspace?: Workspace; canAdmin: boo
               }}
             >
               <SelectTrigger size="sm" variant="quiet" aria-label="New work starts as" className="-mr-2 max-w-44 sm:max-w-72">
-                <SelectValue>{visibility === "private" ? "Private" : everyone}</SelectValue>
+                <SelectValue><span className="truncate">{visibility === "private" ? "Private" : everyone}</span></SelectValue>
               </SelectTrigger>
               <SelectContent align="end" alignItemWithTrigger={false}>
                 <SelectItem value="workspace">{everyone}</SelectItem>

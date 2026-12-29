@@ -20,11 +20,12 @@ import { McpSettings } from "./mcp-settings";
 import { MembersSettings } from "./members-settings";
 import { ModelsSettings } from "./models-settings";
 import { OrganizationSettings } from "./organization-settings";
+import { ORGANIZATION_REPORTS, OrganizationReport, isOrganizationReport } from "./organization-reports";
 import { ProfileSettings } from "./profile-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
 import { SettingsErrorBoundary } from "./settings-error-boundary";
 import { SettingsNavigation } from "./settings-navigation";
-import { activeSettingsPage, legacySettingsRedirect, settingsScope } from "./settings-registry";
+import { activeSettingsPage, legacySettingsRedirect, settingsHeading, settingsScope } from "./settings-registry";
 import { useSettingsWorkspace } from "./settings-workspace";
 import { ShortcutsSettings } from "./shortcuts-settings";
 import { UpdatesSettings } from "./updates-settings";
@@ -57,7 +58,8 @@ export function SettingsLayout(): React.JSX.Element {
     ? workspace.id
     : scope;
   const { search, hash } = location;
-  const usage = page?.slug === "usage";
+  const report = isOrganizationReport(path);
+  const usage = page?.slug === "usage" && !report;
 
   return (
     <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -68,7 +70,7 @@ export function SettingsLayout(): React.JSX.Element {
             className="flex h-11 min-w-0 items-center gap-2 rounded-[6px] px-2 text-body font-medium text-muted-foreground-1 outline-none active:bg-row-active focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset"
           >
             <ArrowLeft className="size-4 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">{nested ? page.title : "Settings"}</span>
+            <span className="truncate">{nested ? settingsHeading(page) : "Settings"}</span>
           </AppLink>
         </div>
       ) : (
@@ -82,10 +84,10 @@ export function SettingsLayout(): React.JSX.Element {
       >
         <div
           className={cn(
-            "ton-pane-in mx-auto w-full min-w-0 px-4 pt-2 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-6",
+            "@container ton-pane-in mx-auto w-full min-w-0 px-4 pt-2 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-6",
             platform.isDesktop ? "md:pt-10" : "md:pt-16",
-            // The cards of Usage keep the width they were made for.
-            usage ? "max-w-[944px]" : "max-w-3xl",
+            // The cards of Usage keep the width they were made for, and tables need it.
+            usage || report ? "max-w-[944px]" : "max-w-3xl",
           )}
         >
           {!compact && nested && (
@@ -93,7 +95,7 @@ export function SettingsLayout(): React.JSX.Element {
               to={page.path}
               className="mb-3 -ml-1 inline-flex h-7 items-center gap-1 rounded-[6px] px-1 text-label font-medium text-muted-foreground-1 transition-colors duration-100 hover:text-foreground"
             >
-              <ChevronLeft className="size-3.5" strokeWidth={1.75} /> {page.title}
+              <ChevronLeft className="size-3.5" strokeWidth={1.75} /> {settingsHeading(page)}
             </AppLink>
           )}
           <SettingsLookProvider value={usage ? "compact" : "page"}>
@@ -124,6 +126,9 @@ export function SettingsLayout(): React.JSX.Element {
                     <Route key={entry.id} path={integrationPath(entry).slice("/settings/".length)} element={<entry.Page />} />
                   ),
                 )}
+                {ORGANIZATION_REPORTS.map(({ path: at, page: element }) => (
+                  <Route key={at} path={at} element={<OrganizationReport path={at}>{element}</OrganizationReport>} />
+                ))}
                 <Route path="github-app/callback" element={<GitHubAppCallback />} />
                 <Route path="billing" element={<BillingSettings />} />
                 <Route path="usage" element={<UsageSettings />} />
