@@ -50,9 +50,6 @@ func sandboxEnv(env map[string]string) map[string]string {
 
 // Create implements sandbox.Driver. The key makes a repeat safe: Agent37 answers with the same sandbox.
 func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox.CreateSpec) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
-	if spec.FromSnapshot != "" {
-		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, &sandbox.ProviderError{Op: "create sandbox", Message: "it has no snapshots", Kind: sandbox.ErrNotFound}
-	}
 	if err := d.checkKey(ctx, meta); err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, err
 	}
@@ -62,8 +59,14 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if body.Template == "" {
 		body.Template = d.cfg.Template
 	}
+	if spec.FromSnapshot != "" { // a template of our own. The environment and the settings above are not in it
+		body.Template = spec.FromSnapshot
+	}
 	var made instance
 	res, _, err := d.send(ctx, meta, call{op: "create sandbox", method: http.MethodPost, url: d.api + "/instances", body: body, idem: spec.Key, out: &made}, 20*d.retryGap)
+	if err != nil && spec.FromSnapshot != "" {
+		err = d.whySnapshotRefused(ctx, meta, spec.FromSnapshot, err)
+	}
 	if err == nil && made.ID == "" {
 		err = &sandbox.ProviderError{Op: "create sandbox", Message: "the answer names no sandbox", ProviderRequestID: res.ProviderRequestID, Kind: sandbox.ErrRetryable}
 	}

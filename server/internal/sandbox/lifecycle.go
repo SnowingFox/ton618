@@ -20,12 +20,15 @@ type StartRequest struct {
 	TurnID      string
 	Kind        protocol.CloudSandboxKind
 	Size        string // "" = project's or default
-	// Repo / Branch / DefaultBranch drive the snapshot lookup (thread branch, then default).
+	// Repo and DefaultBranch are what the project's snapshot has to be of. Branch is the thread's own.
 	Repo          string
 	Branch        string
 	DefaultBranch string
 	// NoSnapshot forces a start from the template (prebuilds, broken-snapshot fallback).
 	NoSnapshot bool
+	// MayRead asks whether the person this starts for may read Repo with their own account. A snapshot holds its code, and a
+	// whole workspace shares it: without this question, or without a clear yes, the sandbox starts from the template.
+	MayRead func(ctx context.Context) error
 	// snapshot pins the snapshot to start from (the smoke; normal starts look it up by git key).
 	snapshot *db.CloudSnapshotRow
 	// image is the project's own base image, looked up for each create.
@@ -53,6 +56,8 @@ type Started struct {
 	Snapshot *db.CloudSnapshotRow // the snapshot it started from (nil = template)
 	// SnapshotUnavailable: a snapshot existed but could not be used (evicted/broken).
 	SnapshotUnavailable bool
+	// SnapshotNotTheirs: there is one, and MayRead didn't say yes.
+	SnapshotNotTheirs bool
 	// Image is the project's own base image that a new sandbox started from. ImageLeftOut: the project has one, and no service
 	// could use it, so the sandbox has the default one.
 	Image        string

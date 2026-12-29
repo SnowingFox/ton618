@@ -348,21 +348,21 @@ function EnvironmentEditor({
         {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
             rebuild, everyone reads logs). */}
           <SettingsSection
-            title="Cloud snapshots"
-            description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
-              snapshotExpiry ? ` Unused snapshots expire after ${snapshotExpiry}.` : ""
+            title="Cloud snapshot"
+            description={`One for the project, built from its default branch and shared by the workspace. New sandboxes start from it, then get the newest commits, the thread's branch and the secrets.${
+              snapshotExpiry ? ` Unused for ${snapshotExpiry}, it is deleted.` : ""
             }`}
           >
             <SettingsCard>
               <CloudSnapshotsList projectId={project.id} canRebuild={isAdmin} />
               <SettingsRow
-                title="Use cloud snapshots"
-                description="Rebuilt on setup, lockfile or size changes, or with Rebuild. Off: every sandbox sets up from scratch."
+                title="Use a cloud snapshot"
+                description="Rebuilt after setup, lockfile or size changes, daily when there are new commits, or with Rebuild. Off: every sandbox sets up from scratch."
                 control={
                   <Switch
                     checked={draft.prebuildEnabled}
                     disabled={readOnly}
-                    aria-label="Use cloud snapshots"
+                    aria-label="Use a cloud snapshot"
                     onCheckedChange={(checked) => patch({ prebuildEnabled: Boolean(checked) })}
                   />
                 }

@@ -336,7 +336,7 @@ func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *Checked
 		if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, id, p.RepoURL); err != nil {
 			return protocol.Project{}, fmt.Errorf("edit project: git address: %w", err)
 		}
-		if err := releaseCloudSnapshotsTx(ctx, tx, p.WorkspaceID, old, p.RepoURL); err != nil {
+		if err := releaseCloudSnapshotsTx(ctx, tx, id, old, p.RepoURL); err != nil {
 			return protocol.Project{}, fmt.Errorf("edit project: release cloud snapshots: %w", err)
 		}
 	}

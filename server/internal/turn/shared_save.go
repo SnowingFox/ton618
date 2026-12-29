@@ -21,6 +21,9 @@ import (
 type SharedSaves interface {
 	// BindWork notes where the work of a thread belongs, when it shares its sandbox and nothing is noted yet.
 	BindWork(ctx context.Context, sandboxID string, thread protocol.Thread) error
+	// MoveWork notes that the thread goes on with its work on another branch of the same repository than from: it is really checked
+	// out in the sandbox, and was made there.
+	MoveWork(ctx context.Context, sandboxID string, thread protocol.Thread, from string) error
 	// OpenSave checks what holds now, and gives what a push to that place needs. An *UnprovenWorkError says that nobody can
 	// tell where the work belongs. after is an earlier answer whose credential the Git host refused.
 	OpenSave(ctx context.Context, sandboxID string, thread protocol.Thread, after SharedSave) (SharedSave, error)

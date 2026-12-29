@@ -108,10 +108,9 @@ func (d *Driver) logf(format string, args ...any) {
 // Provider implements sandbox.Driver.
 func (d *Driver) Provider() sandbox.ProviderID { return sandbox.ProviderAgent37 }
 
-// Capabilities implements sandbox.Driver. Terminal, desktop, ports, snapshots, metrics and logs are off: nothing here
-// serves them yet.
+// Capabilities implements sandbox.Driver. Terminal, desktop, ports and logs are off: nothing here serves them yet.
 func (d *Driver) Capabilities() sandbox.Capabilities {
-	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, OwnTimer: true, Isolation: sandbox.IsolationGVisor, RootApart: true, SettingsVersion: settingsVersion, Metrics: true, Template: d.cfg.Template}
+	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, OwnTimer: true, Isolation: sandbox.IsolationGVisor, RootApart: true, SettingsVersion: settingsVersion, Metrics: true, Snapshots: true, Template: d.cfg.Template}
 }
 
 type resources struct {
@@ -387,4 +386,6 @@ var (
 	_ sandbox.FileWriter    = (*Driver)(nil)
 	_ sandbox.BalanceReader = (*Driver)(nil)
 	_ sandbox.MetricsReader = (*Driver)(nil)
+	_ sandbox.Snapshotter   = (*Driver)(nil)
+	_ sandbox.SnapshotNamer = (*Driver)(nil)
 )

@@ -17,7 +17,7 @@ An **environment** tells Cloud sandboxes how to get a project ready to work: whi
 | **Startup tasks** | Started in order, in the background, when a sandbox starts, and again when a sleep has ended them. The agent doesn't wait until they are ready. Their output is in `/workspace/.ton618/logs/<name>.log`. |
 | **Commands** | A list of named commands, such as test or typecheck, kept with the project. They never run on their own. |
 | **Environment variables** | Non-secret `KEY=value` lines for setup scripts, startup tasks and the agent, in Cloud and on [your own computers](#variables-on-your-own-computers). `TON618_*` keys are reserved. |
-| **Cloud snapshots** | Prepared copies of the project, so new sandboxes start faster ([below](#snapshots-prebuilds)). |
+| **Cloud snapshot** | A prepared copy of the project, so new sandboxes start faster ([below](#snapshots-prebuilds)). |
 
 Saving creates a new **version** with an optional note.
 
@@ -82,21 +82,21 @@ ton env sync                                      # re-read setup.json from the 
 
 ## Snapshots (prebuilds)
 
-A **Cloud snapshot** is a copy of a sandbox in which the repository is cloned and `initialize` has run. New sandboxes start from it instead of setting up from scratch. With **Use cloud snapshots** on, ton618 makes and renews them by itself. It is on for a new project.
+A **Cloud snapshot** is a copy of a sandbox in which the repository is cloned and `initialize` has run. A project has one, for everybody in the workspace, and new sandboxes start from it instead of setting up from scratch. With **Use a cloud snapshot** on, ton618 makes and renews it by itself. It is on for a new project.
 
-- **When one is built.** The first Cloud thread of a project starts from scratch, and a snapshot of the default branch is built in the background. It is built again when a Cloud thread starts and the setup, the size, the base image or a lockfile has changed since. New commits alone don't start a build.
-- **Other branches.** A branch gets a snapshot of its own only when its lockfiles or its setup file differ from those of the default branch. Otherwise it uses that one.
-- **What a new sandbox does.** It starts from the snapshot of its branch, or else of the default branch. Then it fetches the newest commits, switches to the thread's branch and gets the project's variables. `refresh` runs only when the setup or a lockfile has changed.
-- **What isn't in it.** Project variables and sign-ins are removed before the snapshot is taken. If ton618 can't confirm that, there is no snapshot.
-- **How long it stays.** There is one snapshot for each branch, and a new build replaces it. One that no sandbox used for 7 days is deleted. Projects of a workspace with the same repository share their snapshots.
+- **When it is built.** The first Cloud thread of a project starts from scratch, and the snapshot is built in the background from the default branch as it is on the Git host. When a later Cloud thread starts, it is built again if the setup, the size, the base image or a lockfile of the default branch has changed, at most once an hour. If there are only new commits, it is built again once it is a day old. No thread's branch ever gets into it.
+- **What a new sandbox does.** It starts from the snapshot, fetches the newest commits and switches to the thread's branch. A new branch begins at the newest commit of the default branch. The sandbox also gets the project's variables. `refresh` runs only when the setup or a lockfile differs from the snapshot's.
+- **Who can start from it.** The person a thread works for needs access to the repository with their own account. Otherwise their sandbox starts without the snapshot.
+- **What isn't in it.** Project variables, sign-ins and shell histories are removed before the snapshot is taken. If something that looks like a token is left in the home folder, there is no snapshot. `initialize` runs without project variables and without a Git sign-in, so submodules and private packages that need one can't be part of it.
+- **How long it stays.** A new build replaces it, and the old one is deleted after that. If no sandbox used it for 7 days, it is deleted. Two projects of the same repository have one each, because their setups can differ.
 
-**Cloud snapshots** in the **Dev environment** tab lists them, with the commit, the size, when each was last used and when it expires. **View log** shows the steps and the output of the last build. Admins can choose **Build now** or **Rebuild**. When a build fails, the earlier snapshot stays in use.
+**Cloud snapshot** in the **Dev environment** tab shows its commit, its size, when it was last used and when it expires. **View log** shows the steps and the output of the last build, to people with access to the repository. Admins can choose **Build now** or **Rebuild**. When a build fails, the earlier snapshot stays in use.
 
-Not every provider can make snapshots. The tab says so then, and each sandbox sets up from scratch.
+Not every provider can make snapshots, and a Git host can forbid them for its code. The tab says so then, and each sandbox sets up from scratch. In a thread, the **Snapshot** step says why it started without one.
 
 ```bash
-ton cloud snapshot my-app                          # each branch: status, commit, last used, build log
-ton cloud snapshot rebuild my-app --branch main    # build it again now; not for agents
+ton cloud snapshot my-app            # status, commit, last used, build log
+ton cloud snapshot rebuild my-app    # build it again now; not for agents
 ```
 
 Full references: [`ton env`](/docs/cli/env), [`ton cloud`](/docs/cli/cloud). The `prebuild` commands of `ton env` are for the retired cloud machines.

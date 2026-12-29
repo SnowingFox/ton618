@@ -253,6 +253,7 @@ func TestAServerSaveAsksWhatHoldsNow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newSavedDisk(t)
 			d.write(d.joinDir, "draft.md", "of b\n")
+			d.write(d.git(d.joinDir, "rev-parse", "--absolute-git-dir"), "ton618-thread", d.joined.ID+"\nton/b\n") // from its last turn
 			tc.change(d)
 			d.sql(`UPDATE threads SET visibility = 'private', editor_user_ids = '{}' WHERE id = $1`, d.joined.ID)
 			_, err := d.ensure(d.joined)

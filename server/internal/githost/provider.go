@@ -19,6 +19,10 @@ type AuthContext struct {
 	SignIn protocol.SignIn
 	// TurnID is the turn it is for, "" = none.
 	TurnID string
+	// BuildID is the sandbox in which a project's cloud snapshot is being built, "" = it is for no build. db.GetCloudSnapshotBuiltIn
+	// says which one, and who caused it, for as long as the build goes on. It only reads, and everybody who may read
+	// the repository gets what it reads. TurnHost.TurnEnded comes with this id once the build is over.
+	BuildID string
 	// Write requests write-scoped credentials (push, PR/MR create, merge, update).
 	Write bool
 	// ForSandbox: the credential goes to a computer that isn't the person's own.

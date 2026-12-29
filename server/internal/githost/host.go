@@ -23,8 +23,8 @@ type Host interface {
 	About(ref RepoRef) Integration
 	// Can says what works with it.
 	Can(ref RepoRef) Capabilities
-	// Access is what a person can do with a repository, with their credential when they can use it. Without a TurnID nothing
-	// ends what it hands out, so that has to end by itself.
+	// Access is what a person can do with a repository, with their credential when they can use it. Without a TurnID or a
+	// BuildID nothing ends what it hands out, so that has to end by itself.
 	Access(ctx context.Context, in AccessRequest) (Access, error)
 	// Account is the person's account on the host, as it is stored: the host isn't asked. The zero value is no account, one
 	// with a Login that isn't Connected has to be connected again. The zero RepoRef asks about the host as a whole.
@@ -62,7 +62,8 @@ type Capabilities struct {
 	RepoToken bool
 	// TokenTravels: the credential may be given to git in a sandbox or on a shared computer.
 	TokenTravels bool
-	// Snapshots: a prebuilt snapshot may hold its code.
+	// Snapshots: a prebuilt snapshot of a project may hold its code. Everybody in the workspace shares it, and it starts a
+	// sandbox only for a person whose own Access to the repository was just found to be usable.
 	Snapshots bool
 	// ServerPush: this server may push with the person's credential.
 	ServerPush bool

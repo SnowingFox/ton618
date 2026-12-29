@@ -562,7 +562,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			row.HandoffSHA256 = pull.ArchiveSHA256
 			row.HandoffSummary = pull.Summary
 			row.HandoffAt = &now
-			keepLeft(&row, pull, branch)
+			keepLeft(&row, pull, branch, strings.TrimSpace(owner.Branch))
 			row.ExpiresAt = &exp
 			rowCopy := row
 			pendingPersist = &rowCopy
@@ -672,6 +672,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	// Git-imported thread: capture updated bundle (for rebuilding fresh sandboxes) AND a
 	// self-contained unified patch (for offline Download changes, without needing base on server).
 	baseSHA := firstNonEmptyStr(row.HandoffSummary.Base, row.ChangesetSummary.Base)
+	at := c.packsFrom(ctx, sandboxNodeID, workdir, thread, row.BaseSummary.CloudBranch)
 	pullBundle, perr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
 		WorkspaceID: thread.WorkspaceID,
 		ProjectID:   thread.ProjectID,
@@ -681,7 +682,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		NodeReq: cloudsync.Request{
 			Kind:   cloudsync.Git,
 			Dir:    workdir,
-			Branch: strings.TrimSpace(thread.Branch),
+			Branch: at.on,
 			Base:   baseSHA,
 			Limits: cloudsync.Policy(),
 		},
@@ -699,6 +700,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	row.HandoffBlobKey = pullBundle.BlobKey
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256
 	row.HandoffSummary = pullBundle.Summary
+	row.HandoffSummary.Branch, row.HandoffSummary.Elsewhere = at.branch, at.elsewhere()
 	row.HandoffAt, row.ExpiresAt = &now, &exp
 	// Stored now: the patch below may take the rest of the time. The one of the save before is gone.
 	row.ChangesetBlobKey, row.ChangesetSHA256, row.ChangesetBytes, row.ChangesetSummary, row.ChangesetAt = "", "", 0, cloudsync.Summary{}, nil
@@ -715,7 +717,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		NodeReq: cloudsync.Request{
 			Kind:   cloudsync.GitPatch,
 			Dir:    workdir,
-			Branch: strings.TrimSpace(thread.Branch),
+			Branch: at.on,
 			Base:   baseSHA,
 			Limits: cloudsync.Policy(),
 		},

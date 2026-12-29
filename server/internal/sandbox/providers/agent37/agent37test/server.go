@@ -33,12 +33,13 @@ type Server struct {
 	mu        sync.Mutex
 	instances map[string]map[string]any
 	keys      map[string]string
+	templates map[string]map[string]any
 	calls     []Call
 }
 
 // New starts one for the time of the test.
 func New(t testing.TB) *Server {
-	s := &Server{instances: map[string]map[string]any{}, keys: map[string]string{}}
+	s := &Server{instances: map[string]map[string]any{}, keys: map[string]string{}, templates: map[string]map[string]any{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	return s
@@ -122,6 +123,9 @@ func (s *Server) answer(r *http.Request, c Call) (int, string) {
 	if path[0] == "billing" {
 		return 200, `{"balance_usd":5,"tier":0,"memory_limit_gb":32,"instance_limit":8,"auto_top_up":null,"past_due":false}`
 	}
+	if path[0] == "templates" {
+		return s.template(c, path[1])
+	}
 	s.mu.Lock()
 	if len(path) == 1 {
 		defer s.mu.Unlock()
@@ -135,6 +139,12 @@ func (s *Server) answer(r *http.Request, c Call) (int, string) {
 		key := r.Header.Get("Idempotency-Key")
 		if i, ok := s.instances[s.keys[key]]; ok {
 			return 200, js(i)
+		}
+		if name, _ := c.Body["template"].(string); strings.HasPrefix(name, "ton618-") {
+			disk, _ := c.Body["resources"].(map[string]any)["disk"].(float64)
+			if t := s.templates[name]; t == nil || disk < t["disk"].(float64) { // one answer for both, as there
+				return 400, Refusal("invalid_request")
+			}
 		}
 		id := fmt.Sprintf("in%08d", len(s.keys)+1)
 		i := map[string]any{"id": id, "status": "running", "status_reason": nil, "auto_delete_seconds": nil, "past_due": false, "created": time.Now().Unix()}
@@ -161,6 +171,8 @@ func (s *Server) answer(r *http.Request, c Call) (int, string) {
 		return 200, js(map[string]any{"id": path[1], "deleted": true})
 	case len(path) == 2:
 		return 200, js(i)
+	case path[2] == "snapshot":
+		return s.snapshot(c, i)
 	case path[2] == "metrics":
 		if i["metrics"] == nil {
 			return 503, Refusal("try_again")

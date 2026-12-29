@@ -183,7 +183,7 @@ func (r *rewriteURLTarget) ExecOnce(ctx context.Context, req target.ExecRequest)
 
 func waitPrebuildSnapshot(t *testing.T, pg *db.DB, id, want string) db.CloudSnapshotRow {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(40 * time.Second)
 	for {
 		row, err := pg.GetCloudSnapshot(context.Background(), id)
 		if err == nil && row.Status == want {

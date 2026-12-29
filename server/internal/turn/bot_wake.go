@@ -401,7 +401,7 @@ func (c *Coordinator) DeliverForwardedCrewWake(botID, message string, source *pr
 // Zero values when the branch isn't stacked or git can't be reached within a few seconds.
 func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread) (string, int, []string) {
 	branch := strings.TrimSpace(thread.Branch)
-	cwd := strings.TrimSpace(thread.WorktreePath)
+	cwd := ownCheckout(thread)
 	if branch == "" || cwd == "" || c.store == nil {
 		return "", 0, nil
 	}
