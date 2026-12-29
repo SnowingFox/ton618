@@ -237,8 +237,10 @@ func (l *Ledger) SettleModel(ctx context.Context, reqID string, u ModelUsage) (i
 				free = min(cost, mine+person)
 			}
 		}
+		// What is held was free beyond every other hold, so all of them together end at the floor. A turn that goes there, or a
+		// sandbox, may have taken the balance below zero since: this call is still paid.
 		floor := int64(0)
-		if h.ToFloor {
+		if l.enforce {
 			floor = l.floor
 		}
 		paid := drawCredits(a, *p, min(cost-free, h.Micros), floor)

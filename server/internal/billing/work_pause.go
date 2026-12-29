@@ -107,6 +107,17 @@ func (l *Ledger) AtFloor(ctx context.Context, workspaceID string) (bool, error) 
 	return err == nil && remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros < 0 && a.BalanceMicros <= l.floor, err
 }
 
+// farOverCap reports that a cap was passed by as much as the floor: what runs has to stop too, like model calls (creditRoom).
+func (l *Ledger) farOverCap(ctx context.Context, workspaceID, userID string) (bool, error) {
+	caps, err := readCaps(ctx, l.store, workspaceID, userID, l.now())
+	for _, c := range caps {
+		if c.spentMicros >= c.capMicros-l.floor {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
 // PlanOf is the plan whose limits hold for a workspace. enforced false: none does.
 func (l *Ledger) PlanOf(ctx context.Context, workspaceID string) (plan Plan, enforced bool, err error) {
 	if !l.enforce {

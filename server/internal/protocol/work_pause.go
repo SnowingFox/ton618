@@ -8,7 +8,7 @@ type WorkPause struct {
 	RaisedBy []PauseRaiser `json:"raisedBy,omitempty"`
 }
 
-// PauseRaiser can add credits or raise the cap.
+// PauseRaiser can add credits or raise the cap. Name is empty when only an email address is known.
 type PauseRaiser struct {
 	UserID string `json:"userId"`
 	Name   string `json:"name"`

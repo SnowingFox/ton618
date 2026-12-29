@@ -171,8 +171,11 @@ func (r *checkoutReporter) showPlace(p *protocol.CheckoutPlace, line string) {
 	if same {
 		return
 	}
-	r.cloudStep(checkoutStepPlace, line, protocol.CheckoutStepRunning, "", "", line)
-	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) { st.Place = p })
+	step := r.stepChange(checkoutStepPlace, line, protocol.CheckoutStepRunning, "", "", line)
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) { // in one go: the page never shows the line without its place
+		step(st, now)
+		st.Place = p
+	})
 }
 
 // placeOver drops the place once the turn waits for it no longer. It reports whether that changed something, or a new one

@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 const usd = billing.MicrosPerUSD
@@ -259,6 +260,80 @@ func TestPlanWithSize(t *testing.T) {
 	}{{2, 8, "Free"}, {4, 8, "Lite"}, {4, 16, "Lite"}, {8, 32, "Pro"}, {8, 64, "Max"}, {16, 128, "Enterprise"}} {
 		if got := c.PlanWithSize(context.Background(), tc.vcpu, tc.gb<<10); got != tc.want {
 			t.Errorf("%d vCPU, %d GB: %q, want %q", tc.vcpu, tc.gb, got, tc.want)
+		}
+	}
+}
+
+// A turn that may go to the floor settles first and takes the balance below zero. What other calls hold is still paid.
+func TestHeldMoneyIsPaidInAnyOrder(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	for _, turnFirst := range []bool{true, false} {
+		ws := newWorkspace(t, store)
+		l := newLedger(store, billing.Options{})
+		topUp(t, l, ws, 10*usd)
+		turn := billedTurn(t, store, ws, true)
+		reserve := func(turn string, micros int64) string {
+			t.Helper()
+			h, adm := l.ReserveModel(ctx, ws, "u1", turn, uuid.NewString(), micros, micros)
+			if !adm.Allowed {
+				t.Fatalf("%d for turn %q: %+v", micros, turn, adm)
+			}
+			return h.ID
+		}
+		var paid int64
+		settle := func(id string, micros int64) {
+			t.Helper()
+			got, err := l.SettleModel(ctx, id, billing.ModelUsage{WorkspaceID: ws, UserID: "u1", ModelKey: "m", CostMicros: micros})
+			if err != nil {
+				t.Fatal(err)
+			}
+			paid += got
+		}
+		var calls []string
+		for range 10 {
+			calls = append(calls, reserve("", usd))
+		}
+		if _, adm := l.ReserveModel(ctx, ws, "u1", "", uuid.NewString(), usd, usd); adm.Allowed {
+			t.Error("a call without a turn starts below zero")
+		}
+		deep := reserve(turn, 10*usd)
+		if turnFirst {
+			settle(deep, 10*usd)
+		}
+		for _, id := range calls {
+			settle(id, usd)
+		}
+		if !turnFirst {
+			settle(deep, 10*usd)
+		}
+		if got := account(t, l, ws).BalanceMicros; paid != 20*usd || got != billing.DefaultFloorMicros {
+			t.Errorf("turn first %v: %d of 20 USD paid, balance %d USD", turnFirst, paid/usd, got/usd)
+		}
+	}
+}
+
+// Sandbox time that passes a cap by as much as the floor stops the turn that runs, like a model call.
+func TestCloudStopsFarOverACap(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	ws := newWorkspace(t, store)
+	l := newLedger(store, billing.Options{})
+	topUp(t, l, ws, 100*usd)
+	one := int64(usd)
+	if err := l.SetMemberCap(ctx, ws, "u1", &billing.CapChange{Micros: &one}, billing.Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	c := billing.NewCloudBilling(l)
+	for i, want := range []struct {
+		micros           int64
+		stopped, atFloor bool
+	}{{usd / 2, false, false}, {usd / 2, true, false}, {9 * usd, true, false}, {usd, true, true}} {
+		if err := c.RecordSandboxUsage(ctx, sandbox.SandboxUsage{WorkspaceID: ws, OwnerUserID: "u1", SandboxID: "sbx_cap", Seconds: 60, VCPU: 1, MemoryMB: 4096, Micros: want.micros, IdempotencyKey: uuid.NewString()}); err != nil {
+			t.Fatal(err)
+		}
+		if stopped, atFloor, err := c.Stopped(ctx, ws, "u1"); err != nil || stopped != want.stopped || atFloor != want.atFloor {
+			t.Errorf("step %d: stopped %v, at the floor %v, %v; want %+v", i, stopped, atFloor, err, want)
 		}
 	}
 }

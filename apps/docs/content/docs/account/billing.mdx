@@ -44,7 +44,7 @@ When both are used up, new work that ton618 bills waits: turns on Official model
 
 A turn that already runs may finish, so the balance can end a little below zero. The next top-up pays that first. A sandbox is saved and paused after its turn, and nothing in it is lost. At 10 dollars below zero a running turn stops too, at its next model call. The operator of a server can change that amount with `TON618_BILLING_FLOOR_USD`.
 
-An API key never goes below zero. Its calls get `out_of_credits` (HTTP 402).
+A call with an API key starts only when the balance covers it, else it gets `out_of_credits` (HTTP 402). It is charged in full, also when something else has used the balance meanwhile.
 
 ## Spending caps
 

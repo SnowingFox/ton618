@@ -583,7 +583,12 @@ func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line st
 	if r == nil {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
+	r.publish(r.stepChange(id, label, status, detail, command, line))
+}
+
+// stepChange is the change of cloudStep, for who changes something else in the same go.
+func (r *checkoutReporter) stepChange(id, label, status, detail, command, line string) func(*protocol.ThreadCheckoutStatus, time.Time) {
+	return func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		if st.Phase == "" || st.Phase == protocol.CheckoutPhaseReady || st.Phase == protocol.CheckoutPhaseError {
 			st.Phase = protocol.CheckoutPhasePreparing
 		}
@@ -649,7 +654,7 @@ func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line st
 		default:
 			s.Status = status
 		}
-	})
+	}
 }
 
 // cloudStepDone marks a cloud step completed (or error) when it exists, keeping its label.
