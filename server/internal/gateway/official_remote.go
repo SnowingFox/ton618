@@ -126,6 +126,12 @@ func (g *ModelGateway) fetchRemoteStatus(ctx context.Context) (gatewayapi.Status
 	return s, nil
 }
 
+// MayServeUnbilled reports whether a call of this person can cost nothing: accounts of the operator serve the operator and their
+// workspace. Which supply serves a call is known only when it is made, so nobody else decides about its credits before.
+func (g *ModelGateway) MayServeUnbilled(ctx context.Context, workspaceID, userID string) bool {
+	return g != nil && g.remote.Configured() && g.tierFor(ctx, workspaceID, userID) != gatewayapi.TierShared
+}
+
 // tierFor is the caller's supply tier.
 func (g *ModelGateway) tierFor(ctx context.Context, workspaceID, userID string) gatewayapi.Tier {
 	if g.remote == nil || g.remote.Tier == nil {

@@ -29,10 +29,11 @@ const checkoutStepPlace = "sandbox_place_wait"
 
 // waitForPlace makes room among idle sandboxes, or waits, until ensure gets a sandbox or fails for another reason. full is what
 // the first try met.
-func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *checkoutReporter, svc *sandbox.Service, req sandbox.StartRequest, full *db.CloudPlace, ensure func() error) error {
+func (c *Coordinator) waitForPlace(ctx context.Context, l turnLaunch, rep *checkoutReporter, svc *sandbox.Service, req sandbox.StartRequest, full *db.CloudPlace, ensure func() error) (err error) {
 	w := svc.WaitForPlace(req, *full)
 	defer func() {
-		if l.m.shutdown.Load() {
+		// With a sandbox its agent may begin, also while the server stops. Then it must not start again by itself.
+		if err != nil && l.m.shutdown.Load() {
 			w.Keep()
 		} else {
 			w.Leave()
