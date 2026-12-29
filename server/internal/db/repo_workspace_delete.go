@@ -161,8 +161,15 @@ func queueWorkspaceSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, id string) 
 
 // movePeopleOutTx: the row of a person and of a session goes with the workspace it names.
 func movePeopleOutTx(ctx context.Context, tx pgx.Tx, id string) error {
+	// See RemoveWorkspaceMember: whether somebody has another workspace is read once nobody can take it from them.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users u WHERE u.workspace_id = $1
+		OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = u.id AND m.workspace_id = $1) ORDER BY u.id FOR NO KEY UPDATE`, id); err != nil {
+		return fmt.Errorf("lock the people of a workspace: %w", err)
+	}
 	rows, err := tx.Query(ctx, `SELECT u.id, u.name FROM users u
-		WHERE (u.workspace_id = $1 OR EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND $1 IN (s.workspace_id, s.active_workspace_id)))
+		WHERE (u.workspace_id = $1 OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = u.id AND m.workspace_id = $1)
+			OR EXISTS (SELECT 1 FROM user_preferences p WHERE p.user_id = u.id AND p.workspace_id = $1)
+			OR EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND $1 IN (s.workspace_id, s.active_workspace_id)))
 			AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = u.id AND m.workspace_id <> $1)
 		ORDER BY u.id`, id)
 	if err != nil {
@@ -174,24 +181,8 @@ func movePeopleOutTx(ctx context.Context, tx pgx.Tx, id string) error {
 		return fmt.Errorf("who is only in this workspace: %w", err)
 	}
 	for _, h := range alone {
-		name := strings.TrimSpace(h.Name)
-		if name == "" {
-			name = "User"
-		}
-		own := "ws-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-		for _, q := range []struct {
-			sql  string
-			args []any
-		}{
-			{`INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at)
-				VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, $4, $4)`,
-				[]any{own, MakeWorkspaceSlug(name), name + "'s Workspace", time.Now().UTC()}},
-			{`INSERT INTO workspace_members (workspace_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', NOW())`, []any{own, h.ID}},
-			{`INSERT INTO billing_accounts (workspace_id, updated_at) VALUES ($1, NOW()) ON CONFLICT DO NOTHING`, []any{own}},
-		} {
-			if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
-				return fmt.Errorf("give a person a workspace of their own: %w", err)
-			}
+		if err := giveOwnWorkspaceTx(ctx, tx, h.ID, h.Name); err != nil {
+			return err
 		}
 	}
 	// The same order as FallbackWorkspaceForUser.
@@ -205,6 +196,30 @@ func movePeopleOutTx(ctx context.Context, tx pgx.Tx, id string) error {
 	} {
 		if _, err := tx.Exec(ctx, sql, id); err != nil {
 			return fmt.Errorf("move people out of a workspace: %w", err)
+		}
+	}
+	return nil
+}
+
+// giveOwnWorkspaceTx: whoever is in no organization can't use their account.
+func giveOwnWorkspaceTx(ctx context.Context, tx pgx.Tx, userID, given string) error {
+	name := strings.TrimSpace(given)
+	if name == "" {
+		name = "User"
+	}
+	own := "ws-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at)
+			VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, $4, $4)`,
+			[]any{own, MakeWorkspaceSlug(name), name + "'s Workspace", time.Now().UTC()}},
+		{`INSERT INTO workspace_members (workspace_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', NOW())`, []any{own, userID}},
+		{`INSERT INTO billing_accounts (workspace_id, updated_at) VALUES ($1, NOW()) ON CONFLICT DO NOTHING`, []any{own}},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
+			return fmt.Errorf("give a person a workspace of their own: %w", err)
 		}
 	}
 	return nil

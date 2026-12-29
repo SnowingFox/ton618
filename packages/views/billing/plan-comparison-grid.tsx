@@ -39,6 +39,7 @@ function planSpecs(plan: BillingPlan, official: boolean): { label: string; value
     { label: "Memory at once", value: formatMemoryGb(plan.memoryCapGb) },
     { label: "Largest sandbox", value: plan.maxVcpu > 0 ? `${plan.maxVcpu} vCPU, ${formatMemoryGb(plan.maxMemoryGb)}` : "Any" },
     { label: "Drive", value: plan.driveGb > 0 ? formatMemoryGb(plan.driveGb) : none },
+    { label: "Snapshots", value: plan.snapshotGb > 0 ? formatMemoryGb(plan.snapshotGb) : none },
   ];
 }
 
@@ -128,7 +129,7 @@ export function PlanComparisonGrid({
               <div
                 key={i}
                 aria-hidden="true"
-                className="flex min-h-[268px] flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card"
+                className="flex min-h-[294px] flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card"
               >
                 <div className="flex flex-col gap-3">
                   <Skeleton className="h-5 w-16" />
@@ -139,6 +140,7 @@ export function PlanComparisonGrid({
                     <Skeleton className="h-3.5 w-full" />
                     <Skeleton className="h-3.5 w-4/6" />
                     <Skeleton className="h-3.5 w-full" />
+                    <Skeleton className="h-3.5 w-3/6" />
                   </div>
                 </div>
                 <Skeleton className="h-[var(--button-height-sm)] w-full rounded-md" />

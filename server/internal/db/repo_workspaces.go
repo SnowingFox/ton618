@@ -318,6 +318,15 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID, rem
 		return fmt.Errorf("remove workspace member: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// First the workspace, then the person, as in DeleteWorkspace. Two removals of one person come after each other, so the second
+	// sees that nothing is left for them.
+	for _, lock := range []struct{ sql, id string }{
+		{`SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID}, {`SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID},
+	} {
+		if _, err := tx.Exec(ctx, lock.sql, lock.id); err != nil {
+			return fmt.Errorf("remove workspace member: %w", err)
+		}
+	}
 	ct, err := tx.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 	if err != nil {
 		return fmt.Errorf("remove workspace member: %w", err)
@@ -374,6 +383,16 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID, rem
 			workspaceID, userID, removedBy); err != nil {
 			return fmt.Errorf("record member removal: %w", err)
 		}
+	}
+	// They can have deleted their own organization (TON-622).
+	var name string
+	switch err := tx.QueryRow(ctx, `SELECT name FROM users u WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = u.id)`, userID).Scan(&name); {
+	case err == nil:
+		if err := giveOwnWorkspaceTx(ctx, tx, userID, name); err != nil {
+			return err
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("remove workspace member: %w", err)
 	}
 	return tx.Commit(ctx)
 }

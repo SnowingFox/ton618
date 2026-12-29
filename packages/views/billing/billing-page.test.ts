@@ -31,5 +31,8 @@ test("an empty limit is no limit, and a word is refused", () => {
   expect(capFromText("  ")).toBeNull();
   expect(capFromText("$50")).toBe(50_000_000);
   expect(() => capFromText("much")).toThrow();
+  // Saved at once, so nothing that reads differently elsewhere is guessed.
+  for (const unclear of ["12,50", "7,5", "1.000", "1.000,50"]) expect(() => capFromText(unclear)).toThrow("Enter an amount in dollars");
+  expect([capFromText("1,000"), capFromText("12.50")]).toEqual([1_000_000_000, 12_500_000]);
   expect([capText(null), capText(0), capText(50_000_000)]).toEqual(["No limit", "$0.00", "$50"]);
 });

@@ -156,7 +156,7 @@ func TestOrganizationLogoAndIssuePrefix(t *testing.T) {
 	if c := code(); c != "ACME-2" {
 		t.Fatalf("code %q", c)
 	}
-	for _, bad := range []string{"A", "1A", "TOOLONGXX", "A-B"} {
+	for _, bad := range []string{"A", "1A", "TOOLONGXX", "A-B", "th", "FL", "OC"} {
 		if rec := f.do(f.adminTok, "", "PATCH", at, map[string]any{"issuePrefix": bad}); rec.Code != 400 {
 			t.Fatalf("prefix %q: %d", bad, rec.Code)
 		}

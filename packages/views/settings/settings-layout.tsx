@@ -1,7 +1,7 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ArrowLeft, ChevronLeft } from "lucide-react";
-import { usePlatform } from "@ton618/core";
+import { usePlatform, useWorkspaceStore } from "@ton618/core";
 import { SettingsLookProvider, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { ApiSettings } from "./api-keys-settings";
@@ -47,16 +47,15 @@ export function SettingsLayout(): React.JSX.Element {
   const scope = settingsScope(nav.pathname, integrations);
   const page = activeSettingsPage(nav.pathname, integrations);
   const workspace = useSettingsWorkspace();
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
   const redirect = legacySettingsRedirect(location, integrations);
   if (redirect) return <Navigate to={redirect} replace />;
   if (compact && path === "/settings") return <SettingsNavigation touch />;
 
   const nested = page && path !== page.path;
-  // Remount forms, dialogs and one-time secrets on a context change, without
+  // Remount forms, dialogs and one-time secrets when the organization or the person changes, without
   // navigating away from the current URL. A one-shot OAuth callback must not replay.
-  const paneKey = scope === "workspace" && path !== "/settings/github-app/callback"
-    ? workspace.id
-    : scope;
+  const paneKey = path === "/settings/github-app/callback" ? scope : `${reader}:${scope === "workspace" ? workspace.id : scope}`;
   const { search, hash } = location;
   const report = isOrganizationReport(path);
   const usage = page?.slug === "usage" && !report;

@@ -65,16 +65,17 @@ function DeleteOrganizationDialog({ open, onOpenChange, workspace, next }: {
             event.preventDefault();
             if (!matches || !next || remove.isPending) return;
             setError(null);
-            remove.mutate({ id: workspace.id, name: typed, next: next.id }, {
-              onSuccess: () => toast.success(`Deleted ${workspace.name}`),
-              onError: (err) => setError(err.message),
-            });
+            // The page starts again with the next organization, and callbacks of mutate() would be gone with this one.
+            remove.mutateAsync({ id: workspace.id, name: typed, next: next.id }).then(
+              () => toast.success(`Deleted ${workspace.name}`),
+              (err: Error) => setError(err.message),
+            );
           }}
         >
           <DialogHeader>
             <DialogTitle>Delete {workspace.name}?</DialogTitle>
             <DialogDescription>
-              Its threads, captains, projects, files and balance are gone for everyone. This can’t be undone.
+              Its threads, captains, projects, files, keys, paired computers and balance are gone for everyone. This can’t be undone.
             </DialogDescription>
           </DialogHeader>
           <label htmlFor={id} className="flex flex-col gap-1.5 text-label text-muted-foreground-1">

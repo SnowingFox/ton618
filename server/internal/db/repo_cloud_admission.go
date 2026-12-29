@@ -205,6 +205,11 @@ func (d *DB) AdmitCreateCloudSandbox(
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return CloudAdmissionOutcome{}, err
 		}
+	} else if err := tx.QueryRow(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, s.WorkspaceID).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
+		// A deletion of the workspace holds it, and then it is gone. A sandbox without a thread, such as a snapshot build, has nothing else that says so.
+		return CloudAdmissionOutcome{}, fmt.Errorf("%w: the workspace was deleted", ErrNotFound)
+	} else if err != nil {
+		return CloudAdmissionOutcome{}, err
 	}
 	chosen, no, err := cloudRoomTx(ctx, tx, limits, s, candidates)
 	if err != nil {

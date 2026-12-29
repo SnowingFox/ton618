@@ -15,7 +15,8 @@ export const capText = (micros: number | null): string => (micros === null ? "No
 export function capFromText(text: string): number | null {
   if (!text.trim()) return null;
   const micros = parseUsdToMicros(text);
-  if (micros === null) throw new Error("Enter an amount in dollars, such as 50.");
+  // It is saved at once. "1.000" is a thousand in many languages, so three decimals are asked about, not guessed.
+  if (micros === null || /\.\d{3,}$/.test(text.trim())) throw new Error("Enter an amount in dollars, such as 50.");
   return micros;
 }
 
@@ -56,12 +57,14 @@ export function SpendingCaps(): React.JSX.Element | null {
   );
 }
 
-function CapField({ label, caps, micros, onSave, autoFocus }: {
+function CapField({ label, caps, micros, onSave, autoFocus, placeholder = "No limit" }: {
   label: string;
   caps: BillingCaps;
   micros: number | null;
   onSave: (micros: number | null) => Promise<unknown>;
   autoFocus?: boolean;
+  /** What an empty field means. */
+  placeholder?: string;
 }): React.JSX.Element {
   if (!caps.canEdit) return <span className="text-label text-muted-foreground-1 tabular-nums">{capText(micros)}</span>;
   return (
@@ -70,7 +73,7 @@ function CapField({ label, caps, micros, onSave, autoFocus }: {
       inputMode="decimal"
       autoFocus={autoFocus}
       value={micros === null ? "" : formatMicrosShort(micros)}
-      placeholder="No limit"
+      placeholder={placeholder}
       onSave={async (text) => onSave(capFromText(text))}
       className="w-24 text-right tabular-nums sm:w-32"
     />
@@ -104,6 +107,7 @@ function MemberCapRow({ member, caps }: { member: MemberCap; caps: BillingCaps }
               caps={caps}
               micros={saved === "own" ? member.capMicros : null}
               autoFocus={typing}
+              placeholder="Default"
               onSave={async (micros) => {
                 await setCap.mutateAsync({ userId: member.userId, capMicros: micros ?? "default" });
                 setTyping(false);

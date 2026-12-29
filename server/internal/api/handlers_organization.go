@@ -157,6 +157,9 @@ func (s *Server) afterOrganizationDeleted(ctx context.Context, p auth.Principal,
 	}()
 }
 
+// Threads, flows and outcomes: an issue with such a code would look like one of them.
+var codesOfOtherThings = map[string]bool{"TH": true, "FL": true, "OC": true}
+
 // setIssuePrefix puts the prefix of issues without a project into patch; "" is the default one.
 func setIssuePrefix(patch *db.WorkspacePatch, prefix string) error {
 	prefix = strings.TrimSpace(prefix)
@@ -166,6 +169,9 @@ func setIssuePrefix(patch *db.WorkspacePatch, prefix string) error {
 			return errors.New("a prefix has 2 to 8 letters or digits and starts with a letter")
 		}
 		prefix = valid
+		if codesOfOtherThings[prefix] {
+			return errors.New(prefix + " stands before the numbers of something else. Choose another one")
+		}
 	}
 	patch.IssuePrefix = &prefix
 	return nil

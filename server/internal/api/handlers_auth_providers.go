@@ -682,7 +682,8 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		if name != "" {
 			namePtr = &name
 		}
-		if in.AvatarURL != "" {
+		if in.AvatarURL != "" && !strings.Contains(in.AvatarURL, picturesPath) {
+			// A picture of this server comes only through its upload, or somebody could name another person's and delete it.
 			av := strings.TrimSpace(in.AvatarURL)
 			avatarPtr = &av
 		}

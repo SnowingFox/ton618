@@ -96,4 +96,3 @@ export function DevicesSettings(): React.JSX.Element {
     </SettingsPage>
   );
 }
-
