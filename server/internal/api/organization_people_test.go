@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -140,5 +141,55 @@ func TestNobodyDeletesThePictureOfSomebodyElse(t *testing.T) {
 	}
 	if open(f, theirs) != 200 || open(f, logo) != 200 {
 		t.Fatal("a picture of somebody else is gone")
+	}
+}
+
+// A snapshot can be planned while its organization is being deleted. Its provider still has to be told.
+func TestDeleteOrganizationReleasesSnapshots(t *testing.T) {
+	f := newSharingFixture(t)
+	id := f.teamWS.ID
+	project, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: id, TargetID: "tgt-" + id, Name: "P", Slug: "p", Cwd: "/tmp/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.exec(`DELETE FROM cloud_snapshot_deletes WHERE workspace_id = $1`, id) })
+
+	planned, err := f.store.Pool().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer planned.Rollback(f.ctx)
+	if _, err := planned.Exec(f.ctx, `SELECT 1 FROM projects WHERE id = $1 FOR SHARE`, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planned.Exec(f.ctx, `INSERT INTO cloud_snapshots (id, workspace_id, project_id, repo, branch, service_id, snapshot_ref, pending_deletes)
+		VALUES ($1, $2, $3, 'example.com/a/b', 'main', 'svc', $1 || ':now', jsonb_build_array(jsonb_build_object('serviceId', 'svc', 'ref', $1 || ':before')))`,
+		"snp-"+id, id, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := f.store.DeleteWorkspace(f.ctx, id, f.creator.ID)
+		deleted <- err
+	}()
+	for waits := false; !waits; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-deleted:
+			t.Fatalf("it did not wait for the planned snapshot: %v", err)
+		default:
+		}
+		if err := f.store.Pool().QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := planned.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	var owed int
+	if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM cloud_snapshot_deletes WHERE workspace_id = $1 AND service_id = 'svc'`, id).Scan(&owed); err != nil || owed != 2 {
+		t.Fatalf("%d snapshots to delete at their provider, want 2 (%v)", owed, err)
 	}
 }
