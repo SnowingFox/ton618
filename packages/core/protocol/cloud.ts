@@ -749,7 +749,9 @@ export type CloudTurnErrorCode =
   /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
   | "harness_missing"
   /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */
-  | "run_limit_reached";
+  | "run_limit_reached"
+  /** The turn was stopped: a spending cap was passed by far. The message says who can raise it. */
+  | "member_cap" | "organization_cap";
 
 /** GET /api/usage/sandboxes (TON-431): what the caller's own sandboxes used in this workspace in a range. A unit is 1 vCPU / 4 GB. */
 export interface CloudSandboxUsage {

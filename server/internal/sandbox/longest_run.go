@@ -17,8 +17,9 @@ import (
 type RunLimit struct {
 	Max  time.Duration
 	Free bool // it is the one for people who have only the free time
-	// NoCredits: nothing pays for it any more, down to the floor (TON-621).
-	NoCredits bool
+	// Unpaid is why nothing pays for it any more, down to the floor: protocol.CloudErrOutOfCredits, ...MemberCap or
+	// ...OrganizationCap (TON-621). "": it has reached Max.
+	Unpaid string
 }
 
 // TurnEnder ends the turns that this server runs on a sandbox's node. It doesn't wait for them, and may be called again.
@@ -93,8 +94,9 @@ func (s *Service) endLongTurns(ctx context.Context, r db.CloudSandboxRow) {
 	}
 	limit, _, yes := s.ranTooLong(ctx, r, s.now())
 	if !yes {
-		if _, yes = s.unpaid(ctx, r); yes {
-			limit = RunLimit{NoCredits: true}
+		var why string
+		if why, yes = s.unpaid(ctx, r); yes {
+			limit = RunLimit{Unpaid: why}
 		}
 	}
 	if yes {

@@ -326,14 +326,15 @@ func TestCloudStopsFarOverACap(t *testing.T) {
 	}
 	c := billing.NewCloudBilling(l)
 	for i, want := range []struct {
-		micros           int64
-		stopped, atFloor bool
-	}{{usd / 2, false, false}, {usd / 2, true, false}, {9 * usd, true, false}, {usd, true, true}} {
+		micros  int64
+		why     string
+		atFloor bool
+	}{{usd / 2, "", false}, {usd / 2, billing.CodeMemberCap, false}, {9 * usd, billing.CodeMemberCap, false}, {usd, billing.CodeMemberCap, true}} {
 		if err := c.RecordSandboxUsage(ctx, sandbox.SandboxUsage{WorkspaceID: ws, OwnerUserID: "u1", SandboxID: "sbx_cap", Seconds: 60, VCPU: 1, MemoryMB: 4096, Micros: want.micros, IdempotencyKey: uuid.NewString()}); err != nil {
 			t.Fatal(err)
 		}
-		if stopped, atFloor, err := c.Stopped(ctx, ws, "u1"); err != nil || stopped != want.stopped || atFloor != want.atFloor {
-			t.Errorf("step %d: stopped %v, at the floor %v, %v; want %+v", i, stopped, atFloor, err, want)
+		if why, atFloor, err := c.Stopped(ctx, ws, "u1"); err != nil || why != want.why || atFloor != want.atFloor {
+			t.Errorf("step %d: stopped for %q, at the floor %v, %v; want %+v", i, why, atFloor, err, want)
 		}
 	}
 }

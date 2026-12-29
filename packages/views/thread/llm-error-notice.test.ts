@@ -38,6 +38,8 @@ describe("isLlmGatewayError", () => {
     expect(isLlmGatewayError("machine_unavailable", "Machine unreachable")).toBe(false);
     expect(isLlmGatewayError("machine_error", "Container exited")).toBe(false);
     expect(isLlmGatewayError("out_of_credits", "Out of credits")).toBe(false);
+    expect(isLlmGatewayError("member_cap", "A personal spending cap is reached")).toBe(false);
+    expect(isLlmGatewayError("organization_cap", "The spending cap of this workspace is reached")).toBe(false);
     expect(isLlmGatewayError("model_out_of_credits", "Out of model credits")).toBe(false);
     expect(isLlmGatewayError("context_length_exceeded", "Prompt is too long")).toBe(false);
     expect(isLlmGatewayError("error_max_turns", "Reached maximum turns")).toBe(false);

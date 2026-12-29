@@ -143,34 +143,38 @@ func snapshotOf(row db.CloudSnapshotRow, repo, branch string) bool {
 	return row.Repo == repo && row.Branch == branch
 }
 
-// lookupSnapshot finds the project's snapshot for a new sandbox. notTheirs: there is one, and nobody said yes to MayRead.
-func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) (snap *db.CloudSnapshotRow, notTheirs bool) {
+// lookupSnapshot finds the project's snapshot for a new sandbox. Whether this one may use it is another question (mayStartFrom).
+func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.CloudSnapshotRow {
 	if req.snapshot != nil {
-		return req.snapshot, false
+		return req.snapshot
 	}
 	if req.NoSnapshot || req.ProjectID == "" || req.Repo == "" || req.DefaultBranch == "" {
-		return nil, false
+		return nil
 	}
 	if req.ThreadID != "" {
 		// A thread on a copied folder (TON-368): the repository's snapshot has other files at the same path.
 		if folder, err := s.db.CloudThreadWorksOnFolder(ctx, req.ThreadID); err != nil || folder {
-			return nil, false
+			return nil
 		}
 	}
 	row, err := s.db.GetProjectCloudSnapshot(ctx, req.ProjectID)
 	if err != nil || row.WorkspaceID != req.WorkspaceID || !snapshotOf(row, req.Repo, req.DefaultBranch) || row.SnapshotRef == "" || row.Image != s.ImageHere(req.image) {
-		return nil, false
+		return nil
 	}
 	if e := s.entry(row.ServiceID); e == nil || e.driver == nil {
-		return nil, false
+		return nil
 	}
-	if req.MayRead == nil {
-		return nil, true
+	return &row
+}
+
+// mayStartFrom asks whether this sandbox may start from the project's snapshot: a clear yes to MayRead. It is asked right before
+// the service makes the sandbox, once there is a place, and never while a turn waits for one: each answer is a request to the Git
+// host with the person's own account (TON-626).
+func (s *Service) mayStartFrom(ctx context.Context, req StartRequest) bool {
+	if req.snapshot != nil {
+		return true // the smoke's own
 	}
-	if err := req.MayRead(ctx); err != nil {
-		return nil, true
-	}
-	return &row, false
+	return req.MayRead != nil && req.MayRead(ctx) == nil
 }
 
 // snapshotRoom says why e can't store a snapshot now, for the log. "" = it can. Only a service that we pay from a balance has
