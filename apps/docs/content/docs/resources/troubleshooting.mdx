@@ -42,7 +42,7 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 The message in the thread says why:
 
 - **Waiting for a machine**: no error. The thread is in line and starts by itself when there is room. See [Memory at once](/docs/account/billing#memory-at-once).
-- **Paused, no credits**: the included minutes, the credits and the balance are used up. The thread goes on by itself after a top-up. `ton billing` shows what is left, and an API key gets `out_of_credits`.
+- **Paused, no credits**: the included minutes, the credits and the balance are used up. The thread goes on by itself after a top-up, or when your free allowance or the plan's period starts again. `ton billing` shows what is left, and an API key gets `out_of_credits`.
 - **Paused, a personal spending cap is reached** or **the workspace's spending cap is reached**: an owner or admin can raise the [monthly limit](/docs/account/billing#monthly-limits). Otherwise the thread goes on next month.
 - `plan_size`: the sandbox is larger than the plan of the workspace allows. Pick a smaller size, or the plan that the message names.
 - `limit_reached`: too much runs at once, or Cloud is full, on a server without plans. The turn has waited 30 minutes for a place before this error. Try again when one of your threads is done.

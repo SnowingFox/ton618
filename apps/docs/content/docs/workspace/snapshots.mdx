@@ -17,9 +17,9 @@ A project has one snapshot, and everybody in the workspace shares it. It is on f
 
 The row shows the commit, the size, when the snapshot was last used and when it expires. **View log** shows the steps and the output of the last build. You need access to the repository for that.
 
-Workspace admins can also:
+Workspace admins can also do this there:
 
-- choose **Build now** or **Rebuild**
+- choose **Build now** or **Rebuild**. With the [CLI](#from-the-cli), everybody who can open the project can rebuild it
 - turn **Use a cloud snapshot** off and save. Every sandbox then sets up from scratch
 
 ## When it is built
@@ -31,7 +31,7 @@ It is always built from the default branch, as it is on the Git host. The branch
 | The first Cloud thread of a project | The thread starts from scratch. The snapshot is built in the background |
 | The setup, the size, the base image or a lockfile has changed on the default branch | It is built again when a Cloud thread starts, at most once an hour |
 | There are only new commits | It is built again once it is a day old |
-| An admin chooses **Rebuild** | It is built now |
+| Somebody chooses **Rebuild** | It is built now |
 
 When a build fails, the earlier snapshot stays in use, and the row says so.
 
@@ -58,7 +58,7 @@ The person a thread works for needs access to the repository with their own GitH
 
 A new build replaces it, and the old one is deleted after that. A snapshot that no sandbox used for 7 days is deleted. Two projects of the same repository have one each, because their setups can differ.
 
-A [plan](/docs/account/billing#plans) includes some storage for snapshots, and **Settings → Billing** shows how much is used. For now nothing is refused or charged above it.
+The paid [plans](/docs/account/billing#plans) include some storage for snapshots, and **Settings → Billing** shows there how much is used. For now nothing is refused or charged above it.
 
 ## When there is none
 

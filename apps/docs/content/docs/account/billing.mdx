@@ -29,7 +29,7 @@ A plan belongs to one workspace. Another workspace has its own.
 | Drive | 2 GB | 10 GB | 50 GB | 200 GB |
 | Snapshots | 0 GB | 5 GB | 20 GB | 50 GB |
 
-**Largest sandbox** is what the plan allows. Which sizes you can choose depends on the server. Hosted ton618 has one size today: 2 vCPU and 4 GB.
+**Largest sandbox** is what the plan allows. Which sizes you can choose depends on the server. Hosted ton618 has three today: **Small** with 2 vCPU and 4 GB, **Medium** with 4 vCPU and 8 GB, and **Large** with 4 vCPU and 16 GB. Free includes only Small.
 
 Members, projects, threads, captains and automations have no limit in any plan. An automation runs at most every 5 minutes. Models cost what they cost: there is no markup.
 
@@ -55,16 +55,18 @@ The **balance** is what was paid in, in dollars. It pays for models and Cloud al
 
 ## When it is used up
 
-When credits and balance are used up, new work that ton618 bills **waits**. Nothing is lost and nothing fails. That goes for turns on Official models or in Cloud, queued messages, automations and crew.
+When credits and balance are used up, new work that ton618 bills **waits**, and nothing is lost. That goes for turns on Official models or in Cloud, queued messages, automations and crew.
 
-- The thread says **Paused, no credits** and who can add some. It goes on by itself after a top-up.
+- The thread says **Paused, no credits** and who can add some. It goes on by itself after a top-up, when your free allowance starts again on the first of the month (UTC), or when the next period of a paid plan starts.
 - A turn that already runs may finish, so the balance can end a little below zero. The next top-up pays that first.
 - A sandbox is saved and paused after its turn. Its files stay.
 - Work on your own agent, key and computer never waits.
 
+A single call to an Official model can still be refused, for example when it costs more than what is left. [Official gateway](/docs/get-started/models#official-gateway) has the cases.
+
 At 10 dollars below zero a running turn stops too, at its next model call. The operator of a server can change that amount with `TON618_BILLING_FLOOR_USD`.
 
-A call with an [API key](/docs/account/api-keys) starts only when the balance covers it, else it gets `out_of_credits` (HTTP 402). It is charged in full, also when something else has used the balance meanwhile.
+A call with an [API key](/docs/account/api-keys) starts only when the free allowance, the plan's credits and the balance cover it, else it gets `out_of_credits` (HTTP 402). It is charged in full, also when something else has used the balance meanwhile.
 
 ## Monthly limits
 
