@@ -165,7 +165,11 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	}
 	// The provider's own timeout trails ExpiresAt by idleGrace, so ton618 acts first, with time to save.
 	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
-	if !tooLong && !idle {
+	unpaid := false
+	if !tooLong && !idle && !busy && r.UseCount > 0 && s.canPause(r) {
+		unpaid, _ = s.unpaid(ctx, r) // it goes on after a top-up
+	}
+	if !tooLong && !idle && !unpaid {
 		return
 	}
 	if r.ThreadID != "" && !r.Spare && r.Kind == string(protocol.CloudSandboxKindThread) && !busy {
@@ -192,6 +196,8 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		s.lastSave(ctx, r)
 	case tooLong:
 		s.rest(ctx, r, protocol.CloudEndMaxRun)
+	case unpaid && !idle:
+		s.rest(ctx, r, protocol.CloudEndOutOfCredits)
 	default:
 		s.rest(ctx, r, protocol.CloudEndIdle)
 	}

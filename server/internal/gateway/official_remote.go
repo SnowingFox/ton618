@@ -42,7 +42,7 @@ type RemoteOfficial struct {
 
 // RemoteLedger is the part of billing.Ledger the remote gateway needs.
 type RemoteLedger interface {
-	ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros, minMicros int64) (billing.ModelHold, billing.Admission)
+	ReserveModel(ctx context.Context, workspaceID, userID, turnID, reqID string, wantMicros, minMicros int64) (billing.ModelHold, billing.Admission)
 	ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error)
 	SettleModel(ctx context.Context, reqID string, u billing.ModelUsage) (int64, error)
 	ReleaseModel(ctx context.Context, workspaceID, reqID string) error
@@ -124,6 +124,12 @@ func (g *ModelGateway) fetchRemoteStatus(ctx context.Context) (gatewayapi.Status
 		return gatewayapi.Status{}, err
 	}
 	return s, nil
+}
+
+// MayServeUnbilled reports whether a call of this person can cost nothing: accounts of the operator serve the operator and their
+// workspace. Which supply serves a call is known only when it is made, so nobody else decides about its credits before.
+func (g *ModelGateway) MayServeUnbilled(ctx context.Context, workspaceID, userID string) bool {
+	return g != nil && g.remote.Configured() && g.tierFor(ctx, workspaceID, userID) != gatewayapi.TierShared
 }
 
 // tierFor is the caller's supply tier.
@@ -359,7 +365,7 @@ func (g *ModelGateway) serveReserve(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusBadRequest, "invalid_json", "bad request")
 		return
 	}
-	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.RequestID, in.Micros, in.MinMicros)
+	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.TurnID, in.RequestID, in.Micros, in.MinMicros)
 	writeRelayJSON(w, http.StatusOK, gatewayapi.ReserveResponse{Allowed: adm.Allowed, Micros: hold.Micros, Code: adm.Code,
 		Message: adm.Message, MaxOutputTokens: hold.MaxOutputTokens})
 }

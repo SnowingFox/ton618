@@ -22,8 +22,8 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New(s.serviceProblem(e)))
 	}
 	admit := func() error {
-		err := s.admitUse(ctx, r)
-		if err != nil {
+		err := s.admitUse(ctx, r, req.Waits)
+		if err != nil && !req.Waits {
 			req.progress(protocol.SandboxStageFailed, err.Error(), &r)
 		}
 		return err
@@ -58,8 +58,8 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if err := s.notItsTurn(req, r); err != nil {
 			return nil, err
 		}
-		if r, err = s.takeOver(ctx, r); err != nil {
-			if !req.Waits || errors.Is(err, ErrOutOfCredits) { // a turn waits only for a place
+		if r, err = s.takeOver(ctx, r, req.Waits); err != nil {
+			if !req.Waits {
 				req.progress(protocol.SandboxStageFailed, err.Error(), &r)
 			}
 			return nil, err

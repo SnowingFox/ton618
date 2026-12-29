@@ -211,7 +211,7 @@ func TestWhatADeletedThreadTakesAlong(t *testing.T) {
 		"automations.created_by_thread_id": "only a link", "automation_runs.thread_id": "only a link", "issues.captain_id": stays, "issues.workstream_id": stays,
 		"issues.assigned_thread_id": stays, "issue_links.thread_id": "only a link", "connectors.bot_id": stays, "external_conversations.archived_bot_id": stays,
 		"external_conversations.thread_id": stays, "external_conversations.legacy_thread_id": "only a link", "chat_bindings.thread_id": stays,
-		"thread_queued_messages.thread_id": stays, "thread_notes.thread_id": stays, "thread_wakeups.thread_id": stays,
+		"thread_queued_messages.thread_id": stays, "cloud_place_queue.thread_id": stays, "thread_notes.thread_id": stays, "thread_wakeups.thread_id": stays,
 		"thread_wakeups.created_by_thread_id": "only a link", "thread_reads.thread_id": stays, "turns_to_continue.thread_id": stays,
 		"sandbox_previews.thread_id": stays, "cloud_save_threads.thread_id": stays, "cloud_thread_sync.thread_id": stays,
 		"cloud_sync_uploads.thread_id": "parts of an upload, cloud_thread_sync names the finished one", "cloud_folder_copies.thread_id": "only a link",

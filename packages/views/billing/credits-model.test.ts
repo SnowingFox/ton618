@@ -23,6 +23,10 @@ const freePlan: BillingPlan = {
   includedModelMicros: 0,
   memoryCapGb: 0,
   maxSize: "",
+  maxVcpu: 0,
+  maxMemoryGb: 0,
+  driveGb: 0,
+  snapshotGb: 0,
   apiRpm: 30,
   sortOrder: 0,
 };
@@ -41,7 +45,6 @@ function zeroCredits(over: Partial<CreditsAccount> = {}): CreditsAccount {
     modelMicrosUsed: 0,
     modelMicrosIncluded: 0,
     balanceMicros: 0,
-    outOfCreditsPolicy: "block",
     awakeMemoryGb: 0,
     outOfCredits: true,
     updatedAt: "2026-12-14T00:00:00Z",
@@ -255,13 +258,6 @@ describe("credits on hosted ton618 with zero credits", () => {
   test("Usage doesn't name Cloud when the server didn't say whether it is there", () => {
     expect(usageCreditsNotice(hosted, undefined)).toEqual(usageCreditsNotice(hosted, false)!);
     expect(usageCreditsNotice({ ...hosted, officialRoutes: false }, undefined)).toBeUndefined();
-  });
-
-  test("overdraft workspaces are never out of credits", () => {
-    const overdraft = zeroCredits({ billingEnforced: true, outOfCreditsPolicy: "allow_overdraft" });
-    expect(creditsNeeds(overdraft, official)).toEqual([]);
-    expect(creditsNeeds(overdraft, cloud)).toEqual([]);
-    expect(usageCreditsNotice(overdraft, true)).toBeUndefined();
   });
 
   test("a paid workspace with credits left says nothing", () => {

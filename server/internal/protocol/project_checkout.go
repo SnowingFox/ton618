@@ -291,15 +291,18 @@ type ThreadCheckoutStatus struct {
 
 // CheckoutPlace is what a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's.
 type CheckoutPlace struct {
-	Scope string `json:"scope"` // person | workspace | service
-	Unit  string `json:"unit"`  // memory (the MB fields) | count (Used of Limit sandboxes run)
+	Scope string `json:"scope"` // person | workspace (the memory of its plan) | service | credits
+	// Ahead is how many came earlier and wait for the same.
+	Ahead *int       `json:"ahead,omitempty"`
+	Pause *WorkPause `json:"pause,omitempty"` // of credits
+	Unit  string     `json:"unit"`            // memory (the MB fields) | count (Used of Limit sandboxes run)
 	// UsedMB is what runs now, NeedMB what this thread wants.
 	UsedMB  int    `json:"usedMb,omitempty"`
 	LimitMB int    `json:"limitMb,omitempty"`
 	NeedMB  int    `json:"needMb,omitempty"`
 	Used    int    `json:"used,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
-	Until   string `json:"until"` // the turn gives up then
+	Until   string `json:"until,omitempty"` // the turn gives up then. "": it waits until there is room or a person stops it
 }
 
 // CheckoutSandboxInfo is the persisted sandbox part of a cloud thread's Setup environment

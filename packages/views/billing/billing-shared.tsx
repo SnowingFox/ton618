@@ -22,5 +22,4 @@ export { AddCreditsDialog } from "./add-credits-dialog";
 export {
   BILLING_LEDGER_COLUMNS,
   BillingLedgerTable,
-  BillingPolicyCard,
 } from "./billing-policy-ledger";

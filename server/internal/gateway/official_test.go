@@ -160,7 +160,7 @@ type fakeBilling struct {
 	recorded []billing.ModelUsage
 }
 
-func (f *fakeBilling) AdmitModel(context.Context, string) billing.Admission {
+func (f *fakeBilling) AdmitModel(context.Context, string, string, string) billing.Admission {
 	if f.deny {
 		return billing.Admission{Allowed: false, Code: "out_of_credits", Message: "Out of credits"}
 	}

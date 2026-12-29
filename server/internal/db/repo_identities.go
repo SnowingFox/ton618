@@ -345,8 +345,8 @@ func (d *DB) ProvisionUserWithPersonalWorkspace(ctx context.Context, in Provisio
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	ws, err := scanWorkspace(tx.QueryRow(ctx, `
-		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at, is_mock)
-		VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, 'ask_before_credits', $4, $4, $5)
+		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at, is_mock)
+		VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, $4, $4, $5)
 		RETURNING `+workspaceColumns,
 		wsID, wsSlug, wsName, now, in.IsMock,
 	))

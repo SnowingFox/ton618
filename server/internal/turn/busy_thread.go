@@ -66,7 +66,7 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 			return res, err
 		}
 	}
-	return c.enqueue(ctx, qs, thread, input)
+	return c.enqueue(ctx, qs, thread, input, nil)
 }
 
 // threadBusy: the thread's turn certainly did not take the message, and goes on.

@@ -41,7 +41,7 @@ func (s *Service) CanPTY(serviceID string) bool {
 	if strings.TrimSpace(serviceID) != "" {
 		return s.hasTerminal(s.entry(serviceID))
 	}
-	info := s.PrimaryProviderInfo()
+	info := s.PrimaryProviderInfo("")
 	return info != nil && info.PTY
 }
 
@@ -203,8 +203,8 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 		out.RatePerHourMicros = cfg.RatePerHourMicros(def)
 	}
 	if out.Enabled {
-		out.Provider = s.PrimaryProviderInfo()
-		out.Services = s.ServiceSummaries()
+		out.Provider = s.PrimaryProviderInfo(workspaceID)
+		out.Services = s.ServiceSummaries(workspaceID)
 		out.Images = s.ImageHere("any") != ""
 		out.Running = s.Running(ctx, workspaceID)
 	}
@@ -228,7 +228,7 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		}
 		row = cur
 	} else {
-		row = db.CloudServiceRow{ID: NewServiceID(), Provider: firstNonEmpty(in.Provider, string(ProviderE2B)), Enabled: true, Source: "admin"}
+		row = db.CloudServiceRow{ID: NewServiceID(), Provider: firstNonEmpty(in.Provider, string(ProviderE2B)), Enabled: true, Source: "admin", WorkspaceID: strings.TrimSpace(in.WorkspaceID)}
 		services, _ := s.db.ListCloudServices(ctx)
 		row.Priority = len(services)
 	}

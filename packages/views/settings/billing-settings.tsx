@@ -12,7 +12,6 @@ import { Pressable, Button, DotGridLoader, cn, toast } from "@ton618/ui";
 import {
   AddCreditsDialog,
   BillingLedgerTable,
-  BillingPolicyCard,
   BillingUnavailableNotice,
   PlanAllowancesCard,
   PlanComparisonGrid,
@@ -193,15 +192,6 @@ export function BillingSettings(): React.JSX.Element {
         canManage={canManage}
         returnUrl="/settings/billing"
       />
-
-      {!accountQuery.isLoading && !included && (
-        <BillingPolicyCard
-          account={account}
-          workspace={workspace}
-          loading={false}
-          canManage={canManage}
-        />
-      )}
 
       <BillingLedgerTable title="Recent ledger" skeletonRows={6} />
 

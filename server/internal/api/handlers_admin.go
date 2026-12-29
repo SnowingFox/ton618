@@ -38,6 +38,7 @@ func (s *Server) mountAdminRoutes(api chi.Router) {
 			r.Get("/storage", s.handleAdminStorage)
 			r.Post("/billing/topup", s.handleBillingTopUp)
 			r.Post("/billing/plan", s.handleChangeBillingPlan)
+			r.Get("/enterprise-requests", s.handleListEnterpriseRequests)
 			// TON-203: cloud services and every workspace's sandboxes.
 			s.mountCloudAdminRoutes(r)
 			s.mountTurnHoldRoutes(r)

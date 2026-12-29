@@ -308,6 +308,7 @@ func (d *DB) FinalizeFinishedAutomationRuns(ctx context.Context, skipMarker stri
 					WHERE b.turn_id = t.id AND b.kind = 'text' ORDER BY b.seq DESC LIMIT 1) AS last_text
 			FROM automation_runs r JOIN turns t ON t.id = r.turn_id
 			WHERE r.status IN ('queued', 'running') AND t.status IN ('completed', 'failed', 'cancelled')
+				AND NOT EXISTS (SELECT 1 FROM cloud_place_queue q WHERE q.turn_id = t.id) -- it starts again, or leaves the line
 		)
 		UPDATE automation_runs r SET
 			status = CASE

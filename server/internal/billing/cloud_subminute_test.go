@@ -39,7 +39,7 @@ func TestSandboxSubMinuteExhaustionNoDoubleCharge(t *testing.T) {
 		t.Fatalf("ChangePlan: %v", err)
 	}
 	// Leave exactly 1 included machine minute, 0 included model credits, and 10,000 micros balance.
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 29999, model_micros_used = 20000000 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 11999, model_micros_used = 10000000 WHERE workspace_id = $1`, ws)
 	if _, err := l.TopUp(ctx, ws, 10_000, "test", billing.Actor{Kind: "user", ID: "admin"}, "topup-submin"); err != nil {
 		t.Fatalf("TopUp: %v", err)
 	}
@@ -50,8 +50,8 @@ func TestSandboxSubMinuteExhaustionNoDoubleCharge(t *testing.T) {
 		t.Fatalf("window 1: %v", err)
 	}
 	a := account(t, l, ws)
-	if a.MachineMinutesUsed != 30_000 || a.BalanceMicros != 10_000 {
-		t.Fatalf("after window 1: minutes=%d balance=%d, want 30000 / 10000", a.MachineMinutesUsed, a.BalanceMicros)
+	if a.MachineMinutesUsed != 12_000 || a.BalanceMicros != 10_000 {
+		t.Fatalf("after window 1: minutes=%d balance=%d, want 12000 / 10000", a.MachineMinutesUsed, a.BalanceMicros)
 	}
 
 	// Window 2 (20..40s): included minutes left == 0, but 40 prepaid unit-seconds remain -> 0 charge.
@@ -95,7 +95,7 @@ func TestSandboxSubMinuteStraddleAndSandboxIsolation(t *testing.T) {
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanLite, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
 		t.Fatalf("ChangePlan: %v", err)
 	}
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 29999, model_micros_used = 20000000 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 11999, model_micros_used = 10000000 WHERE workspace_id = $1`, ws)
 	if _, err := l.TopUp(ctx, ws, 10_000, "test", billing.Actor{Kind: "user", ID: "admin"}, "topup-straddle"); err != nil {
 		t.Fatalf("TopUp: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestSandboxSubMinuteLegacyLedgerBackcompat(t *testing.T) {
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanLite, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
 		t.Fatalf("ChangePlan: %v", err)
 	}
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 30000, model_micros_used = 20000000 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 12000, model_micros_used = 10000000 WHERE workspace_id = $1`, ws)
 	if _, err := l.TopUp(ctx, ws, 10_000, "test", billing.Actor{Kind: "user", ID: "admin"}, "topup-legacy"); err != nil {
 		t.Fatalf("TopUp: %v", err)
 	}

@@ -134,11 +134,11 @@ func TestWhatOnlyAPersonDecides(t *testing.T) {
 			return "POST", "/api/outcomes/" + id + "/links", protocol.LinkOutcomeRequest{Thread: th.ID, Unlink: true}
 		}},
 		{"delete an outcome", func(c protocol.Thread) (string, string, any) { return "DELETE", "/api/outcomes/" + outcome(c), nil }},
-		{"change what happens without credits", func(protocol.Thread) (string, string, any) {
-			return "PATCH", "/api/billing/policy", map[string]any{"creditsFallback": "auto_credits"}
+		{"change a spending cap", func(protocol.Thread) (string, string, any) {
+			return "PATCH", "/api/billing/caps", map[string]any{"organizationMicros": 5_000_000}
 		}},
-		{"change it as a setting of the workspace", func(protocol.Thread) (string, string, any) {
-			return "PATCH", "/api/workspaces/" + ws, map[string]any{"creditsFallback": "auto_credits"}
+		{"change a person's spending cap", func(protocol.Thread) (string, string, any) {
+			return "PUT", "/api/billing/caps/members/" + f.creator.ID, map[string]any{"capMicros": nil}
 		}},
 		{"approve an automation", func(c protocol.Thread) (string, string, any) {
 			var a protocol.Automation

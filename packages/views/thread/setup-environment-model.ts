@@ -520,7 +520,8 @@ export function setupEnvironmentView(
 
   // Live phase (cloning / preparing): hide if stale (e.g. server restarted mid-clone).
   const updated = status.updatedAt ? Date.parse(status.updatedAt) : NaN;
-  if (Number.isFinite(updated) && (opts.now ?? Date.now()) - updated > CHECKOUT_STALE_MS) {
+  // One that waits for a machine has no end of its own (TON-621), and changes only when the line moves.
+  if (!status.place && Number.isFinite(updated) && (opts.now ?? Date.now()) - updated > CHECKOUT_STALE_MS) {
     return null;
   }
 

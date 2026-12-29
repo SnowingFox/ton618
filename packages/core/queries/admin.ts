@@ -51,7 +51,6 @@ import type {
   BillingAccount,
   BillingCheckoutResult,
   BillingPlan,
-  BillingPolicyInput,
   BillingUsageReport,
   UsageSummary,
   ChangePlanInput,
@@ -223,21 +222,6 @@ export function useChangePlan() {
   return useWorkspaceMutation<BillingAccount, Error, ChangePlanInput>({
     mutationFn: (input) => api.changePlan(input),
     onSuccess: setAccount,
-  });
-}
-
-export function useUpdateBillingPolicy() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const setAccount = useSetAccount();
-  return useWorkspaceMutation<BillingAccount, Error, BillingPolicyInput>({
-    mutationFn: (input) => api.updateBillingPolicy(input),
-    onSuccess: (account) => {
-      setAccount(account);
-      void queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
-    },
   });
 }
 

@@ -139,7 +139,7 @@ func TestTheProvidersCostIsBookedWhereverAReadEnds(t *testing.T) {
 func paidCallUse(t *testing.T, e *e2e, u string, amount int64) {
 	t.Helper()
 	ctx := t.Context()
-	h, a := e.ledger.ReserveModel(ctx, e.ws, u, "past-"+u, amount, 1)
+	h, a := e.ledger.ReserveModel(ctx, e.ws, u, "", "past-"+u, amount, 1)
 	if !a.Allowed || h.FreeMicros != amount {
 		t.Fatalf("seed hold %d got %d %s", amount, h.FreeMicros, a.Code)
 	}

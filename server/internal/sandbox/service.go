@@ -123,6 +123,11 @@ type Store interface {
 	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error
 	PauseWithCloudSave(ctx context.Context, s db.CloudSave, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, []string, error)
 
+	// The line of the turns that wait for a place (place_line.go).
+	PutCloudPlaceWait(ctx context.Context, w db.CloudPlaceWait) error
+	LeaveCloudPlaceQueue(ctx context.Context, threadID, turnID string) error
+	ListCloudPlaceWaits(ctx context.Context) ([]db.CloudPlaceWait, error)
+
 	GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error)
 	SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error
 }
@@ -504,6 +509,9 @@ func (s *Service) Start() {
 	}
 	ctx := s.loopCtx
 	s.wg.Add(2)
+	s.mu.Unlock()
+	s.storePlace("read the line", s.RestorePlaces) // before anybody new comes
+	s.mu.Lock()
 	if s.sweepCopies != nil {
 		s.wg.Add(1)
 		go func() {

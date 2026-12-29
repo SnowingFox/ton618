@@ -232,7 +232,7 @@ func cloudGateMessage(err error) string {
 		return strings.TrimPrefix(msg, sandbox.ErrOutOfCredits.Error()+": ")
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
-	case protocol.CloudErrLimitReached, protocol.CloudErrWorkElsewhere:
+	case protocol.CloudErrLimitReached, protocol.CloudErrWorkElsewhere, protocol.CloudErrPlanSize:
 		return msg
 	case protocol.CloudErrFull:
 		return "Cloud has no room for this sandbox right now. Try again later"
@@ -330,7 +330,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
 		ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
 		Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled || repo.NoSnapshots,
-		Progress: emit, Waits: true, OnlyKept: proj != nil && c.OnlyKeptSandbox(ctx, owner.ID, *proj),
+		WaitThread: thread.ID, Progress: emit, Waits: true, OnlyKept: proj != nil && c.OnlyKeptSandbox(ctx, owner.ID, *proj),
 	}
 	if proj != nil {
 		req.MayRead = c.mayReadSnapshot(owner.WorkspaceID, tgtCfg, *proj)
@@ -353,6 +353,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
 		}
 		if err == nil {
+			// Its thread may have a place in the line from before a restart, and got its sandbox at once. From here on an agent may
+			// work, so the next restart must not start this turn again.
+			if err = svc.LeavePlace(context.WithoutCancel(ctx), thread.ID, ""); err != nil {
+				release(context.WithoutCancel(ctx))
+				break
+			}
 			l.m.storesMessages.Store(false) // before this it may have to wait (again)
 			break
 		}
@@ -412,7 +418,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		info.SnapshotBranch, info.SnapshotCommit = st.Snapshot.Branch, st.Snapshot.SourceCommit
 	}
 	if info.ServiceName == "" {
-		for _, s := range svc.ServiceSummaries() {
+		for _, s := range svc.ServiceSummaries(owner.WorkspaceID) {
 			if s.ID == st.Row.ServiceID {
 				info.ServiceName = s.Name
 			}

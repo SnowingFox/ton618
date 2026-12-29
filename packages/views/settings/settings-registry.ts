@@ -222,7 +222,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     rows: [
       { title: "Plan & allowances", keywords: ["plan", "free", "lite", "pro", "max", "subscription", "upgrade"] },
       { title: "Credits & top-up", keywords: ["credits", "balance", "topup", "recharge", "stripe", "payment"] },
-      { title: "Out-of-credits policy", keywords: ["policy", "fallback", "overdraft", "block"] },
       { title: "Billing ledger", keywords: ["ledger", "invoices", "history", "transactions"] },
     ],
   },

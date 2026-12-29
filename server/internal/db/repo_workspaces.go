@@ -27,14 +27,14 @@ func formatOptionalTS(t *time.Time) string {
 
 // --- Workspaces ---
 
-const workspaceColumns = `id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, COALESCE(pr_identity, ''), created_at, updated_at`
+const workspaceColumns = `id, slug, name, kind, default_thread_visibility, allow_private_threads, COALESCE(pr_identity, ''), created_at, updated_at`
 
 func scanWorkspace(row pgx.Row) (protocol.Workspace, error) {
 	var ws protocol.Workspace
 	var createdAt, updatedAt time.Time
 	err := row.Scan(
 		&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.DefaultThreadVisibility,
-		&ws.AllowPrivateThreads, &ws.CreditsFallback, &ws.PRIdentity, &createdAt, &updatedAt,
+		&ws.AllowPrivateThreads, &ws.PRIdentity, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return protocol.Workspace{}, mapNotFound(err)
@@ -54,9 +54,6 @@ func (d *DB) CreateWorkspace(ctx context.Context, ws protocol.Workspace) (protoc
 	if ws.DefaultThreadVisibility == "" {
 		ws.DefaultThreadVisibility = "workspace"
 	}
-	if ws.CreditsFallback == "" {
-		ws.CreditsFallback = "ask_before_credits"
-	}
 	allowPrivate := ws.AllowPrivateThreads
 	// Default allowPrivate to true for freshly constructed structs unless explicitly false on team config.
 	if ws.Kind == "personal" {
@@ -64,10 +61,10 @@ func (d *DB) CreateWorkspace(ctx context.Context, ws protocol.Workspace) (protoc
 	}
 	now := time.Now().UTC()
 	out, err := scanWorkspace(d.pool.QueryRow(ctx, `
-		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		RETURNING `+workspaceColumns,
-		ws.ID, ws.Slug, ws.Name, ws.Kind, ws.DefaultThreadVisibility, allowPrivate, ws.CreditsFallback, now,
+		ws.ID, ws.Slug, ws.Name, ws.Kind, ws.DefaultThreadVisibility, allowPrivate, now,
 	))
 	if err != nil {
 		return protocol.Workspace{}, fmt.Errorf("create workspace: %w", err)
@@ -88,9 +85,6 @@ func (d *DB) CreateWorkspaceWithOwner(ctx context.Context, ws protocol.Workspace
 	if ws.DefaultThreadVisibility == "" {
 		ws.DefaultThreadVisibility = "workspace"
 	}
-	if ws.CreditsFallback == "" {
-		ws.CreditsFallback = "ask_before_credits"
-	}
 	now := time.Now().UTC()
 
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -100,10 +94,10 @@ func (d *DB) CreateWorkspaceWithOwner(ctx context.Context, ws protocol.Workspace
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	out, err := scanWorkspace(tx.QueryRow(ctx, `
-		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		RETURNING `+workspaceColumns,
-		ws.ID, ws.Slug, ws.Name, ws.Kind, ws.DefaultThreadVisibility, ws.AllowPrivateThreads, ws.CreditsFallback, now,
+		ws.ID, ws.Slug, ws.Name, ws.Kind, ws.DefaultThreadVisibility, ws.AllowPrivateThreads, now,
 	))
 	if err != nil {
 		return protocol.Workspace{}, fmt.Errorf("create workspace: %w", err)
@@ -137,7 +131,6 @@ type WorkspacePatch struct {
 	Kind                    *string
 	DefaultThreadVisibility *string
 	AllowPrivateThreads     *bool
-	CreditsFallback         *string
 	// PRIdentity: "app" | "device" | "" (auto, stored as NULL) (TON-348).
 	PRIdentity *string
 }
@@ -150,12 +143,11 @@ func (d *DB) UpdateWorkspace(ctx context.Context, id string, patch WorkspacePatc
 			kind = COALESCE($3, kind),
 			default_thread_visibility = COALESCE($4, default_thread_visibility),
 			allow_private_threads = COALESCE($5, allow_private_threads),
-			credits_fallback = COALESCE($6, credits_fallback),
-			pr_identity = CASE WHEN $8::text IS NULL THEN pr_identity ELSE NULLIF($8::text, '') END,
-			updated_at = $7
+			pr_identity = CASE WHEN $7::text IS NULL THEN pr_identity ELSE NULLIF($7::text, '') END,
+			updated_at = $6
 		WHERE id = $1
 		RETURNING `+workspaceColumns,
-		id, patch.Name, patch.Kind, patch.DefaultThreadVisibility, patch.AllowPrivateThreads, patch.CreditsFallback, now, patch.PRIdentity,
+		id, patch.Name, patch.Kind, patch.DefaultThreadVisibility, patch.AllowPrivateThreads, now, patch.PRIdentity,
 	))
 	if err != nil {
 		return protocol.Workspace{}, err
@@ -193,7 +185,7 @@ func (d *DB) ListWorkspaces(ctx context.Context) ([]protocol.Workspace, error) {
 func (d *DB) ListUserWorkspaces(ctx context.Context, userID string) ([]protocol.Workspace, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT w.id, w.slug, w.name, w.kind, w.default_thread_visibility, w.allow_private_threads,
-			w.credits_fallback, COALESCE(w.pr_identity, ''), w.created_at, w.updated_at, m.role
+			COALESCE(w.pr_identity, ''), w.created_at, w.updated_at, m.role
 		FROM workspaces w
 		INNER JOIN workspace_members m ON m.workspace_id = w.id
 		WHERE m.user_id = $1
@@ -210,7 +202,7 @@ func (d *DB) ListUserWorkspaces(ctx context.Context, userID string) ([]protocol.
 		var createdAt, updatedAt time.Time
 		if err := rows.Scan(
 			&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.DefaultThreadVisibility,
-			&ws.AllowPrivateThreads, &ws.CreditsFallback, &ws.PRIdentity, &createdAt, &updatedAt, &ws.Role,
+			&ws.AllowPrivateThreads, &ws.PRIdentity, &createdAt, &updatedAt, &ws.Role,
 		); err != nil {
 			return nil, fmt.Errorf("scan user workspace: %w", err)
 		}

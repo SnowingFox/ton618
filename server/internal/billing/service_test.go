@@ -150,12 +150,12 @@ func TestDrawdownOrderExactMicros(t *testing.T) {
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanLite, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
 		t.Fatalf("ChangePlan: %v", err)
 	}
-	// 29,990 of Lite's 30,000 machine minutes used.
-	if err := l.RecordMachineUsage(ctx, machineUsage(ws, "t1", 29_990)); err != nil {
+	// 11,990 of Lite's 12,000 machine minutes used.
+	if err := l.RecordMachineUsage(ctx, machineUsage(ws, "t1", 11_990)); err != nil {
 		t.Fatalf("record t1: %v", err)
 	}
 	a := account(t, l, ws)
-	if a.MachineMinutesUsed != 29_990 || a.ModelMicrosUsed != 0 || a.BalanceMicros != 0 {
+	if a.MachineMinutesUsed != 11_990 || a.ModelMicrosUsed != 0 || a.BalanceMicros != 0 {
 		t.Fatalf("after t1: %+v", a)
 	}
 
@@ -164,7 +164,7 @@ func TestDrawdownOrderExactMicros(t *testing.T) {
 		t.Fatalf("record t2: %v", err)
 	}
 	a = account(t, l, ws)
-	if a.MachineMinutesUsed != 30_000 || a.ModelMicrosUsed != 10*overage {
+	if a.MachineMinutesUsed != 12_000 || a.ModelMicrosUsed != 10*overage {
 		t.Fatalf("after t2: used=%d model=%d", a.MachineMinutesUsed, a.ModelMicrosUsed)
 	}
 	entries := ledger(t, l, ws)
@@ -190,7 +190,7 @@ func TestDrawdownOrderExactMicros(t *testing.T) {
 
 	// Exhaust model credits with a billed model call, then top up $1.
 	if err := l.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: ws, ModelKey: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 10,
-		CostMicros: 20_000_000 - 10*overage, IdempotencyKey: "model-1"}); err != nil {
+		CostMicros: 10_000_000 - 10*overage, IdempotencyKey: "model-1"}); err != nil {
 		t.Fatalf("record model: %v", err)
 	}
 	if _, err := l.TopUp(ctx, ws, 1_000_000, "test", billing.Actor{Kind: "user", ID: "admin"}, "topup-1"); err != nil {
@@ -201,7 +201,7 @@ func TestDrawdownOrderExactMicros(t *testing.T) {
 		t.Fatalf("record t3: %v", err)
 	}
 	a = account(t, l, ws)
-	if a.ModelMicrosUsed != 20_000_000 || a.BalanceMicros != 1_000_000-60*overage || a.OutOfCredits {
+	if a.ModelMicrosUsed != 10_000_000 || a.BalanceMicros != 1_000_000-60*overage || a.OutOfCredits {
 		t.Fatalf("after t3: %+v", a)
 	}
 	entries = ledger(t, l, ws)
@@ -209,48 +209,40 @@ func TestDrawdownOrderExactMicros(t *testing.T) {
 		t.Fatalf("ledger balance %d != account balance %d", got, a.BalanceMicros)
 	}
 
-	// Block policy: 1,000 overage minutes cost 1,666,000 µ$ but only 900,040 remain. The
-	// balance clamps at 0 and the shortfall is flagged.
+	// 1,000 overage minutes cost 1,666,000 µ$ but only 900,040 remain. They ran already, so the balance goes below zero.
 	sink := &fakeSink{}
 	l2 := newLedger(store, billing.Options{Telemetry: sink})
 	if err := l2.RecordMachineUsage(ctx, machineUsage(ws, "t4", 1000)); err != nil {
 		t.Fatalf("record t4: %v", err)
 	}
 	a = account(t, l2, ws)
-	if a.BalanceMicros != 0 || !a.OutOfCredits {
-		t.Fatalf("after t4 (block): %+v", a)
+	if a.BalanceMicros != 1_000_000-1060*overage || !a.OutOfCredits || len(sink.events) != 0 {
+		t.Fatalf("after t4: %+v events=%d", a, len(sink.events))
 	}
+
+	// The floor is where it ends: what is below it is flagged and nobody pays it.
+	exec(t, store, `UPDATE billing_accounts SET balance_micros = balance_micros + $2 WHERE workspace_id = $1`, ws, billing.DefaultFloorMicros+2*overage-a.BalanceMicros)
+	if err := l2.RecordMachineUsage(ctx, machineUsage(ws, "t5", 6)); err != nil {
+		t.Fatalf("record t5: %v", err)
+	}
+	if a = account(t, l2, ws); a.BalanceMicros != billing.DefaultFloorMicros {
+		t.Fatalf("balance = %d, want the floor", a.BalanceMicros)
+	}
+	var t5 *billing.LedgerEntry
 	entries = ledger(t, l2, ws)
-	var t4 *billing.LedgerEntry
 	for i := range entries {
-		if entries[i].MachineID == "m-t4" {
-			t4 = &entries[i]
+		if entries[i].MachineID == "m-t5" {
+			t5 = &entries[i]
 		}
 	}
-	if t4 == nil || t4.Source != billing.SourceBalance || t4.AmountMicros != -(1_000_000-60*overage) || t4.MachineMinutes != 1000 {
-		t.Fatalf("t4 entry: %+v", t4)
+	if t5 == nil || t5.Source != billing.SourceBalance || t5.AmountMicros != -2*overage || t5.MachineMinutes != 6 {
+		t.Fatalf("t5 entry: %+v", t5)
 	}
-	if unbilled, _ := t4.Quantity["unbilledMicros"].(float64); int64(unbilled) != 1000*overage-(1_000_000-60*overage) {
-		t.Fatalf("t4 unbilled: %+v", t4.Quantity)
+	if unbilled, _ := t5.Quantity["unbilledMicros"].(float64); int64(unbilled) != 4*overage {
+		t.Fatalf("t5 unbilled: %+v", t5.Quantity)
 	}
 	if len(sink.events) != 1 || sink.events[0].Type != "billing.usage" {
 		t.Fatalf("expected an out-of-credits usage event, got %+v", sink.events)
-	}
-	if got := balanceFromLedger(entries); got != 0 {
-		t.Fatalf("ledger balance %d, want 0", got)
-	}
-
-	// allow_overdraft: the balance goes negative.
-	exec(t, store, `UPDATE billing_accounts SET out_of_credits_policy = 'allow_overdraft' WHERE workspace_id = $1`, ws)
-	if err := l.RecordMachineUsage(ctx, machineUsage(ws, "t5", 6)); err != nil {
-		t.Fatalf("record t5: %v", err)
-	}
-	a = account(t, l, ws)
-	if a.BalanceMicros != -6*overage {
-		t.Fatalf("overdraft balance = %d, want %d", a.BalanceMicros, -6*overage)
-	}
-	if got := balanceFromLedger(ledger(t, l, ws)); got != a.BalanceMicros {
-		t.Fatalf("ledger balance %d != account %d", got, a.BalanceMicros)
 	}
 }
 
@@ -356,7 +348,7 @@ func TestConcurrentRecordingIsConsistent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 10 included minutes left; 20 concurrent 1-minute ticks: 10 included + 10 overage.
-	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 29990 WHERE workspace_id = $1`, ws)
+	exec(t, store, `UPDATE billing_accounts SET machine_minutes_used = 11990 WHERE workspace_id = $1`, ws)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 20)
@@ -375,7 +367,7 @@ func TestConcurrentRecordingIsConsistent(t *testing.T) {
 		}
 	}
 	a := account(t, l, ws)
-	if a.MachineMinutesUsed != 30_000 || a.ModelMicrosUsed != 10*overage {
+	if a.MachineMinutesUsed != 12_000 || a.ModelMicrosUsed != 10*overage {
 		t.Fatalf("after concurrent ticks: used=%d model=%d", a.MachineMinutesUsed, a.ModelMicrosUsed)
 	}
 	var minutes, included, overMinutes, rows int64
@@ -423,7 +415,7 @@ func TestPeriodRollover(t *testing.T) {
 	if !a.PeriodStart.Equal(time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)) || !a.PeriodEnd.Equal(time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("rolled period = %s – %s", a.PeriodStart, a.PeriodEnd)
 	}
-	if a.MachineMinutesUsed != 0 || a.ModelMicrosUsed != 0 || a.MachineMinutesIncluded != 30_000 {
+	if a.MachineMinutesUsed != 0 || a.ModelMicrosUsed != 0 || a.MachineMinutesIncluded != 12_000 {
 		t.Fatalf("counters not reset: %+v", a)
 	}
 	var resets, grants int
@@ -436,7 +428,7 @@ func TestPeriodRollover(t *testing.T) {
 			}
 		case billing.EntryPlanGrant:
 			grants++
-			if mins, _ := e.Quantity["includedMachineMinutes"].(float64); mins != 30_000 {
+			if mins, _ := e.Quantity["includedMachineMinutes"].(float64); mins != 12_000 {
 				t.Fatalf("plan_grant quantity: %+v", e.Quantity)
 			}
 		}
@@ -477,7 +469,6 @@ func TestAdmitMachineMatrix(t *testing.T) {
 		balance  int64
 		minsUsed int64 // -1 = all included minutes used
 		model    int64 // -1 = all included model credits used
-		policy   string
 	}
 	cases := []struct {
 		name  string
@@ -487,38 +478,34 @@ func TestAdmitMachineMatrix(t *testing.T) {
 		code  string // "" = allowed
 	}{
 		{"free without balance", setup{plan: "free"}, "small", 0, billing.CodeNoPlan},
-		{"free with balance acts like lite", setup{plan: "free", balance: 5_000_000}, "large", 0, ""},
-		{"free with balance: ultra locked", setup{plan: "free", balance: 5_000_000}, "ultra", 0, billing.CodePlanSizeLocked},
-		{"free with balance: 128 GB cap", setup{plan: "free", balance: 5_000_000}, "large", 120, billing.CodeMemoryCap},
+		{"free with balance: its largest size", setup{plan: "free", balance: 5_000_000}, "medium", 0, ""},
+		{"free with balance: large locked", setup{plan: "free", balance: 5_000_000}, "large", 0, billing.CodePlanSizeLocked},
+		{"free with balance: 8 GB cap", setup{plan: "free", balance: 5_000_000}, "medium", 1, billing.CodeMemoryCap},
 		{"lite large", setup{plan: "lite"}, "large", 0, ""},
 		{"lite ultra locked", setup{plan: "lite"}, "ultra", 0, billing.CodePlanSizeLocked},
-		{"lite exactly at cap", setup{plan: "lite"}, "large", 112, ""},
-		{"lite over cap", setup{plan: "lite"}, "large", 113, billing.CodeMemoryCap},
-		{"pro ultra", setup{plan: "pro"}, "ultra", 0, ""},
+		{"lite over cap", setup{plan: "lite"}, "large", 1, billing.CodeMemoryCap},
+		{"pro exactly at cap", setup{plan: "pro"}, "ultra", 32, ""},
+		{"pro over cap", setup{plan: "pro"}, "ultra", 33, billing.CodeMemoryCap},
 		{"pro hyper locked", setup{plan: "pro"}, "hyper", 0, billing.CodePlanSizeLocked},
-		{"max hyper", setup{plan: "max"}, "hyper", 900, ""},
-		{"max bigguy locked", setup{plan: "max"}, "bigguy", 0, billing.CodePlanSizeLocked},
+		{"max hyper locked", setup{plan: "max"}, "hyper", 0, billing.CodePlanSizeLocked},
 		{"enterprise bigguy with balance", setup{plan: "enterprise", balance: 1}, "bigguy", 0, ""},
 		{"lite minutes used, model credits left", setup{plan: "lite", minsUsed: -1}, "small", 0, ""},
 		{"lite out of credits", setup{plan: "lite", minsUsed: -1, model: -1}, "small", 0, billing.CodeOutOfCredits},
 		{"lite out of included, balance left", setup{plan: "lite", minsUsed: -1, model: -1, balance: 1}, "small", 0, ""},
-		{"lite out of credits, overdraft", setup{plan: "lite", minsUsed: -1, model: -1, policy: "allow_overdraft"}, "small", 0, ""},
+		{"lite below zero, minutes left", setup{plan: "lite", balance: -1}, "small", 0, ""},
+		{"lite below zero, nothing left", setup{plan: "lite", minsUsed: -1, model: -1, balance: -1}, "small", 0, billing.CodeOutOfCredits},
 		{"unknown size", setup{plan: "pro"}, "giant", 0, billing.CodeUnknownSize},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := newWorkspace(t, store)
 			_ = account(t, l, ws)
-			policy := tc.setup.policy
-			if policy == "" {
-				policy = billing.PolicyBlock
-			}
 			exec(t, store, `
-				UPDATE billing_accounts a SET plan_id = $2, balance_micros = $3, out_of_credits_policy = $6,
+				UPDATE billing_accounts a SET plan_id = $2, balance_micros = $3,
 					machine_minutes_used = CASE WHEN $4 < 0 THEN p.included_machine_minutes ELSE $4 END,
 					model_micros_used = CASE WHEN $5 < 0 THEN p.included_model_micros ELSE $5 END
 				FROM billing_plans p WHERE p.id = $2 AND a.workspace_id = $1
-			`, ws, tc.setup.plan, tc.setup.balance, tc.setup.minsUsed, tc.setup.model, policy)
+			`, ws, tc.setup.plan, tc.setup.balance, tc.setup.minsUsed, tc.setup.model)
 			got := l.AdmitMachine(ctx, ws, tc.size, tc.awake)
 			if tc.code == "" && !got.Allowed {
 				t.Fatalf("want allowed, got %+v", got)
@@ -553,18 +540,16 @@ func TestAwakeMemoryFromMachines(t *testing.T) {
 	if a.AwakeMemoryGB != 16+16+32 {
 		t.Fatalf("awake memory = %d, want 64", a.AwakeMemoryGB)
 	}
-	// Negative awakeMemoryGB means "look it up". On Lite (128 GB): 64 + 16 fits; with the
-	// ultra grown to hyper, 96 + 16 = 112 still fits; as a big guy, 160 + 16 doesn't.
-	if got := l.AdmitMachine(ctx, ws, "large", -1); !got.Allowed {
-		t.Fatalf("large on lite with 64 GB awake: %+v", got)
+	// Negative awakeMemoryGB means "look it up". Pro has 64 GB, and they are taken.
+	if _, err := l.ChangePlan(ctx, ws, billing.PlanPro, billing.Actor{}); err != nil {
+		t.Fatal(err)
 	}
-	exec(t, store, `UPDATE machines SET size = 'hyper' WHERE workspace_id = $1 AND state = 'ready' AND size = 'ultra'`, ws)
-	if got := l.AdmitMachine(ctx, ws, "large", -1); !got.Allowed {
-		t.Fatalf("large on lite with 96 GB awake: %+v", got)
+	if got := l.AdmitMachine(ctx, ws, "small", -1); got.Code != billing.CodeMemoryCap {
+		t.Fatalf("small on pro with 64 GB awake: %+v", got)
 	}
-	exec(t, store, `UPDATE machines SET size = 'bigguy' WHERE workspace_id = $1 AND state = 'ready' AND size = 'hyper'`, ws)
-	if got := l.AdmitMachine(ctx, ws, "large", -1); got.Code != billing.CodeMemoryCap {
-		t.Fatalf("large on lite with 160 GB awake: %+v", got)
+	exec(t, store, `UPDATE machines SET state = 'sleeping' WHERE workspace_id = $1 AND state = 'ready' AND size = 'ultra'`, ws)
+	if got := l.AdmitMachine(ctx, ws, "ultra", -1); !got.Allowed {
+		t.Fatalf("ultra on pro with 32 GB awake: %+v", got)
 	}
 }
 
@@ -575,7 +560,7 @@ func TestModelUsageBYOKAndAdmitModel(t *testing.T) {
 	l := newLedger(store, billing.Options{})
 
 	// Free plan, no balance: billed model calls are refused; BYOK is recorded at $0.
-	if got := l.AdmitModel(ctx, ws); got.Allowed || got.Code != billing.CodeOutOfCredits {
+	if got := l.AdmitModel(ctx, ws, "", ""); got.Allowed || got.Code != billing.CodeOutOfCredits {
 		t.Fatalf("AdmitModel on free: %+v", got)
 	}
 	if err := l.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: ws, ModelKey: "claude-opus-5-5", InputTokens: 1200, OutputTokens: 300,
@@ -599,7 +584,7 @@ func TestModelUsageBYOKAndAdmitModel(t *testing.T) {
 	if _, err := l.TopUp(ctx, ws, 100_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.AdmitModel(ctx, ws); !got.Allowed {
+	if got := l.AdmitModel(ctx, ws, "", ""); !got.Allowed {
 		t.Fatalf("AdmitModel with balance: %+v", got)
 	}
 	if err := l.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: ws, ModelKey: "m", CostMicros: 40_000, IdempotencyKey: "billed-1"}); err != nil {
@@ -641,8 +626,8 @@ func TestTopUpAndChangePlan(t *testing.T) {
 	}
 	before := time.Now().UTC().Add(-time.Second)
 	a, err = l.ChangePlan(ctx, ws, billing.PlanPro, admin)
-	if err != nil || a.PlanID != billing.PlanPro || a.Plan.MemoryCapGB != 512 || a.MachineMinutesIncluded != 150_000 ||
-		a.ModelMicrosIncluded != 100_000_000 || a.PeriodStart.Before(before) || a.BalanceMicros != 20_000_000 {
+	if err != nil || a.PlanID != billing.PlanPro || a.Plan.MemoryCapGB != 64 || a.MachineMinutesIncluded != 60_000 ||
+		a.ModelMicrosIncluded != 50_000_000 || a.PeriodStart.Before(before) || a.BalanceMicros != 20_000_000 {
 		t.Fatalf("ChangePlan: %+v %v", a, err)
 	}
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanPro, admin); err != nil {
@@ -688,10 +673,10 @@ func TestDefaultPlanOnFirstUse(t *testing.T) {
 	}
 	// Usage may load before Billing. Both must see the grant immediately, exactly once.
 	summary, err := l.UsageSummary(ctx, ws, billing.SummaryQuery{})
-	if err != nil || summary.PlanID != billing.PlanMax || summary.Allowances[1].Remaining != 300_000 {
+	if err != nil || summary.PlanID != billing.PlanMax || summary.Allowances[1].Remaining != 120_000 {
 		t.Fatalf("first Usage read: %s, %+v, %v", summary.PlanID, summary.Allowances, err)
 	}
-	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.Plan.ID != billing.PlanMax || a.DefaultPlan != billing.PlanMax || a.MachineMinutesIncluded != 300_000 || a.BillingEnforced || a.OfficialRoutes {
+	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.Plan.ID != billing.PlanMax || a.DefaultPlan != billing.PlanMax || a.MachineMinutesIncluded != 120_000 || a.BillingEnforced || a.OfficialRoutes {
 		t.Fatalf("first Billing read: %+v", a)
 	}
 	if err := l.SeedDefaultPlan(ctx, ws, billing.PlanMax); err != nil {
