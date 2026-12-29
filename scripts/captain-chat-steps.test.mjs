@@ -75,6 +75,48 @@ describe.skipIf(!hasChromium())("a captain chat", () => {
   }, 30_000);
 });
 
+describe.skipIf(!hasChromium())("subagents in the trace", () => {
+  const traceOf = async (turnPatch, blocks) => {
+    const page = await open(turnPatch, [...blocks, text("t1", 9, "That is all.")]);
+    await page.getByText("That is all.").hover();
+    await page.getByRole("button", { name: "More message actions" }).last().click();
+    await page.getByText("View trace").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    const rows = dialog.locator('[data-slot="subagent-step-row"]');
+    // Behind a header ("Ran 1 subagent") that says how many there are.
+    if (!(await rows.first().isVisible())) await dialog.getByRole("button", { name: /\d+ subagents?/ }).click();
+    await rows.first().waitFor();
+    const texts = (await rows.allInnerTexts()).map((s) => s.replace(/\s+/g, " ").trim());
+    await page.close();
+    return texts;
+  };
+
+  test("a failed one says so, and one that never reported its end doesn't run for good", async () => {
+    const [failed, cut] = await Promise.all([
+      traceOf({}, [{ ...agentCall("a1", "error"), error: "No access" }, agentTask("a1", "error", { error: "No access" })]),
+      traceOf({ status: "cancelled" }, [agentTask("a1", "running")]),
+    ]);
+    expect(failed).toEqual(["Ran subagent Read the checkout code error"]);
+    expect(cut).toEqual(["Ran subagent Read the checkout code stopped"]);
+  }, 30_000);
+
+  test("one that is stored by its call and by its own id is listed once", async () => {
+    const call = { ...agentCall("toolu_1", "completed"), output: "Launched. agentId: abcd1234" };
+    const own = { ...agentTask("abcd1234", "completed"), seq: 5 };
+    expect(await traceOf({}, [call, agentTask("toolu_1", "completed"), own])).toEqual(["Ran subagent Read the checkout code"]);
+  }, 30_000);
+
+  test("after a message added during the turn, the live line still says Working while they run", async () => {
+    const steer = { id: "s1", turnId: "t1", seq: 5, kind: "steer", steerId: "st1", text: "And the tests", status: "delivered", senderUserId: "u-me", createdAt: iso(3000), updatedAt: iso(3000) };
+    const page = await open(running, [agentCall("a1", "running"), agentTask("a1", "running"), steer]);
+    const live = page.locator('[data-slot="chat-working-live"]');
+    await live.waitFor();
+    expect(await live.innerText()).toContain("Working");
+    await page.close();
+  }, 30_000);
+});
+
 describe.skipIf(!hasChromium())("text in a thread", () => {
   const blocks = [text("t1", 1, "已经查清了。The fix keeps one key.\n\n```ts\nconst a = 1\n```")];
   const smoothing = async (look) => {

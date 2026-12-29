@@ -166,7 +166,7 @@ make dev-desktop    # or the desktop app
 
 ### Cloud sandboxes on your own infrastructure
 
-A self-hosted server starts Cloud sandboxes on an E2B-compatible service, or on anything that answers a small [HTTP protocol](docs/cloud/PROVIDER-PROTOCOL.md): create, pause, resume, delete, run a command. [`sandbox/docker-provider`](sandbox/docker-provider/README.md) implements it for one Docker host, and [`sandbox/bare-metal`](sandbox/bare-metal/README.md) runs microVMs with E2B's open-source runtime. You add the service under **Admin → Cloud providers**. If it can start other images, each project can bring its own base image.
+A self-hosted server starts Cloud sandboxes on an E2B-compatible service, or on anything that answers a small [HTTP protocol](docs/cloud/PROVIDER-PROTOCOL.md): create, pause, resume, delete, run a command. [`sandbox/docker-provider`](sandbox/docker-provider/README.md) implements it for one Docker host, and [`sandbox/bare-metal`](sandbox/bare-metal/README.md) runs microVMs with E2B's open-source runtime. You add the service at `/admin/cloud`, as the server operator. If it can start other images, each project can bring its own base image.
 
 <a id="one-domain-for-the-site-the-app-and-the-api"></a>
 

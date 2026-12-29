@@ -58,7 +58,7 @@ import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
 import { segmentContent } from "./chat-segment-content";
-import { ShownTextsContext } from "./chat-trace-steps";
+import { ShownTextsContext, TurnSubagentsContext } from "./chat-trace-steps";
 import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
@@ -568,6 +568,8 @@ export const TurnView = React.memo(function TurnView({
   );
   return (
     <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : cn("gap-2.5", rowPadding(messageRow.place)))}>
+      {/* Inside the article, which a turn that goes quiet keeps. Around the person's message too: without an answer the trace opens there. */}
+      <TurnSubagentsContext.Provider value={partition.subagentTasks}>
       {room && <EarlierUpdates updates={places?.prompt?.updates} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
@@ -588,6 +590,6 @@ export const TurnView = React.memo(function TurnView({
       )}
       {/* A turn without a row of its own stands for its neighbours */}
       {places && <ChatRowsPublisher turnId={turn.id} head={places.head} tail={places.tail} above={places.tail ? undefined : prevTurnId} below={places.head ? undefined : nextTurnId} keptFirst={places.head ? places.keptFirst : places.keptLast} keptLast={places.keptLast} />}
-    </TurnArticle>
+    </TurnSubagentsContext.Provider></TurnArticle>
   );
 });

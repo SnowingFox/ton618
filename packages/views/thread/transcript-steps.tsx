@@ -208,7 +208,7 @@ function buildTranscriptStep(block: ChatBlock): BlockStep {
     }
     case "task":
       if (subagentOfStep(block)) {
-        return { id: block.id, kind: "tool_call", toolName: "Task", toolCategory: "subagent", title: block.task.title, status: "completed", block };
+        return { id: block.id, kind: "tool_call", toolName: "Task", toolCategory: "subagent", title: block.task.title, status: block.task.status === "error" ? "error" : "completed", block };
       }
       // Background shells / monitors count as commands. Launching them is done,
       // so they never keep the surrounding group shimmering; the row shows live state.
