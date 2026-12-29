@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useSignOut } from "../settings/use-sign-out";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   useApi,
   useAuthMe,
@@ -31,21 +31,16 @@ import { useSetupState } from "../setup/use-setup-state";
 import {
   BYOK_OPTIONS,
   ONBOARDING_STEPS,
-  STEP_NAMES,
-  TOTAL_STEPS,
   clearOnboardingDraft,
   isValidEmail,
   loadOnboardingDraft,
   saveOnboardingDraft,
   type LocalAuthProbeState,
 } from "./onboarding-model";
+import { ownStepId, type OnboardingStep } from "./onboarding-steps";
+import { useOnboardingPosition } from "./use-onboarding-position";
 
-const S = ONBOARDING_STEPS;
-
-function parseStepParam(search: string): number | null {
-  const raw = Number(new URLSearchParams(search).get("step"));
-  return Number.isInteger(raw) && raw >= 1 && raw <= TOTAL_STEPS ? raw : null;
-}
+export type OnboardingWizard = ReturnType<typeof useOnboardingWizard>;
 
 export function useOnboardingWizard() {
   // This server's download page (TON-190): its own hosted build or its GitHub release.
@@ -53,7 +48,6 @@ export function useOnboardingWizard() {
   const api = useApi();
   const platform = usePlatform();
   const { queryClient } = useCore();
-  const location = useLocation();
   const navigate = useNavigate();
 
   const authMe = useAuthMe();
@@ -77,14 +71,9 @@ export function useOnboardingWizard() {
 
   const initialDraft = React.useMemo(() => loadOnboardingDraft(), []);
 
-  const [step, setStep] = React.useState<number>(() => parseStepParam(location.search) ?? 1);
-  const prevSearchRef = React.useRef(location.search);
-  React.useEffect(() => {
-    if (prevSearchRef.current === location.search) return;
-    prevSearchRef.current = location.search;
-    const next = parseStepParam(location.search);
-    if (next !== null) setStep(next);
-  }, [location.search]);
+  const position = useOnboardingPosition();
+  const { current, neighbour, isAt, goTo } = position;
+  const stepId = ownStepId(current); // an added step has rules of its own
   const [workspaceKind, setWorkspaceKind] = React.useState<"personal" | "team">(
     initialDraft.workspaceKind ?? "personal",
   );
@@ -144,7 +133,7 @@ export function useOnboardingWizard() {
     }
   }, [authMe.data, displayName]);
 
-  // Keep draft persisted across OAuth redirects (e.g. GitHub link on Step 5)
+  // Keep the draft across redirects: GitHub's in Essentials, or the sign-in of an added step
   React.useEffect(() => {
     saveOnboardingDraft({
       workspaceKind,
@@ -177,39 +166,47 @@ export function useOnboardingWizard() {
 
   const probedRef = React.useRef(false);
   React.useEffect(() => {
-    if (step === S.models && !probedRef.current && platform.isDesktop && platform.probeLocalAuth) {
+    if (stepId === "models" && !probedRef.current && platform.isDesktop && platform.probeLocalAuth) {
       probedRef.current = true;
       void runLocalAuthProbe();
     }
-  }, [step, platform.isDesktop, platform.probeLocalAuth, runLocalAuthProbe]);
+  }, [stepId, platform.isDesktop, platform.probeLocalAuth, runLocalAuthProbe]);
 
   const canAdvance = React.useMemo(() => {
-    if (step === 1 && workspaceKind === "team") {
+    if (stepId === "workspace" && workspaceKind === "team") {
       return workspaceName.trim().length > 0;
     }
-    if (step === 2) {
+    if (stepId === "profile") {
       return displayName.trim().length > 0;
     }
     return true;
-  }, [step, workspaceKind, workspaceName, displayName]);
+  }, [stepId, workspaceKind, workspaceName, displayName]);
 
-  const goNext = React.useCallback(() => {
-    if (!canAdvance) return;
-    setStep((s) => Math.min(TOTAL_STEPS, s + 1));
-  }, [canAdvance]);
+  // What a step's `onNext` does. Read when it is called: a step may keep it while somebody signs in elsewhere.
+  const nextRef = React.useRef<(from: OnboardingStep) => void>(() => undefined);
+  nextRef.current = (from) => {
+    if (!isAt(from) || !canAdvance) return;
+    const next = neighbour(from, 1);
+    if (next) goTo(next);
+    else void handleFinishFree();
+  };
+  const goNext = React.useCallback(() => nextRef.current(current), [current]);
 
   const goBack = React.useCallback(() => {
-    setStep((s) => Math.max(1, s - 1));
-  }, []);
+    const before = neighbour(current, -1);
+    if (before) goTo(before);
+  }, [current, neighbour, goTo]);
+
+  const isLast = !neighbour(current, 1);
 
   // Keyboard Enter navigation (respects inputs that consume Enter, dialogs, or plan cards)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (step >= TOTAL_STEPS) return;
-      // The device step has its own forms (SSH host: Enter tests the connection); Continue
-      // and Skip are explicit there.
-      if (step === S.device) return;
+      if (isLast || stepId === "plan") return;
+      // The device step has its own forms (SSH host: Enter tests the connection), and so may an added one;
+      // Continue and Skip are explicit there.
+      if (stepId === "device" || stepId === null) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.dataset.onboardingEnter === "ignore") return;
@@ -222,7 +219,7 @@ export function useOnboardingWizard() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [step, canAdvance, goNext]);
+  }, [current, stepId, isLast, canAdvance, goNext]);
 
   const handleEnrollRelay = async () => {
     if (!platform.desktopAuth) return;
@@ -336,7 +333,10 @@ export function useOnboardingWizard() {
       workspaceKind === "team" && inviteEmails.length > 0 ? inviteEmails : undefined,
   });
 
+  const finishingRef = React.useRef(false);
   const handleFinishFree = async () => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
     setSubmittingPlan("free");
     try {
       await completeOnboarding.mutateAsync(buildOnboardingPayload());
@@ -346,6 +346,7 @@ export function useOnboardingWizard() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not complete onboarding");
     } finally {
+      finishingRef.current = false;
       setSubmittingPlan(null);
     }
   };
@@ -384,7 +385,7 @@ export function useOnboardingWizard() {
 
   // Magpie (TON-196): found when the relay already sees it on one of this person's devices, or
   // the desktop probe finds it running on this computer once this computer is added.
-  const magpieSetup = useSetupState({ enabled: step === S.models });
+  const magpieSetup = useSetupState({ enabled: stepId === "models" });
   const magpieFound =
     magpieSetup.magpieFound ||
     (Boolean(probeState.result?.magpie.reachable) && probeState.relayOnline);
@@ -403,7 +404,7 @@ export function useOnboardingWizard() {
   // install the platform app (the server picks the next GitHub page and returns here).
   const host = useCodeProvider();
   const codeProvider = host.loading ? undefined : host.provider;
-  const githubIntegration = useGitHubIntegration({ enabled: step === S.github && codeProvider?.id === "github", retry: false });
+  const githubIntegration = useGitHubIntegration({ enabled: stepId === "github" && codeProvider?.id === "github", retry: false });
   const connectGitHub = useConnectGitHubIntegration();
   const githubConnectHref = "/settings/account/integrations/github";
   const isGithubExternalInstall = false;
@@ -417,7 +418,7 @@ export function useOnboardingWizard() {
   const startGitHubConnect = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     connectGitHub.mutate(
-      { returnTo: `/onboarding?step=${S.github}`, intent: "install" },
+      { returnTo: `/onboarding?step=${ONBOARDING_STEPS.github}`, intent: "install" },
       {
         onSuccess: ({ url }) => {
           if (platform.isDesktop) {
@@ -433,9 +434,14 @@ export function useOnboardingWizard() {
   };
 
   return {
-    step,
-    setStep,
-    stepName: step === S.github && codeProvider ? `${codeProvider.name} & essentials` : (STEP_NAMES[step - 1] ?? ""),
+    current,
+    stepId,
+    stepNumber: position.number,
+    totalSteps: position.total,
+    stepPending: position.pending,
+    isLast,
+    goToStep: position.goToNumber,
+    stepName: stepId === "github" && codeProvider ? `${codeProvider.name} & essentials` : current.name,
     canAdvance,
     goNext,
     goBack,

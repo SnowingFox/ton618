@@ -47,15 +47,16 @@ function OnboardingWizardFixture() {
       <OnboardingDeviceStep onAdded={() => w.setDeviceAdded(true)} />
       <OnboardingFooter
         step={ONBOARDING_STEPS.device}
+        stepId="device"
+        done={w.deviceAdded}
+        isLast={false}
         canAdvance
-        deviceAdded={w.deviceAdded}
         official={false}
         included={false}
         billingLoading={false}
         submittingPlan={null}
         onBack={() => undefined}
         onNext={() => undefined}
-        onFinishFree={() => undefined}
       />
     </div>
   );
