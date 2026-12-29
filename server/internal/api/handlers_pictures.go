@@ -69,6 +69,10 @@ func (s *Server) storePicture(w http.ResponseWriter, r *http.Request) string {
 		return ""
 	}
 	data := in.Data
+	if len(data) > maxPictureBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "a picture can be up to 2 MB")
+		return ""
+	}
 	size, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || size.Width < 1 || size.Height < 1 || size.Width > maxPictureEdge || size.Height > maxPictureEdge {
 		writeError(w, http.StatusBadRequest, "validation_error", "use a PNG or JPEG picture")

@@ -51,6 +51,9 @@ describe("decision primary (TON-181)", () => {
       "connectors-hub/add-connector-dialog.tsx",
       "connectors-hub/add-connector-manual-step.tsx",
       "shell/create-workspace-dialog.tsx",
+      // The same, in Settings: an MCP server, and the question about Enterprise (TON-622).
+      "settings/add-mcp-server-dialog.tsx",
+      "billing/enterprise-card.tsx",
       // Hold or resume new turns for the whole server: the one decision this page is for (TON-386).
       "admin/updates-page.tsx",
       // Share a project only you see: a dialog with one submit, and there is no way back (TON-369).

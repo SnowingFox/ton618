@@ -104,11 +104,12 @@ func TestPicturesTakeOnlyImages(t *testing.T) {
 		body []byte
 		want int
 	}{
-		"svg":       {[]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`), 400},
-		"html":      {[]byte("<html></html>"), 400},
-		"empty":     {nil, 400},
-		"too large": {append(pngOf(t, 8), make([]byte, maxPictureBytes)...), 413},
-		"too wide":  {pngOf(t, maxPictureEdge+1), 400},
+		"svg":           {[]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`), 400},
+		"html":          {[]byte("<html></html>"), 400},
+		"empty":         {nil, 400},
+		"too large":     {append(pngOf(t, 8), make([]byte, maxPictureBytes)...), 413},
+		"far too large": {make([]byte, 2*maxPictureBytes), 413},
+		"too wide":      {pngOf(t, maxPictureEdge+1), 400},
 	} {
 		if rec := f.upload(f.editorTok, "/api/auth/me/picture", c.body); rec.Code != c.want {
 			t.Errorf("%s: %d, want %d: %s", name, rec.Code, c.want, rec.Body)
