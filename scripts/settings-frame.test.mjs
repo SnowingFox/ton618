@@ -21,7 +21,7 @@ const BILLING = {
   "/api/billing/plans": [PLAN],
   "/api/billing/account": { workspaceId: "ws", planId: "lite", plan: PLAN, periodStart: NOW, periodEnd: NOW, machineMinutesUsed: 100, machineMinutesIncluded: 12000, modelMicrosUsed: 0, modelMicrosIncluded: 10e6, balanceMicros: 5e6, checkout: "unavailable", awakeMemoryGb: 0, billingEnforced: true, defaultPlan: "", officialRoutes: true, outOfCredits: false, updatedAt: NOW },
   "/api/billing/limits": { enforced: false },
-  "/api/billing/caps": { enforced: false, members: [] },
+  "/api/billing/caps": { enforced: true, canEdit: true, month: NOW, resetsAt: NOW, organization: { capMicros: 200e6, spentMicros: 0 }, memberDefaultMicros: null, members: [] },
   "/api/usage": { range: "30d", totals: { totalTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalCostUsd: 0, turnCount: 0, threadCount: 0 }, byHarness: [], byModel: [], daily: [], turns: [] },
   "/api/usage/summary": {
     from: NOW, to: NOW, bucket: "day", source: "all", timeZone: "UTC", planId: "lite", planName: "Lite", period: { start: NOW, end: NOW, daysLeft: 2 }, allowances: [], buckets: [], splits: { model: [], member: [], private: [] },
@@ -46,12 +46,12 @@ async function open(path, { workspaces = [ACME, SIDE], ...options } = {}) {
       saved.push({ to, method, body });
       if (to === "/api/workspaces/ws/logo") return { json: { ...ACME, logoUrl: "" } };
       if (to === "/api/workspaces/ws") return method === "DELETE" ? { status: 204 } : { json: { ...ACME, ...body } };
-      if (to === "/api/auth/me") return { json: { id: "u", name: body.name } };
+      if (to === "/api/auth/me") return body.name === "refused" ? { status: 500, json: { code: "internal_error", error: "The name wasn't saved" } } : { json: { id: "u", name: body.name } };
       return undefined;
     },
   });
   await t.page.getByRole("navigation", { name: "Settings" }).or(t.page.locator("[data-slot=settings-page]")).first().waitFor();
-  return { ...t, saved };
+  return { ...t, saved, data };
 }
 const box = (locator) => locator.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; });
 const list = (t) => t.page.getByRole("navigation", { name: "Settings" });
@@ -133,6 +133,41 @@ describe.skipIf(!hasChromium())("fields that save themselves", () => {
     await prefix.blur();
     await t.page.waitForTimeout(200);
     expect(t.saved.map(({ method, body }) => [method, body])).toEqual([["PATCH", { name: "Acme Core" }], ["PATCH", { issuePrefix: "ACME" }]]);
+    await t.close();
+  }, 30_000);
+
+  test("a limit that reads differently in other languages is not saved, and says so", async () => {
+    const t = await open("/settings/billing");
+    const limit = t.page.getByLabel("Limit of the organization");
+    for (const unclear of ["12,50", "7,5", "1.000"]) {
+      await limit.fill(unclear);
+      await limit.blur();
+      await t.page.getByText("Enter an amount in dollars, such as 50.").first().waitFor();
+      expect(await limit.inputValue()).toBe(unclear); // still there to correct
+    }
+    expect(t.saved).toEqual([]);
+    await limit.fill("1,250.50");
+    await limit.press("Enter");
+    await t.page.waitForTimeout(300);
+    expect(t.saved.map(({ to, body }) => [to, body])).toEqual([["/api/billing/caps", { organizationMicros: 1_250_500_000 }]]);
+    await t.close();
+  }, 30_000);
+
+  test("what somebody typed and couldn't save is gone for the next person", async () => {
+    const t = await open("/settings/profile");
+    const name = t.page.getByLabel("Your name");
+    await name.fill("refused");
+    await name.blur();
+    await t.page.getByText("The name wasn't saved").first().waitFor();
+    expect(await name.inputValue()).toBe("refused");
+    // Somebody else signed in from another tab: the next answer names them.
+    t.data["/api/auth/me"] = { ...t.data["/api/auth/me"], userId: "noa", name: "Noa Weiss", email: "noa@example.com" };
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    await t.page.getByLabel("Choose a picture").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: Buffer.from(dot, "base64") }); // asks again who is signed in
+    await t.page.waitForFunction(() => document.querySelector('input[aria-label="Your name"]')?.value === "Noa Weiss");
+    await name.focus();
+    await name.blur();
+    expect(t.saved.filter(({ to }) => to === "/api/auth/me").map(({ body }) => body)).toEqual([{ name: "refused" }]);
     await t.close();
   }, 30_000);
 
