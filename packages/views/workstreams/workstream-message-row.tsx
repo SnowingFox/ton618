@@ -19,6 +19,7 @@ import {
   ChatHumanMessage,
   chatBubbleClass,
   type ChatRoom,
+  CHAT_TEXT_CLASS,
 } from "./chat-presentation";
 import {
   formatChatTime,
@@ -47,7 +48,6 @@ export function deriveWorkstreamTurnMeta({
   machineWaking,
   retrying,
   hasAnyErrorBlock,
-  hasActiveCrew = false,
 }: {
   room: ChatRoom | null;
   turn: Pick<TurnRecord, "status" | "startedAt" | "completedAt">;
@@ -56,7 +56,6 @@ export function deriveWorkstreamTurnMeta({
   machineWaking: boolean;
   retrying: boolean;
   hasAnyErrorBlock: boolean;
-  hasActiveCrew?: boolean;
 }): WorkstreamTurnMeta {
   const captainWorking = Boolean(
     isActiveTurn || turn.status === "running" || turn.status === "queued",
@@ -66,7 +65,6 @@ export function deriveWorkstreamTurnMeta({
   }
   const showThinkingLine = Boolean(
     captainWorking &&
-      !hasActiveCrew &&
       !chatHasAnswer &&
       !machineWaking &&
       !retrying &&
@@ -74,7 +72,6 @@ export function deriveWorkstreamTurnMeta({
   );
   const showInlineThinking = Boolean(
     captainWorking &&
-      !hasActiveCrew &&
       !showThinkingLine &&
       !hasAnyErrorBlock &&
       !machineWaking &&
@@ -297,7 +294,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
+        className={CHAT_TEXT_CLASS}
       />
     </MaybeAnswerBubble>
   );

@@ -105,13 +105,21 @@ for(const [name,options,yes,no] of [
   }finally{await t.close()}
  });
 }
-for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[false,"America/Los_Angeles"]])test("operator "+op+" "+zone,async()=>{
- const t=await open("/admin/billing",{role:"owner",operator:op,workspaceKind:"team",answers:scenario({op}),timezoneId:zone});
+for(const zone of ["Asia/Singapore","America/Los_Angeles"])test("operator "+zone,async()=>{
+ const t=await open("/admin/billing",{role:"owner",operator:true,workspaceKind:"team",answers:scenario({op:true}),timezoneId:zone});
  try{
   await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
   const card=t.page.locator('[data-slot="free-models-service"]');
-  expect(t.errors).toEqual([]);expect(await card.count()).toBe(op?1:0);
-  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097")}
+  expect(t.errors).toEqual([]);expect(await card.count()).toBe(1);
+  const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097");
+ }finally{await t.close()}
+});
+// The numbers of the whole service are the operator's: a workspace owner doesn't get to the page (TON-620).
+test("a workspace owner who isn't the operator is sent to /new",async()=>{
+ const t=await open("/admin/billing",{role:"owner",operator:false,workspaceKind:"team",answers:scenario({op:false})});
+ try{
+  await t.page.waitForURL((url)=>url.pathname==="/new");await t.page.waitForTimeout(300);
+  expect(t.errors).toEqual([]);expect(await t.page.locator('[data-slot="admin-layout"], [data-slot="free-models-service"]').count()).toBe(0);
  }finally{await t.close()}
 });
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};

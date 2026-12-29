@@ -48,7 +48,7 @@ export interface ThreadMenuTools {
   project?: Project;
   diffStats: DiffChangeStats;
   hasWorkspaceFiles?: boolean;
-  onToggleFileTree?: () => void;
+  onOpenFiles?: () => void;
   onRename: () => void;
   onPromoteToCaptain: () => void;
   onCompact: () => void;
@@ -143,8 +143,8 @@ export function ThreadOverflowMenuItems({
               <DropdownMenuShortcut>{tools.diffStats.fileCount}</DropdownMenuShortcut>
             )}
           </DropdownMenuItem>
-          {tools.hasWorkspaceFiles && tools.onToggleFileTree && (
-            <DropdownMenuItem onClick={tools.onToggleFileTree}>
+          {tools.hasWorkspaceFiles && tools.onOpenFiles && (
+            <DropdownMenuItem onClick={tools.onOpenFiles}>
               <FolderTree />
               <span>Browse files</span>
             </DropdownMenuItem>

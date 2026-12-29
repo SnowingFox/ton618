@@ -13,17 +13,13 @@ import {
   RefreshCw,
   Server,
   Settings,
-  ShieldCheck,
   Sparkles,
   Sun,
   Target,
   X,
 } from "lucide-react";
 import {
-  canOpenAdmin,
-  isOperatorPrincipal,
   useCaptains,
-  useMachinesConfig,
   useComposerStore,
   useDiscoverProviders,
   useShellStore,
@@ -31,7 +27,6 @@ import {
   useThreads,
   useUpdatePreferences,
   useUpdaterStore,
-  useWhoAmI,
   type HarnessId,
   type ThemeMode,
 } from "@ton618/core";
@@ -54,8 +49,6 @@ import {
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
-import { ADMIN_PAGES } from "../admin/admin-registry";
-import { adminPaletteEntries } from "./command-palette-admin";
 import { captainRoutePath, useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import { filterUserThreads } from "./sidebar-grouping";
@@ -72,25 +65,10 @@ export function CommandPalette(): React.JSX.Element {
   const captains = (captainsQuery.data ?? []).filter((c) => !c.archived);
   const discoverProviders = useDiscoverProviders();
   const updatePrefs = useUpdatePreferences();
-  const whoami = useWhoAmI().data;
-  const isAdmin = canOpenAdmin(whoami);
-  const isOperator = isOperatorPrincipal(whoami);
-  const machinesConfig = useMachinesConfig({ enabled: open && isAdmin && isOperator });
   const [search, setSearch] = React.useState("");
   React.useEffect(() => {
     if (!open) setSearch("");
   }, [open]);
-  const adminPages = React.useMemo(
-    () =>
-      isAdmin
-        ? adminPaletteEntries(ADMIN_PAGES, search, {
-            machines: Boolean(machinesConfig.data?.enabled),
-            operator: isOperator,
-          })
-        : [],
-    [isAdmin, isOperator, search, machinesConfig.data?.enabled],
-  );
-
   const harness = useComposerStore((s) => s.harness);
   const setHarness = useComposerStore((s) => s.setHarness);
   const planMode = useComposerStore((s) => s.planMode);
@@ -307,26 +285,6 @@ export function CommandPalette(): React.JSX.Element {
               <span>Appearance Settings</span>
             </CommandItem>
           </CommandGroup>
-
-          {adminPages.length > 0 && (
-            <>
-              <CommandSeparator />
-              <CommandGroup heading="Admin">
-                {adminPages.map((page) => (
-                  <CommandItem
-                    key={page.slug}
-                    // adminPaletteEntries already matched the query by whole words; include it so
-                    // cmdk's fuzzy filter keeps exactly these rows.
-                    value={`admin ${page.title} ${page.keywords.join(" ")} ${search}`}
-                    onSelect={() => runAndClose(() => nav.push(page.path))}
-                  >
-                    <ShieldCheck className="size-4 text-muted-foreground-1" />
-                    <span>Admin: {page.title}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </>
-          )}
 
           <CommandSeparator />
 

@@ -301,6 +301,9 @@ func (s *Server) resolveFlowThread(r *http.Request, wsID, ref string, captain pr
 	if !s.canAccessThread(p, th) {
 		return "", &db.FlowValidationError{Msg: "thread " + ref + " not found"}
 	}
+	if s.readsOnly(ctx, th) {
+		return "", &flowForbiddenError{msg: personThreadMessage}
+	}
 	if th.ID != captain.ID && th.CaptainID != captain.ID && !s.canWriteThread(ctx, writerPrincipal(r), th) {
 		return "", &flowForbiddenError{msg: readOnlyMessage}
 	}

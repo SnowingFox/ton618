@@ -13,7 +13,7 @@ export function useTurnLinks({ threadId, onOpenFile, onOpenDiff }: {
   const api = useApi();
   const handleOpenDrivePath = React.useCallback(
     (drivePath: string) => {
-      getWorkspacePanelStore().openDriveFile(threadId, drivePath, { isBot: true });
+      getWorkspacePanelStore().openDocument(threadId, "drive", drivePath, {}, { isBot: true });
       useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
     },
     [threadId],

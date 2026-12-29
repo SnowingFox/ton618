@@ -1,5 +1,6 @@
 import { previewQueryKeys, queryKeys, safeHttpUrl, type FlowDetail, type IssueDetail, type PullRequestInfo, type SandboxPreview, type Thread, type ThreadDetail, type useCore } from "@ton618/core";
 import { parseFlowTabId, parseIssueTabId, parseSideTabId, isDesktopTabId } from "./panel-tab-ids";
+import { DOCUMENT_PLACE, parseDocumentTabId } from "./document-tab-ids";
 import { parsePreviewTabId } from "./preview-tab-ids";
 import { parseShellTabId } from "./shell-tab-ids";
 import { deriveShellTabLabel } from "./shell-model";
@@ -46,6 +47,8 @@ export function panelSearchItems({ query, scope, views, prs, threads, threadId, 
 
 /** Reuse details already fetched for the labels in the strip. No lookups outside this workspace. */
 export function dynamicTabLabel(tab: WorkspacePanelTabId, client: ReturnType<typeof useCore>["queryClient"]): string | null {
+  const doc = parseDocumentTabId(tab);
+  if (doc) return doc.kind === "file" ? doc.path : `${doc.path} (${DOCUMENT_PLACE[doc.kind]})`;
   const issueId = parseIssueTabId(tab);
   if (issueId) {
     const issue = client.getQueryData<IssueDetail>(queryKeys.issues.detail(issueId))?.issue;

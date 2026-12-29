@@ -194,7 +194,7 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 // rights. A thread without a creator (legacy rows, service keys) stays writable by everyone who
 // can see it: there is no owner to grant access.
 func (s *Server) canWriteThread(ctx context.Context, p auth.Principal, t protocol.Thread) bool {
-	if !s.canAccessThread(p, t) {
+	if !s.canAccessThread(p, t) || s.readsOnly(ctx, t) {
 		return false
 	}
 	if p.Kind == auth.PrincipalTurn {
@@ -331,6 +331,11 @@ func (s *Server) loadDeletableThread(w http.ResponseWriter, r *http.Request, thr
 func (s *Server) loadWritableThread(w http.ResponseWriter, r *http.Request, threadID string) (protocol.Thread, bool) {
 	th, ok := s.loadAccessibleThread(w, r, threadID)
 	if !ok {
+		return protocol.Thread{}, false
+	}
+	if s.readsOnly(r.Context(), th) {
+		s.auditDenied(r, auth.FromContext(r.Context()), "a captain's agent changes a person's thread "+th.ID)
+		writePersonThread(w)
 		return protocol.Thread{}, false
 	}
 	if !s.canWriteThread(r.Context(), writerPrincipal(r), th) {

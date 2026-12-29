@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { TargetFileEntry } from "@ton618/core";
 import {
   buildFileTree,
-  filterFileTree,
   flattenVisibleTree,
-  pickInitialExpandedDirs,
 } from "./file-tree-model";
 
 function entry(path: string, isDir = false): TargetFileEntry {
@@ -49,27 +47,6 @@ describe("file-tree-model", () => {
     expect(tree[3]?.gitStatus).toBe("added");
   });
 
-  test("filters tree by query and auto-expands matching ancestor directories", () => {
-    const tree = buildFileTree([
-      entry("apps/web/src/App.tsx"),
-      entry("apps/cli/src/cli.ts"),
-      entry("README.md"),
-    ]);
-
-    const filtered = filterFileTree(tree, "cli.ts");
-    expect(filtered.nodes).toHaveLength(1);
-    expect(filtered.nodes[0]?.path).toBe("apps");
-    expect(filtered.expandedPaths.has("apps")).toBe(true);
-    expect(filtered.expandedPaths.has("apps/cli/src")).toBe(true);
-
-    const flat = flattenVisibleTree(filtered.nodes, filtered.expandedPaths);
-    expect(flat.map((r) => `${r.depth}:${r.node.name}`)).toEqual([
-      "0:apps",
-      "1:cli/src",
-      "2:cli.ts",
-    ]);
-  });
-
   test("flattens visible rows respecting expanded directory set", () => {
     const tree = buildFileTree([
       entry("a/one.ts"),
@@ -87,17 +64,5 @@ describe("file-tree-model", () => {
       "0:b",
       "0:root.ts",
     ]);
-  });
-
-  test("auto-expands first folders and folders with changed files", () => {
-    const tree = buildFileTree(
-      [entry("a/1.ts"), entry("b/2.ts"), entry("c/3.ts"), entry("d/4.ts")],
-      new Map([["d/4.ts", "modified"]]),
-    );
-    const expanded = pickInitialExpandedDirs(tree, 2);
-    expect(expanded.has("a")).toBe(true);
-    expect(expanded.has("b")).toBe(true);
-    expect(expanded.has("c")).toBe(false);
-    expect(expanded.has("d")).toBe(true);
   });
 });

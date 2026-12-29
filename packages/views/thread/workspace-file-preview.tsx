@@ -18,7 +18,7 @@ import {
   type WorkspaceMachineInfo,
 } from "./workspace-files-availability";
 import type { WorkspaceFilesUnavailable } from "./workspace-files-state";
-import type { extractFileLineChanges } from "./workspace-tabs";
+import type { extractFileLineChanges } from "./file-line-changes";
 
 const SVG_CHECKER_STYLE: React.CSSProperties = {
   backgroundImage:

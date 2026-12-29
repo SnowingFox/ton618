@@ -175,15 +175,21 @@ centre clear, so content leads.
 
 ## Right pane, trees & motion
 
-- **Tab strip:** borderless soft-grey active pill (`bg-secondary`, no outer border), `12.5px`
-  labels, `14px` muted outline icons at `strokeWidth={1.6}`, and one `0.5px` bottom hairline.
-  Show the full name in a clean floating tooltip when a file or dynamic tab truncates.
-- **Unified lists & file trees (Drive, Files, `+ New tab`):** borderless flat rows
-  (`h-[34px]` for top-level entries, `h-7` for nested tree rows) with quiet hover wash
-  (`hover:bg-row-hover`) — never wrap every folder or action row in a boxed rounded card.
-  Use `13px` normal-weight text, `14–15px` `1.5–1.6px`-stroke muted icons, right-aligned
-  tabular counts (omitting zero counts), and a subtle `1px` vertical guide line (`border-border-1`)
-  for nested children and empty/loading states.
+- **Tab strip** (`workspace-panel/panel-tab.tsx`): a tab is as wide as its icon and name, at most
+  240px, `12.5px` in one weight, so choosing it moves nothing. Active and hovered tabs have the
+  `bg-secondary` fill. The × lies over the end of the name, which fades under it. The strip
+  scrolls with fades and only as far as the chosen tab needs.
+- **What gets a tab:** every file, its changes, a Drive file, a thread and a browser page, each
+  once. A file opens in the one italic tab that the next file replaces, until a double click, a
+  drag or "Keep open" keeps it. Closing goes to the neighbour. Rules: `panel-tab-moves.ts`.
+- **One tree for files** (`packages/views/files/file-tree.tsx`): Files, Drive and every place that
+  picks a folder use it. `28px` rows (`38px` on phones), `14px` icons, `16px` steps with a `1px`
+  guide line, folders first, muted size and time at the end. Only the rows in view are drawn.
+  What can be done with a row is in its menu (right click, long press or ⋯ on hover); a name is
+  typed in its row. A wide panel (`620px`) shows the tree beside the open file.
+- **One row above a document** (`files/document-header.tsx`): `36px`, the path as a trail, quiet
+  icon actions, the rest behind ⋯.
+- **Page behind +:** the tools in one row, always in the same place, then Recent, then More.
 - **Inline search & status pills:** keep search rows borderless (`Search files` + quiet `⌘P`
   or `/` keycap) with no focus ring or shadow; show runtime context in a quiet hairline pill
   (`border-[0.5px] border-border-2 bg-card` with a crisp `6px` status dot).

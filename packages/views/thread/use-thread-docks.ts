@@ -20,7 +20,6 @@ import { useCaptainRequests } from "./captain-requests-pill";
 import { useIntegrationNeedsYou } from "./integration-needs-you";
 import type { DiffChangeStats } from "./thread-metrics";
 import { useRequestTrays } from "./use-request-trays";
-import type { ThreadWorkspaceTab } from "./workspace-tabs";
 
 export interface UseThreadDocksParams {
   threadId: string | undefined;
@@ -32,7 +31,6 @@ export interface UseThreadDocksParams {
   activitySummary: ActivitySummary;
   crew: readonly Thread[] | undefined;
   diffStats: DiffChangeStats;
-  setActiveWorkspaceTab: (threadId: string, tab: ThreadWorkspaceTab) => void;
 }
 
 export function useThreadDocks({
@@ -45,7 +43,6 @@ export function useThreadDocks({
   activitySummary,
   crew,
   diffStats,
-  setActiveWorkspaceTab,
 }: UseThreadDocksParams) {
   const openThread = useOpenThread();
   const rightPanel = useShellStore((s) => s.rightPanel);
@@ -175,7 +172,6 @@ export function useThreadDocks({
           : "Approval required",
         onJump: () => {
           setMinimizedApprovalId(null);
-          setActiveWorkspaceTab(threadId, { kind: "thread" });
         },
       };
     }
@@ -186,7 +182,6 @@ export function useThreadDocks({
           activeQuestion.questions[0]?.prompt || "Question waiting for you",
         onJump: () => {
           setMinimizedQuestionId(null);
-          setActiveWorkspaceTab(threadId, { kind: "thread" });
         },
       };
     }
@@ -199,7 +194,6 @@ export function useThreadDocks({
         onJump: () => {
           setMinimizedPlanId(null);
           setDismissedPlanId(null);
-          setActiveWorkspaceTab(threadId, { kind: "thread" });
         },
       };
     }
@@ -209,7 +203,6 @@ export function useThreadDocks({
     activeApproval,
     activeQuestion,
     activePlan,
-    setActiveWorkspaceTab,
   ]);
 
   const showJumpToLatest =
@@ -248,10 +241,14 @@ export function useThreadDocks({
 
   // Captain chat with the Overview out of view (panel closed or on another tab): one pill says
   // how many crew are working and opens the Overview.
-  const panelTab = useThreadWorkspacePanelState(
-    isBot ? threadId : undefined,
-    panelDefaults,
-  ).activeTab;
+  const panelTab = useThreadWorkspacePanelState(threadId, panelDefaults).activeTab;
+  const showingChanges = effectiveWorkspacePanelOpen && panelTab === "changes";
+  const toggleChanges = () => {
+    if (!threadId) return;
+    if (showingChanges) return closeWorkspacePanel();
+    getWorkspacePanelStore().openTab(threadId, "changes", panelDefaults);
+    openWorkspacePanel();
+  };
   const overviewInView = effectiveWorkspacePanelOpen && panelTab === "overview";
   const workingCrew = useWorkingThreadCount(isBot ? crew : undefined);
   const crewPillPresence = usePresence(
@@ -279,6 +276,8 @@ export function useThreadDocks({
   );
 
   return {
+    showingChanges,
+    toggleChanges,
     trays,
     pinnedToBottom,
     setPinnedToBottom,
