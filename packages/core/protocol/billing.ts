@@ -6,8 +6,16 @@ export interface BillingPlan {
   monthlyPriceMicros: number;
   includedMachineMinutes: number;
   includedModelMicros: number;
+  /** Memory of all sandboxes that run at once. */
   memoryCapGb: number;
+  /** Largest machine size (id of the machine ladder). Sandboxes: maxVcpu and maxMemoryGb. */
   maxSize: string;
+  /** The largest sandbox. 0: any. */
+  maxVcpu: number;
+  maxMemoryGb: number;
+  /** Included storage. 0: none for snapshots, no limit on Enterprise. */
+  driveGb: number;
+  snapshotGb: number;
   apiRpm: number;
   sortOrder: number;
 }
@@ -22,8 +30,8 @@ export interface BillingAccount {
   machineMinutesIncluded: number;
   modelMicrosUsed: number;
   modelMicrosIncluded: number;
+  /** What was paid in and is left, for models and machines alike. A turn that ran when it ended can leave it slightly below zero. */
   balanceMicros: number;
-  outOfCreditsPolicy: "block" | "allow_overdraft";
   billingInterval?: "monthly" | "annual";
   stripeConfigured?: boolean;
   hasStripeCustomer?: boolean;
@@ -33,7 +41,7 @@ export interface BillingAccount {
    * "unavailable" (no payment provider: checkout returns 503 billing_unavailable).
    */
   checkout?: BillingCheckoutMode;
-  /** The caller is the server operator (may grant credits and plans by hand, allow overdraft). */
+  /** The caller is the server operator (may grant credits and plans by hand). */
   operator?: boolean;
   /** Awake machine memory right now vs plan cap. */
   awakeMemoryGb: number;
@@ -47,8 +55,7 @@ export interface BillingAccount {
   /** Older servers always offered Official routes. */
   officialRoutes?: boolean;
   /**
-   * True when billing is enforced, the workspace doesn't overdraw, and included allowances and
-   * balance are exhausted. Only Official models and cloud machines are affected; a user's own
+   * True when billing is enforced and included allowances and balance are used up. Only Official models and cloud machines are affected; a user's own
    * subscription or key never is.
    */
   outOfCredits: boolean;
@@ -199,11 +206,6 @@ export interface TopUpInput {
 export interface ChangePlanInput {
   planId: BillingPlan["id"];
   workspaceId?: string;
-}
-
-export interface BillingPolicyInput {
-  outOfCreditsPolicy?: "block" | "allow_overdraft";
-  creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
 }
 
 export type BillingCheckoutMode = "stripe" | "instant" | "unavailable";

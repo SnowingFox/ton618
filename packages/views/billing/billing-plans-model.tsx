@@ -1,6 +1,7 @@
 import * as React from "react";
 import { CreditCard } from "lucide-react";
 import {
+  BILLING_PLANS,
   isAdminPrincipal,
   type AuthMe,
   type BillingAccount,
@@ -22,52 +23,8 @@ export type BillingInterval = "monthly" | "annual";
 
 export const ANNUAL_DISCOUNT_PERCENT = 20;
 
-export const FALLBACK_PLANS: readonly BillingPlan[] = [
-  {
-    id: "free",
-    name: "Free",
-    monthlyPriceMicros: 0,
-    includedMachineMinutes: 0,
-    includedModelMicros: 0,
-    memoryCapGb: 0,
-    maxSize: "",
-    apiRpm: 30,
-    sortOrder: 0,
-  },
-  {
-    id: "lite",
-    name: "Lite",
-    monthlyPriceMicros: 20_000_000,
-    includedMachineMinutes: 30_000,
-    includedModelMicros: 20_000_000,
-    memoryCapGb: 128,
-    maxSize: "large",
-    apiRpm: 60,
-    sortOrder: 1,
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    monthlyPriceMicros: 100_000_000,
-    includedMachineMinutes: 150_000,
-    includedModelMicros: 100_000_000,
-    memoryCapGb: 512,
-    maxSize: "ultra",
-    apiRpm: 300,
-    sortOrder: 2,
-  },
-  {
-    id: "max",
-    name: "Max",
-    monthlyPriceMicros: 200_000_000,
-    includedMachineMinutes: 300_000,
-    includedModelMicros: 200_000_000,
-    memoryCapGb: 1024,
-    maxSize: "hyper",
-    apiRpm: 600,
-    sortOrder: 3,
-  },
-];
+/** Shown until the server answers. */
+export const FALLBACK_PLANS = BILLING_PLANS;
 
 export const CORE_PLAN_IDS: readonly BillingPlan["id"][] = [
   "free",

@@ -53,7 +53,6 @@ function makeAccount(over: Partial<BillingAccount> = {}): BillingAccount {
     modelMicrosUsed: 0,
     modelMicrosIncluded: 0,
     balanceMicros: 0,
-    outOfCreditsPolicy: "block",
     billingInterval: "monthly",
     checkout: "unavailable",
     awakeMemoryGb: 0,
@@ -166,7 +165,9 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("$100");
     expect(billingHtml).toContain("$200");
     expect(billingHtml).toContain("Current plan");
-    expect(billingHtml).toContain("Out-of-credits &amp; fallback policy");
+    // Used up is used up: no choice to go on without credits (TON-621).
+    expect(billingHtml).not.toContain("fallback policy");
+    expect(billingHtml.toLowerCase()).not.toContain("overdraft");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
     const usageHtml = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>);

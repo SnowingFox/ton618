@@ -141,6 +141,10 @@ const PLACEHOLDER_PLAN: BillingPlan = {
   includedModelMicros: 0,
   memoryCapGb: 0,
   maxSize: "",
+  maxVcpu: 0,
+  maxMemoryGb: 0,
+  driveGb: 0,
+  snapshotGb: 0,
   apiRpm: 0,
   sortOrder: 0,
 };
@@ -260,8 +264,6 @@ function CreditSourcesCard({
           "Not billed on this server"
         ) : creditsExhausted(account) ? (
           <span className="text-foreground">Credits used up</span>
-        ) : account.outOfCreditsPolicy === "allow_overdraft" ? (
-          "Overdraft allowed"
         ) : (
           "Official models and Cloud pause when credits run out"
         )

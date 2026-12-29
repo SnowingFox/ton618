@@ -65,7 +65,6 @@ export function billingEnforced(account: BillingAccount | undefined): boolean {
 /** True when the workspace genuinely can't pay for billed work on a hosted server. */
 export function creditsExhausted(account: BillingAccount | undefined): boolean {
   if (!account || !billingEnforced(account)) return false;
-  if (account.outOfCreditsPolicy === "allow_overdraft") return false;
   return account.outOfCredits;
 }
 
@@ -116,7 +115,6 @@ const freeAgain = (iso: string) => new Date(iso).toLocaleDateString("en-US", { m
 /** True when Cloud can't start: no free time left, and no plan and no balance, or out of credits. */
 export function cloudNeedsFunding(account: BillingAccount | undefined): boolean {
   if (!account || !billingEnforced(account)) return false;
-  if (account.outOfCreditsPolicy === "allow_overdraft") return false;
   if ((account.cloudFree?.left ?? 0) > 0) return false;
   return (account.planId === "free" && account.balanceMicros <= 0) || account.outOfCredits;
 }

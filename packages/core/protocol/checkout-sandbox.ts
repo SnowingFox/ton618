@@ -1,3 +1,5 @@
+import type { WorkPause } from "./billing-limits";
+
 /** The sandbox a cloud turn was set up in (ThreadCheckoutStatus.sandbox, TON-203). */
 export interface CheckoutSandboxInfo {
   sandboxId: string;
@@ -38,7 +40,11 @@ export interface CheckoutSandboxInfo {
 
 /** What a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's. */
 export interface CheckoutPlace {
-  scope: "person" | "workspace" | "service";
+  /** workspace: the memory of its plan. credits: the turn is paused, `pause` says why. */
+  scope: "person" | "workspace" | "service" | "credits";
+  /** How many came earlier and wait for the same. Absent on older servers. */
+  ahead?: number;
+  pause?: WorkPause;
   /** memory: usedMb, limitMb and needMb (what this thread wants). count: used of limit sandboxes run. */
   unit: "memory" | "count";
   usedMb?: number;
@@ -47,6 +53,6 @@ export interface CheckoutPlace {
   /** Absent on older servers. */
   used?: number;
   limit?: number;
-  /** RFC 3339: the turn gives up then. */
-  until: string;
+  /** RFC 3339: the turn gives up then. Absent: it waits until there is room or a person stops it. */
+  until?: string;
 }

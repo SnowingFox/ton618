@@ -145,7 +145,6 @@ export interface Workspace {
   kind?: "personal" | "team";
   defaultThreadVisibility?: "workspace" | "private";
   allowPrivateThreads?: boolean;
-  creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
   role?: "owner" | "admin" | "member";
   createdAt: string;
   updatedAt: string;

@@ -160,6 +160,10 @@ describe("credit sources", () => {
     includedModelMicros: 20_000_000,
     memoryCapGb: 128,
     maxSize: "large",
+    maxVcpu: 0,
+    maxMemoryGb: 0,
+    driveGb: 0,
+    snapshotGb: 0,
     apiRpm: 60,
     sortOrder: 1,
   };
@@ -174,7 +178,6 @@ describe("credit sources", () => {
     modelMicrosUsed: 25_000_000,
     modelMicrosIncluded: 20_000_000,
     balanceMicros: 12_340_000,
-    outOfCreditsPolicy: "block",
     awakeMemoryGb: 8,
     outOfCredits: false,
     updatedAt: "2026-12-10T00:00:00Z",
