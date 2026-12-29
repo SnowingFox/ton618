@@ -107,7 +107,7 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
         <div className="ton-live-shimmer-row relative flex min-h-7 w-fit max-w-full items-center rounded-md px-0.5">
           <div data-slot="chat-working-live" className="ton-live-shimmer flex min-w-0 max-w-full items-center gap-1.5">
             {/* Capped at the line's width less the chevron: the summary truncates, the time never does */}
-            <AutoWidth className="min-w-0" innerClassName="max-w-[calc(100cqw-24px)] gap-1.5">
+            <AutoWidth className="min-w-0" innerClassName="max-w-[calc(100cqw-20px)] gap-1.5">
               <span className="inline-flex shrink-0 items-center whitespace-pre">
                 <TextRoll text={summary ? "Working" : "Thinking"} minHoldMs={0} minWidthText={["Thinking"]} fadeRight={false} className="text-[length:inherit] font-medium" />
                 <span>{" for "}</span>
@@ -124,7 +124,8 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
               )}
             </AutoWidth>
             {expandable && (
-              <ChevronRight aria-hidden className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+              // Its glyph starts 4px inside its box: without the pull the gap looks wider than the dot's (TON-615)
+              <ChevronRight aria-hidden className={`-ml-1 size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
             )}
           </div>
           {expandable && (

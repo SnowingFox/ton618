@@ -101,6 +101,22 @@ function crewDetail(thread: Thread): ThreadDetail {
   return { thread, turns, blocks, latestSeq: seq, totalTurns: 1, liveActive: false };
 }
 
+const PARAGRAPH = "The build is green and the release is tagged, so the checks can start on the new version. ".repeat(6);
+
+/** Enough answers to scroll; the last turn runs while `live`. */
+function longDetail(thread: Thread, live: boolean): ThreadDetail {
+  const turns = Array.from({ length: 6 }, (_, i) => ({
+    id: `t-long-${i}`, threadId: thread.id, turnIndex: i + 1, userMessage: `Question ${i + 1}`,
+    harness: "claude-code", modelKey: "m", routeId: "r", status: "completed", startedAt: ago(20 - i), completedAt: ago(20 - i),
+  }) as TurnRecord);
+  const blocks = turns.map((turn, i) => blk(turn.id, `long-${i}`, "text", { content: `${PARAGRAPH}\n\n${PARAGRAPH}` }));
+  if (live) {
+    turns.push({ ...turns[0], id: "t-live", turnIndex: 7, userMessage: "Go on", status: "running", startedAt: ago(1), completedAt: undefined } as TurnRecord);
+    blocks.push(blk("t-live", "stream-block", "text", { content: "", streaming: true }));
+  }
+  return { thread, turns, blocks, latestSeq: seq, totalTurns: turns.length, liveActive: live, ...(live ? { activeTurnId: "t-live" } : {}) };
+}
+
 const queryClient = createDefaultQueryClient();
 queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
 queryClient.setQueryData(queryKeys.auth.me(), VIEWER);
@@ -140,6 +156,15 @@ if (scenario === "history" || scenario === "warm" || scenario === "snapshot") {
   detail = crewDetail(t);
   queryClient.setQueryData(queryKeys.threads.detail(threadId), detail);
   useThreadStreamStore.getState().hydrate(threadId, detail);
+} else if (scenario.startsWith("long-")) {
+  // long-crew, long-side, long-other: what the hint says; long-live: a crew thread that answers now
+  const kind = scenario.slice(5);
+  const owner = kind === "side" ? { parentThreadId: "page-1" } : kind === "other" ? {} : { captainId: "page-1" };
+  const t = { ...captainThread(`th-${kind}`, "Slow query on the billing page"), isCaptain: false, code: "TH-2832", ...owner } as Thread;
+  threadId = t.id;
+  detail = longDetail(t, kind === "live");
+  queryClient.setQueryData(queryKeys.threads.detail(threadId), detail);
+  useThreadStreamStore.getState().hydrate(threadId, detail);
 } else if (scenario === "detail") {
   const t = captainThread("cap-detail");
   threadId = t.id;
@@ -154,11 +179,17 @@ declare global {
       emitText: (delta: string) => void;
       answerDetail: () => void;
       scenario: string;
+      renders: () => number;
+      openedParent: () => number;
     };
   }
 }
+let renders = 0;
+let openedParent = 0;
 window.paneFixture = {
   scenario,
+  renders: () => renders,
+  openedParent: () => openedParent,
   emitText: (delta: string) => {
     useThreadStreamStore.getState().applyEvent(
       threadId,
@@ -181,7 +212,9 @@ createRoot(document.getElementById("root")!).render(
     <NavigationProvider adapter={navigation}>
       <TooltipProvider>
         <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
-          <SideThreadView sideThreadId={threadId} parent={parent} />
+          <React.Profiler id="pane" onRender={() => { renders += 1; }}>
+            <SideThreadView sideThreadId={threadId} parent={parent} onOpenParent={() => { openedParent += 1; }} />
+          </React.Profiler>
         </div>
       </TooltipProvider>
     </NavigationProvider>

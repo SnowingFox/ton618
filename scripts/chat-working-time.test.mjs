@@ -125,7 +125,47 @@ describe.skipIf(!hasChromium())("the live line's time in Chromium (TON-375)", ()
       const counted = await frames;
       expect(counted.some((f) => f.counts > 0)).toBe(true);
       expectEased(counted);
-      for (const f of [...minute, ...counted]) expect(Math.abs(f.chevron - 6)).toBeLessThan(0.6);
+      for (const f of [...minute, ...counted]) expect(Math.abs(f.chevron - 2)).toBeLessThan(0.6);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("the arrow stands as far from the text as the dot does (TON-615)", async () => {
+    const page = await openLive({ reducedMotion: "reduce" }, 35_100, [shell("lv", 1, "ls")]);
+    try {
+      await page.waitForTimeout(400);
+      // The painted distance: pixels of the row that differ from its background, column by column.
+      const row = await page.locator(`${LINE} [data-slot="chat-working-live"]`).boundingBox();
+      const at = await page.locator(LINE).evaluate((root) => {
+        const steps = root.querySelector('[data-slot="chat-working-steps"]').getBoundingClientRect();
+        const time = root.querySelector('[role="timer"]').getBoundingClientRect();
+        return { time: time.right, steps: steps.left, end: steps.right };
+      });
+      const shot = (await page.screenshot({ clip: row })).toString("base64");
+      const inked = await page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        canvas.drawImage(image, 0, 0);
+        const { data: px, width, height } = canvas.getImageData(0, 0, image.width, image.height);
+        return Array.from({ length: width }, (_, x) => {
+          for (let y = 0; y < height; y += 1) if (Math.abs(px[(y * width + x) * 4] - px[0]) > 24) return true;
+          return false;
+        });
+      }, shot);
+      /** Empty columns between the last ink before `x` and the first ink after it. */
+      const gapAt = (x) => {
+        let left = Math.round(x - row.x);
+        let right = left;
+        while (left >= 0 && !inked[left]) left -= 1;
+        while (right < inked.length && !inked[right]) right += 1;
+        return right - left - 1;
+      };
+      const dot = gapAt(at.time + 3);
+      expect(dot).toBeGreaterThan(3);
+      expect(Math.abs(gapAt(at.end + 2) - dot)).toBeLessThanOrEqual(1);
     } finally {
       await page.close();
     }
