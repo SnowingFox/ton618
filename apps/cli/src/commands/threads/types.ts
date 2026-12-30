@@ -67,6 +67,8 @@ export type ThreadsCreateOptions = GlobalCliOptions & ThreadsShareOptions & {
 export type ThreadsControlOptions = GlobalCliOptions & ThreadsShareOptions & {
   title?: string;
   message?: string;
+  /** tell: an issue already assigned to the receiving crew. */
+  issue?: string | number;
   /** tell: the crew's whole job for its captain is finished (TON-357). */
   done?: boolean;
   /** tell: false with --no-reply, a one-way message that never starts a turn (TON-471). */

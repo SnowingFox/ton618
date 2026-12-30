@@ -32,7 +32,7 @@ type crewWakeEvent struct {
 	Status    string
 	Branch    string
 	Summary   string
-	// IssueCode / IssueStatus are the crew thread's assigned issue, when it has one.
+	// IssueCode / IssueStatus describe this turn's assignment, when it has one.
 	IssueCode   string
 	IssueStatus string
 	// Stack: the crew branch's layer (parent and how far behind it is) and the branches
@@ -486,25 +486,24 @@ func stackStateFor(branch string, layers []protocol.BranchLayer) (string, int, [
 	return parent, behind, children
 }
 
-// crewAssignedIssue is the issue assigned to a crew thread (assigned_thread_id = its id), read
-// through the optional IssueStore when the wake is queued, so the bot sees the issue's status.
-func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thread) (protocol.Issue, bool) {
-	is, ok := c.store.(IssueStore)
-	if !ok {
+// crewTurnIssueStore is the optional Store extension that remembers the
+// issue chosen when the turn started, across later assignments and restarts.
+type crewTurnIssueStore interface {
+	CrewTurnIssue(ctx context.Context, threadID, turnID string) (protocol.Issue, error)
+}
+
+func (c *Coordinator) crewTurnIssue(ctx context.Context, threadID, turnID string) (protocol.Issue, bool) {
+	store, ok := c.store.(crewTurnIssueStore)
+	if !ok || turnID == "" {
 		return protocol.Issue{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	issues, err := is.ListIssuesForThread(ctx, thread.WorkspaceID, thread.ID)
-	if err != nil {
+	iss, err := store.CrewTurnIssue(ctx, threadID, turnID)
+	if err != nil || iss.AssignedThreadID != threadID || strings.TrimSpace(iss.Code) == "" {
 		return protocol.Issue{}, false
 	}
-	for _, iss := range issues {
-		if iss.AssignedThreadID == thread.ID && strings.TrimSpace(iss.Code) != "" {
-			return iss, true
-		}
-	}
-	return protocol.Issue{}, false
+	return iss, true
 }
 
 func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) (started bool) {
