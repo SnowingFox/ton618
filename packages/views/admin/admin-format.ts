@@ -70,6 +70,7 @@ export function ledgerAmount(entry: Pick<LedgerEntry, "amountMicros">): SignedAm
 
 export const LEDGER_TYPE_LABEL: Record<LedgerEntryType, string> = {
   machine_time: "Machine time",
+  sandbox_time: "Sandbox time",
   model_usage: "Model usage",
   topup: "Top-up",
   plan_change: "Plan change",
@@ -88,6 +89,7 @@ export const LEDGER_SOURCE_LABEL: Record<string, string> = {
   balance: "Balance",
   external: "External",
   free: "Free models",
+  unbilled: "Not billed",
 };
 
 /**
