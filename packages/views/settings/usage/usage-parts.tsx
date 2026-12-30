@@ -52,7 +52,9 @@ export function StatTiles({ stats }: { stats: readonly UsageStat[] }): React.JSX
         "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2",
         stats.length === 5
           ? "@2xs:[&>:last-child]:col-span-2 @2xl:grid-cols-5 @2xl:[&>:last-child]:col-span-1"
-          : "@2xl:grid-cols-3 @4xl:grid-cols-6",
+          : stats.length === 4
+            ? "@2xl:grid-cols-4"
+            : "@2xl:grid-cols-3 @4xl:grid-cols-6",
       )}
     >
       {stats.map((stat) => (

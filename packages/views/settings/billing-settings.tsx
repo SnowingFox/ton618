@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  useAuthMe, useBillingAccount, useBillingPlans, useBootstrap, useCreateBillingPortal, usePlanLimits, usePlatform,
+  useAuthMe, useBillingAccount, useBillingPlans, useBootstrap, useCreateBillingPortal, useLimitsHold, useLimitsUnknown, usePlanLimits, usePlatform,
   type BillingAccount,
 } from "@ton618/core";
 import { Button, NoticeAction, Notice, SettingsCard, SettingsRow, Skeleton, buttonVariants, toast } from "@ton618/ui";
@@ -15,9 +15,34 @@ import { SpendingCaps } from "../billing/spending-caps";
 import { pauseHint, pauseText } from "../billing/work-pause-model";
 import { AppLink, useNavigation } from "../navigation";
 import { SettingsPage } from "./settings-page";
+import { SettingsRowsSkeleton } from "./settings-rows-skeleton";
 
-/** Settings → Organization → Billing (TON-622): plan and balance, what is used, limits, plans, history. */
+/** Settings → Organization → Billing. On a server where no limit holds it says only what was used (TON-630). */
 export function BillingSettings(): React.JSX.Element {
+  const limits = useLimitsHold();
+  const unknown = useLimitsUnknown();
+  // The first time in this browser: no plans before the server has said that it has any.
+  if (unknown) return <SettingsPage title="Billing"><SettingsCard><SettingsRowsSkeleton count={2} /></SettingsCard></SettingsPage>;
+  return limits ? <PlanBilling /> : <UseOnly />;
+}
+
+function UseOnly(): React.JSX.Element {
+  const accountQuery = useBillingAccount();
+  const limitsQuery = usePlanLimits();
+  const canManage = canManageBilling(useAuthMe().data, useBootstrap().data?.workspace);
+  return (
+    <SettingsPage title="Billing">
+      {accountQuery.isError && !accountQuery.data && <p role="alert" className="text-label text-destructive">{accountQuery.error.message}</p>}
+      <PlanUse account={accountQuery.data} limits={limitsQuery.data} loading={accountQuery.isLoading || limitsQuery.isLoading} limited={false} />
+      <BillingHistory action={canManage && <SpendingLink />} />
+    </SettingsPage>
+  );
+}
+
+const SpendingLink = () => <AppLink to="/settings/billing/spending" className={buttonVariants({ size: "sm", variant: "ghost" })}>Spending</AppLink>;
+
+/** Plan and balance, what is used, limits, plans, history (TON-622). */
+function PlanBilling(): React.JSX.Element {
   const meQuery = useAuthMe();
   const bootstrapQuery = useBootstrap();
   const accountQuery = useBillingAccount();
@@ -56,7 +81,7 @@ export function BillingSettings(): React.JSX.Element {
       </PlanComparisonGrid>
 
       <BillingHistory
-        action={canManage && <AppLink to="/settings/billing/spending" className={buttonVariants({ size: "sm", variant: "ghost" })}>Spending</AppLink>}
+        action={canManage && <SpendingLink />}
       />
 
       <AddCreditsDialog

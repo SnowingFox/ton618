@@ -13,6 +13,7 @@ import {
 import {
   useBillingAccount,
   useGatewayStatus,
+  useLimitsHold,
   useModels,
   usePlatform,
   useProviders,
@@ -76,6 +77,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
   const gatewayQuery = useGatewayStatus();
   const billingQuery = useBillingAccount();
   const modelsQuery = useModels();
+  const limits = useLimitsHold();
   const status = gatewayQuery.data;
   const account = billingQuery.data;
   // The gateway can be up for somebody else only, for example with the operator's own accounts (TON-502).
@@ -157,12 +159,12 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
 
         {checking ? (
           <>
-            <StatusLine label="Billing"><Skeleton className="h-4 w-36" /></StatusLine>
+            {limits && <StatusLine label="Billing"><Skeleton className="h-4 w-36" /></StatusLine>}
             <StatusLine label="Models"><Skeleton className="h-4 w-56 max-sm:w-32" /></StatusLine>
           </>
         ) : (
           <>
-            <StatusLine label="Billing">
+            {limits && <StatusLine label="Billing">
               {billingQuery.isLoading ? (
                 <Skeleton className="h-4 w-36" />
               ) : account ? (
@@ -184,7 +186,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 <span>Billing</span>
                 <ArrowRight className="size-3" />
               </AppLink>
-            </StatusLine>
+            </StatusLine>}
             {officialMakers.length > 0 && (
               <StatusLine label="Models">
                 <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">

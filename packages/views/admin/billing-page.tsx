@@ -261,9 +261,7 @@ function CreditSourcesCard({
     <AdminCard
       title="Credit sources"
       aside={
-        !account ? undefined : !billingEnforced(account) ? (
-          "Not billed on this server"
-        ) : creditsExhausted(account) ? (
+        !account ? undefined : creditsExhausted(account) ? (
           <span className="text-foreground">Credits used up</span>
         ) : (
           "Official models and Cloud pause when credits run out"
@@ -581,13 +579,15 @@ export function AdminBillingPage(): React.JSX.Element {
   const [topUpOpen, setTopUpOpen] = React.useState(false);
   // Manual grants (no payment) are for the server operator only (TON-106); workspace admins
   // buy through Settings → Billing.
-  const operator = Boolean(account?.operator);
+  const limits = !account || billingEnforced(account);
+  // A server without limits has no plan or balance that counts (TON-630).
+  const operator = Boolean(account?.operator) && limits;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Billing"
-        description="Plan, credit sources, usage and billing activity for this workspace."
+        description={limits ? "Plan, credit sources, usage and billing activity for this workspace." : "What this workspace used. No limits hold on this server."}
         actions={
           operator ? (
             <Button variant="outline" type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>
@@ -599,10 +599,10 @@ export function AdminBillingPage(): React.JSX.Element {
       />
       {accountQuery.isError && <span className="-mt-3 text-micro text-destructive">{accountQuery.error.message}</span>}
 
-      <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
+      {limits && <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
         <PlanCard account={account} loading={accountQuery.isLoading} onChangePlan={operator ? () => setPlanOpen(true) : undefined} />
         <CreditSourcesCard account={account} loading={accountQuery.isLoading} onAddBalance={operator ? () => setTopUpOpen(true) : undefined} />
-      </div>
+      </div>}
 
       {account?.modelFreeService && <FreeModelsCard service={account.modelFreeService} />}
 

@@ -48,6 +48,10 @@ type planLimitsJSON struct {
 	Waiting           int                 `json:"waiting"`
 	AutomationMinutes int                 `json:"automationMinutes"`
 	Pause             *protocol.WorkPause `json:"pause,omitempty"`
+	// SnapshotSizeUnknown: a provider doesn't say how large a snapshot is, so SnapshotBytes is too low.
+	SnapshotSizeUnknown bool `json:"snapshotSizeUnknown,omitempty"`
+	// Nothing: this server has no limits, and the workspace has used nothing, so Billing has nothing to show.
+	Nothing bool `json:"nothing,omitempty"`
 }
 
 // GET /api/billing/limits
@@ -67,14 +71,17 @@ func (s *Server) handleGetPlanLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := planLimitsJSON{Enforced: enforced, PlanID: plan.ID, MemoryMB: limitUse{Used: use.MemoryMB}, DriveBytes: limitUse{Used: use.DriveBytes},
-		SnapshotBytes: limitUse{Used: use.SnapshotBytes}, Waiting: use.Waiting, AutomationMinutes: int(automations.MinInterval / time.Minute)}
+		SnapshotBytes: limitUse{Used: use.SnapshotBytes}, Waiting: use.Waiting, AutomationMinutes: int(automations.MinInterval / time.Minute),
+		SnapshotSizeUnknown: use.SnapshotUnsized}
 	if !enforced {
-		acct, err := s.ledger.GetAccount(ctx, ws)
-		if err != nil {
+		if out.PlanID, err = s.ledger.PlanID(ctx, ws); err != nil {
 			writeBillingError(w, err)
 			return
 		}
-		out.PlanID = acct.PlanID
+		if out.Nothing, err = s.nothingUsed(ctx, ws); err != nil {
+			writeBillingError(w, err)
+			return
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -88,6 +95,33 @@ func (s *Server) handleGetPlanLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Pause = s.workPauseView(ctx, ws, pause)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// nothingUsed says that Billing has nothing to show for a workspace on a server without limits.
+func (s *Server) nothingUsed(ctx context.Context, workspaceID string) (bool, error) {
+	if recorded, err := s.ledger.AnythingRecorded(ctx, workspaceID); err != nil || recorded {
+		return false, err
+	}
+	use, err := s.db.WorkspacePlanUse(ctx, workspaceID)
+	return use.MemoryMB+use.DriveBytes+use.SnapshotBytes == 0, err
+}
+
+// billingMode is what Billing is on this server, for the list of Settings before anything else has loaded: "" when it isn't known.
+func (s *Server) billingMode(ctx context.Context, workspaceID string) string {
+	if s.ledger == nil {
+		return ""
+	}
+	if s.ledger.Enforced() {
+		return protocol.BillingLimits
+	}
+	nothing, err := s.nothingUsed(ctx, workspaceID)
+	switch {
+	case err != nil:
+		return ""
+	case nothing:
+		return protocol.BillingNone
+	}
+	return protocol.BillingUse
 }
 
 // mostRaisers is how many people a pause names.

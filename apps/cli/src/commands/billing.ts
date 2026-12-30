@@ -77,6 +77,15 @@ export const formatBillingAccountText = (
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   const dim = (s: string) => (colorize ? pc.dim(s) : s);
   const plan = a.plan;
+  // No plan or credit limits anything on this server (TON-630): only what was used.
+  if (a.billingEnforced === false) {
+    return [
+      `${bold('Used since:')}      ${a.periodStart.slice(0, 10)}`,
+      `${bold('Machine minutes:')} ${formatCount(a.machineMinutesUsed)}`,
+      `${bold('Official models:')} ${formatMicros(a.modelMicrosUsed)}`,
+      dim('This server has no plans or limits.'),
+    ].join('\n');
+  }
   const lines = [
     `${bold('Plan:')}            ${plan?.name ?? a.planId} (${a.planId})${plan ? `  ${formatMicros(plan.monthlyPriceMicros)}/mo` : ''}`,
     `${bold('Period:')}          ${a.periodStart.slice(0, 10)} → ${a.periodEnd.slice(0, 10)}  ${dim(`resets ${formatUntil(a.periodEnd, now)}`)}`,
@@ -228,7 +237,12 @@ export const runBillingCommand = async (
           writeJson(runtime, plans);
           return 0;
         }
-        writeLine(runtime, formatPlansText(plans, account?.planId, colorize));
+        writeLine(
+          runtime,
+          account?.billingEnforced === false
+            ? 'This server has no plans or limits.'
+            : formatPlansText(plans, account?.planId, colorize)
+        );
         return 0;
       }
 

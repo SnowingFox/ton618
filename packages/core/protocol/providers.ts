@@ -183,7 +183,12 @@ export interface BootstrapResponse {
   gatewayStatus?: GatewayRelayStatus;
   /** Where this server takes repositories from. null: nowhere, a project is a folder on a computer. Missing: a server from before this, so GitHub. */
   codeProvider?: ServerCodeProvider | null;
+  /** What Settings > Billing shows. Missing: a server from before the field, or it isn't known. */
+  billing?: BillingMode;
 }
+
+/** "limits": plans, credits and limits hold. "use": no limit holds, only what was used. "none": nor was anything used. */
+export type BillingMode = "limits" | "use" | "none";
 
 export interface ServerCodeProvider {
   /** Also its id in GET /api/integrations and in the lists of the pages. */

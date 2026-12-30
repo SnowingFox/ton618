@@ -38,6 +38,10 @@ export interface PlanLimits {
   automationMinutes: number;
   /** Set while new work of the reader waits for credits or a cap. */
   pause?: WorkPause;
+  /** A provider doesn't say how large a snapshot is, so snapshotBytes.used is too low. */
+  snapshotSizeUnknown?: boolean;
+  /** This server has no limits, and the workspace has used nothing: there is nothing to show. */
+  nothing?: boolean;
 }
 
 /** What somebody may spend in a calendar month (UTC), in micro-USD. capMicros null: no cap. */

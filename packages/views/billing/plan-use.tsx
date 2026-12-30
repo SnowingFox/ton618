@@ -1,21 +1,38 @@
 import type * as React from "react";
 import type { BillingAccount, PlanLimits } from "@ton618/core";
 import { SettingsCard, SettingsRow, SettingsSection, Skeleton, cn } from "@ton618/ui";
-import { formatCount, formatDate, formatMicros, formatMicrosShort } from "../admin/admin-format";
+import { formatBytes, formatCount, formatDate, formatMicros, formatMicrosShort } from "../admin/admin-format";
 
 export interface PlanUseRow {
   key: string;
   title: string;
   note?: string;
   used: number;
-  limit: number;
+  /** Missing where no limit holds: then there is no bar and no "of". */
+  limit?: number;
   text: string;
 }
 
 const gb = (n: number) => `${Number(n.toFixed(1))} GB`;
 const GIB = 1024 ** 3;
 
-/** What is used of the plan. A server that doesn't bill has no limits for memory and files. */
+/** What was used on a server where no limit holds (TON-630). What was not used at all has no row. */
+export function usedRows(account: BillingAccount, limits: PlanLimits | undefined, official: boolean): PlanUseRow[] {
+  const since = `Since ${formatDate(account.periodStart)}`;
+  const rows: PlanUseRow[] = [
+    { key: "minutes", title: "Machine minutes", note: since, used: account.machineMinutesUsed, text: formatCount(account.machineMinutesUsed) },
+  ];
+  if (official) rows.push({ key: "credits", title: "Official models", note: since, used: account.modelMicrosUsed, text: formatMicros(account.modelMicrosUsed) });
+  if (limits) {
+    const { memoryMb, driveBytes, snapshotBytes } = limits;
+    rows.push({ key: "memory", title: "Memory", note: "Of running sandboxes", used: memoryMb.used, text: gb(memoryMb.used / 1024) });
+    rows.push({ key: "drive", title: "Drive", used: driveBytes.used, text: formatBytes(driveBytes.used) });
+    if (!limits.snapshotSizeUnknown) rows.push({ key: "snapshots", title: "Snapshots", used: snapshotBytes.used, text: formatBytes(snapshotBytes.used) });
+  }
+  return rows.filter((row) => row.used > 0);
+}
+
+/** What is used of the plan. */
 export function planUseRows(account: BillingAccount, limits: PlanLimits | undefined, official: boolean): PlanUseRow[] {
   const rows: PlanUseRow[] = [];
   const reset = `Resets ${formatDate(account.periodEnd)}`;
@@ -40,7 +57,7 @@ export function planUseRows(account: BillingAccount, limits: PlanLimits | undefi
       });
     }
     for (const [key, title, use] of [["drive", "Drive", driveBytes], ["snapshots", "Snapshots", snapshotBytes]] as const) {
-      if (use.limit > 0) rows.push({ key, title, used: use.used, limit: use.limit, text: `${gb(use.used / GIB)} of ${gb(use.limit / GIB)}` });
+      if (use.limit > 0 && !(key === "snapshots" && limits.snapshotSizeUnknown)) rows.push({ key, title, used: use.used, limit: use.limit, text: `${gb(use.used / GIB)} of ${gb(use.limit / GIB)}` });
     }
   }
   return rows;
@@ -59,12 +76,14 @@ function UseBar({ used, limit, label }: { used: number; limit: number; label: st
   );
 }
 
-export function PlanUse({ account, limits, loading }: {
+export function PlanUse({ account, limits, loading, limited = true }: {
   account?: BillingAccount;
   limits?: PlanLimits;
   loading: boolean;
+  /** False on a server where no limit holds. */
+  limited?: boolean;
 }): React.JSX.Element | null {
-  const rows = account ? planUseRows(account, limits, account.officialRoutes !== false) : [];
+  const rows = account ? (limited ? planUseRows : usedRows)(account, limits, account.officialRoutes !== false) : [];
   if (!loading && rows.length === 0) return null;
   return (
     <SettingsSection title="Used">
@@ -78,7 +97,7 @@ export function PlanUse({ account, limits, loading }: {
               description={row.note}
               control={
                 <span className="flex items-center gap-3">
-                  <UseBar used={row.used} limit={row.limit} label={row.title} />
+                  {row.limit !== undefined && <UseBar used={row.used} limit={row.limit} label={row.title} />}
                   <span className="min-w-28 text-right text-label text-muted-foreground-1 tabular-nums">{row.text}</span>
                 </span>
               }

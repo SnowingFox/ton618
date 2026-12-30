@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BILLING_PLANS, type BillingAccount, type PlanLimits } from "@ton618/core";
-import { planUseRows } from "./plan-use";
+import { planUseRows, usedRows } from "./plan-use";
 import { capFromText, capText } from "./spending-caps";
 
 const lite = BILLING_PLANS.find((plan) => plan.id === "lite")!;
@@ -21,9 +21,24 @@ describe("what is used of the plan", () => {
     expect(planUseRows(account, limits, true).find((row) => row.key === "memory")?.note).toBe("2 waiting");
   });
 
-  test("a server that doesn't bill has no limits, and one without Official has no credits", () => {
-    expect(planUseRows(account, { ...limits, enforced: false }, true).map((row) => row.key)).toEqual(["credits", "minutes"]);
+  test("one without Official has no credits", () => {
     expect(planUseRows(account, undefined, false).map((row) => row.key)).toEqual(["minutes"]);
+  });
+
+  test("a server without limits says only what was used (TON-630)", () => {
+    const free: PlanLimits = { ...limits, enforced: false, snapshotBytes: { used: 5 * 1024 ** 3, limit: 0 } };
+    const rows = usedRows({ ...account, periodStart: "2026-12-01T12:00:00Z" }, free, true);
+    expect(rows.map((row) => [row.key, row.text, row.limit])).toEqual([
+      ["minutes", "1,200", undefined], ["credits", "$2.50", undefined], ["memory", "8 GB", undefined], ["drive", "3.2 GB", undefined], ["snapshots", "5 GB", undefined],
+    ]);
+    expect(usedRows(account, { ...free, snapshotSizeUnknown: true }, true).map((row) => row.key)).not.toContain("snapshots");
+    expect(usedRows({ ...account, machineMinutesUsed: 0, modelMicrosUsed: 0 }, undefined, true)).toEqual([]);
+  });
+
+  test("a size that the provider doesn't say is no size", () => {
+    const stored: PlanLimits = { ...limits, snapshotBytes: { used: 0, limit: 5 * 1024 ** 3 } };
+    expect(planUseRows(account, stored, true).map((row) => row.key)).toContain("snapshots");
+    expect(planUseRows(account, { ...stored, snapshotSizeUnknown: true }, true).map((row) => row.key)).not.toContain("snapshots");
   });
 });
 

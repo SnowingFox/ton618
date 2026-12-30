@@ -14,7 +14,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
-// CreateSnapshot implements sandbox.Snapshotter (POST /sandboxes/{id}/snapshots).
+// CreateSnapshot implements sandbox.Snapshotter (POST /sandboxes/{id}/snapshots). The API doesn't say how large a snapshot is: the
+// answer has only an id and names, and diskSizeMB of its template is the disk that a sandbox gets. SizeBytes stays 0, unknown.
 func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, spec sandbox.SnapshotSpec) (sandbox.SnapshotRef, sandbox.CallResult, error) {
 	var out struct {
 		SnapshotID string   `json:"snapshotID"`

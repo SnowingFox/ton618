@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeft, Search, X } from "lucide-react";
-import { usePlatform, useUpdaterStore } from "@ton618/core";
+import { useBillingMode, usePlatform, useUpdaterStore } from "@ton618/core";
 import { Button, Input, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { SidebarScrollArea } from "../shell/sidebar-scroll-area";
@@ -28,6 +28,7 @@ export function SettingsNavigation({
   const updateState = useUpdaterStore((s) => s.status.state);
   const hasPendingUpdate = updateState === "downloaded" || updateState === "available";
   const integrations = useShownIntegrations();
+  const billing = useBillingMode();
   const [search, setSearch] = React.useState("");
   const clearSearch = () => setSearch("");
   const searchRef = React.useRef<HTMLInputElement>(null);
@@ -51,6 +52,7 @@ export function SettingsNavigation({
   const { groups, rows, destination } = settingsNavigation(search, {
     ads: Boolean(answerAds?.live || answerAds?.sample),
     admin: settingsRole(useSettingsWorkspace()).canAdmin,
+    billing,
     integrations,
   });
   const activePath = touch ? undefined : activeSettingsPage(nav.pathname, integrations)?.path;

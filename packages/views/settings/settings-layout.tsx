@@ -1,7 +1,7 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ArrowLeft, ChevronLeft } from "lucide-react";
-import { usePlatform, useWorkspaceStore } from "@ton618/core";
+import { useKnownBillingMode, usePlatform, useWorkspaceStore } from "@ton618/core";
 import { SettingsLookProvider, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { ApiSettings } from "./api-keys-settings";
@@ -48,8 +48,11 @@ export function SettingsLayout(): React.JSX.Element {
   const page = activeSettingsPage(nav.pathname, integrations);
   const workspace = useSettingsWorkspace();
   const reader = useWorkspaceStore((s) => s.scopeRevision);
+  const billing = useKnownBillingMode();
   const redirect = legacySettingsRedirect(location, integrations);
   if (redirect) return <Navigate to={redirect} replace />;
+  // Nothing to show there on a server without limits (TON-630).
+  if (page?.slug === "billing" && billing === "none") return <Navigate to="/settings/usage" replace />;
   if (compact && path === "/settings") return <SettingsNavigation touch />;
 
   const nested = page && path !== page.path;
