@@ -17,7 +17,7 @@ import {
 import { formatCount, formatMicrosShort } from "../admin/admin-format";
 import {
   billingCheckoutAvailable,
-  hasIncludedPlan,
+  everythingIncluded,
 } from "./billing-checkout-model";
 import {
   ANNUAL_DISCOUNT_PERCENT,
@@ -87,7 +87,7 @@ export function PlanComparisonGrid({
     );
   }, [plans]);
 
-  const included = hasIncludedPlan(account);
+  const included = everythingIncluded(account);
   const official = account?.officialRoutes !== false;
   const checkoutAvailable = billingCheckoutAvailable(account);
   // Paid plans need a payment; moving to Free never does.
@@ -126,7 +126,7 @@ export function PlanComparisonGrid({
           <p className="text-caption text-muted-foreground-2">
             {loading ? (
               <Skeleton className="inline-block h-3 w-72 max-w-full align-middle" />
-            ) : account?.billingEnforced === false ? (
+            ) : !account ? null : account.billingEnforced === false ? (
               "No limits on this server."
             ) : official ? (
               "Included machine minutes and official model credits reset every billing cycle."
@@ -165,7 +165,6 @@ export function PlanComparisonGrid({
             ))
           : orderedPlans.map((plan) => {
               const isCurrent = currentPlanId === plan.id;
-              const isIncludedTier = included && plan.sortOrder <= currentSort;
               const isPending =
                 pendingPlanId === plan.id && checkoutPlan.isPending;
               const isUpgrade = plan.sortOrder > currentSort;
@@ -203,13 +202,13 @@ export function PlanComparisonGrid({
 
                     <div className="flex items-baseline gap-1 tabular-nums">
                       <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
-                        {isIncludedTier
+                        {included
                           ? "Included"
                           : plan.monthlyPriceMicros === 0
                             ? "$0"
                             : formatMicrosShort(monthlyMicros)}
                       </span>
-                      {!isIncludedTier && (
+                      {!included && (
                         <span className="text-caption text-muted-foreground-2">
                           / mo
                         </span>

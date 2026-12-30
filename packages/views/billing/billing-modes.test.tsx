@@ -150,6 +150,17 @@ function renderWithClient(qc: ReturnType<typeof createDefaultQueryClient>, node:
 }
 
 describe("Billing and Usage modes (TON-214)", () => {
+  test("a server without limits that takes payments keeps its prices and buttons", () => {
+    const account = makeAccount({ billingEnforced: false, outOfCredits: false, checkout: "stripe", stripeConfigured: true });
+    const qc = seedClient(account, false, "use");
+    qc.setQueryData(queryKeys.billing.limits(), {
+      enforced: false, planId: "free", memoryMb: { used: 0, limit: 0 }, largestSize: { vcpu: 0, memoryGb: 0 },
+      driveBytes: { used: 0, limit: 0 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5,
+    });
+    const text = renderWithClient(qc, <BillingSettings />).replace(/<[^>]+>/g, " ");
+    for (const there of ["No limits on this server.", "$20", "Upgrade to Lite", "Add credits", "Purchased balance", "Save 20%"]) expect(text).toContain(there);
+  });
+
   test("public prod defaults keep prices, Official credits, checkout notice and the wording for Cloud time", () => {
     const account = makeAccount();
     const qc = seedClient(account);
@@ -208,6 +219,9 @@ describe("Billing and Usage modes (TON-214)", () => {
       expect(text).toContain("3 GB");
       expect(text.includes("$4.20")).toBe(account.officialRoutes !== false);
       expect(billingHtml.match(/<dl/g)).toHaveLength(4);
+      // Nothing can be bought and nothing has to be: every plan is included, and no word about payments (TON-633).
+      expect(billingHtml.match(/tracking-\[-0.03em\][^>]*>Included</g)).toHaveLength(4);
+      for (const none of [/Payments/, /payments/, /\/ ?mo\b/, /Monthly/, /Annual/, /Not available yet/, /Switch to/, /Upgrade/]) expect(text).not.toMatch(none);
       expect(text).toContain("Recent ledger");
       expect(billingHtml).not.toContain('role="meter"');
       for (const none of [/\bof [\d$]/, /\bleft\b/, /Plan cap/, /Resets/, /reset every/, /Enterprise/, /Monthly limits/]) expect(text).not.toMatch(none);
