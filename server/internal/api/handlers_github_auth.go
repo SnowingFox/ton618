@@ -181,7 +181,7 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	info, err := s.github.CompleteManifest(ctx, in.Code, actor, st.BaseURL)
 	if err != nil {
 		s.github.Audit(ws, kind, actor, "github_app.created", "error", map[string]any{"error": err.Error()})
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", gitHubSetupMessage(err), err)
 		return
 	}
 	s.github.Audit(ws, kind, actor, "github_app.created", "allowed",
@@ -262,7 +262,7 @@ func (s *Server) handleSyncGitHubInstallations(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", gitHubSetupMessage(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -281,7 +281,7 @@ func (s *Server) handleGitHubInstallationTokenCheck(w http.ResponseWriter, r *ht
 	}
 	tok, err := s.github.InstallationToken(r.Context(), id, nil, nil)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", gitHubSetupMessage(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installationId": id, "expiresAt": tok.ExpiresAt.UTC().Format(time.RFC3339)})
@@ -302,7 +302,7 @@ func (s *Server) handleMyGitHubInstallations(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "not_configured", err.Error())
 		return
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", gitHubSetupMessage(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)

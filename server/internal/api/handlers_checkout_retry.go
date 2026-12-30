@@ -136,7 +136,7 @@ func (s *Server) handleGetThreadCode(w http.ResponseWriter, r *http.Request) {
 		access, err := s.gitAccessFor(s.causeOf(r), gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.callerUserID(r), RepoURL: ref.HTTPSURL, API: true})
 		about := s.gitHostRegistry().About(ref)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, about.CodeFailed(), gitHostProblem(about.Name, err))
+			writeGitHostFailure(w, about.CodeFailed(), gitHostProblem(about.Name, err), err)
 			return
 		}
 		if !access.Usable() {

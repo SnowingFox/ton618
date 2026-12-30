@@ -54,7 +54,7 @@ func (g *GitHubProvider) Access(ctx context.Context, in AccessRequest) (Access, 
 		} else if public {
 			out.State = AccessPublic
 			if g.platform != nil {
-				out.GitHub = g.platform.Public(repo)
+				out.GitHub = g.platform.Public("", "", repo)
 			}
 		}
 		return out, nil
@@ -65,7 +65,7 @@ func (g *GitHubProvider) Access(ctx context.Context, in AccessRequest) (Access, 
 			return out, githubapp.ErrAccountChanged // disconnected since the work started
 		}
 		why, err := g.platform.CheckRepoAccess(ctx, in.WorkspaceID, in.ActingUserID, repo)
-		return g.withoutToken(out, why), err
+		return g.withoutToken(out, why, g.platform.Public(in.WorkspaceID, in.ActingUserID, repo)), err
 	}
 	if err != nil {
 		return out, err
@@ -83,7 +83,7 @@ func (g *GitHubProvider) Access(ctx context.Context, in AccessRequest) (Access, 
 			return out, werr
 		}
 		if why.State != githubapp.AccessOK {
-			return g.withoutToken(out, why), nil
+			return g.withoutToken(out, why, who.Public(repo)), nil
 		}
 		if errors.Is(err, githubapp.ErrTokenRefused) {
 			return out, ErrNoGitHubToken
@@ -110,11 +110,12 @@ func noToken(err error) bool {
 	return errors.Is(err, githubapp.ErrReauthorize) || errors.Is(err, githubapp.ErrRepoUnreachable)
 }
 
-// withoutToken is the answer when there is no token for the repository. The state names are githubapp's.
-func (g *GitHubProvider) withoutToken(out Access, why githubapp.RepoAccess) Access {
+// withoutToken is the answer when there is no token for the repository, and public reads it if everybody may. The state names
+// are githubapp's.
+func (g *GitHubProvider) withoutToken(out Access, why githubapp.RepoAccess, public *githubapp.Person) Access {
 	out.State, out.Login, out.Certain, out.ManageURL = AccessState(why.State), why.Login, why.Certain, why.ManageURL
 	if out.State == AccessPublic {
-		out.GitHub = g.platform.Public(out.Ref.RepoPath)
+		out.GitHub = public
 	}
 	return out
 }

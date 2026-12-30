@@ -256,7 +256,7 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 	case repoURL != "":
 		cloned, cerr := s.cloneAsPerson(auth.WithCauseOf(ctx, s.cause(r)), execTarget, tgtCfg, s.callerWorkspaceID(r), s.requestGitPerson(r), repoURL, path, proj.DefaultBranch)
 		if cerr != nil {
-			writeError(w, http.StatusBadGateway, "clone_failed", cerr.Error())
+			writeGitHostFailure(w, "clone_failed", cerr.Error(), cerr)
 			return
 		}
 		path = cloned

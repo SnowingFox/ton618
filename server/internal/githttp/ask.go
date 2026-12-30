@@ -32,6 +32,7 @@ type Answer struct {
 	Status  int
 	Git     bool
 	Limited bool
+	Until   time.Time // of a limit, when the host says so
 }
 
 // Ask asks for the repository whose info/refs address is url, the way git does, with a login or
@@ -109,6 +110,9 @@ func ask(ctx context.Context, client *http.Client, url, username, secret string)
 	case http.StatusForbidden:
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4096)) // the 403 counts, however this ends
 		a.Limited = Limited(a.Status, resp.Header, string(text))
+	}
+	if a.Limited {
+		a.Until = LimitedUntil(resp.Header, time.Now())
 	}
 	return a, err
 }

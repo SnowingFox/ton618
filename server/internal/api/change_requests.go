@@ -266,17 +266,28 @@ func writeHostFailure(w http.ResponseWriter, about githost.Integration, err erro
 		writeError(w, http.StatusServiceUnavailable, "secrets_unavailable", "stored secrets are unavailable on this server")
 	case errors.As(err, &apiErr):
 		if apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden {
-			writeError(w, http.StatusBadGateway, "git_host_unauthorized", fmt.Sprintf("%s rejected credentials (HTTP %d)", apiErr.Host, apiErr.StatusCode))
+			message := fmt.Sprintf("%s refused the connected account (HTTP %d)", apiErr.Host, apiErr.StatusCode)
+			if about.Page != "" {
+				message += ". Reconnect it: " + about.Page
+			}
+			writeGitHostFailure(w, "git_host_unauthorized", message, err)
 			return
 		}
-		writeError(w, http.StatusBadGateway, "git_host_error", fmt.Sprintf("%s returned HTTP %d: %s", apiErr.Host, apiErr.StatusCode, apiErr.Message))
+		message := apiErr.Error()
+		if gitHostAway(err) {
+			message = gitHostProblem(apiErr.Host, err)
+		}
+		writeGitHostFailure(w, "git_host_error", message, err)
 	default:
 		// Never forward raw transport or upstream error strings verbatim to HTTP clients.
 		message := "the request to " + about.Name + " failed"
+		if gitHostAway(err) {
+			message = gitHostProblem(about.Name, err)
+		}
 		if githubapp.IsGitHubError(err) || errors.Is(err, errNoGitHubToken) {
 			message = githubErrorMessage(err)
 		}
-		writeError(w, http.StatusBadGateway, about.CodeFailed(), message)
+		writeGitHostFailure(w, about.CodeFailed(), message, err)
 	}
 }
 

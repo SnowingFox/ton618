@@ -106,7 +106,7 @@ func TestASecondRefusalSaysWhatToDo(t *testing.T) {
 		t.Errorf("before the turn: usable %v, a token %v, %v", a.Usable, a.Token != "", err)
 	}
 	rec := f.call("POST", "/api/github/credential", f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil).token, `{"repo":"acme/api","action":"write"}`)
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), todo) || !strings.Contains(rec.Body.String(), "git_token_refused") || strings.Contains(rec.Body.String(), "password") {
+	if rec.Code != http.StatusFailedDependency || !strings.Contains(rec.Body.String(), todo) || !strings.Contains(rec.Body.String(), "git_token_refused") || strings.Contains(rec.Body.String(), "password") {
 		t.Errorf("git: %d %s", rec.Code, rec.Body)
 	}
 }

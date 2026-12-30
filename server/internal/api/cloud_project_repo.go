@@ -54,7 +54,7 @@ func (s *Server) cloudProjectRepo(w http.ResponseWriter, r *http.Request, worksp
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
 		return false
 	case err != nil:
-		writeError(w, http.StatusBadGateway, about.CodeFailed(), gitHostProblem(about.Name, err))
+		writeGitHostFailure(w, about.CodeFailed(), gitHostProblem(about.Name, err), err)
 		return false
 	case access.State != gitAccessNotConfigured:
 		msg, _ := s.gitAccessAnswer(r, access)

@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // setupSynced remembers for a minute which projects were looked at, and for whom.
@@ -54,12 +55,12 @@ func (r setupReader) ResolveBranch(ctx context.Context, repoURL, branch string) 
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		if branch, _, err = who.RepoBranches(ctx); err != nil {
-			return "", "", err
+			return "", "", inPlainWords(err)
 		}
 	}
 	commits, err := who.RepoCommits(ctx, branch, 1)
 	if err != nil && !githubapp.IsStatus(err, http.StatusNotFound) {
-		return "", "", err
+		return "", "", inPlainWords(err)
 	}
 	if len(commits) == 0 { // the reader can see the repository, so it is the branch that is missing
 		return "", "", fmt.Errorf("%w: %q", envs.ErrBranchNotFound, branch)
@@ -73,7 +74,7 @@ func (r setupReader) FetchSetupFile(ctx context.Context, repoURL, ref string) ([
 		return nil, false, err
 	}
 	data, _, _, ok, err := who.RepoFile(ctx, envs.SetupFilePath, ref, envs.MaxSetupFileBytes+1)
-	return data, ok, err
+	return data, ok, inPlainWords(err)
 }
 
 func (r setupReader) reader(ctx context.Context, repoURL string) (*githubapp.Person, error) {
@@ -83,7 +84,15 @@ func (r setupReader) reader(ctx context.Context, repoURL string) (*githubapp.Per
 	}
 	who, err := r.s.repoReader(ctx, r.workspaceID, gitperson.From(ctx), slug)
 	if err != nil {
-		return nil, err
+		return nil, inPlainWords(err)
 	}
 	return who, nil
+}
+
+// inPlainWords is err with a text for the person when GitHub is silent or takes no more requests.
+func inPlainWords(err error) error {
+	if err == nil || !gitHostAway(err) {
+		return err
+	}
+	return &turn.GitHostProblem{Message: gitHostProblem("GitHub", err), Err: err, Host: "github.com", Away: true, Limited: gitHostLimits(err)}
 }

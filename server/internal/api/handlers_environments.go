@@ -76,7 +76,7 @@ func writeEnvError(w http.ResponseWriter, err error, notFound string) {
 	case errors.Is(err, envs.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, envs.ErrRepoUnreadable):
-		writeError(w, http.StatusBadGateway, "repo_unreadable", err.Error())
+		writeGitHostFailure(w, "repo_unreadable", err.Error(), err)
 	case errors.Is(err, envs.ErrPrebuildUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "prebuilds_unavailable", err.Error())
 	default:

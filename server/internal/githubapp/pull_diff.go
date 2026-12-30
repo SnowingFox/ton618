@@ -29,6 +29,8 @@ type PullFile struct {
 	Additions int    `json:"additions"`
 	Deletions int    `json:"deletions"`
 	Patch     string `json:"patch"`
+	// ContentsURL ends with the commit that the list was made for.
+	ContentsURL string `json:"contents_url"`
 }
 
 // CheckResult is a check run, or a commit status in the same words.

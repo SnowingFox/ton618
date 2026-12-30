@@ -27,8 +27,8 @@ func (g *GitHubProvider) ReadChangeRequest(ctx context.Context, ref RepoRef, aut
 		checks []githubapp.CheckResult
 		chkErr error
 	)
-	wg.Go(func() { checks, chkErr = who.CommitChecks(ctx, pr.HeadSHA) })
-	files, err := who.PullFiles(ctx, number, count)
+	wg.Go(func() { checks, chkErr = who.ChecksOf(ctx, pr) })
+	files, err := who.FilesOf(ctx, pr, count)
 	wg.Wait()
 	if err != nil {
 		return out, err

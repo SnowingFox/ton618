@@ -104,8 +104,11 @@ func TestASnapshotThatFails(t *testing.T) {
 	if _, _, err := d.CreateSnapshot(short, meta, c, sandbox.SnapshotSpec{Name: buildName}); err == nil {
 		t.Error("it never got ready, and counts")
 	}
-	s.After, s.Fail = nil, func(agent37test.Call) (int, string) { return 402, agent37test.Refusal("insufficient_balance") }
-	if _, _, err := d.CreateSnapshot(ctx, meta, c, sandbox.SnapshotSpec{Name: buildName}); err == nil {
+	// Another server: this one may still answer the request that was given up.
+	poor, empty, _ := newDriver(t)
+	c = create(t, poor, "sbx_1-1")
+	empty.Fail = func(agent37test.Call) (int, string) { return 402, agent37test.Refusal("insufficient_balance") }
+	if _, _, err := poor.CreateSnapshot(ctx, meta, c, sandbox.SnapshotSpec{Name: buildName}); err == nil {
 		t.Error("an empty wallet")
 	}
 }
