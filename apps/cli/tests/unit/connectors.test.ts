@@ -328,7 +328,7 @@ describe('agent-context', () => {
     expect(prs?.aliases).toEqual(['pr']);
     expect(prs?.subcommands.map((s) => s.name)).toEqual([
       'list',
-      'stack',
+      'diff', 'stack',
       'create',
       'restack',
       'land',

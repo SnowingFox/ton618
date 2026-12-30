@@ -212,6 +212,39 @@ export interface GitHostChangeRequest {
   closedAt?: string;
 }
 
+/** One file of a pull request. `noPatch` says why there is no `patch`. */
+export interface GitHostChangedFile {
+  path: string;
+  /** The former path of a renamed or copied file. */
+  oldPath?: string;
+  status: "added" | "modified" | "deleted" | "renamed" | "copied" | (string & {});
+  additions: number;
+  deletions: number;
+  patch?: string;
+  /** no_text: a binary file, or only its name or mode is new. too_large: the Git host doesn't give it. left_out: ask for this file. */
+  noPatch?: "no_text" | "too_large" | "left_out" | (string & {});
+}
+
+export interface GitHostCheck {
+  name: string;
+  result: "passed" | "failed" | "running" | "queued" | "cancelled" | "skipped" | "neutral" | "unknown" | (string & {});
+  url?: string;
+}
+
+/** GET /api/git-hosts/pulls/{number} */
+export interface ReadGitHostPullResult {
+  pullRequest: GitHostChangeRequest;
+  repo: string;
+  host: string;
+  hostKind: GitHostKind;
+  files: GitHostChangedFile[];
+  /** More than `files` when the Git host doesn't list all of them. */
+  fileCount: number;
+  checks: GitHostCheck[];
+  /** The Git host didn't tell the checks, or not all of them. */
+  checksUnknown: boolean;
+}
+
 export interface CreateGitHostPullResult {
   pullRequest: GitHostChangeRequest;
   repo: string;

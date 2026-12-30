@@ -305,7 +305,7 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 
 	for _, want := range []string{
 		"`ton issues list",
-		"`ton prs list|create|stack|restack|land|track`",
+		"`ton prs list|diff|create|stack|restack|land|track`",
 		"`ton help prs`",
 		"`ton bot soul|memory|crew-rules|notes|files`",
 		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
@@ -582,7 +582,7 @@ func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 		"`ton prs restack`",
 		"`ton prs land`",
 		"when in doubt on overlap, stack",
-		"`ton prs list|create|stack|restack|land|track`",
+		"`ton prs list|diff|create|stack|restack|land|track`",
 		"`ton help prs`",
 		"Never merge pull requests unless your owner explicitly said so.",
 		"maxConcurrentCrew: 3",

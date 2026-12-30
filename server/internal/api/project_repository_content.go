@@ -26,6 +26,9 @@ var errNoContents = errors.New("this Git host doesn't show files without a check
 // errAppOnly: an agent, an API key or the command line asked.
 var errAppOnly = errors.New("a repository is only shown in the web and the desktop app")
 
+// appOnlyMessage is what they are told.
+const appOnlyMessage = "This is only shown in the web and the desktop app"
+
 // asksInApp reports whether a person asks in the web or the desktop app, or as the owner of a server without sign-in. The command
 // line isn't enough: an agent on that computer can use its sign-in, and doesn't have to say that it is one.
 func asksInApp(r *http.Request) bool {
@@ -165,7 +168,7 @@ func (s *Server) repositoryProblem(r *http.Request, proj protocol.Project, err e
 	var denied *githost.AccessError
 	switch {
 	case errors.Is(err, errAppOnly):
-		message = "This is only shown in the web and the desktop app"
+		message = appOnlyMessage
 	case errors.Is(err, githost.ErrFileTooLarge):
 		message = "This file is too large to show here"
 	case proj.LocalFolder:

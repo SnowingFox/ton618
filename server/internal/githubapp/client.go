@@ -26,6 +26,8 @@ const (
 	DefaultWebBaseURL = "https://github.com"
 	apiVersion        = "2022-11-28"
 	userAgent         = "ton618"
+	// maxAnswerBytes is how much of one answer is read.
+	maxAnswerBytes = 8 << 20
 )
 
 var (
@@ -33,6 +35,8 @@ var (
 	ErrNotConfigured = errors.New("the ton618 GitHub App is not set up yet (run `ton github-app create`)")
 	// ErrNoUserToken means the user hasn't signed in with GitHub (or signed out).
 	ErrNoUserToken = errors.New("no GitHub sign-in for this user")
+	// ErrAnswerTooLarge: GitHub sent more than maxAnswerBytes. Asking for less at a time can help.
+	ErrAnswerTooLarge = errors.New("the answer is too large")
 	// ErrReauthorize means the user's refresh token is gone or rejected; they must sign in again.
 	ErrReauthorize = errors.New("the GitHub sign-in expired; sign in with GitHub again")
 )
@@ -119,9 +123,12 @@ func (p *Platform) call(ctx context.Context, method, url, auth string, body any,
 		return fmt.Errorf("github %s: %w", pathOf(url), err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
 	if err != nil {
 		return fmt.Errorf("github %s: read: %w", pathOf(url), err)
+	}
+	if len(raw) > maxAnswerBytes {
+		return fmt.Errorf("github %s: %w", pathOf(url), ErrAnswerTooLarge)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {

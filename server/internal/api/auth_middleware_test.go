@@ -157,6 +157,11 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/github/pulls/4/merge", sc, true},
 		{"PATCH", "/api/github/pulls/4", sc, true},
 		{"DELETE", "/api/github/pulls/4", sc, false},
+		// `ton prs diff` (the handler checks the repository).
+		{"GET", "/api/git-hosts/pulls/4", sc, true},
+		{"GET", "/api/git-hosts/pulls", sc, false},
+		{"GET", "/api/git-hosts/pulls/4/merge", sc, false},
+		{"GET", "/api/git-hosts/tokens", sc, false},
 		{"GET", "/api/threads/th-other/prs", sc, true},
 		{"GET", "/api/bots/b1/prs", sc, true},
 		{"GET", "/api/bots/b1/files", sc, true},

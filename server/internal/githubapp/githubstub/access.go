@@ -85,6 +85,7 @@ type GitHub struct {
 	codes     map[string]string // OAuth code -> login
 	pulls     []Pull
 	watched   map[string]map[string]any // "owner/name#1" -> what GraphQL answers
+	diffs     map[string]PullDiff       // "owner/name#1" -> what REST answers about one pull request
 	calls     []string
 	answers   map[string]fixedAnswer
 	narrowed  map[string]bool // every token narrowed to repositories
