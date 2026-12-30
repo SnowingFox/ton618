@@ -30,6 +30,9 @@ func (x *Person) Public(ownerRepo string) *Person {
 	return &c
 }
 
+// OnlyPublic: this reads what everybody may read of a public repository. GraphQL, which needs an account, isn't asked with it.
+func (x *Person) OnlyPublic() bool { return x.public != nil }
+
 func (x *Person) sendPublic(ctx context.Context, method, path string, body, out any) error {
 	if method != http.MethodGet {
 		return x.ask(ctx, Token{}, method, path, body, out) // no account and no App changes something through this

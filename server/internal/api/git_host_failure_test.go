@@ -68,7 +68,9 @@ func limitedFor(d time.Duration) func(http.ResponseWriter, *http.Request, string
 }
 
 func pullAt(head string, checks ...map[string]any) githubstub.PullDiff {
-	return githubstub.PullDiff{State: "open", HeadSHA: head, Title: "Open tool", Files: []map[string]any{changed("a.go", "modified", "@@ "+head, 1, 1)}, CheckRuns: checks}
+	file := changed("a.go", "modified", "@@ "+head, 1, 1)
+	file["contents_url"] = "https://api.github.com/repos/acme/api/contents/a.go?ref=" + head
+	return githubstub.PullDiff{State: "open", HeadSHA: head, Title: "Open tool", Files: []map[string]any{file}, CheckRuns: checks}
 }
 
 // GitHub refuses, is silent or knows nothing: the status is one that Cloudflare passes on, and the text says why, until when, and
@@ -284,6 +286,14 @@ func TestAPullRequestIsKeptForAWhile(t *testing.T) {
 	f.gh.SetPullDiff("acme/api", 7, pullAt("two", map[string]any{"name": "lint", "status": "in_progress"}))
 	reads("a new commit", adas, "two", 1, 1)
 	reads("a check that runs", adas, "two", 0, 1)
+
+	// GitHub still lists the files of the commit before: they aren't kept for the new one.
+	late := pullAt("two")
+	late.HeadSHA = "three"
+	f.gh.SetPullDiff("acme/api", 7, late)
+	reads("right after a push", adas, "two", 1, 1)
+	f.gh.SetPullDiff("acme/api", 7, pullAt("three"))
+	reads("a moment later", adas, "three", 1, 1)
 
 	// Who loses access gets nothing that was kept.
 	f.gh.SetRepo(githubstub.Repo{FullName: "acme/api", Private: true, Access: map[string]githubstub.Perm{"bob-gh": githubstub.Read}})

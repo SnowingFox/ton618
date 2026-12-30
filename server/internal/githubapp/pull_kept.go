@@ -83,7 +83,7 @@ func (x *Person) FilesOf(ctx context.Context, pr PullRequest, count int) ([]Pull
 		return v.files, nil
 	}
 	files, err := x.PullFiles(ctx, pr.Number, count)
-	if err == nil && key != "" {
+	if err == nil && key != "" && listedAt(files, pr.HeadSHA) {
 		v := keptPull{files: files, until: now.Add(keepFiles)}
 		for _, f := range files {
 			v.bytes += len(f.Patch) + len(f.Path) + 100
@@ -91,6 +91,21 @@ func (x *Person) FilesOf(ctx context.Context, pr PullRequest, count int) ([]Pull
 		x.p.kept.put(key, v, now)
 	}
 	return files, err
+}
+
+// listedAt reports whether GitHub made the list for this commit. Right after a push it could still be the one before.
+func listedAt(files []PullFile, sha string) bool {
+	seen := false
+	for _, f := range files {
+		if f.Status == "removed" { // names an older commit
+			continue
+		}
+		if !strings.HasSuffix(f.ContentsURL, "ref="+sha) {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }
 
 // ChecksOf is CommitChecks of pr. They are kept only when all of them have ended: one that runs is asked about every time, and
