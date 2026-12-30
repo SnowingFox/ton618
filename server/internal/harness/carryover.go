@@ -193,14 +193,9 @@ func configDirExpr(h protocol.HarnessID, configDir string) string {
 	return `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"`
 }
 
-// ReadSessionFile reads the native session file of sessionID from execTarget. configDir is the
-// CLAUDE_CONFIG_DIR / CODEX_HOME the session ran with ("" = the harness default).
-func ReadSessionFile(ctx context.Context, execTarget target.ExecutionTarget, h protocol.HarnessID, sessionID, configDir string) (*SessionFile, error) {
-	return ReadSessionFileUpTo(ctx, execTarget, h, sessionID, configDir, MaxSessionFileBytes)
-}
-
-// ReadSessionFileUpTo is ReadSessionFile for a file of at most limit bytes.
-func ReadSessionFileUpTo(ctx context.Context, execTarget target.ExecutionTarget, h protocol.HarnessID, sessionID, configDir string, limit int) (*SessionFile, error) {
+// ReadSessionFile reads the native session file of the session o from execTarget, if it has at most limit bytes.
+func ReadSessionFile(ctx context.Context, execTarget target.ExecutionTarget, o protocol.SessionOrigin, limit int) (*SessionFile, error) {
+	h, sessionID := o.Harness, o.SessionID
 	if execTarget == nil {
 		return nil, errors.New("execution target is required")
 	}
@@ -210,17 +205,10 @@ func ReadSessionFileUpTo(ctx context.Context, execTarget target.ExecutionTarget,
 	if !sessionIDPattern.MatchString(sessionID) {
 		return nil, errors.New("invalid session id")
 	}
-	dir := configDirExpr(h, configDir)
-	var findDir, name string
-	if h == protocol.HarnessCodex {
-		findDir, name = dir+`/sessions`, `rollout-*`+sessionID+`.jsonl`
-	} else {
-		findDir, name = dir+`/projects`, sessionID+`.jsonl`
-	}
-	// Print "<path relative to the config dir>\n<base64 of the file>" for the newest match.
+	dir := configDirExpr(h, o.ConfigDir)
+	// Print "<path relative to the config dir>\n<base64 of the file>".
 	piece := strconv.Itoa(sessionPieceBytes)
-	script := `d=` + dir + `; f=$(find ` + findDir + ` -maxdepth 4 -type f -name ` + target.ShellQuote(name) + ` 2>/dev/null | head -n 1); ` +
-		`[ -n "$f" ] || exit 3; s=$(wc -c < "$f"); [ "$s" -le ` + strconv.Itoa(limit) + ` ] || exit 4; ` +
+	script := `d=` + dir + `; ` + newestSessionFile(o) + `; s=$(wc -c < "$f"); [ "$s" -le ` + strconv.Itoa(limit) + ` ] || exit 4; ` +
 		`printf '%s\n' "${f#"$d"/}"; if [ "$s" -le ` + piece + ` ]; then base64 < "$f" | tr -d '\n'; else printf 'size:%s' "$s"; fi`
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: 60 * time.Second})
 	if err != nil {
@@ -235,6 +223,8 @@ func ReadSessionFileUpTo(ctx context.Context, execTarget target.ExecutionTarget,
 		return nil, ErrSessionFileNotFound
 	case 4:
 		return nil, errors.New("session file is too large to move")
+	case severalSessionFiles:
+		return nil, ErrOtherSessionFile
 	default:
 		return nil, fmt.Errorf("read session file: exit %d: %s", res.ExitCode, truncateString(strings.TrimSpace(res.Stderr), 300))
 	}
@@ -262,7 +252,8 @@ func ReadSessionFileUpTo(ctx context.Context, execTarget target.ExecutionTarget,
 }
 
 // WriteSessionFile writes a session file read on another machine where the harness on
-// execTarget finds it when resuming in cwd. It never overwrites an existing file of that id.
+// execTarget finds it when resuming in cwd. Afterwards the session has only this file there (session_copies.go).
+// ErrOtherSessionFile: there is one that holds something else. Then nothing is changed.
 func WriteSessionFile(ctx context.Context, execTarget target.ExecutionTarget, f *SessionFile, cwd, configDir string) error {
 	if execTarget == nil || f == nil {
 		return errors.New("execution target and session file are required")
@@ -288,11 +279,10 @@ func WriteSessionFile(ctx context.Context, execTarget target.ExecutionTarget, f 
 		return fmt.Errorf("moving %s sessions is not supported", f.Harness)
 	}
 	if len(f.Data) > sessionPieceBytes {
-		return writeSessionPieces(ctx, execTarget, dest, f.Data)
+		return writeSessionPieces(ctx, execTarget, dest, f.Data, takeName(f, dir))
 	}
 	// base64 -d decodes on GNU coreutils, busybox and macOS alike.
-	script := `p=` + dest + `; [ -e "$p" ] && exit 0; mkdir -p "$(dirname "$p")" && base64 -d > "$p.ton618-tmp" && ` +
-		`[ -s "$p.ton618-tmp" ] && mv -f "$p.ton618-tmp" "$p"`
+	script := `p=` + dest + `; t="$p.ton618-tmp"; mkdir -p "$(dirname "$p")" && base64 -d > "$t" && [ -s "$t" ] || exit 1; ` + takeName(f, dir)
 	var stdin bytes.Buffer
 	enc := base64.NewEncoder(base64.StdEncoding, &stdin)
 	if _, err := io.Copy(enc, bytes.NewReader(f.Data)); err != nil {
@@ -303,6 +293,9 @@ func WriteSessionFile(ctx context.Context, execTarget target.ExecutionTarget, f 
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Stdin: stdin.Bytes(), Timeout: 60 * time.Second})
 	if err != nil {
 		return err
+	}
+	if res != nil && res.ExitCode == severalSessionFiles {
+		return ErrOtherSessionFile
 	}
 	if res == nil || res.ExitCode != 0 {
 		msg := ""

@@ -26,6 +26,7 @@ func TestALongSessionGoesOnInANewFile(t *testing.T) {
 		"compacted long ago":        {text: mark + strings.Repeat(line, 90)},
 		"it forks already (rewind)": {text: strings.Repeat(line, 90) + mark, change: func(r *TurnRequest) { r.ForkSession, r.ResumeSessionAt = true, "m-1" }},
 		"another session":           {text: strings.Repeat(line, 90) + mark, change: func(r *TurnRequest) { r.ProviderSessionID = "00000000-0000-4000-8000-000000000000" }},
+		"of another folder":         {text: strings.Repeat(line, 90) + mark, change: func(r *TurnRequest) { r.Cwd = "/other" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -43,7 +44,7 @@ func TestALongSessionGoesOnInANewFile(t *testing.T) {
 			if err := os.WriteFile(file, []byte(tc.text), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			req := TurnRequest{ProviderSessionID: sid, ExtraEnv: map[string]string{"CLAUDE_CONFIG_DIR": dir}}
+			req := TurnRequest{ProviderSessionID: sid, Cwd: "/w", ExtraEnv: map[string]string{"CLAUDE_CONFIG_DIR": dir}}
 			if tc.change != nil {
 				tc.change(&req)
 			}

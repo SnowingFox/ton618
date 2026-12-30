@@ -45,32 +45,34 @@ func readSessionPieces(ctx context.Context, execTarget target.ExecutionTarget, p
 	return data, nil
 }
 
-// writeSessionPieces writes data to dest, a shell expression, unless a file is there. The file gets its name only when it is whole.
-func writeSessionPieces(ctx context.Context, execTarget target.ExecutionTarget, dest string, data []byte) error {
-	run := func(script string, stdin []byte) (string, error) {
+// writeSessionPieces is WriteSessionFile for data that is too much for one command. dest is a shell expression, and
+// takeName gives the file that name once it is whole.
+func writeSessionPieces(ctx context.Context, execTarget target.ExecutionTarget, dest string, data []byte, takeName string) error {
+	run := func(script string, stdin []byte) error {
 		res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: `p=` + dest + `; t="$p.ton618-tmp"; ` + script, Shell: true, Stdin: stdin, Timeout: time.Minute})
 		if err != nil {
-			return "", err
+			return err
 		}
-		if res == nil || res.ExitCode != 0 {
-			return "", errors.New("write session file: a step failed")
+		switch {
+		case res != nil && res.ExitCode == 0:
+			return nil
+		case res != nil && res.ExitCode == severalSessionFiles:
+			return ErrOtherSessionFile
 		}
-		return strings.TrimSpace(res.Stdout), nil
+		return errors.New("write session file: a step failed")
 	}
-	there, err := run(`if [ -e "$p" ]; then echo there; else mkdir -p "$(dirname "$p")" && : > "$t"; fi`, nil)
-	if err != nil || there == "there" {
+	if err := run(`mkdir -p "$(dirname "$p")" && : > "$t"`, nil); err != nil {
 		return err
 	}
 	for rest := data; len(rest) > 0; {
 		n := min(sessionPieceBytes, len(rest))
 		line := append([]byte(base64.StdEncoding.EncodeToString(rest[:n])), '\n')
-		if _, err := run(`base64 -d >> "$t"`, line); err != nil {
+		if err := run(`base64 -d >> "$t"`, line); err != nil {
 			return err
 		}
 		rest = rest[n:]
 	}
-	_, err = run(fmt.Sprintf(`[ "$(wc -c < "$t")" -eq %d ] && mv -f "$t" "$p"`, len(data)), nil)
-	return err
+	return run(fmt.Sprintf(`[ "$(wc -c < "$t")" -eq %d ] || exit 1; `, len(data))+takeName, nil)
 }
 
 // PackSession and UnpackSession turn a session file into one block of bytes and back, for a copy that is kept elsewhere.

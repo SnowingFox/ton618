@@ -68,7 +68,7 @@ func (c *Coordinator) moveSessionFile(ctx context.Context, thread protocol.Threa
 	}
 	mctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	file, err := harness.ReadSessionFile(mctx, src, thread.Harness, origin.SessionID, origin.ConfigDir)
+	file, err := harness.ReadSessionFile(mctx, src, origin, harness.MaxSessionFileBytes)
 	if err != nil {
 		log.Printf("carryover: thread %s: read session %s on %s: %s", thread.ID, origin.SessionID, origin.TargetID, errkind.Of(err))
 		return false
@@ -78,7 +78,7 @@ func (c *Coordinator) moveSessionFile(ctx context.Context, thread protocol.Threa
 		return false
 	}
 	if origin.TargetID == thread.TargetID {
-		return true // to another folder of the same computer
+		return true // to another account's files on the same computer
 	}
 	in := map[string]any{"mode": protocol.CarryoverModeSessionMoved, "reason": carryoverReasonRuntime}
 	if name := strings.TrimSpace(srcCfg.Name); name != "" {

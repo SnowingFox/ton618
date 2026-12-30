@@ -40,7 +40,8 @@ func goOnInNewFile(ctx context.Context, execTarget target.ExecutionTarget, req T
 	// Claude Code deletes what wasn't used for 30 days (2.1.355), and from now on that is the old session with its folder. So its
 	// file gets a second name where nobody deletes it, which takes no room, and its subagents move to the new session: a fork has
 	// none, and could not go on with them. The old one reaches them by a link. When a step fails, the thread goes on as it is.
-	script := fmt.Sprintf(`f=$(find %[1]s/projects -maxdepth 2 -type f -name %[2]s -size +%[3]dk 2>/dev/null | head -n 1); [ -n "$f" ] || exit 3
+	// Only in the folder it works in: that is where it writes the new file.
+	script := fmt.Sprintf(`f=$(find %[1]s/projects/%[6]s -maxdepth 1 -type f -name %[2]s -size +%[3]dk 2>/dev/null | head -n 1); [ -n "$f" ] || exit 3
 tail -c %[4]d "$f" | LC_ALL=C grep -qF '"subtype":"compact_boundary"' || exit 3
 keep="$HOME/.ton618/agent-sessions"; mkdir -p "$keep" && chmod 700 "$keep" || exit 4
 [ -e "$keep/"%[2]s ] || ln "$f" "$keep/"%[2]s || exit 4
@@ -50,7 +51,7 @@ for d in subagents tool-results; do
   [ -d "$from" ] || continue
   mkdir -p "$new" && mv "$from" "$new/$d" && ln -sfn "$new/$d" "$old/$d" || exit 4
 done`,
-		configDirExpr(protocol.HarnessClaudeCode, strings.TrimSpace(req.ExtraEnv["CLAUDE_CONFIG_DIR"])), target.ShellQuote(sid+".jsonl"), long>>10, within, next)
+		configDirExpr(protocol.HarnessClaudeCode, strings.TrimSpace(req.ExtraEnv["CLAUDE_CONFIG_DIR"])), target.ShellQuote(sid+".jsonl"), long>>10, within, next, target.ShellQuote(claudeProjectDirName(req.Cwd)))
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: sessionLookTimeout})
 	switch {
 	case err != nil:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"strings"
@@ -67,7 +68,7 @@ func (c *Coordinator) copySession(cl *cloudLaunch, thread protocol.Thread, turnI
 		return // the agent didn't get that far
 	}
 	keep := func() error {
-		file, err := harness.ReadSessionFileUpTo(ctx, cl.exec, thread.Harness, s.SessionID, s.ConfigDir, maxSessionCopy)
+		file, err := harness.ReadSessionFile(ctx, cl.exec, s.SessionOrigin, maxSessionCopy)
 		if err != nil {
 			return err
 		}
@@ -87,8 +88,14 @@ func (c *Coordinator) copySession(cl *cloudLaunch, thread protocol.Thread, turnI
 		if err := st.SessionCopied(ctx, thread.ID, thread.Harness, key); err != nil { // first: with it the file goes when the thread does
 			return err
 		}
-		_, err = blobs.Put(ctx, key, bytes.NewReader(sealed), blobstore.WithContentLength(int64(len(sealed))))
-		return err
+		if _, err := blobs.Put(ctx, key, bytes.NewReader(sealed), blobstore.WithContentLength(int64(len(sealed)))); err != nil {
+			return err
+		}
+		// Deleted meanwhile, the thread has taken only what was there by then.
+		if err := st.SessionCopied(ctx, thread.ID, thread.Harness, key); errors.Is(err, db.ErrNotFound) {
+			return errors.Join(err, blobs.Delete(ctx, key))
+		}
+		return nil
 	}
 	if err := keep(); err != nil {
 		log.Printf("thread %s: no copy of its agent's session: %s", thread.ID, errkind.Of(err))

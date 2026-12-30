@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -12,8 +13,8 @@ import (
 //   - Claude Code 2.1.355: "queued" and "started" of command_lifecycle come before the message is in the session file,
 //     "requesting" comes after.
 //   - Codex 0.175 has it once it starts the item of the message.
-//   - OpenCode 2.5 never says so. What it writes is a sign, and so is its answer to the prompt, also to one that was stopped. A
-//     process that is ended right after the Stop has kept nothing.
+//   - OpenCode 2.5 never says so. What it writes is a sign, and so is its answer to the prompt, also to one that was stopped or
+//     that the model refused. A process that is ended right after the Stop has kept nothing.
 
 // promptTaken tells the coordinator, which counts only the first call.
 func (c Callbacks) promptTaken() {
@@ -47,8 +48,22 @@ func (t *openCodeACPTurn) askFirst(prompt any) (json.RawMessage, error) {
 	defer cancel()
 	defer context.AfterFunc(t.turnCtx, func() { time.AfterFunc(stopAnswerWait, cancel) })()
 	answer, err := t.conn.Call(ctx, "session/prompt", map[string]any{"sessionId": t.sessionID, "prompt": prompt})
-	if err == nil {
+	if err == nil || modelRefused(err) {
 		t.cb.promptTaken()
 	}
 	return answer, err
+}
+
+// modelRefused: OpenCode 2.5 has kept the prompt and asked the model, which didn't take it or didn't know the key. A request that
+// OpenCode itself can't use gets a code of JSON-RPC for that, and is not kept.
+func modelRefused(err error) bool {
+	var refused *rpcError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.Code {
+	case -32700, -32600, -32601, -32602:
+		return false
+	}
+	return true
 }

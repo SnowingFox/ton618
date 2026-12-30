@@ -48,10 +48,14 @@ func (d *DB) AgentSession(ctx context.Context, threadID string, harness protocol
 	return &s, nil
 }
 
-// SessionCopied: a copy of the session's file is stored under key.
+// SessionCopied: a copy of the session's file is stored under key. ErrNotFound: the thread is gone, and nobody deletes the copy.
 func (d *DB) SessionCopied(ctx context.Context, threadID string, harness protocol.HarnessID, key string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE agent_sessions SET copy_key = $3 WHERE thread_id = $1 AND harness = $2`, threadID, string(harness), key); err != nil {
+	tag, err := d.pool.Exec(ctx, `UPDATE agent_sessions SET copy_key = $3 WHERE thread_id = $1 AND harness = $2`, threadID, string(harness), key)
+	if err != nil {
 		return fmt.Errorf("note the copy of a session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
 	return nil
 }

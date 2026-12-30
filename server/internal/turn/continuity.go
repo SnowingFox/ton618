@@ -1043,6 +1043,7 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 	missed := ""
 	if strings.TrimSpace(thread.HarnessSessionID) != "" {
 		c.restoreOnNewDisk(ctx, *thread, execTarget, *req, m)
+		c.checkOwnFile(ctx, thread, execTarget, req, m)
 	} else {
 		missed = c.goOnInOwnSession(ctx, thread, execTarget, req, turnRecord, m, norm)
 	}

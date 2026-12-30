@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 
@@ -47,10 +48,9 @@ func (c *Coordinator) goOnInOwnSession(ctx context.Context, thread *protocol.Thr
 		return ""
 	}
 	gone := m.newDisk && s.TargetID == thread.TargetID
-	here := s.TargetID == thread.TargetID && s.Cwd == req.Cwd && s.ConfigDir == harnessConfigDir(thread.Harness, req.ExtraEnv)
 	switch {
-	case here && !gone:
-	case !gone && harness.SessionMoveSupported(thread.Harness) && c.moveSessionFile(ctx, *thread, s.SessionOrigin, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm):
+	case !gone && isHere(*thread, *s, *req) && c.newestFileHere(ctx, *thread, *s, execTarget, *req):
+	case !gone && !isHere(*thread, *s, *req) && harness.SessionMoveSupported(thread.Harness) && c.moveSessionFile(ctx, *thread, s.SessionOrigin, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm):
 	case c.restoreCopy(ctx, *thread, *s, execTarget, *req):
 	default:
 		m.noSession = true
@@ -63,6 +63,44 @@ func (c *Coordinator) goOnInOwnSession(ctx context.Context, thread *protocol.Thr
 		emitCarryoverStatus(ctx, norm, turnRecord.ID, map[string]any{"mode": protocol.CarryoverModeCaughtUp, "turns": n, "tokens": estimateTokens(since)})
 	}
 	return since
+}
+
+// isHere: the turn's agent looks for sessions where it left s.
+func isHere(thread protocol.Thread, s db.AgentSession, req harness.TurnRequest) bool {
+	return s.TargetID == thread.TargetID && s.ConfigDir == harnessConfigDir(thread.Harness, req.ExtraEnv)
+}
+
+// newestFileHere: resuming s in req's folder, on the computer where it was last used, the agent gets all of it. In another folder
+// it could find a file from an earlier time there.
+func (c *Coordinator) newestFileHere(ctx context.Context, thread protocol.Thread, s db.AgentSession, execTarget target.ExecutionTarget, req harness.TurnRequest) bool {
+	if s.Cwd == req.Cwd {
+		return true
+	}
+	if !harness.SessionMoveSupported(thread.Harness) {
+		return false
+	}
+	err := harness.OneSessionFile(ctx, execTarget, s.SessionOrigin)
+	if err == nil || errors.Is(err, harness.ErrSessionFileNotFound) { // the agent says that it has none, and gets the conversation then
+		return true
+	}
+	log.Printf("thread %s: its agent's session can't go on in another folder: %s", thread.ID, errkind.Of(err))
+	return false
+}
+
+// checkOwnFile looks at the session that the thread is about to resume. Where the agent could find an older file of it, the thread
+// gives it up and starts a new one with the conversation from the log.
+func (c *Coordinator) checkOwnFile(ctx context.Context, thread *protocol.Thread, execTarget target.ExecutionTarget, req *harness.TurnRequest, m *managedTurn) {
+	st, ok := c.store.(agentSessionStore)
+	if !ok || execTarget == nil || m.newDisk || !harness.SessionMoveSupported(thread.Harness) {
+		return
+	}
+	s, err := st.AgentSession(ctx, thread.ID, thread.Harness)
+	if err != nil || s == nil || s.SessionID != strings.TrimSpace(thread.HarnessSessionID) || !isHere(*thread, *s, *req) || c.newestFileHere(ctx, *thread, *s, execTarget, *req) {
+		return
+	}
+	thread.HarnessSessionID, thread.ResumeSessionAt = "", ""
+	req.ProviderSessionID, req.ResumeSessionAt, req.ForkSession = "", "", false
+	m.noSession = true
 }
 
 // missedSince renders the turns after the last one that the session holds. ok is false when the session can't go on with that:
