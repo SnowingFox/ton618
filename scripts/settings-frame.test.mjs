@@ -34,6 +34,7 @@ const PAGES = ["general", "appearance", "profile", "shortcuts", "models", "harne
 /** The answers of a server without limits (TON-630). */
 const UNLIMITED = (billing, used = {}) => ({
   "/api/bootstrap": { workspace: ACME, user: { id: "u" }, billing },
+  "/api/billing/plans": [], // the page's own four
   "/api/billing/account": { ...BILLING["/api/billing/account"], billingEnforced: false, defaultPlan: "lite", machineMinutesUsed: 21350, machineMinutesIncluded: 0, modelMicrosUsed: 4.2e6, modelMicrosIncluded: 0 },
   "/api/billing/limits": { enforced: false, planId: "lite", memoryMb: { used: 0, limit: 0 }, largestSize: { vcpu: 0, memoryGb: 0 }, driveBytes: { used: 3 * 2 ** 30, limit: 0 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5, nothing: billing === "none", ...used },
   "/api/billing/caps": { ...BILLING["/api/billing/caps"], enforced: false, canEdit: false },
@@ -61,7 +62,7 @@ async function open(path, { workspaces = [ACME, SIDE], more = {}, slow, fails, .
       return undefined;
     },
   });
-  await t.page.getByRole("navigation", { name: "Settings" }).or(t.page.locator("[data-slot=settings-page]")).first().waitFor();
+  await t.page.getByRole("navigation", { name: "Settings" }).or(t.page.locator("[data-slot=settings-page-header]")).first().waitFor();
   return { ...t, saved, data };
 }
 const box = (locator) => locator.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; });
@@ -125,14 +126,17 @@ describe.skipIf(!hasChromium())("the frame of Settings", () => {
 });
 
 describe.skipIf(!hasChromium())("a server without limits", () => {
-  const LIMITS = /\bof [\d$]|Plans|Balance|Included|Enterprise|Contact us|Monthly limits|Resets|What's left/;
+  const LIMITS = /\bof [\d$]|\bleft\b|Enterprise|Contact us|Monthly limits|Resets|reset every|Plan cap/;
   for (const width of [1440, 390]) {
-    test(`Billing says only what was used (${width}px)`, async () => {
+    test(`Billing has its plans and names no limit (${width}px)`, async () => {
       const t = await open("/settings/billing", { more: UNLIMITED("use"), width, slow: "/api/bootstrap" });
       await t.page.getByText("21,350").waitFor();
-      const text = await t.page.locator("[data-slot=settings-page]").innerText();
+      const text = await t.page.locator("[data-slot=settings-scroll]").innerText();
       expect(text).toContain("3 GB");
       expect(text).not.toMatch(LIMITS);
+      expect(text).toContain("No limits on this server.");
+      const cards = await t.page.locator("[data-slot=settings-page-header] ~ section dl").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().y)));
+      expect([cards.length, new Set(cards).size]).toEqual([4, width === 390 ? 4 : 1]); // one row on a computer
       expect(await t.page.getByRole("meter").count()).toBe(0);
       expect(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       // No plans for a moment either, while the server is slow: on the first visit, and on the next one.
@@ -199,22 +203,12 @@ describe.skipIf(!hasChromium())("a server without limits", () => {
     await t.close();
   }, 30_000);
 
-  test("without any use there is no Billing, and its address leads to Usage", async () => {
+  test("Billing is there also without any use", async () => {
     const t = await open("/settings/billing", { more: UNLIMITED("none", { driveBytes: { used: 0, limit: 0 } }) });
-    await t.page.waitForURL("**/settings/usage");
-    await list(t).locator('a[href="/settings/usage"][aria-current=page]').waitFor();
-    expect(await list(t).locator('a[href="/settings/billing"]').count()).toBe(0);
-    expect(t.errors).toEqual([]);
-    await t.close();
-  }, 30_000);
-
-  test("the last answer of another organization doesn't lead away from Billing", async () => {
-    const t = await open("/settings/billing", { more: UNLIMITED("use") });
-    await t.page.getByText("21,350").waitFor();
-    await t.page.evaluate(() => localStorage.setItem("ton618.billingMode", "none"));
-    await t.page.reload();
-    await t.page.getByText("21,350").waitFor();
+    await t.page.getByText("No limits on this server.").waitFor();
+    await list(t).locator('a[href="/settings/billing"][aria-current=page]').waitFor();
     expect(new URL(t.page.url()).pathname).toBe("/settings/billing");
+    expect(t.errors).toEqual([]);
     await t.close();
   }, 30_000);
 });

@@ -5,16 +5,24 @@ import { ArrowRight } from "lucide-react"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { useSession } from "@/components/site/session"
+import { sessionWithin, useSession } from "@/components/site/session"
 import { pinSiteDownloadUrl } from "@/lib/download-url"
-import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, type MacArch } from "@/lib/site"
+import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, signInTo, type MacArch } from "@/lib/site"
 
 /**
- * Where "Continue in web" goes: the app (/new) with a session, the app's own sign-in page
- * otherwise. While the check runs it points at sign-in, which forwards to /new anyway.
+ * A link to a page of the app. Without a session it goes through sign-in and arrives there afterwards. Sign-in doesn't send
+ * somebody on who has a session, so a click that comes before the check has answered waits for it, three seconds at most.
  */
-export function useWebHref(): string {
-  return useSession() === "signed-in" ? APP_URL : SIGNIN_URL
+export function AppLink({ to, onClick, ...props }: { to: string } & Omit<React.ComponentProps<"a">, "href">) {
+  const session = useSession()
+  const wait = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    onClick?.(event)
+    // A new tab or window opens at once, as the browser does it.
+    if (session !== "unknown" || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    void sessionWithin(3000).then((state) => window.location.assign(state === "signed-in" ? to : signInTo(to)))
+  }
+  return <a {...props} href={session === "signed-in" ? to : signInTo(to)} onClick={wait} />
 }
 
 type UADataWithArch = {
@@ -78,7 +86,6 @@ export function useDesktopDownloadHref(): string {
  * changes with the session, only the link, so nothing moves when the check returns.
  */
 export function HeroActions({ className }: { className?: string }) {
-  const href = useWebHref()
   const downloadHref = useDesktopDownloadHref()
   return (
     <div className={cn("flex flex-wrap items-center gap-2.5", className)}>
@@ -90,8 +97,8 @@ export function HeroActions({ className }: { className?: string }) {
         size="pill"
         variant="outline"
         nativeButton={false}
-        render={<a href={href} />}
-        className="border-border-2 bg-background/60 backdrop-blur dark:bg-background/40"
+        render={<AppLink to={APP_URL} />}
+        className="border-border-2 bg-transparent dark:bg-transparent"
       >
         Continue in web
         <ArrowRight aria-hidden className="size-4" />
@@ -131,14 +138,13 @@ export function HeaderCta({ className }: { className?: string }) {
     >
       <a
         href={signedIn ? downloadHref : SIGNIN_URL}
-        className="hidden h-7 items-center rounded-[4px] px-2.5 text-[13px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground lg:inline-flex"
+        className="hidden h-9 items-center px-3 text-[14px] text-muted-foreground transition-colors duration-100 hover:text-foreground lg:inline-flex"
       >
         {signedIn ? "Download" : "Sign in"}
       </a>
-      {/* TON-171: the header's main action is a hairline outline button, not a black pill. */}
       <a
         href={signedIn ? APP_URL : SIGNIN_URL}
-        className="inline-flex h-7 min-w-[7.5rem] items-center justify-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 active:brightness-97"
+        className="inline-flex h-9 min-w-[8.5rem] items-center justify-center rounded-full border border-border-2 px-4 text-[14px] font-medium text-foreground transition-colors duration-100 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 active:brightness-97"
       >
         {signedIn ? "Open app" : "Continue in web"}
       </a>
@@ -156,7 +162,7 @@ export function MobileCta() {
       <Button
         size="pill-lg"
         nativeButton={false}
-        render={<a href={signedIn ? APP_URL : SIGNIN_URL} />}
+        render={<AppLink to={APP_URL} />}
         className="w-full"
       >
         {signedIn ? "Open app" : "Continue in web"}

@@ -41,9 +41,11 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 The message in the thread says why:
 
-- `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up. Waiting work goes on by itself.
+- **Waiting for a machine**: no error. The thread is in line and starts by itself when there is room. See [Memory at once](/docs/account/billing#memory-at-once).
+- **Paused, no credits**: the included minutes, the credits and the balance are used up. The thread goes on by itself after a top-up, or when your free allowance or the plan's period starts again. `ton billing` shows what is left, and an API key gets `out_of_credits`.
+- **Paused, a personal spending cap is reached** or **the workspace's spending cap is reached**: an owner or admin can raise the [monthly limit](/docs/account/billing#monthly-limits). Otherwise the thread goes on next month.
 - `plan_size`: the sandbox is larger than the plan of the workspace allows. Pick a smaller size, or the plan that the message names.
-- `limit_reached`: too much runs at once, or Cloud is full. A turn first pauses your own idle sandbox, or waits up to 30 minutes for a place. This error comes after that. Try again when one of your threads is done.
+- `limit_reached`: too much runs at once, or Cloud is full, on a server without plans. The turn has waited 30 minutes for a place before this error. Try again when one of your threads is done.
 - `kept_limit_reached`: you or the workspace keep too many sandboxes. End one under **Settings → Usage → Sandboxes**.
 - `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.
 - `project_device_only`: the project is a [folder on one computer](/docs/workspace/projects#folders), so it can't run in Cloud. The line says why. Give the project a [Git address](/docs/workspace/projects#git-address) on GitHub, or start a thread on that computer.

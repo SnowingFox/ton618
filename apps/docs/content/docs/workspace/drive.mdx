@@ -6,17 +6,36 @@ icon: HardDrive
 
 **Captain Drive** is the shared context for an owner, a captain and its crew. It stores screenshots, reports, plans, PDFs and other artifacts behind the configured storage provider. Files are content-addressed and versioned, so a Cloud sandbox can be reclaimed without losing the work. Owner-pasted images and files are saved automatically under `owner/YYYY-MM-DD/`, and the transcript shows a **Saved to Drive** chip that opens the saved path.
 
-<Screenshot src="drive-fl20-light.webp" alt="The Drive tab of a Workstream beside its chat, with four files" caption="Drive files stay visible beside the team conversation." />
+<Screenshot src="drive-fl20-light.webp" alt="The Drive tab of a Workstream beside its chat: a folder, four files and the storage used at the bottom" caption="Drive files stay visible beside the team conversation." />
 <Screenshot src="drive-fl20-dark.webp" alt="The same Drive tab in dark mode" caption="The same Drive view in dark mode." />
 
 ## What Drive provides
 
-- **One workspace Drive per captain.** The owner, captain and every crew thread use the same namespace. Workstreams use their captain's Drive, so owner context and crew deliverables meet in one place.
-- **Paths and folders.** Organize files with folders, move or rename paths, and list recursively.
-- **Versions.** An overwrite creates a new version with its SHA-256, size, author, timestamp and optional note. Restore a previous revision as the latest version.
-- **Previews and links.** The Drive tab previews images, Markdown, PDF and text. Its top line has the search, the switch between list and grid, **New folder** and **Upload files**, and you can drop files onto the tab. `ton drive link` prints a Markdown-ready API URL.
-- **Cloud sync.** Cloud sandboxes sync `/workspace/.drive` at turn start, turn end and before idle reclaim. Keep durable artifacts there or upload them explicitly. The sync is shared with the captain and its crew.
-- **Quota and limits.** The Overview card shows recent thumbnails and files; select its header to open Drive. The Drive tab adds the quota footer and version controls. **Files** in the panel shows the Drive beside the thread's code. A single file is limited to 100 MiB.
+- **One Drive per captain.** The owner, the captain and every crew thread use the same files. A Workstream has a Drive too, so what the team gives and what the crew delivers meet in one place.
+- **Versions.** Saving a file under the same path creates a new version, with its size, author, time and an optional note. You can restore an earlier one as the newest.
+- **Previews.** Images, Markdown, PDF and text open in the panel.
+- **Cloud sync.** Cloud sandboxes sync `/workspace/.drive` at turn start, turn end and before they go to sleep. Keep lasting files there or upload them. The sync is shared with the captain and its crew.
+
+## Work with files
+
+Open the **Drive** tab in the [right panel](/docs/agent/panel) of a captain or a Workstream. **Overview** shows the newest files, and its **Drive** header opens the tab. In a crew thread, **Files** shows the Drive of its captain above the code.
+
+| To | Do this |
+| --- | --- |
+| Open a file | Click it. It gets a tab of its own; a double click keeps the tab |
+| Find a file | Type in **Search drive** |
+| Upload | Drop files onto the tab or onto a folder, or select **Upload files** |
+| Make a folder | Select **New folder** |
+| Move | Drag the file onto a folder, or choose **⋯ → Move to…** |
+| Rename or delete | **⋯ → Rename** or **⋯ → Delete**. Deleting a folder deletes everything in it, with all versions |
+| See earlier versions | **⋯ → Versions** |
+| Share | **⋯ → Copy link** or **Copy Markdown**. **Download** saves a copy |
+
+The **⋯** shows when you point at a row, and a right click opens the same menu. To change files you need edit access to the captain.
+
+## Limits
+
+One file can have at most 100 MiB. The line at the bottom of the tab shows how much is used and the limit of the workspace, which comes from its [plan](/docs/account/billing#plans) where billing is on. Above the limit, new uploads are refused and nothing is deleted.
 
 ## Use the CLI
 

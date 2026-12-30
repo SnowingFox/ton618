@@ -15,6 +15,7 @@ import {
   MiniSubagents,
   MiniTerminal,
 } from "@/components/site/mini-ui"
+import type { WindowName } from "@/components/site/product-windows"
 import type { FeaturePageSlug } from "@/lib/site"
 
 export type DetailCard = {
@@ -37,6 +38,7 @@ export type FeaturePage = {
   lede: { strong: string; rest: string }
   description: string
   docs: string
+  window: { name: WindowName; caption: string; note?: string }
   sections: DetailSection[]
 }
 
@@ -59,6 +61,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
     description:
       "Threads in TON 618: plan mode, steering mid-turn, subagents, slash commands and skills, rewind, and reviewing changes file by file.",
     docs: "agent/threads",
+    window: { name: "plan", caption: "The plan waits for your yes.", note: "Build it, ask for changes, or open it and edit the steps." },
     sections: [
       {
         id: "plan",
@@ -147,6 +150,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
     description:
       "Captains in TON 618: a long-lived lead agent with its own soul and memory that runs crew threads, tracks issues and PRs, and escalates only what needs you.",
     docs: "agent/bots",
+    window: { name: "captain", caption: "Three pull requests are ready, two questions wait.", note: "What needs you is one button above the message box." },
     sections: [
       {
         id: "crew",
@@ -227,7 +231,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
                 className="w-full max-w-[380px]"
                 rows={[
                   { name: "build-box", kind: "ssh", detail: "2 crew threads", state: "busy" },
-                  { name: "Cloud sandbox", kind: "cloud", detail: "Large · 1 crew thread", state: "online" },
+                  { name: "Cloud sandbox", kind: "cloud", detail: "1 crew thread", state: "online" },
                 ]}
               />
             ),
@@ -248,6 +252,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
     description:
       "Where agents run in TON 618: your own computers, SSH hosts with their own key, and Cloud sandboxes that pause when idle and wake with the next message.",
     docs: "workspace/machines",
+    window: { name: "snapshot", caption: "One snapshot per project, for the whole workspace.", note: "New sandboxes start from it." },
     sections: [
       {
         id: "where",
@@ -274,8 +279,8 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
               <MiniMachines
                 className="w-full max-w-[380px]"
                 rows={[
-                  { name: "Rate-limit the public API", kind: "cloud", detail: "Large · 4 vCPU · 8 GB", state: "online" },
-                  { name: "Retry failed webhooks", kind: "cloud", detail: "Large · 4 vCPU · 8 GB", state: "sleeping" },
+                  { name: "Rate-limit the public API", kind: "cloud", detail: "acme/api · TH-12", state: "online" },
+                  { name: "Retry failed webhooks", kind: "cloud", detail: "acme/api · TH-15", state: "sleeping" },
                 ]}
               />
             ),
@@ -311,8 +316,8 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
                 lines={[
                   { cmd: "ton cloud show TH-12" },
                   { out: "Sandbox sbx_7f2 (thread TH-12)" },
-                  { out: "  state:  paused" },
-                  { out: "  size:   large  4 vCPU, 8 GiB, 40 GiB" },
+                  { out: "  state:     paused" },
+                  { out: "  size:      small" },
                 ]}
               />
             ),
