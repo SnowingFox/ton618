@@ -13,8 +13,9 @@ import (
 )
 
 // A thread that comes back to a computer, or to another folder of it, finds the session file from back then. Resumed as it is, the
-// agent misses its own turns since, and nobody knows (TON-635). So a session has one file on a computer. Claude Code goes on in the
-// file of the folder it works in, and when there is none, in the one it finds elsewhere: every such file is a name of the same one.
+// agent misses its own turns since, and nobody knows (TON-635). So a session has one file on a computer, and older copies of it go:
+// all that they hold is in the newest. Claude Code 2.1.355 goes on in the file of the folder it works in, else in that of another
+// folder, but only when there is exactly one, also when several are names of the same file.
 
 // ErrOtherSessionFile: the computer has a file of this session that is no older copy of the newest one. Nobody knows then which
 // of them the agent takes, so the conversation comes from the log.
@@ -49,25 +50,27 @@ func onlyOlder(files string) string {
 		`{ rm -f "$t"; exit ` + strconv.Itoa(severalSessionFiles) + `; }`
 }
 
-// oneFile is shell that makes all files names of the file $n.
-func oneFile(files string) string {
-	return files + ` | while IFS= read -r o; do [ "$o" -ef "$n" ] || ln -f "$n" "$o" || exit 1; done`
+// dropOlder is shell that removes all of files except $p. onlyOlder comes before it.
+func dropOlder(files string) string {
+	return files + ` | while IFS= read -r o; do [ "$o" = "$p" ] || rm -f "$o" || exit 1; done`
 }
 
-// takeName is shell that gives the whole new file $t of f the name $p, below the config dir dir, and all older ones with it.
+// takeName is shell that gives the whole new file $t of f its name, below the config dir dir. That is $p, or that of an older copy
+// when there is one: the agent has the files of its subagents beside it.
 func takeName(f *SessionFile, dir string) string {
 	files := sessionFiles(f.Harness, f.ID, dir)
-	return `n="$t"; ` + onlyOlder(files) + `; mv -f "$t" "$p" || exit 1; n="$p"; ` + oneFile(files)
+	return `n="$t"; ` + onlyOlder(files) + `; if [ ! -e "$p" ]; then o=$(` + files + ` | head -n 1); [ -z "$o" ] || p="$o"; fi; ` +
+		`mv -f "$t" "$p" || exit 1; ` + dropOlder(files)
 }
 
-// OneSessionFile makes the newest file of the session o the only one that o's computer has, for an agent that goes on in another
-// folder there. ErrSessionFileNotFound: there is none.
+// OneSessionFile leaves only the newest file of the session o on o's computer, for an agent that goes on in another folder there.
+// ErrSessionFileNotFound: there is none.
 func OneSessionFile(ctx context.Context, execTarget target.ExecutionTarget, o protocol.SessionOrigin) error {
 	if execTarget == nil || !SessionMoveSupported(o.Harness) || !sessionIDPattern.MatchString(o.SessionID) {
 		return errors.New("no session to look for")
 	}
 	files := sessionFiles(o.Harness, o.SessionID, configDirExpr(o.Harness, o.ConfigDir))
-	script := `t=; ` + newestSessionFile(o) + `; n="$f"; ` + onlyOlder(files) + `; ` + oneFile(files)
+	script := `t=; ` + newestSessionFile(o) + `; n="$f"; p="$f"; ` + onlyOlder(files) + `; ` + dropOlder(files)
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: 30 * time.Second})
 	switch {
 	case err != nil:

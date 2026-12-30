@@ -46,8 +46,8 @@ func sessionPath(h protocol.HarnessID, r harness.TurnRequest, sid string) string
 		return filepath.Join(r.ExtraEnv["CODEX_HOME"], "sessions", "2026", "rollout-1-"+sid+".jsonl")
 	}
 	own := filepath.Join(r.ExtraEnv["CLAUDE_CONFIG_DIR"], "projects", inFolderName.ReplaceAllString(r.Cwd, "-"), sid+".jsonl")
-	if _, err := os.Stat(own); err != nil { // Claude Code goes on in the file of another folder, and writes there
-		if found, _ := filepath.Glob(filepath.Join(r.ExtraEnv["CLAUDE_CONFIG_DIR"], "projects", "*", sid+".jsonl")); len(found) > 0 {
+	if _, err := os.Stat(own); err != nil { // Claude Code goes on in the file of another folder, if there is exactly one, and writes there
+		if found, _ := filepath.Glob(filepath.Join(r.ExtraEnv["CLAUDE_CONFIG_DIR"], "projects", "*", sid+".jsonl")); len(found) == 1 {
 			return found[0]
 		}
 	}
@@ -155,6 +155,7 @@ func TestAnAgentKnowsEveryMessageWhereverTheThreadWas(t *testing.T) {
 		"two folders, last one first":         {{claude, "A", "z"}, {codex, "A", "a"}, {claude, "A", "a"}, {codex, "A", "z"}, {claude, "A", "z"}, {codex, "A", "a"}, {claude, "A", "a"}},
 		"a folder and a computer in between":  {{claude, "A", "a"}, {codex, "A", "a"}, {claude, "A", "z"}, {claude, "B", "a"}, {codex, "B", "a"}, {claude, "A", "a"}, {claude, "A", "a"}},
 		"claude goes back to a folder":        {{claude, "A", "a"}, {codex, "A", "a"}, {claude, "A", "z"}, {claude, "A", "a"}, {claude, "A", "z"}, {claude, "A", "a"}},
+		"claude goes on in a third folder":    {{claude, "A", "a"}, {claude, "B", "z"}, {claude, "A", "z"}, {claude, "A", "m"}, {claude, "B", "m"}, {claude, "A", "m"}},
 		"claude goes on in another folder":    {{claude, "A", "a"}, {claude, "A", "z"}, {claude, "A", "a"}, {claude, "B", "z"}, {claude, "A", "z"}},
 		"the same folder of the same machine": {{claude, "A", "w"}, {codex, "A", "w"}, {claude, "A", "w"}, {codex, "A", "w"}, {claude, "A", "w"}},
 	} {

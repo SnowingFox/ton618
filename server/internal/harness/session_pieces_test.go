@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -108,5 +109,49 @@ func TestTheSessionFileOfTheFolderItWasLastUsedIn(t *testing.T) {
 	}
 	if got, err := read("/other"); err == nil {
 		t.Fatalf("it took %q, one of two", got)
+	}
+}
+
+// Older copies in other folders go when the newest file comes. It takes the place of one, where the files of its subagents are.
+func TestASessionHasOneFileOnAComputer(t *testing.T) {
+	const sid = "3b1f6c52-0d7a-4e19-9c84-5a2e7d10b6f3"
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		there map[string]string // folder -> what its file holds
+		want  string            // the folder that has the file afterwards, "" = nothing changes
+	}{
+		"none":                          {nil, "-w"},
+		"an older one elsewhere":        {map[string]string{"-a": "one\n"}, "-a"},
+		"older ones, one of them here":  {map[string]string{"-a": "one\n", "-w": "one\ntwo\n"}, "-w"},
+		"one that holds something else": {map[string]string{"-a": "one\n", "-z": "one\nby hand\n"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for folder, text := range tc.there {
+				if err := os.MkdirAll(filepath.Join(dir, "projects", folder), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "projects", folder, sid+".jsonl"), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := &SessionFile{Harness: protocol.HarnessClaudeCode, ID: sid, Data: []byte("one\ntwo\nthree\n")}
+			err := WriteSessionFile(ctx, target.NewLocalTarget(dir, "", nil), f, "/w", dir)
+			got := map[string]string{}
+			found, _ := filepath.Glob(filepath.Join(dir, "projects", "*", sid+".jsonl"))
+			for _, p := range found {
+				raw, _ := os.ReadFile(p)
+				got[filepath.Base(filepath.Dir(p))] = string(raw)
+			}
+			if tc.want == "" {
+				if !errors.Is(err, ErrOtherSessionFile) || !maps.Equal(got, tc.there) {
+					t.Fatalf("%q, %v", got, err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[tc.want] != string(f.Data) {
+				t.Fatalf("%q, %v", got, err)
+			}
+		})
 	}
 }
