@@ -223,7 +223,12 @@ func (c *jsonRPCConn) writeLineAs(w *inputWrite, v any) error {
 // Call sends a JSON-RPC 2.0 request and waits for its matching response. When ctx ends first, the
 // error is ctx's own if the request was never sent, else ErrInputUnknown.
 func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	result, err := c.call(ctx, method, params)
+	return c.CallWritten(ctx, method, params, nil)
+}
+
+// CallWritten is Call that also tells when the whole request is on its way to the agent, before the answer.
+func (c *jsonRPCConn) CallWritten(ctx context.Context, method string, params any, written func()) (json.RawMessage, error) {
+	result, err := c.call(ctx, method, params, written)
 	if err != nil {
 		if c.proc.ConnectionLost() {
 			err = fmt.Errorf("%w: %w", target.ErrConnectionLost, err)
@@ -233,7 +238,7 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 	return result, nil
 }
 
-func (c *jsonRPCConn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+func (c *jsonRPCConn) call(ctx context.Context, method string, params any, written func()) (json.RawMessage, error) {
 	idNum := c.nextID.Add(1)
 	idRaw := json.RawMessage(strconv.FormatInt(idNum, 10))
 	key := "n:" + strconv.FormatInt(idNum, 10)
@@ -266,6 +271,9 @@ func (c *jsonRPCConn) call(ctx context.Context, method string, params any) (json
 			return nil, err
 		}
 		return nil, fmt.Errorf("jsonrpc send %s (id=%s): %w", method, string(idRaw), err)
+	}
+	if written != nil {
+		written()
 	}
 
 	select {

@@ -200,10 +200,10 @@ func (t *openCodeACPTurn) runPrompt() {
 	var resCancelled bool
 	if err == nil {
 		var promptRes json.RawMessage
-		promptRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
+		promptRes, err = t.conn.CallWritten(t.turnCtx, "session/prompt", map[string]any{
 			"sessionId": t.sessionID,
 			"prompt":    promptBlocks,
-		})
+		}, t.cb.promptTaken)
 		if err == nil {
 			stopReason, resCancelled = t.recordPromptResult(promptRes)
 		}

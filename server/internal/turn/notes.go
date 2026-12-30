@@ -38,8 +38,12 @@ const TellRule = "`ton threads tell --no-reply` for what needs no action (merged
 type NoteStore interface {
 	PutNote(ctx context.Context, n db.Note) (protocol.QueuedMessage, error)
 	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, choice db.NoteChoice) ([]db.TakenNote, error)
-	NotesRead(ctx context.Context, threadID, turnID string) error
-	GiveNotesBack(ctx context.Context, threadID, turnID string) error
+	// PutNoteOfTurn stores a message that is already on its way into the turn: it waits for the next one only when that ends without it.
+	PutNoteOfTurn(ctx context.Context, id, turnID string, n db.Note) error
+	DropNote(ctx context.Context, threadID, id string) error
+	NotesRead(ctx context.Context, threadID, turnID string, ids []string) error
+	GiveNotesBack(ctx context.Context, threadID, turnID string, wake bool) error
+	GiveSomeBack(ctx context.Context, threadID, turnID string, ids []string) error
 	ToldLately(ctx context.Context, threadID string, crewTurns []string, within time.Duration) (bool, error)
 	ThreadsWithDueNotes(ctx context.Context) ([]string, error)
 	QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error)
@@ -249,17 +253,22 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 	if len(notes) == 0 {
 		return
 	}
-	l.m.tookNotes.Store(true)
+	ids := make([]string, len(notes))
+	for i, q := range notes {
+		ids[i] = q.ID
+	}
 	for _, q := range notes {
 		if cause == nil && harmless(q.Facts(), now) {
 			continue
 		}
 		if err := c.letCauseJoin(ctx, l.m, q.Cause()); err != nil {
-			c.notesUnread(l) // a later turn reads them
-			l.m.tookNotes.Store(false)
+			if err := ns.GiveSomeBack(ctx, l.thread.ID, l.turnRecord.ID, ids); err != nil { // a later turn reads them
+				log.Printf("thread %s: %s", l.thread.ID, errkind.Of(err))
+			}
 			return
 		}
 	}
+	l.m.reading.add(nil, ids)
 	if cause == nil {
 		c.broadcastThreadSnapshot(ctx, l.thread.ID) // what it has taken waits no more
 	}
@@ -269,42 +278,4 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 		l.m.rememberSteerSource(q.ID, q.Source)
 	}
 	foldPending(context.WithoutCancel(ctx), l.norm, l.turnRecord.ID, input, sends)
-}
-
-// notesRead: the agent has them. It is tried until it is stored, or the next turn would read them again.
-func (c *Coordinator) notesRead(l turnLaunch) {
-	ns, ok := c.store.(NoteStore)
-	if !ok || !l.m.tookNotes.Load() {
-		return
-	}
-	mark := func() bool {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		err := ns.NotesRead(ctx, l.thread.ID, l.turnRecord.ID)
-		if err != nil {
-			log.Printf("turn %s (thread %s): the messages it has read are not marked yet: %s", l.turnRecord.ID, l.thread.ID, errkind.Of(err))
-		}
-		return err == nil
-	}
-	if mark() {
-		return
-	}
-	go func() {
-		for wait := time.Second; !mark() && wait < 10*time.Minute; wait *= 2 {
-			time.Sleep(wait)
-		}
-	}()
-}
-
-// notesUnread: the turn ended before its agent started. When the server stops, they start a turn on the next one.
-func (c *Coordinator) notesUnread(l turnLaunch) {
-	ns, ok := c.store.(NoteStore)
-	if !ok || !l.m.tookNotes.Load() || l.m.shutdown.Load() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ns.GiveNotesBack(ctx, l.thread.ID, l.turnRecord.ID); err != nil {
-		log.Printf("thread %s: %s", l.thread.ID, errkind.Of(err)) // the end of the turn frees them too
-	}
 }

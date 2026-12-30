@@ -783,7 +783,7 @@ func (c *Coordinator) buildCarryover(ctx context.Context, thread protocol.Thread
 		return carryoverResult{}
 	}
 	blocks, _ := c.store.ListBlocks(ctx, thread.ID)
-	rendered := renderCarryTurns(turns, blocks, skipTurnID)
+	rendered := renderCarryTurns(readTurns(turns, reason), blocks, skipTurnID)
 	if len(rendered) == 0 {
 		return carryoverResult{}
 	}
@@ -1077,6 +1077,10 @@ func (c *Coordinator) hasEarlierTurns(ctx context.Context, threadID, turnID stri
 
 // lastFinishedTurn is the thread's newest turn other than turnID, or nil.
 func (c *Coordinator) lastFinishedTurn(ctx context.Context, threadID, turnID string) *protocol.TurnRecord {
+	if s, ok := c.store.(longThreadStore); ok {
+		last, _ := s.LastTurnBefore(ctx, threadID, turnID)
+		return last
+	}
 	turns, err := c.store.ListTurns(ctx, threadID)
 	if err != nil {
 		return nil

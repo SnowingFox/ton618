@@ -299,6 +299,8 @@ export interface TurnCancelledEvent {
   turnId: string;
   /** "cancelled" (the user stopped it) or "server_restarted" (a server update ended it). */
   reason?: string;
+  /** The turn ended before its agent had read the message (TON-635). */
+  unread?: boolean;
   /** Set when the server, not the user, ended the turn: "server_restarted" (TON-145). */
   code?: string;
   message?: string;

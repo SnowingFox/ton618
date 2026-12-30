@@ -82,6 +82,8 @@ type TurnRequest struct {
 	ProviderSessionID  string
 	ResumeSessionAt    string
 	ForkSession        bool
+	// ForkInto is the id of the session that the fork makes ("" = the harness chooses one). Only Claude Code.
+	ForkInto           string
 	SystemInstructions string
 	MCPServers         []protocol.MCPServer
 	PermissionMode     string
@@ -161,6 +163,8 @@ type Callbacks struct {
 	OnApproval  func(ctx context.Context, req ApprovalRequest) (decision string, err error)
 	OnQuestion  func(ctx context.Context, req QuestionRequest) (answers map[string][]string, skipped bool, err error)
 	OnSessionID func(sessionID string)
+	// OnPromptTaken: the agent's session holds the turn's prompt (prompt_taken.go). It can come more than once.
+	OnPromptTaken func()
 	// LookupTask finds a task recorded earlier in the thread (previous turns) by task id, native
 	// agent id or tool call id, falling back to the most recent subagent with exactly that title
 	// (older rows never stored the native id). Used when a resumed Claude session replays

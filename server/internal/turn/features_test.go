@@ -96,10 +96,15 @@ func (a *steerableFakeTurn) Wait() (*harness.TurnOutcome, error) {
 type steerableFakeRunner struct {
 	id     protocol.HarnessID
 	onTurn func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn
+	// silent: it doesn't say that it has the prompt, as an agent that is stopped right after its start.
+	silent func(req harness.TurnRequest) bool
 }
 
 func (r *steerableFakeRunner) ID() protocol.HarnessID { return r.id }
 func (r *steerableFakeRunner) StartTurn(ctx context.Context, _ target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
+	if cb.OnPromptTaken != nil && (r.silent == nil || !r.silent(req)) {
+		cb.OnPromptTaken()
+	}
 	return r.onTurn(ctx, req, cb), nil
 }
 

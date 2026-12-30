@@ -538,6 +538,7 @@ export function reduceTurnLifecycleEvent(
             [event.turnId]: {
               ...existingTurn,
               status: "cancelled" as const,
+              delivery: event.unread ? ("pending" as const) : ("delivered" as const),
               ...(event.code
                 ? { errorCode: event.code, errorMessage: event.message }
                 : {}),

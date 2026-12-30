@@ -53,6 +53,7 @@ func (f replayFixture) start(th protocol.Thread) liveTurn {
 		f.t.Fatal(err)
 	}
 	lt := liveTurn{f: f, id: tr.ID, norm: turn.NewNormalizer(f.store, nil, th, tr.ID, "", "")}
+	lt.norm.StoreEveryPiece()
 	lt.emit(protocol.StreamEvent{Type: "turn_started"})
 	return lt
 }

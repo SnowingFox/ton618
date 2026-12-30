@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -13,6 +14,10 @@ const (
 	maxReplyPromptSenderRunes  = 80
 	maxReplyPromptSnippetRunes = 200
 )
+
+// readOriginalNote tells an agent how to read what a compaction has left out (TON-635).
+const readOriginalNote = "## Earlier messages\nton618 keeps this conversation in full, also after your context was compacted. Before you act on something you only know from a summary, " +
+	"read it: `ton threads chat me` (`--before <turn>` = older, `--from person` = only what people wrote, `--ref <ref> -o <dir>` = one message in full with its images and files)."
 
 type steerReplyToKey struct{}
 
@@ -74,10 +79,41 @@ func formatReplyPromptPrefix(ref *protocol.TurnReplyRef) string {
 		sender = "previous message"
 	}
 	snippet := cleanReplyPromptPiece(ref.Preview, maxReplyPromptSnippetRunes)
-	if snippet == "" {
-		return fmt.Sprintf("[Replying to %s]\n", sender)
+	head := "Replying to " + sender
+	if snippet != "" {
+		head += ": " + snippet
 	}
-	return fmt.Sprintf("[Replying to %s: %s]\n", sender, snippet)
+	if rest := restOfQuoted(ref, utf8.RuneCountInString(snippet)); rest != "" {
+		head += " … (" + rest + ")"
+	}
+	return "[" + head + "]\n"
+}
+
+// restOfQuoted tells the agent what a quote leaves out and how to read all of it, "" when the quote is the whole message. After
+// a compaction, or when its turn was stopped, the agent may never have seen the message itself (TON-635).
+func restOfQuoted(ref *protocol.TurnReplyRef, shown int) string {
+	var parts []string
+	if ref.Chars > shown+shown/4 { // the quote has one space where the message has several
+		parts = append(parts, fmt.Sprintf("the first %d of %d characters", shown, ref.Chars))
+	}
+	for _, c := range []struct {
+		n    int
+		name string
+	}{{ref.Images, "image"}, {ref.Files, "file"}} {
+		if c.n == 1 {
+			parts = append(parts, "1 "+c.name)
+		} else if c.n > 1 {
+			parts = append(parts, fmt.Sprintf("%d %ss", c.n, c.name))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	of := ref.TurnID
+	if ref.MessageKey != "user" {
+		of += "/answer"
+	}
+	return strings.Join(parts, ", ") + "; all of it: `ton threads chat me --ref " + of + "`, with `-o <dir>` also its images and files"
 }
 
 // stripSteerReplyPrefixes removes any reply context headers that ton618 injected into the harness

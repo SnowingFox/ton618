@@ -699,5 +699,6 @@ func isMissingProviderSessionError(msg string) bool {
 		strings.Contains(low, "conversation not found") ||
 		strings.Contains(low, "session not found") ||
 		strings.Contains(low, "could not find session") ||
+		strings.Contains(low, "no message found with message.uuid") || // a rewind to a turn that this file doesn't hold
 		(strings.Contains(low, "session") && strings.Contains(low, "does not exist"))
 }

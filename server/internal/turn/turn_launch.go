@@ -196,6 +196,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.shortenSession(ctx, thread, execTarget, &turnReq)
+	earlier, earlierFiles := c.takeAlong(ctx, l, input)
 	foldPending(ctx, nil, turnRecord.ID, &input, added) // they came before all that follows
 	c.takeNotes(ctx, l, &input)
 	// Messages sent while setup or carry-over ran are folded into this turn's prompt and
@@ -203,10 +205,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if pending := l.m.drainPending(); len(pending) > 0 {
 		for _, p := range pending {
 			l.m.rememberSteerSource(p.steerID, p.source)
+			if p.held {
+				l.m.reading.add(nil, []string{p.steerID})
+			}
 		}
 		foldPending(context.Background(), norm, turnRecord.ID, &input, pending)
 	}
 
+	input.Attachments = append(earlierFiles, input.Attachments...)
 	harnessAttachments, cleanupAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
 	if hydErr != nil {
 		cleanupAttachments(context.Background())
@@ -229,13 +235,17 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		prompt = input.PromptPrefix + prompt
 	}
 	cutNote := c.noteAfterCut(ctx, thread.ID, input.Message)
-	prompt = assembled.botPromptPrefix + cutNote + prompt + assembled.briefNote
+	prompt = assembled.botPromptPrefix + cutNote + earlier + prompt + assembled.briefNote
 
 	turnReq.Prompt = carry.prefix + prompt
 	turnReq.Attachments = harnessAttachments
 	turnReq.ResumeFallback = carry.fallback
 	turnReq.Agents = &l.m.agents // from here on: what prepared the session was not the agent
 	l.m.carried.Store(carry.carried)
+	l.m.reading.then(func() {
+		c.codeTold(context.WithoutCancel(ctx), cloud, thread.ID)
+		c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
+	})
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
 	active, err := c.startAgent(ctx, &l, turnReq, func() harness.Callbacks {
@@ -247,9 +257,6 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	execTarget = l.execTarget // a new one when the computer was away meanwhile
 
-	c.notesRead(l)
-	c.codeTold(context.WithoutCancel(ctx), cloud, thread.ID)
-	c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
 	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()
 	l.m.active = active
@@ -318,6 +325,11 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 					}
 				}
 				_, _ = norm.Emit(context.Background(), ev)
+				if ev.Type == "turn_steered" {
+					c.steersRead(m, append([]string{ev.SteerID}, ev.MergedSteerIDs...)...)
+				} else if agentSpoke(ev) {
+					c.promptTaken(m)
+				}
 				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) && ev.PlanID != "" {
 					m.heldPlanID.Store(ev.PlanID)
 				}
@@ -334,8 +346,17 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 				}
 			},
 			OnSessionID: func(sessionID string) {
+				m.reading.inSession(sessionID)
+				if turnReq.ForkInto != "" { // its file is there once the prompt is in it; stopped before that, the old one goes on
+					m.reading.then(func() {
+						c.nameOldSession(m, thread.Harness, turnReq.ProviderSessionID)
+						c.persistSessionID(context.Background(), thread.ID, sessionID)
+					})
+					return
+				}
 				c.persistSessionID(context.Background(), thread.ID, sessionID)
 			},
+			OnPromptTaken: func() { c.promptTaken(m) },
 			OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
 				if readOnly {
 					// Second line of defence for side threads (TON-163): whatever the harness

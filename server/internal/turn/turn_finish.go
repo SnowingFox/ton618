@@ -104,7 +104,7 @@ func (c *Coordinator) finishTurn(
 			retryReq := turnReq
 			retryReq.ProviderSessionID = ""
 			retryReq.ResumeSessionAt = ""
-			retryReq.ForkSession = false
+			retryReq.ForkSession, retryReq.ForkInto = false, ""
 			retryReq.ResumeFallback = nil
 			// The session file is gone: carry the conversation into the fresh session
 			// (unless this turn already carried it over) (TON-141).
@@ -140,7 +140,7 @@ func (c *Coordinator) finishTurn(
 	} else if persona, ok := c.integrationPersona(ctx, thread); ok {
 		c.absorbIntegrationFiles(thread, persona, execTarget)
 	}
-	if outcome.SessionID != "" {
+	if outcome.SessionID != "" && (turnReq.ForkInto == "" || m.reading.has()) {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
 		c.recordSessionOrigin(ctx, thread, turnReq, outcome.SessionID, turnRecord.ID)
 	}
@@ -166,10 +166,19 @@ func (c *Coordinator) finishTurn(
 		outcome.Cancelled, outcome.ErrorCode, outcome.ErrorMessage = false, over.Code, over.Message
 	}
 
+	if outcome.SessionID != "" {
+		m.reading.inSession(outcome.SessionID)
+	}
 	planDecided := m.planDecided.Load()
 	isCancelled := !planDecided && outcome.Cancelled
 	isFailed := !planDecided && !isCancelled && outcome.ErrorMessage != ""
 	isCompleted := !planDecided && !isCancelled && !isFailed
+
+	if planDecided || isCompleted {
+		c.promptTaken(m)
+	}
+	m.reading.waitStored()
+	c.notesUnread(m, isCompleted)
 
 	switch {
 	case isCancelled:
@@ -259,6 +268,7 @@ func (c *Coordinator) finishTurn(
 			Code:        code,
 			Message:     msg,
 			CompletedAt: completedAt,
+			Unread:      !m.reading.has(),
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
