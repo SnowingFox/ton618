@@ -9,7 +9,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light and dark variants are paired for the FL-20 shots; the existing set is light, except `diff-dark`. `device-keep-awake` has both, side by side.
 - **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, Workstreams, issues, outcomes, automations and Drive files. GitHub, the Cloud provider and the model endpoint are stand-ins on the same computer. The SSH host, the two Lark connectors, a member's project, the authors in the Workstream, the older automation runs, the finished Cloud snapshot, what each person has spent and all times were written into the demo database. While a picture is taken, the browser shows invented addresses (`https://sandboxes.example.com`) and `/Users/alex` in place of the demo's own, and the switch in `device-keep-awake` is shown as on. Home, the model picker, New Workstream and Add connector leave out the example endpoint. There are no real names, accounts, hosts or keys.
-- **Build:** the web app from `main` on 2026-12-29 (2c5d9df7), all of them. The demo server has billing on, no payments and the Free plan, and one sandbox size of 2 vCPU and 4 GB, the one that Free includes on the hosted service. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
+- **Build:** the web app from `main` on 2026-12-29 (2c5d9df7), except `billing` and `billing-limits`: these show the page of 2026-12-30 (60316b4f). The demo server has billing on, no payments and the Free plan, and one sandbox size of 2 vCPU and 4 GB, the one that Free includes on the hosted service. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
 
 ## The set
 
@@ -63,7 +63,8 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `projects.webp` | Projects: your own, those of the workspace and a member's | Docs Projects |
 | `project-env.webp` | A project's Dev environment tab: Cloud size, base image, repositories, startup tasks, commands, variables, snapshots and version history | Docs Environments |
 | `project-snapshot.webp` | The Cloud snapshot section of a project's Dev environment tab, with a finished snapshot | Docs Cloud snapshots |
-| `billing.webp` | Settings › Billing on a server with billing on and no payments: Free plan, balance, use, monthly limits, plans | Docs Plans & billing |
+| `billing.webp` | Settings › Billing on a server with billing on and no payments: Plan & allowances on the Free plan, and the four plans | README, docs Plans & billing |
+| `billing-limits.webp` | The Monthly limits of the same page: the organization, each person, and one member with a limit of their own | Docs Plans & billing |
 | `github.webp` | Settings › Integrations › GitHub: account, connections, repositories | Docs GitHub, Projects |
 | `browser.webp` | The desktop app's built-in browser with a tab an agent opened | Docs Browser |
 | `phone-fleet.webp` | The Fleet board at phone width | Docs Install |
