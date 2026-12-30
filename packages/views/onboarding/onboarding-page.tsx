@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useLimitsHold } from "@ton618/core";
 import { Skeleton, cn } from "@ton618/ui";
 import { MagpieGuideHost } from "../setup/magpie-guide";
 import { BARE_PANEL_CLASS, BareRouteBackdrop, BareRouteTopBar } from "./bare-route-chrome";
@@ -78,6 +79,7 @@ function ReaderOnboarding({ reader }: { reader: OnboardingReader }): React.JSX.E
 /** Below the provider: a step's `useDone` may read the wizard. */
 function StepFooter({ wizard: w }: { wizard: OnboardingWizard }): React.JSX.Element {
   const doneOf = useStepsDone();
+  const limits = useLimitsHold();
   return (
     <OnboardingFooter
       step={w.stepNumber}
@@ -85,7 +87,7 @@ function StepFooter({ wizard: w }: { wizard: OnboardingWizard }): React.JSX.Elem
       done={w.stepPending ? undefined : doneOf(w.current)}
       isLast={w.isLast}
       canAdvance={w.canAdvance}
-      official={w.official}
+      official={w.official && limits}
       included={w.included}
       billingLoading={w.billingLoading}
       submittingPlan={w.submittingPlan}

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { History } from "lucide-react";
-import { Ton618ApiError, useCloudConfig, useSandboxUsage, useUsageSummary } from "@ton618/core";
+import { Ton618ApiError, useCloudConfig, useLimitsHold, useSandboxUsage, useUsageSummary } from "@ton618/core";
 import { COPIES_NOTICE } from "@ton618/core/cloud/copies-notice";
 import { Button, Notice, NoticeAction, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { SANDBOX_HISTORY, sandboxesPath } from "../../cloud/cloud-model";
@@ -49,6 +49,7 @@ function SandboxUsageRange({ onOpenSandbox }: { onOpenSandbox: (id: string) => v
   const [range, setRange] = React.useState<UsageRangeState>({ range: "30d" });
   const bounds = React.useMemo(() => rangeBounds(range), [range]);
   const usage = useSandboxUsage({ ...bounds, tz: localTimeZone() });
+  const limits = useLimitsHold();
   // The same answer as the cards at the top of the page.
   const period = useUsageSummary({ tz: localTimeZone(), source: "all" });
   if (!usage.data && usage.error instanceof Ton618ApiError && usage.error.status === 404) return null;
@@ -65,7 +66,7 @@ function SandboxUsageRange({ onOpenSandbox }: { onOpenSandbox: (id: string) => v
         </Notice>
       ) : (
         <div className={cn("flex flex-col gap-4 transition-opacity duration-200", usage.isPlaceholderData && "opacity-70")}>
-          <SandboxUsageCards usage={usage.data} period={period.data} rangeLabel={rangeLabel} onOpenSandbox={onOpenSandbox} />
+          <SandboxUsageCards usage={usage.data} period={period.data} limits={limits} rangeLabel={rangeLabel} onOpenSandbox={onOpenSandbox} />
         </div>
       )}
     </>

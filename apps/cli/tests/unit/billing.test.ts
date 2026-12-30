@@ -177,6 +177,19 @@ describe('ton billing', () => {
     expect(text).toContain('New Cloud and Official turns wait');
   });
 
+  test('a server without limits names what was used and no plan (TON-630)', async () => {
+    const { runtime, output } = createTestRuntime(({ path }) =>
+      path === '/api/billing/plans' ? { body: plans } : { body: { ...account, billingEnforced: false } }
+    );
+    expect(await runCli(ton('billing'), '/repo', runtime)).toBe(0);
+    expect(await runCli(ton('billing', 'plans'), '/repo', runtime)).toBe(0);
+    const text = plain(output.stdout);
+    expect(text).toContain('Machine minutes: 3,000\n');
+    expect(text).toContain('Official models: $25.50\n');
+    expect(text.match(/This server has no plans or limits\./g)).toHaveLength(2);
+    for (const none of ['Pro', 'Balance', ' / ', 'included', 'cap']) expect(text).not.toContain(none);
+  });
+
   test('plans are sorted with the current plan marked', async () => {
     const { runtime, output } = createTestRuntime(handler);
     expect(await runCli(ton('billing', 'plans'), '/repo', runtime)).toBe(0);

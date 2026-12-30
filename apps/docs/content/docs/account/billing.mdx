@@ -12,7 +12,7 @@ You can't buy a paid plan or credits there for now, and **Settings → Billing**
 
 <Screenshot src="billing.webp" alt="The Billing page in Settings: the plan, the balance, what is used, monthly limits for the organization and each person, and the plans" />
 
-On a server that you run yourself, usually nothing stops: usage is recorded, and `TON618_BILLING` [decides](/docs/get-started/self-host#billing) whether limits hold.
+On a server that you run yourself, plans and limits usually hold for nobody. Then **Settings → Billing** shows only what was used, without plans or caps, and is missing while nothing was used. `TON618_BILLING` [decides](/docs/get-started/self-host#billing) which kind a server is.
 
 ## Plans
 
@@ -116,7 +116,7 @@ Amounts are integer micro-dollars on the wire and print as dollars.
 
 ## For operators
 
-A workspace on a local-mode server starts on Lite. The [retired cloud machines](/docs/workspace/machines#cloud-machines) have rates of their own.
+With `TON618_BILLING=on`, a workspace on a local-mode server starts on Lite. The [retired cloud machines](/docs/workspace/machines#cloud-machines) have rates of their own.
 
 ### Stripe
 

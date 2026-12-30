@@ -228,13 +228,29 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 	}
 }
 
-// GetAccount returns the workspace's billing account (rolling the period over if due).
+// GetAccount returns the workspace's billing account (rolling the period over if due). On a server that doesn't enforce billing
+// nothing is included, and used is all that was used: what is counted against the plan stops where the plan ends.
 func (l *Ledger) GetAccount(ctx context.Context, workspaceID string) (AccountView, error) {
 	acct, plan, err := l.current(ctx, workspaceID)
 	if err != nil {
 		return AccountView{}, err
 	}
-	return l.view(ctx, acct, plan), nil
+	out := l.view(ctx, acct, plan)
+	if !l.enforce {
+		use, err := l.store.BillingUseBetween(ctx, acct.WorkspaceID, acct.PeriodStart, acct.PeriodEnd)
+		if err != nil {
+			return AccountView{}, err
+		}
+		out.MachineMinutesUsed, out.MachineMinutesIncluded = ceilDiv(use.UnitSeconds, 60), 0
+		out.ModelMicrosUsed, out.ModelMicrosIncluded = use.ModelMicros, 0
+	}
+	return out, nil
+}
+
+// PlanID is the plan of the workspace, also on a server where its limits don't hold.
+func (l *Ledger) PlanID(ctx context.Context, workspaceID string) (string, error) {
+	acct, _, err := l.current(ctx, workspaceID)
+	return acct.PlanID, err
 }
 
 // ListPlans returns all plans in display order.

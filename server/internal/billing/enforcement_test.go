@@ -2,7 +2,9 @@ package billing_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -124,6 +126,55 @@ func TestBillingEnforcedDefaults(t *testing.T) {
 	} {
 		if got := config.ResolveBillingEnforced(tc.raw, tc.mode, tc.hosted); got != tc.want {
 			t.Errorf("ResolveBillingEnforced(%q, %q, hosted=%v) = %v, want %v", tc.raw, tc.mode, tc.hosted, got, tc.want)
+		}
+	}
+}
+
+// Without limits (TON-630) the account says all that was used, whoever pays for it, and that nothing is included. The same use on
+// a server that bills stays counted against the plan.
+func TestAccountWithoutLimitsSaysWhatWasUsed(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	for _, plan := range []string{billing.PlanFree, billing.PlanLite} {
+		ws := newWorkspace(t, store)
+		l := newLedger(store, billing.Options{NotEnforced: true, DefaultPlan: plan})
+		if a := account(t, l, ws); a.MachineMinutesUsed != 0 || a.ModelMicrosUsed != 0 || a.MachineMinutesIncluded != 0 || a.ModelMicrosIncluded != 0 {
+			t.Fatalf("%s, before any use: %+v", plan, a)
+		}
+		if any, err := l.AnythingRecorded(ctx, ws); err != nil || any {
+			t.Fatalf("%s, before any use: recorded=%v, %v", plan, any, err)
+		}
+		if err := l.RecordMachineUsage(ctx, machineUsage(ws, "without-limits-"+ws, 3)); err != nil {
+			t.Fatal(err)
+		}
+		// 4 vCPU for 30 seconds is 2 minutes. The second window crosses from one payer to the next in a paid plan.
+		for i, sbx := range []string{"sbx_a" + ws, "sbx_b" + ws} {
+			if err := billing.NewCloudBilling(l).RecordSandboxUsage(ctx, sandboxWindow(ws, sbx, time.Now().UTC().Add(time.Duration(-i)*time.Minute), 30, 700)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// More than Lite includes: 10 dollars from the plan, 2 that nobody paid.
+		if err := l.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: ws, ModelKey: "m", CostMicros: 12_000_000, IdempotencyKey: "without-limits-model-" + ws}); err != nil {
+			t.Fatal(err)
+		}
+		if a := account(t, l, ws); a.MachineMinutesUsed != 7 || a.ModelMicrosUsed != 12_000_000 || a.MachineMinutesIncluded != 0 || a.ModelMicrosIncluded != 0 {
+			t.Fatalf("%s: %d minutes and %d micros of %d and %d", plan, a.MachineMinutesUsed, a.ModelMicrosUsed, a.MachineMinutesIncluded, a.ModelMicrosIncluded)
+		}
+		// What a free allowance paid while this server still billed was used too. The second row of a call has no amounts but its own.
+		for i, row := range []string{`'free', 0, '{"costMicros": 500000, "freeMicros": 300000}'`, `'balance', -200000, '{"costMicros": 500000}'`} {
+			exec(t, store, `INSERT INTO billing_ledger (workspace_id, entry_type, source, amount_micros, quantity, idempotency_key) VALUES ($1, 'model_usage', `+row+`, $2)`, ws, fmt.Sprintf("free-%s-%d", ws, i))
+		}
+		if a := account(t, l, ws); a.ModelMicrosUsed != 12_500_000 {
+			t.Fatalf("%s, with a free part: %d micros, want 12500000", plan, a.ModelMicrosUsed)
+		}
+		if any, err := l.AnythingRecorded(ctx, ws); err != nil || !any {
+			t.Fatalf("%s, after it: recorded=%v, %v", plan, any, err)
+		}
+		if plan != billing.PlanLite {
+			continue
+		}
+		if a := account(t, newLedger(store, billing.Options{}), ws); a.MachineMinutesUsed != 7 || a.MachineMinutesIncluded != 12_000 || a.ModelMicrosUsed != 10_000_000 || a.ModelMicrosIncluded != 10_000_000 {
+			t.Fatalf("on a server that bills: %+v", a)
 		}
 	}
 }

@@ -78,7 +78,16 @@ type BootstrapResponse struct {
 	GatewayStatus *GatewayRelayStatus `json:"gatewayStatus,omitempty"`
 	// CodeProvider is null on a server without one: projects are folders on people's own computers there.
 	CodeProvider *CodeProvider `json:"codeProvider"`
+	// Billing is BillingLimits, BillingUse or BillingNone.
+	Billing string `json:"billing,omitempty"`
 }
+
+// What Settings > Billing shows (TON-630).
+const (
+	BillingLimits = "limits" // plans, credits and limits hold
+	BillingUse    = "use"    // no limit holds: only what was used
+	BillingNone   = "none"   // no limit holds and nothing was used: no such page
+)
 
 // CodeProvider is the one Git host a server works with (TON-534). Whether the person is connected says the entry with the same
 // id in GET /api/integrations.

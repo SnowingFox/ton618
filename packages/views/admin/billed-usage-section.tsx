@@ -151,7 +151,7 @@ export function BilledUsageSection({ account, title = "Usage" }: { account: Bill
     { key: "total", label: "Billed", value: totals ? totals.machineMicros + totals.modelMicros : null, format: formatMicros },
     { key: "machine", label: "Machine time", value: totals?.machineMicros ?? null, format: formatMicros, sub: totals ? formatMachineMinutes(totals.machineMinutes) : "" },
     { key: "model", label: "Model usage", value: totals?.modelMicros ?? null, format: formatMicros, sub: totals ? `${formatTokenCount(totals.inputTokens)} in · ${formatTokenCount(totals.outputTokens)} out` : "" },
-    { key: "byok", label: "BYOK tokens", value: totals?.byokTokens ?? null, format: formatTokenCount, sub: "Not billed to credits" },
+    { key: "byok", label: "BYOK tokens", value: totals?.byokTokens ?? null, format: formatTokenCount, sub: account?.billingEnforced === false ? "On your own keys" : "Not billed to credits" },
   ];
 
   return (
