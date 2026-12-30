@@ -118,21 +118,42 @@ describe.skipIf(!hasChromium())("subagents in the trace", () => {
 });
 
 describe.skipIf(!hasChromium())("text in a thread", () => {
-  const blocks = [text("t1", 1, "已经查清了。The fix keeps one key.\n\n```ts\nconst a = 1\n```")];
-  const smoothing = async (look) => {
-    const page = await open({}, blocks, look);
-    const out = [];
-    for (const at of ['[data-slot="user-message"] p', ".markdown-content p", ".markdown-content pre"]) out.push(look.thread || at.startsWith(".") ? (await styleOf(page.locator(at).first())).smooth : "antialiased");
-    const { weight } = await styleOf(page.locator(".markdown-content p").first());
-    await page.close();
-    return { out, weight };
-  };
+  // TON-620: people read messages and answers. TON-634: the lines about the work look as they did before.
+  const thinking = (seq, more) => ({ id: `th-${seq}`, turnId: "t1", seq, kind: "thinking", content: "The retry makes a new key.", createdAt: iso(5000), updatedAt: iso(4000), ...more });
+  const work = [thinking(1, { durationMs: 4000 }), shell("t1", 2, "ls"), shell("t1", 3, "rg key"), text("t1", 4, "先查一下。The retry path."), shell("t1", 5, "cat a"), shell("t1", 6, "cat b")];
+  const answer = text("t1", 9, "已经查清了。The fix keeps one key.\n\n```ts\nconst a = 1\n```");
+  const row = (page, find) => page.locator('[data-slot="collapsible-step-trigger"]', { hasText: find }).first();
+  const label = (at) => at.locator('[data-slot="collapsible-step-action"], [data-slot="text-shimmer"]').first();
 
-  test("keeps the system's smoothing in the light theme, not in code, the dark theme or a captain chat", async () => {
-    const [light, dark, chat] = await Promise.all([smoothing({ thread: true }), smoothing({ thread: true, dark: true }), smoothing({})]);
-    expect(light.out).toEqual(["auto", "auto", "antialiased"]);
-    expect(dark.out).toEqual(["antialiased", "antialiased", "antialiased"]);
-    expect(chat.out).toEqual(["antialiased", "antialiased", "antialiased"]);
-    expect([light.weight, dark.weight, chat.weight]).toEqual(["400", "400", "400"]); // above that, Chinese jumps to Medium
+  const look = async (options) => {
+    const [live, done] = await Promise.all([open(running, [...work, thinking(7, { streaming: true })], options), open({}, [...work, answer], options)]);
+    if (options.thread) {
+      const verb = '[data-slot="work-group-trigger"]';
+      await Promise.all([live.locator(verb).click(), done.locator(verb).click()]);
+      await row(done, /^Ran\s*2/).click();
+      await row(done, "Thought").waitFor();
+    }
+    const at = {
+      ...(options.thread && {
+        message: done.locator('[data-slot="user-message"] p'), between: done.locator('[data-slot="step-text"] p'),
+        working: live.locator('[data-slot="work-group-verb"]'), tokens: live.locator('[data-slot="work-group-tokens"]'), thinking: label(row(live, "Thinking")),
+        worked: done.locator('[data-slot="work-group-header"]').getByText("Worked"), duration: done.locator('[data-slot="work-group-duration"]'),
+        ran: label(row(done, /^Ran\s*2/)), command: label(row(done, /^Ran\s*ls/)), thought: label(row(done, "Thought")),
+      }),
+      answer: done.locator(".markdown-content p", { hasText: "已经查清了" }), code: done.locator(".markdown-content pre"),
+    };
+    const out = Object.fromEntries(await Promise.all(Object.entries(at).map(async ([name, place]) => [name, await styleOf(place.first())])));
+    await Promise.all([live.close(), done.close()]);
+    return out;
+  };
+  const smoothing = (styles) => Object.fromEntries(Object.entries(styles).map(([name, s]) => [name, s.smooth]));
+
+  test("messages and the agent's text keep the system's smoothing; the lines about its work stay light", async () => {
+    const [light, dark, chat] = await Promise.all([look({ thread: true }), look({ thread: true, dark: true }), look({})]);
+    const { message, between, answer: said, ...around } = smoothing(light);
+    expect({ message, between, said }).toEqual({ message: "auto", between: "auto", said: "auto" });
+    expect(around).toEqual(Object.fromEntries(["working", "tokens", "thinking", "worked", "duration", "ran", "command", "thought", "code"].map((name) => [name, "antialiased"])));
+    for (const styles of [dark, chat]) expect(new Set(Object.values(smoothing(styles)))).toEqual(new Set(["antialiased"]));
+    for (const { answer: a } of [light, dark, chat]) expect(a.weight).toBe("400"); // above that, Chinese jumps to Medium
   }, 30_000);
 });
