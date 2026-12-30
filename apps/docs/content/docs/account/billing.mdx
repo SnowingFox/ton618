@@ -12,7 +12,7 @@ You can't buy a paid plan or credits there for now, and **Settings → Billing**
 
 <Screenshot src="billing.webp" alt="The Billing page in Settings: the plan, the balance, what is used, monthly limits for the organization and each person, and the plans" />
 
-On a server that you run yourself, plans and limits usually hold for nobody. Then **Settings → Billing** shows only what was used, without plans or caps, and is missing while nothing was used. `TON618_BILLING` [decides](/docs/get-started/self-host#billing) which kind a server is.
+On a server that you run yourself, plans and limits usually hold for nobody. Then **Settings → Billing** says "No limits on this server.", shows what was used, and has no caps. `TON618_BILLING` [decides](/docs/get-started/self-host#billing) which kind a server is.
 
 ## Plans
 
@@ -100,7 +100,7 @@ Above the Drive storage of the plan, new uploads are refused. Nothing is deleted
 
 ## Where to look
 
-- **Settings → Billing**: the plan, the balance, what is used, the limits, the plans and the **History**. Owners and admins open **Spending** there, by day, model, machine, thread or member.
+- **Settings → Billing**: the plan, the balance, what is used, the limits, the plans and the **Recent ledger**. Owners and admins open **Spending** there, by day, model, machine, thread or member.
 - **Settings → Usage**: **Models** has spend, tokens and turns, and **Sandboxes** has Cloud time.
 
 ```bash
@@ -122,7 +122,7 @@ With `TON618_BILLING=on`, a workspace on a local-mode server starts on Lite. The
 
 Credits and paid plans are only granted after a verified payment. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, Settings → Billing goes through Stripe Checkout and the billing portal. Point the webhook at `/api/webhooks/stripe`. Credits land when Stripe's signed `checkout.session.completed` reports the session paid, in USD, for no more than Stripe charged.
 
-Without Stripe, checkout returns `503 billing_unavailable`, and the buttons in Settings → Billing are off. Moving to Free still works.
+Without Stripe, checkout returns `503 billing_unavailable`, and Settings → Billing says that payments aren't set up. Moving to Free still works.
 
 ### Grants
 

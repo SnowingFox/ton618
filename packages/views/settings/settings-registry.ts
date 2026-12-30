@@ -235,10 +235,11 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     scope: "workspace",
     title: "Billing",
     rows: [
-      { title: "Plan", keywords: ["free", "lite", "pro", "max", "subscription", "upgrade", "enterprise"], needsLimits: true },
+      { title: "Plan", keywords: ["free", "lite", "pro", "max", "subscription", "upgrade", "machine minutes", "memory"] },
+      { title: "Enterprise", keywords: ["contact", "company", "quote"], needsLimits: true },
       { title: "Balance", keywords: ["credits", "topup", "recharge", "stripe", "payment", "add credits"], needsLimits: true },
       { title: "Limits", keywords: ["cap", "limit", "spend", "per person", "members"], needsLimits: true },
-      { title: "History", keywords: ["ledger", "invoices", "transactions"] },
+      { title: "Ledger", keywords: ["history", "invoices", "transactions"] },
       { title: "Spending", path: "/settings/billing/spending", keywords: ["daily spend", "by model", "by machine", "by thread", "by member"], adminOnly: true },
     ],
   },
@@ -364,7 +365,6 @@ export function settingsNavigation(
     pages: SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
       if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
-      if (page.slug === "billing" && billing === "none") return false;
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
       const limits = billing === undefined || billing === "limits";

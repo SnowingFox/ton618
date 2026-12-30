@@ -1,7 +1,7 @@
 import * as React from "react";
-import { useBillingCaps, useSetMemberCap, useUpdateBillingCaps, type BillingCaps, type MemberCap } from "@ton618/core";
+import { useBillingCaps, useBillingMode, useSetMemberCap, useUpdateBillingCaps, type BillingCaps, type MemberCap } from "@ton618/core";
 import {
-  Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SettingsCard, SettingsRow, SettingsSection, toast,
+  Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SettingsCard, SettingsRow, SettingsSection, Skeleton, toast,
 } from "@ton618/ui";
 import { formatMicros, formatMicrosShort, parseUsdToMicros } from "../admin/admin-format";
 import { SavedTextField } from "../settings/saved-text-field";
@@ -26,6 +26,19 @@ export function SpendingCaps(): React.JSX.Element | null {
   const update = useUpdateBillingCaps();
   const [all, setAll] = React.useState(false);
   const caps = query.data;
+  // Only where the server is known to have limits: elsewhere the title would come and go.
+  const limits = useBillingMode() === "limits";
+  if (query.isLoading && limits) {
+    return (
+      <SettingsSection title="Monthly limits" aria-busy="true">
+        <SettingsCard>
+          {[0, 1].map((i) => (
+            <SettingsRow key={i} aria-hidden="true" title={<Skeleton className="h-4 w-24" />} description={<Skeleton className="h-4 w-32" />} control={<Skeleton className="h-7 w-24 rounded-md sm:w-32" />} />
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
   if (!caps?.enforced) return null;
   const members = all ? caps.members : caps.members.slice(0, SHOWN);
 
@@ -100,7 +113,7 @@ function MemberCapRow({ member, caps }: { member: MemberCap; caps: BillingCaps }
       title={member.name}
       description={`${formatMicros(member.spentMicros)} spent`}
       control={!caps.canEdit ? <span className="text-label text-muted-foreground-1 tabular-nums">{capText(member.capMicros)}</span> : (
-        <>
+        <div className="flex items-center justify-end gap-2">
           {choice === "own" && (
             <CapField
               label={`Limit of ${member.name}`}
@@ -122,7 +135,7 @@ function MemberCapRow({ member, caps }: { member: MemberCap; caps: BillingCaps }
               {(["default", "none", "own"] as const).map((id) => <SelectItem key={id} value={id}>{labels[id]}</SelectItem>)}
             </SelectContent>
           </Select>
-        </>
+        </div>
       )}
     />
   );
