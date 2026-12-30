@@ -6,7 +6,7 @@ import { Button } from "@ton618/ui/components/ui/button"
 
 import styles from "./workstream.module.css"
 
-/** OffscreenPause prewarms whole sections 200px out. Start this clock only at the figure itself. */
+/** Starts the figure's clock only while it is on screen. */
 export function DiagramPlayback({ children }: { children: ReactNode }) {
   const figure = useRef<HTMLElement>(null)
   const [paused, setPaused] = useState(false)
@@ -46,7 +46,7 @@ export function DiagramPlayback({ children }: { children: ReactNode }) {
         id="workstream-example"
         data-offscreen=""
         data-paused={paused || undefined}
-        className={`ha-root mt-8 rounded-[24px] bg-surface text-[13px] leading-[18px] ${styles.diagram}`}
+        className={`mt-10 rounded-[20px] bg-surface md:rounded-[28px] text-[13px] leading-[18px] ${styles.diagram}`}
       >
         {children}
       </figure>

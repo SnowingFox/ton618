@@ -67,8 +67,7 @@ function Stage({ id }: { id: SteerCard["id"] }) {
 }
 
 /**
- * Framed cards in two columns: a soft stage with the mock on top, a bold
- * title and one or two lines under it.
+ * Two columns: a plate with the mock on top, a title and one or two lines under it.
  */
 export function SteerGrid({
   cards = STEER_CARDS,
@@ -78,22 +77,22 @@ export function SteerGrid({
   className?: string
 }) {
   return (
-    <ul className={cn("grid gap-3 md:grid-cols-2 xl:gap-5", className)}>
+    <ul className={cn("grid gap-x-6 gap-y-10 md:grid-cols-2", className)}>
       {cards.map((c) => (
         <li key={c.id} className="min-w-0">
           <a
             href={c.href}
-            className="group flex h-full flex-col overflow-hidden rounded-[24px] border border-border bg-background transition-colors hover:border-border-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-card"
+            className="group flex h-full flex-col rounded-[20px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background focus-visible:outline-none md:rounded-[28px]"
           >
             <div
               aria-hidden
-              className="flex h-[280px] items-center justify-center overflow-hidden bg-surface px-6 sm:h-[300px] dark:bg-background/50"
+              className="flex h-[280px] items-center justify-center overflow-hidden rounded-[20px] bg-[image:var(--plate)] px-5 ring-1 ring-border ring-inset sm:h-[320px] md:rounded-[28px]"
             >
               <Stage id={c.id} />
             </div>
-            <div className="flex flex-1 flex-col border-t border-border p-6 sm:p-7">
-              <h3 className="text-[21px] leading-tight font-[550] tracking-[-0.02em]">{c.title}</h3>
-              <p className="mt-2 max-w-[46ch] text-[14.5px] leading-[1.6] text-pretty text-muted-foreground">
+            <div className="flex flex-1 flex-col pt-4">
+              <h3 className="text-[15px] leading-6 font-medium">{c.title}</h3>
+              <p className="mt-0.5 max-w-[52ch] text-[14px] leading-[22px] text-pretty text-muted-foreground">
                 {c.body}
               </p>
             </div>

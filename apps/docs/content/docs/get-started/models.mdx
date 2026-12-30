@@ -136,7 +136,7 @@ Official is ton618's gateway: ton618 owns and maintains the supply and the relay
 
 - **Never your credentials.** An Official request never uses any user's subscription (web device-code or CLI sign-in) or BYOK key, never falls back to them, and never pools them. Your own subscriptions and keys stay on their own routes (`subscription`, `byok`, `magpie`) and serve only your own turns.
 - **Operator supply only.** The gateway serves Official from accounts and API keys the operator registered on the server (for example an OpenRouter key for GPT, DeepSeek, MiniMax and Z.ai). The operator's own subscription accounts serve only the operator (owner-only, the default) or the operator's workspace members (team), per account. Never anyone else.
-- **Billed by the call.** Each request reserves its price before it runs and settles at the real cost afterwards. A request that neither the free allowance nor the credits can cover is refused before it runs, and the thread says why: the credits are used up, your free models are, the service has reached its limit for this month, or this call costs more than what is left. An answer is limited to what is reserved for it. Only a turn that began with credits [may finish below zero](/docs/account/billing#balance-and-out-of-credits). The only Official usage that isn't billed is the operator's own subscription usage, which **Settings → Usage** shows as *Est. API value*.
+- **Billed by the call.** Each request reserves its price before it runs and settles at the real cost afterwards. A request that neither the free allowance nor the credits can cover is refused before it runs, and the thread says why: the credits are used up, your free models are, the service has reached its limit for this month, or this call costs more than what is left. An answer is limited to what is reserved for it. Only a turn that began with credits [may finish below zero](/docs/account/billing#when-it-is-used-up). The only Official usage that isn't billed is the operator's own subscription usage, which **Settings → Usage** shows as *Est. API value*.
 - **Only what has supply.** The catalog lists only the Official models with supply for you. When Official can't serve, the thread says *Official models are temporarily unavailable. Pick another model.*
 
 Prices are USD per 1M tokens. Tiered prices apply above the context size shown in brackets.
@@ -172,7 +172,7 @@ Prices are USD per 1M tokens. Tiered prices apply above the context size shown i
 
 When a server has no Official gateway (or its upstream is down), these models are still listed, and a turn on one ends with *Official models are unavailable*. You can run the same models on your own API key. An operator who doesn't offer Official at all can hide it with `TON618_OFFICIAL_ROUTES=off`.
 
-API keys with the `gateway` scope can call it directly; **Settings → API keys → Official API** shows ready-to-paste `curl` examples.
+API keys with the `gateway` scope can call it directly; **Settings → API → Models API** shows ready-to-paste `curl` examples.
 
 ### Configure the gateway (self-hosting)
 

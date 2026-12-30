@@ -55,14 +55,13 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Monochrome paper & graphite (light) and obsidian (dark), the same neutrals
-   the app ships in packages/ui/styles/tokens.css. */
+/* Warm paper (light) and obsidian (dark). The product windows keep the app's own colours. */
 :root {
   color-scheme: light;
 
-  --background: oklch(0.988 0.001 270);
-  --foreground: oklch(0.22 0.004 270);
-  --card: oklch(1 0 0);
+  --background: oklch(0.978 0.002 100);
+  --foreground: oklch(0.2 0.004 100);
+  --card: oklch(0.996 0.001 100);
   --card-foreground: var(--foreground);
   --popover: oklch(1 0 0);
   --popover-foreground: var(--foreground);
@@ -71,7 +70,7 @@
   --secondary: oklch(0 0 0 / 0.05);
   --secondary-foreground: var(--foreground);
   --muted: oklch(0.955 0.002 270);
-  --muted-foreground: oklch(0.47 0.004 270);
+  --muted-foreground: oklch(0.5 0.005 100);
   --accent: oklch(0 0 0 / 0.045);
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.58 0.2 25);
@@ -80,8 +79,8 @@
   --input: oklch(0 0 0 / 0.12);
   --ring: oklch(0.55 0.004 270);
 
-  --surface: oklch(0.965 0.002 270);
-  --surface-2: oklch(0.945 0.002 270);
+  --surface: oklch(0.955 0.004 100);
+  --surface-2: oklch(0.935 0.004 100);
   --window: oklch(1 0 0);
   --window-side: oklch(0.965 0.002 270);
   --faint: oklch(0.6 0.004 270);
@@ -89,7 +88,11 @@
   --attention: oklch(0.7 0.18 42);
   --diff-add: oklch(0.53 0.16 145);
   --diff-del: oklch(0.54 0.17 26);
-  --shot-shadow: 0 1px 2px oklch(0 0 0 / 0.04), 0 24px 60px -24px oklch(0 0 0 / 0.18);
+  --ring-progress: oklch(0.6 0.13 84);
+  --ring-done: oklch(0.58 0.18 298);
+  /* What the product windows stand on. */
+  --plate: linear-gradient(200deg, oklch(0.93 0.005 100), oklch(0.89 0.006 100));
+  --window-shadow: 0 0 0 1px oklch(0 0 0 / 0.07), 0 18px 50px -20px oklch(0 0 0 / 0.22);
 
   --radius: 0.625rem;
 }
@@ -122,7 +125,10 @@
   --attention: oklch(0.76 0.15 62);
   --diff-add: oklch(0.69 0.15 145);
   --diff-del: oklch(0.67 0.15 25);
-  --shot-shadow: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 30px 80px -24px oklch(0 0 0 / 0.75);
+  --ring-progress: oklch(0.86 0.14 94);
+  --ring-done: oklch(0.66 0.17 298);
+  --plate: linear-gradient(200deg, oklch(0.25 0.003 100), oklch(0.2 0.003 100));
+  --window-shadow: 0 0 0 1px oklch(1 0 0 / 0.09), 0 24px 60px -24px oklch(0 0 0 / 0.7);
 }
 
 @layer base {
@@ -232,228 +238,7 @@
   }
 }
 
-/* ── Hero app mock (components/site/hero-app) ─────────────────────────────
-   The app's own tokens (packages/ui/styles/tokens.css), scoped to the mock so
-   it reads like the real window in both themes. */
-.ha-root {
-  --ha-bg: oklch(99.4% 0.001 270);
-  --ha-side: oklch(97.2% 0.0015 270);
-  --ha-card: oklch(100% 0 0);
-  --ha-fg: oklch(22% 0.004 270);
-  --ha-muted-1: color-mix(in oklch, var(--ha-fg) 62%, var(--ha-bg));
-  --ha-muted-2: color-mix(in oklch, var(--ha-fg) 48%, var(--ha-bg));
-  --ha-muted-3: color-mix(in oklch, var(--ha-fg) 36%, var(--ha-bg));
-  --ha-border: oklch(0% 0 0 / 0.08);
-  --ha-border-2: oklch(0% 0 0 / 0.12);
-  --ha-soft: oklch(0% 0 0 / 0.045);
-  --ha-active: oklch(0% 0 0 / 0.06);
-  --ha-bubble: oklch(0% 0 0 / 0.05);
-  --ha-link: oklch(52% 0.175 256);
-  --ha-success: oklch(60% 0.19 145);
-  --ha-warning: oklch(60% 0.13 84);
-  --ha-complete: oklch(58% 0.18 298);
-  --ha-danger: oklch(55% 0.19 26);
-  --ha-attention: oklch(70% 0.18 42);
-  --ha-diff-add: oklch(53% 0.16 145);
-  --ha-diff-del: oklch(54% 0.17 26);
-  --ha-frame: 0 0 0 1px oklch(0 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.04), 0 30px 70px -30px oklch(0 0 0 / 0.28);
-}
-
-.dark .ha-root {
-  --ha-bg: oklch(17.5% 0.002 270);
-  --ha-side: oklch(14.5% 0.002 270);
-  --ha-card: oklch(21% 0.002 270);
-  --ha-fg: oklch(94% 0.0015 270);
-  --ha-muted-1: color-mix(in oklch, var(--ha-fg) 68%, var(--ha-bg));
-  --ha-muted-2: color-mix(in oklch, var(--ha-fg) 52%, var(--ha-bg));
-  --ha-muted-3: color-mix(in oklch, var(--ha-fg) 38%, var(--ha-bg));
-  --ha-border: oklch(100% 0 0 / 0.08);
-  --ha-border-2: oklch(100% 0 0 / 0.12);
-  --ha-soft: oklch(100% 0 0 / 0.06);
-  --ha-active: oklch(100% 0 0 / 0.08);
-  --ha-bubble: oklch(100% 0 0 / 0.07);
-  --ha-link: oklch(72% 0.145 252);
-  --ha-success: oklch(72% 0.16 145);
-  --ha-warning: oklch(86% 0.14 94);
-  --ha-danger: oklch(64% 0.19 26);
-  --ha-attention: oklch(76% 0.15 62);
-  --ha-diff-add: oklch(69% 0.15 145);
-  --ha-diff-del: oklch(67% 0.15 25);
-  --ha-frame: 0 0 0 1px oklch(1 0 0 / 0.1), 0 40px 90px -30px oklch(0 0 0 / 0.85);
-}
-
-/*
- * The stage sizes and scales the window with container query units, so the
- * server-rendered frame already has its final footprint and scale: no
- * measuring, no ResizeObserver, nothing recomputed on scroll. Below 720px of
- * column the window shows the center column only (440x620).
- */
-.ha-stage {
-  container-type: inline-size;
-  --ha-w: 1136px;
-  --ha-h: 700px;
-}
-
-.ha-stage::before {
-  content: "";
-  display: block;
-  /* min(1, column / design width), unitless via tan(atan2()). */
-  height: calc(var(--ha-h) * min(1, tan(atan2(100cqw, var(--ha-w)))));
-}
-
-.ha-window {
-  width: var(--ha-w);
-  height: var(--ha-h);
-  transform: scale(min(1, tan(atan2(100cqw, var(--ha-w)))));
-  box-shadow: var(--ha-frame);
-  background: var(--ha-side);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  cursor: default;
-  user-select: none;
-  /* Story updates never reach layout or paint outside the window. */
-  contain: layout paint style;
-}
-
-@container (width < 720px) {
-  .ha-stage::before {
-    height: calc(620px * min(1, tan(atan2(100cqw, 440px))));
-  }
-
-  .ha-window {
-    width: 440px;
-    height: 620px;
-    transform: scale(min(1, tan(atan2(100cqw, 440px))));
-    background: var(--ha-bg);
-  }
-
-  .ha-window .ha-side,
-  .ha-window .ha-panel {
-    display: none;
-  }
-
-  .ha-window .ha-window-inner {
-    background: var(--ha-bg);
-  }
-
-  .ha-window .ha-main {
-    margin: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-}
-
-/*
- * Waiting for the site fonts (see HOLD_FOR_FONTS in hero-app.tsx): the empty
- * window frame is the placeholder, and the content fades in once fonts load.
- */
-.ha-window[data-fonts="pending"] .ha-window-inner {
-  opacity: 0;
-}
-
-.ha-window-inner {
-  transition: opacity 240ms ease;
-}
-
-/* Paused (offscreen, hovered, tab hidden, not started yet): no CSS motion either. */
-.ha-window[data-paused] * {
-  animation-play-state: paused !important;
-}
-
-/* Sections scrolled out of view stop their loops (see OffscreenPause). */
+/* Out of view: no motion (workstream/diagram-playback.tsx). */
 [data-offscreen] * {
   animation-play-state: paused !important;
-}
-
-/* Rows grow from zero height, so new content slides in without a jump. */
-.ha-reveal {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 320ms ease;
-}
-
-.ha-reveal[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-/*
- * The app's pixel 3×3 sweep loader as one element: the center stays lit while
- * an arc of three pixels turns clockwise, one step per 110 ms. The mask is a
- * strip of 8 frames plus a ninth, fully lit frame for reduced motion.
- */
-@keyframes ha-loader {
-  to {
-    mask-position: -88px 0;
-  }
-}
-
-.ha-loader {
-  display: block;
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='99' height='11' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='8' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='0' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='8' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='0' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='8' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='15' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='19' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='15' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='19' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='15' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='19' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='22' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='26' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='30' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='22' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='26' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='30' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='22' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='26' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='30' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='33' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='41' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='33' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='41' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='33' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='41' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='44' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='52' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='44' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='52' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='44' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='52' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='55' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='63' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='55' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='63' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='55' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='63' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='66' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='70' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='74' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='66' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='70' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='74' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='66' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='70' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='74' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='77' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='81' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='85' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='77' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='81' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='85' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='77' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='81' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='85' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='88' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='96' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='88' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='96' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='88' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='96' y='8' width='3' height='3' fill-opacity='1'/%3E%3C/svg%3E");
-  mask-size: 99px 11px;
-  mask-repeat: no-repeat;
-  mask-position: 0 0;
-  animation: ha-loader 880ms steps(8, end) infinite;
-}
-
-.ha-ping {
-  animation: mini-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-
-.ha-caret {
-  animation: site-caret 1s step-end infinite;
-}
-
-.ha-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    var(--ha-muted-2) 0%,
-    var(--ha-muted-2) 40%,
-    var(--ha-fg) 50%,
-    var(--ha-muted-2) 60%,
-    var(--ha-muted-2) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: site-shimmer 2.2s linear infinite;
-}
-
-@keyframes ha-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.85);
-  }
-}
-
-.ha-pop {
-  animation: ha-pop 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ha-reveal {
-    transition: none;
-  }
-
-  .ha-loader {
-    animation: none;
-    mask-position: -88px 0;
-  }
-
-  .ha-ping,
-  .ha-caret,
-  .ha-pop {
-    animation: none;
-  }
-
-  .ha-shimmer {
-    animation: none;
-    background: none;
-    color: var(--ha-muted-2);
-  }
 }

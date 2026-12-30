@@ -16,7 +16,6 @@ apps/cli/src/commands/worktree.ts 619
 apps/desktop/src/main/auth-manager.ts 776
 apps/desktop/src/main/index.ts 721
 apps/desktop/src/main/updater.ts 992
-apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
 packages/core/protocol/targets.ts 653
 packages/core/stores/thread-stream-store.test.ts 1495

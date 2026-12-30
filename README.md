@@ -105,7 +105,9 @@ Also there:
 
 - **Lark and Feishu.** Under [**Captains → Connectors**](docs/images/captains-connectors.webp) you add a bot by scanning a QR code. It gets an agent of its own that answers direct messages and @mentions. [Lark →](https://docs-ton618.ai-skills.sh/docs/integrations/lark)
 - **Models.** Use the subscription you are signed in to on your own computer, your own API keys, endpoints shared by the workspace, or the Official models. On the hosted service everyone gets a small amount of Official models free each month. [Models →](https://docs-ton618.ai-skills.sh/docs/get-started/models)
-- **A project's own setup.** `.ton618/setup.json` in the repository says how a Cloud sandbox gets ready. [Environments →](https://docs-ton618.ai-skills.sh/docs/workspace/environments)
+- **The right panel.** Files, changes, Drive, a terminal and other threads open as [tabs beside the chat](docs/images/panel-files.webp). [The right panel →](https://docs-ton618.ai-skills.sh/docs/agent/panel)
+- **A project's own setup.** `.ton618/setup.json` in the repository says how a Cloud sandbox gets ready. A [snapshot](https://docs-ton618.ai-skills.sh/docs/workspace/snapshots) of the project keeps the result, so new sandboxes don't start from scratch. [Environments →](https://docs-ton618.ai-skills.sh/docs/workspace/environments)
+- **Plans and limits.** A plan belongs to a workspace. When credits are used up, work waits and nothing is lost, and owners can set monthly limits. Paid plans can't be bought on the hosted service yet. [Plans and billing →](https://docs-ton618.ai-skills.sh/docs/account/billing)
 - **Fleet.** One page with every thread, grouped into working, waiting and idle. [Fleet →](https://docs-ton618.ai-skills.sh/docs/agent/fleet)
 - **Shell, desktop and previews.** Open a terminal on a device or in a sandbox, or a preview of an app that runs in one. Some Cloud services also offer a remote desktop. [Runtime tools →](https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs)
 

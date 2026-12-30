@@ -5,26 +5,27 @@ import { SessionProvider } from "@/components/site/session"
 
 import "./globals.css"
 
-// The same self-hosted variable faces the app ships, so the site and the
-// product read as one thing.
+// The app's two faces, cut to the letters of these pages and to the weights 400 to 600 (fonts/README.md): 64 KB, not 414.
+// Anything else, such as the Chinese of /privacy, comes from the system.
 const inter = localFont({
-  src: "../../../../packages/ui/assets/fonts/InterVariable.woff2",
+  src: "../../fonts/InterVariable-latin.woff2",
   variable: "--font-inter",
-  weight: "100 900",
+  weight: "400 600",
   display: "swap",
   declarations: [
     {
       prop: "unicode-range",
-      value: "U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF",
+      value: "U+0020-007E, U+00A0-017F, U+2010-2015, U+2018-201F, U+2020-2022, U+2026, U+2030, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2190-2193, U+2196-2199, U+2212, U+2318",
     },
   ],
 })
 
 const geistMono = localFont({
-  src: "../../../../packages/ui/assets/fonts/GeistMono-Variable.woff2",
+  src: "../../fonts/GeistMono-Variable-latin.woff2",
   variable: "--font-geist-mono",
-  weight: "100 900",
+  weight: "400 600",
   display: "swap",
+  preload: false,
 })
 
 export const metadata: Metadata = {
@@ -38,7 +39,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fcfcfd" },
+    { media: "(prefers-color-scheme: light)", color: "#f8f8f6" },
     { media: "(prefers-color-scheme: dark)", color: "#0d0d0f" },
   ],
 }

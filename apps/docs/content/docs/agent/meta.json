@@ -2,6 +2,7 @@
   "title": "Agent",
   "pages": [
     "threads",
+    "panel",
     "background-tasks",
     "subagents",
     "plan-mode",
