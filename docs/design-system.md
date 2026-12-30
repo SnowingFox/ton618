@@ -102,7 +102,7 @@ code, paths and keys only. Text colours: `text-foreground` → `muted-foreground
 
 Settled with the owner on 2026-12-29 (TON-622). A new page of settings follows this; `SettingsPage`,
 `SettingsSection`, `SettingsCard` and `SettingsRow` already draw it (`SettingsLookProvider value="page"`).
-Usage keeps its own cards inside the same frame.
+Usage and Billing keep their own cards inside the same frame, in a column of 944px (Billing since TON-633, the owner's wish).
 
 - **Frame.** The list stands where the sidebar is, with its width: back arrow, search, rows of 28px, 16px
   between groups, and the person with their organization at the bottom. One list for everything, no second tab

@@ -153,16 +153,24 @@ describe("Billing and Usage modes (TON-214)", () => {
   test("public prod defaults keep prices, Official credits, checkout notice and the wording for Cloud time", () => {
     const account = makeAccount();
     const qc = seedClient(account);
+    qc.setQueryData(queryKeys.billing.limits(), {
+      enforced: true, planId: "free", memoryMb: { used: 0, limit: 8192 }, largestSize: { vcpu: 2, memoryGb: 8 },
+      driveBytes: { used: 0, limit: 2 * 1024 ** 3 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5,
+    });
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    // Payments aren't connected: it says so once, and the buttons are off.
-    expect(billingHtml).toContain("Payments aren’t open yet");
-    expect(billingHtml).toMatch(/<button[^>]*disabled=""[^>]*>Add credits/);
+    // Payments aren't connected: it says so once, and nothing offers credits.
+    expect(billingHtml.match(/Payments aren’t set up yet/g)).toHaveLength(1);
+    expect(billingHtml).not.toContain("Add credits");
     expect(billingHtml.match(/>Not available yet</g)).toHaveLength(3);
     expect(billingHtml).toContain("Machine minutes");
     expect(billingHtml).toContain("Memory at once");
     expect(billingHtml).toContain("Contact us");
-    expect(billingHtml).toContain("Credits");
+    expect(billingHtml).toContain("Included model credits");
+    expect(billingHtml).toContain("Purchased balance");
+    expect(billingHtml).toContain("Recent ledger");
+    expect(billingHtml).toContain("Save 20%");
+    expect(billingHtml).not.toContain("No limits on this server.");
     expect(billingHtml).toContain(">$0</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).not.toContain(">$0.00</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).toContain("$20");
@@ -186,7 +194,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     ["an included Lite plan in local mode", { planId: "lite", plan: PLANS.find((p) => p.id === "lite")!, defaultPlan: "lite" }],
     ["no default plan", {}],
   ] as const) {
-    test(`a server without limits names no plan, price or limit: ${name}`, () => {
+    test(`a server without limits has the page with its plans, and no limit: ${name}`, () => {
       const account = makeAccount({ ...over, billingEnforced: false, outOfCredits: false, machineMinutesUsed: 21_350, modelMicrosUsed: 4_200_000 });
       const qc = seedClient(account, true, "use");
       qc.setQueryData(queryKeys.billing.limits(), {
@@ -195,12 +203,14 @@ describe("Billing and Usage modes (TON-214)", () => {
       });
       const billingHtml = renderWithClient(qc, <BillingSettings />);
       const text = billingHtml.replace(/<[^>]+>/g, " ");
-      expect(text).toContain("21,350");
+      expect(text.match(/No limits on this server\./g)).toHaveLength(1);
+      expect(text).toContain("21,350 min");
       expect(text).toContain("3 GB");
       expect(text.includes("$4.20")).toBe(account.officialRoutes !== false);
-      expect(text).toContain("History");
+      expect(billingHtml.match(/<dl/g)).toHaveLength(4);
+      expect(text).toContain("Recent ledger");
       expect(billingHtml).not.toContain('role="meter"');
-      for (const none of [/\bof [\d$]/, /Plan/, /Balance/, /Included/, /Enterprise/, /limit/i, /Resets/, /credits/i, /\$(20|100|200)\b/]) expect(text).not.toMatch(none);
+      for (const none of [/\bof [\d$]/, /\bleft\b/, /Plan cap/, /Resets/, /reset every/, /Enterprise/, /Monthly limits/]) expect(text).not.toMatch(none);
 
       const usage = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>).replace(/<[^>]+>/g, " ");
       expect(usage).toContain("Spend and tokens");

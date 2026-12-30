@@ -1,74 +1,191 @@
 import * as React from "react";
+import { CheckCircle2, ExternalLink, Info, Plus, ShieldAlert, X } from "lucide-react";
 import {
-  useAuthMe, useBillingAccount, useBillingPlans, useBootstrap, useCreateBillingPortal, useLimitsHold, useLimitsUnknown, usePlanLimits, usePlatform,
-  type BillingAccount,
+  useAuthMe,
+  useBillingAccount,
+  useBillingPlans,
+  useBootstrap,
+  useCreateBillingPortal,
+  usePlanLimits,
+  usePlatform,
 } from "@ton618/core";
-import { Button, NoticeAction, Notice, SettingsCard, SettingsRow, Skeleton, buttonVariants, toast } from "@ton618/ui";
-import { formatDate, formatMicros } from "../admin/admin-format";
-import { hasIncludedPlan } from "../billing/billing-checkout-model";
+import { Button, DotGridLoader, Notice, Pressable, SettingsLookProvider, buttonVariants, cn, toast } from "@ton618/ui";
 import {
-  AddCreditsDialog, BillingHistory, PlanComparisonGrid, billingCheckoutAvailable, canManageBilling, formatPlanPrice, openBillingExternalUrl,
+  AddCreditsDialog,
+  BillingLedgerTable,
+  BillingUnavailableNotice,
+  PlanAllowancesCard,
+  PlanComparisonGrid,
+  billingCheckoutAvailable,
+  canManageBilling,
+  openBillingExternalUrl,
 } from "../billing/billing-shared";
+import { hasIncludedPlan } from "../billing/billing-checkout-model";
 import { EnterpriseCard } from "../billing/enterprise-card";
-import { PlanUse } from "../billing/plan-use";
 import { SpendingCaps } from "../billing/spending-caps";
 import { pauseHint, pauseText } from "../billing/work-pause-model";
 import { AppLink, useNavigation } from "../navigation";
-import { SettingsPage } from "./settings-page";
-import { SettingsRowsSkeleton } from "./settings-rows-skeleton";
+import { SettingsPageHeader } from "./settings-page-header";
 
-/** Settings → Organization → Billing. On a server where no limit holds it says only what was used (TON-630). */
+/** Settings → Organization → Billing: the page from before TON-622 (the owner's wish, TON-633), with the plans of today. */
 export function BillingSettings(): React.JSX.Element {
-  const limits = useLimitsHold();
-  const unknown = useLimitsUnknown();
-  // The first time in this browser: no plans before the server has said that it has any.
-  if (unknown) return <SettingsPage title="Billing"><SettingsCard><SettingsRowsSkeleton count={2} /></SettingsCard></SettingsPage>;
-  return limits ? <PlanBilling /> : <UseOnly />;
-}
-
-function UseOnly(): React.JSX.Element {
-  const accountQuery = useBillingAccount();
-  const limitsQuery = usePlanLimits();
-  const canManage = canManageBilling(useAuthMe().data, useBootstrap().data?.workspace);
-  return (
-    <SettingsPage title="Billing">
-      {accountQuery.isError && !accountQuery.data && <p role="alert" className="text-label text-destructive">{accountQuery.error.message}</p>}
-      <PlanUse account={accountQuery.data} limits={limitsQuery.data} loading={accountQuery.isLoading || limitsQuery.isLoading} limited={false} />
-      <BillingHistory action={canManage && <SpendingLink />} />
-    </SettingsPage>
-  );
-}
-
-const SpendingLink = () => <AppLink to="/settings/billing/spending" className={buttonVariants({ size: "sm", variant: "ghost" })}>Spending</AppLink>;
-
-/** Plan and balance, what is used, limits, plans, history (TON-622). */
-function PlanBilling(): React.JSX.Element {
+  const nav = useNavigation();
+  const platform = usePlatform();
   const meQuery = useAuthMe();
   const bootstrapQuery = useBootstrap();
   const accountQuery = useBillingAccount();
   const plansQuery = useBillingPlans();
-  const limits = usePlanLimits().data;
+  const limitsQuery = usePlanLimits();
+  const billingPortal = useCreateBillingPortal();
+
   const [addCreditsOpen, setAddCreditsOpen] = React.useState(false);
+  const [bannerDismissed, setBannerDismissed] = React.useState(false);
+
+  const billingParam = nav.searchParams.get("billing");
+  const showCheckoutBanner =
+    !bannerDismissed &&
+    (billingParam === "success" || billingParam === "cancelled");
 
   const account = accountQuery.data;
   const included = hasIncludedPlan(account);
-  const canManage = canManageBilling(meQuery.data, bootstrapQuery.data?.workspace);
+  const official = account?.officialRoutes !== false;
+  const workspace = bootstrapQuery.data?.workspace;
+  const canManage = canManageBilling(meQuery.data, workspace);
+  const showReadOnlyNotice = !meQuery.isLoading && !canManage;
+  // No payment provider on this server (TON-106): no buy buttons, one calm notice.
+  const checkoutUnavailable = Boolean(account) && !billingCheckoutAvailable(account);
   const canBuy = canManage && !included && billingCheckoutAvailable(account);
 
-  return (
-    <SettingsPage title="Billing">
-      <div className="flex min-w-0 flex-col gap-3">
-        <CheckoutResult />
-        {limits?.pause && <Notice tone="neutral" hint={pauseHint(limits.pause)}>{pauseText(limits.pause)}</Notice>}
-        {accountQuery.isError && !account ? (
-          <p role="alert" className="text-label text-destructive">{accountQuery.error.message}</p>
-        ) : (
-          <PlanAndBalance account={account} included={included} canManage={canManage} onAddCredits={canBuy ? () => setAddCreditsOpen(true) : undefined} />
-        )}
-      </div>
+  const handleOpenStripePortal = () => {
+    if (!canManage || billingPortal.isPending) return;
+    billingPortal.mutate("/settings/billing", {
+      onSuccess: ({ portalUrl }) => {
+        if (portalUrl) openBillingExternalUrl(portalUrl, platform);
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
 
-      <PlanUse account={account} limits={limits} loading={accountQuery.isLoading} />
-      <SpendingCaps />
+  const handleDismissBanner = () => {
+    setBannerDismissed(true);
+    if (billingParam) {
+      const next = new URLSearchParams(nav.searchParams);
+      next.delete("billing");
+      const search = next.toString();
+      nav.replace(search ? `${nav.pathname}?${search}` : nav.pathname);
+    }
+  };
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-6">
+      {/* The title of every settings page; the cards below keep their own look. */}
+      <SettingsLookProvider value="page">
+      <SettingsPageHeader
+        title="Billing"
+        actions={
+          canManage && account && !included ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {account?.stripeConfigured && account.hasStripeCustomer && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={billingPortal.isPending}
+                  onClick={handleOpenStripePortal}
+                >
+                  {billingPortal.isPending ? (
+                    <DotGridLoader size={10} />
+                  ) : (
+                    <ExternalLink className="size-3.5" />
+                  )}
+                  <span>Manage in Stripe</span>
+                </Button>
+              )}
+              {!checkoutUnavailable && (
+                <Button variant="outline"
+                  type="button"
+                  size="sm"
+                  disabled={accountQuery.isLoading || !account}
+                  onClick={() => setAddCreditsOpen(true)}
+                >
+                  <Plus className="size-3.5" />
+                  <span>Add credits</span>
+                </Button>
+              )}
+            </div>
+          ) : undefined
+        }
+      />
+      </SettingsLookProvider>
+
+      {limitsQuery.data?.pause && <Notice tone="neutral" hint={pauseHint(limitsQuery.data.pause)}>{pauseText(limitsQuery.data.pause)}</Notice>}
+
+      {accountQuery.isError && (
+        <div
+          role="alert"
+          className="-mt-2 rounded-[var(--radius-card)] bg-destructive-soft/60 px-3.5 py-2.5 text-caption text-destructive"
+        >
+          {accountQuery.error.message}
+        </div>
+      )}
+
+      {account && !included && showCheckoutBanner && (
+        <div
+          role="status"
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-[var(--radius-card)] px-3.5 py-2.5 text-caption",
+            billingParam === "success"
+              ? "bg-section text-foreground"
+              : "bg-section text-muted-foreground-1",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {billingParam === "success" ? (
+              <CheckCircle2 className="size-4 shrink-0 text-muted-foreground-1" />
+            ) : (
+              <Info className="size-4 shrink-0 text-muted-foreground-2" />
+            )}
+            <span>
+              {billingParam === "success"
+                ? "Checkout complete. Your workspace plan and credit balance have been updated."
+                : "Checkout was cancelled. No charges were made."}
+            </span>
+          </div>
+          <Pressable
+            type="button"
+            aria-label="Dismiss notice"
+            onClick={handleDismissBanner}
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </Pressable>
+        </div>
+      )}
+
+      {checkoutUnavailable && !included && <BillingUnavailableNotice className="-mt-2" />}
+
+      {showReadOnlyNotice && account && !included && (
+        <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-medium text-foreground">
+              Read-only billing view
+            </span>
+            <span className="text-micro text-muted-foreground-2">
+              You’re a workspace member. Ask a workspace owner or admin to switch plans, add credits, or set limits.
+            </span>
+          </div>
+        </div>
+      )}
+
+      <PlanAllowancesCard
+        account={account}
+        limits={limitsQuery.data}
+        loading={accountQuery.isLoading}
+        limitsLoading={limitsQuery.isLoading}
+        canManage={canManage}
+        onAddCredits={canBuy ? () => setAddCreditsOpen(true) : undefined}
+      />
 
       <PlanComparisonGrid
         plans={plansQuery.data}
@@ -77,11 +194,15 @@ function PlanBilling(): React.JSX.Element {
         canManage={canManage}
         returnUrl="/settings/billing"
       >
-        {!included && <EnterpriseCard />}
+        {account && account.billingEnforced !== false && <EnterpriseCard />}
       </PlanComparisonGrid>
 
-      <BillingHistory
-        action={canManage && <SpendingLink />}
+      <SpendingCaps />
+
+      <BillingLedgerTable
+        title="Recent ledger"
+        skeletonRows={6}
+        actions={canManage && <AppLink to="/settings/billing/spending" className={buttonVariants({ size: "sm", variant: "ghost" })}>Spending</AppLink>}
       />
 
       <AddCreditsDialog
@@ -89,77 +210,9 @@ function PlanBilling(): React.JSX.Element {
         onOpenChange={setAddCreditsOpen}
         stripeConfigured={Boolean(account?.stripeConfigured)}
         available={canBuy}
-        official={account?.officialRoutes !== false}
+        official={official}
         returnUrl="/settings/billing"
       />
-    </SettingsPage>
-  );
-}
-
-function PlanAndBalance({ account, included, canManage, onAddCredits }: {
-  account?: BillingAccount;
-  included: boolean;
-  canManage: boolean;
-  onAddCredits?: () => void;
-}): React.JSX.Element {
-  const platform = usePlatform();
-  const portal = useCreateBillingPortal();
-  const annual = account?.billingInterval === "annual";
-  // No payment provider on this server (TON-106): the row says so, and the button is off.
-  const closed = Boolean(account) && !billingCheckoutAvailable(account);
-  return (
-    <SettingsCard>
-      <SettingsRow
-        title="Plan"
-        description={account ? (account.plan.monthlyPriceMicros > 0 && !included ? `Renews ${formatDate(account.periodEnd)}` : undefined) : <Skeleton className="mt-1 h-3 w-24" />}
-        control={account ? (
-          <>
-            <span className="text-label font-medium text-foreground">{account.plan.name}</span>
-            <span className="text-label text-muted-foreground-2 tabular-nums">{included ? "Included" : formatPlanPrice(account.plan, annual ? "annual" : "monthly")}</span>
-            {canManage && account.stripeConfigured && account.hasStripeCustomer && (
-              <Button
-                size="sm" variant="outline" disabled={portal.isPending}
-                onClick={() => portal.mutate("/settings/billing", {
-                  onSuccess: ({ portalUrl }) => { if (portalUrl) openBillingExternalUrl(portalUrl, platform); },
-                  onError: (err) => toast.error(err.message),
-                })}
-              >
-                Manage
-              </Button>
-            )}
-          </>
-        ) : <Skeleton className="h-4 w-24" />}
-      />
-      {(!included || Boolean(account?.balanceMicros)) && (
-        <SettingsRow
-          title="Balance"
-          description={!account ? <Skeleton className="mt-1 h-3 w-32" /> : closed && !included ? "Payments aren’t open yet" : "Doesn’t expire"}
-          control={account ? (
-            <>
-              <span className="text-label font-medium text-foreground tabular-nums">{formatMicros(account.balanceMicros)}</span>
-              {!included && canManage && <Button size="sm" variant="outline" disabled={!onAddCredits} onClick={onAddCredits}>Add credits</Button>}
-            </>
-          ) : <Skeleton className="h-7 w-36 rounded-md" />}
-        />
-      )}
-    </SettingsCard>
-  );
-}
-
-/** After the payment page sent the person back. */
-function CheckoutResult(): React.JSX.Element | null {
-  const nav = useNavigation();
-  const result = nav.searchParams.get("billing");
-  if (result !== "success" && result !== "cancelled") return null;
-  const dismiss = () => {
-    const next = new URLSearchParams(nav.searchParams);
-    next.delete("billing");
-    const search = next.toString();
-    nav.replace(search ? `${nav.pathname}?${search}` : nav.pathname);
-  };
-  return (
-    <Notice tone="neutral" action={<NoticeAction onClick={dismiss}>OK</NoticeAction>}>
-      {result === "success" ? "Paid. Your plan and balance are up to date." : "Cancelled. Nothing was charged."}
-    </Notice>
+    </div>
   );
 }

@@ -10,7 +10,6 @@ import {
   Button,
   DotGridLoader,
   Pill as UiPill,
-  SettingsSection,
   Skeleton,
   cn,
   toast,
@@ -21,6 +20,7 @@ import {
   hasIncludedPlan,
 } from "./billing-checkout-model";
 import {
+  ANNUAL_DISCOUNT_PERCENT,
   BillingIntervalToggle,
   CORE_PLAN_IDS,
   FALLBACK_PLANS,
@@ -119,11 +119,28 @@ export function PlanComparisonGrid({
   const nextUpgradeId = orderedPlans.find((p) => p.sortOrder > currentSort)?.id;
 
   return (
-    <SettingsSection
-      title="Plans"
-      action={!loading && !included && checkoutAvailable ? <BillingIntervalToggle value={interval} onChange={setInterval} /> : undefined}
-    >
-      <div className="grid grid-cols-1 gap-3 max-md:-mx-4 sm:grid-cols-2">
+    <section className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-label font-medium text-foreground">Plans</h2>
+          <p className="text-caption text-muted-foreground-2">
+            {loading ? (
+              <Skeleton className="inline-block h-3 w-72 max-w-full align-middle" />
+            ) : account?.billingEnforced === false ? (
+              "No limits on this server."
+            ) : official ? (
+              "Included machine minutes and official model credits reset every billing cycle."
+            ) : (
+              "Included machine minutes reset every billing cycle."
+            )}
+          </p>
+        </div>
+        {!loading && !included && (
+          <BillingIntervalToggle value={interval} onChange={setInterval} />
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-4">
         {loading
           ? Array.from({ length: 4 }, (_, i) => (
               <div
@@ -167,13 +184,13 @@ export function PlanComparisonGrid({
                 <div
                   key={plan.id}
                   className={cn(
-                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 shadow-card transition-[border-color]",
+                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 shadow-card transition-[border-color,box-shadow]",
                     isCurrent ? "border-ring/45" : "border-card-hairline",
                   )}
                 >
                   <div className="flex flex-col gap-3">
                     <div className="flex h-5 items-center justify-between gap-2">
-                      <span className="text-body font-medium text-foreground">
+                      <span className="text-label font-semibold text-foreground">
                         {plan.name}
                       </span>
                       {isCurrent && (
@@ -185,7 +202,7 @@ export function PlanComparisonGrid({
                     </div>
 
                     <div className="flex items-baseline gap-1 tabular-nums">
-                      <span className="text-[22px]/7 font-medium tracking-[-0.02em] text-foreground">
+                      <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
                         {isIncludedTier
                           ? "Included"
                           : plan.monthlyPriceMicros === 0
@@ -204,11 +221,12 @@ export function PlanComparisonGrid({
                       )}
                     </div>
 
-                    <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-label">
+                    <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption">
                       {planSpecs(plan, official).map((spec) => (
                         <div
                           key={spec.label}
-                          className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5"
+                          // The longest row is 4px too wide for four cards beside each other.
+                          className={cn("flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5", spec.label === "Largest sandbox" && "tracking-[-0.02em]")}
                         >
                           <dt className="min-w-0 truncate text-muted-foreground-2">
                             {spec.label}
@@ -225,7 +243,7 @@ export function PlanComparisonGrid({
                     <Button
                       type="button"
                       size="sm"
-                      variant={isPrimary ? "primary" : "outline"}
+                      variant={isPrimary ? "default" : "outline"}
                       disabled={
                         isCurrent ||
                         !canManage ||
@@ -245,7 +263,7 @@ export function PlanComparisonGrid({
                       ) : isCurrent ? (
                         "Current plan"
                       ) : !canManage ? (
-                        "Ask an admin"
+                        "Admin required"
                       ) : !canBuy(plan) ? (
                         "Not available yet"
                       ) : isUpgrade ? (
@@ -260,6 +278,15 @@ export function PlanComparisonGrid({
             })}
       </div>
       {children}
-    </SettingsSection>
+      {!loading && account && !included && (
+        <p className="px-0.5 text-micro text-muted-foreground-2">
+          {!checkoutAvailable
+            ? "Paid plans open once payments are set up on this server."
+            : interval === "annual"
+              ? "Annual prices are shown per month and billed yearly."
+              : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
+        </p>
+      )}
+    </section>
   );
 }

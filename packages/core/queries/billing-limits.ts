@@ -21,7 +21,7 @@ function lastBillingMode(): BillingMode | undefined {
 }
 
 /** What the server says that Billing is; undefined until it has said it. */
-export function useKnownBillingMode(): BillingMode | undefined {
+function useKnownBillingMode(): BillingMode | undefined {
   const before = useBootstrap().data?.billing;
   // Where no limit holds, the first use brings the page: only there it is asked again.
   const { data } = usePlanLimits({ enabled: before === "use" || before === "none" });
