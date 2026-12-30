@@ -113,13 +113,9 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 	}
 	var retryIssue *string
 	if q.Replaces != "" {
-		// Preserve even an unknown assignment before the failed turn goes:
-		// a retry must not pick up a new job while it waits.
+		// Read before the failed turn goes: a retry must not pick up a new job while it waits.
 		if retryIssue, err = priorTurnIssue(ctx, tx, q.ThreadID, q.Replaces); err != nil {
 			return protocol.QueuedMessage{}, err
-		}
-		if retryIssue == nil {
-			retryIssue = new(string)
 		}
 		added, err := takeBackLastTurn(ctx, tx, protocol.TurnRecord{ThreadID: q.ThreadID, Replaces: q.Replaces, ReplacesWork: true})
 		if err != nil {
@@ -151,23 +147,6 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, fmt.Errorf("commit enqueue: %w: %w", ErrCommitUnknown, err)
 	}
 	return out, nil
-}
-
-// queuedRetryIssue reads the binding before the run leaves the queue. A
-// person's messages can run together: a retry with no assignment, or retries
-// that disagree, must still prevent a fresh selection at launch.
-func queuedRetryIssue(ctx context.Context, tx pgx.Tx, threadID string, ids []string) (issueID *string, retry bool, err error) {
-	var issues []string
-	if err := tx.QueryRow(ctx, `
-		SELECT ARRAY(SELECT DISTINCT retry_crew_issue_id FROM thread_queued_messages
-			WHERE thread_id = $1 AND id = ANY($2) AND retry_crew_issue_id IS NOT NULL)
-	`, threadID, ids).Scan(&issues); err != nil {
-		return nil, false, fmt.Errorf("read queued retry issues: %w", err)
-	}
-	if len(issues) == 1 {
-		return nullableString(issues[0]), true, nil
-	}
-	return nil, len(issues) > 0, nil
 }
 
 // ListThreadQueuedMessages lists a thread's queued messages, oldest first.

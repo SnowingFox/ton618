@@ -6,5 +6,6 @@
 ALTER TABLE turns ADD COLUMN IF NOT EXISTS crew_issue_id TEXT;
 
 -- A queued retry replaces its failed turn at enqueue, not at launch.
--- NULL: a new message. Empty: the old turn had no known assignment.
+-- NULL: a new message, or a turn from before this migration: it chooses as a new one.
+-- Empty: the old turn is known to have had no assignment.
 ALTER TABLE thread_queued_messages ADD COLUMN IF NOT EXISTS retry_crew_issue_id TEXT;

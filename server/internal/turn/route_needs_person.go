@@ -80,13 +80,16 @@ func (c *Coordinator) waitForPerson(ctx context.Context, threadID string, input 
 	return SendResult{Queued: &q}, nil
 }
 
-// putAsideForPerson is waitForPerson for what is in the queue.
-func (c *Coordinator) putAsideForPerson(ctx context.Context, thread protocol.Thread, run []protocol.QueuedMessage) error {
+// NotStartedNote is the last line of a job from the captain that could not start a turn.
+const NotStartedNote = "[ton618: this could not start a turn of its own, so it waited for this one.]"
+
+// putAside keeps what is in the queue as notes for a later turn. why is their last line.
+func (c *Coordinator) putAside(ctx context.Context, thread protocol.Thread, run []protocol.QueuedMessage, why string) error {
 	ns, ok := c.store.(NoteStore)
 	if !ok {
 		return ErrQueueUnavailable
 	}
-	if err := ns.PutAside(ctx, thread.ID, asWaited(run, UnconfirmedNote), firstNonEmptyString(run[0].SenderUserID, waitsFor(thread)), false); err != nil {
+	if err := ns.PutAside(ctx, thread.ID, asWaited(run, why), firstNonEmptyString(run[0].SenderUserID, waitsFor(thread)), false); err != nil {
 		return err
 	}
 	c.showWaiting(ctx, thread, run[0].SenderUserID)
@@ -123,13 +126,25 @@ func (c *Coordinator) checkTurnJoin(threadID, sender, causedBy string) error {
 }
 
 // mayPass: the running turn acts for the sender, and what waits could not join it. That needs a turn of its own anyway,
-// so the sender can go on adding to this one.
-func (c *Coordinator) mayPass(threadID, sender string, waiting []protocol.QueuedMessage) bool {
-	sender = strings.TrimSpace(sender)
+// so the sender can go on adding to this one. A person also passes a job that their captain sent, with what no person
+// wrote after it: "stop" must not wait for the end of the turn (TON-638).
+func (c *Coordinator) mayPass(threadID string, input StartTurnInput, waiting []protocol.QueuedMessage) bool {
+	sender := strings.TrimSpace(input.UserID)
+	if job := slices.IndexFunc(waiting, func(q protocol.QueuedMessage) bool { return isCaptainDispatch(q.Source) }); job >= 0 && personWrote(input) {
+		behind := slices.DeleteFunc(slices.Clone(waiting[job:]), func(q protocol.QueuedMessage) bool {
+			return !q.Source.FromPerson() && !(q.Source.Kind == protocol.MessageSourceIssueComment && strings.EqualFold(q.Source.AuthorKind, string(protocol.IssueActorUser)))
+		})
+		waiting = append(slices.Clone(waiting[:job]), behind...)
+	}
 	c.mu.RLock()
 	m := c.active[threadID]
 	c.mu.RUnlock()
 	return sender != "" && c.turnActsAs(threadID, sender) && !slices.ContainsFunc(waiting, func(q protocol.QueuedMessage) bool {
 		return (q.SenderUserID == sender || q.SenderUserID == "") && m.causeJoins(q.CausedBy)
 	})
+}
+
+// personWrote: a person wrote input, here, in a chat or on an issue.
+func personWrote(input StartTurnInput) bool {
+	return !input.AutoWake && (input.Source.FromPerson() || input.Source.Kind == protocol.MessageSourceIssueComment)
 }

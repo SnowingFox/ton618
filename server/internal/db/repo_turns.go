@@ -125,8 +125,8 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	if err := takeContinue(ctx, tx, turn); err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	if crew && turn.Replaces == "" && !queuedRetry {
-		if issueID, err = crewIssueAtStart(ctx, tx, turn); err != nil {
+	if crew && issueID == nil {
+		if issueID, err = issueForTurn(ctx, tx, turn, queuedRetry); err != nil {
 			return protocol.TurnRecord{}, fmt.Errorf("identify turn issue: %w", err)
 		}
 	}
@@ -206,65 +206,6 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	}
 
 	return hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt))), nil
-}
-
-func priorTurnIssue(ctx context.Context, tx pgx.Tx, threadID, turnID string) (*string, error) {
-	var id *string
-	err := tx.QueryRow(ctx, `SELECT (SELECT crew_issue_id FROM turns WHERE thread_id = $1 AND id = $2)`, threadID, turnID).Scan(&id)
-	return id, err
-}
-
-// Choose once in the transaction that takes the queue and creates the turn.
-// A dispatch or a single comment/answer narrows the candidates. A stale
-// reference or a batch of answers never means "pick another".
-func crewIssueAtStart(ctx context.Context, tx pgx.Tx, turn protocol.TurnRecord) (*string, error) {
-	code, captain := "", ""
-	if src := turn.Source; src != nil {
-		switch src.Kind {
-		case protocol.MessageSourceRestart:
-			return priorTurnIssue(ctx, tx, turn.ThreadID, src.CutTurnID)
-		case protocol.MessageSourceIssueComment:
-			code = strings.TrimSpace(src.IssueCode)
-			if code == "" || len(src.Items) != 0 {
-				return nil, nil
-			}
-		case protocol.MessageSourceThread:
-			if src.IssueCode != "" {
-				if src.Relation != "captain" || src.ThreadID == "" {
-					return nil, nil
-				}
-				code, captain = src.IssueCode, src.ThreadID
-			}
-		}
-	}
-	// Count assignments, not a page of issue links. Two rule out an implicit selection.
-	rows, err := tx.Query(ctx, `
-		SELECT i.id FROM issues i JOIN threads t ON t.id = i.assigned_thread_id AND t.workspace_id = i.workspace_id
-		WHERE t.id = $1 AND i.deleted_private_thread_id IS NULL AND ($2 = '' OR i.code = $2)
-		  AND ($3 = '' OR t.captain_id = $3)
-		LIMIT 2`, turn.ThreadID, code, captain)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(ids) != 1 {
-		return nil, err
-	}
-	return &ids[0], nil
-}
-
-// CrewTurnIssue reads the live state of the same assignment, including after
-// a server restart. A deleted, reassigned or inaccessible issue is missing.
-func (d *DB) CrewTurnIssue(ctx context.Context, threadID, turnID string) (protocol.Issue, error) {
-	args := []any{threadID, turnID}
-	visible := issueViewerSQL(ctx, &args)
-	issue, err := scanIssue(d.pool.QueryRow(ctx, `
-		SELECT `+issueSelectColsAliased+`
-		FROM turns u JOIN threads t ON t.id = u.thread_id
-		JOIN issues i ON i.id = u.crew_issue_id AND i.workspace_id = t.workspace_id AND i.assigned_thread_id = t.id
-		WHERE t.id = $1 AND u.id = $2 AND t.captain_id IS NOT NULL
-		  AND (i.captain_id IS NULL OR i.captain_id = t.captain_id) AND `+visible, args...))
-	return issue, mapNotFound(err)
 }
 
 func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error) {

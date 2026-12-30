@@ -21,25 +21,19 @@ import (
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	// A job, unlike a follow-up, needs a fresh brief and tool environment.
 	// Reserve the turn atomically (as for a plan), or wait behind the live one.
+	// A person's comment or answer on an issue goes into the running turn, like all that they write.
 	if isCaptainDispatch(input.Source) {
 		return c.sendInOrder(ctx, threadID, input, c.StartOrHold)
-	}
-	if input.Source != nil && input.Source.Kind == protocol.MessageSourceIssueComment {
-		thread, err := c.store.GetThread(ctx, threadID)
-		if err != nil {
-			return SendResult{}, err
-		}
-		if thread.CaptainID != "" && !thread.IsCaptain {
-			return c.sendInOrder(ctx, threadID, input, c.StartOrHold)
-		}
 	}
 	return c.sendInOrder(ctx, threadID, input, c.steerOrStart)
 }
 
+// isIssueDispatch: the turn of a crew that its message started is about the issue that this names, or about none.
 func isIssueDispatch(thread protocol.Thread, src *protocol.MessageSource) bool {
 	return isCaptainDispatch(src) || (thread.CaptainID != "" && !thread.IsCaptain && src != nil && src.Kind == protocol.MessageSourceIssueComment)
 }
 
+// isCaptainDispatch: a captain named the issue (`ton threads tell --issue`). It gets a turn of its own.
 func isCaptainDispatch(src *protocol.MessageSource) bool {
 	return src != nil && src.Kind == protocol.MessageSourceThread && src.Relation == "captain" && src.IssueCode != ""
 }
@@ -82,7 +76,7 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 		}
 	case isPlanInput(input) && c.isRetiring(thread):
 		return SendResult{}, ErrThreadRetiring // as without messages before it
-	case !isPlanInput(input) && !isIssueDispatch(thread, input.Source) && c.mayPass(threadID, input.UserID, waiting):
+	case !isPlanInput(input) && !isCaptainDispatch(input.Source) && c.mayPass(threadID, input, waiting):
 		res, err := c.steerActiveOnly(ctx, threadID, input)
 		if !threadBusy(err) && !errors.Is(err, ErrNoActiveTurn) {
 			return res, err
