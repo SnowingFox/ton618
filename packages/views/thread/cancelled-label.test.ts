@@ -9,8 +9,8 @@ describe("a stopped message says whether the agent knows of it (TON-635)", () =>
     expect(says({})).toBe("Cancelled");
   });
   test("unread, it comes with the next message", () => {
-    expect(says({ delivery: "pending" })).toContain("goes along with the next message");
-    expect(says({ delivery: "pending", source: { kind: "thread" } })).toContain("goes along");
+    expect(says({ delivery: "pending" })).toContain("goes with your next message");
+    expect(says({ delivery: "pending", source: { kind: "thread" } })).toContain("goes with");
   });
   test("a command and a schedule don't come again", () => {
     expect(says({ delivery: "pending", userMessage: "/compact" })).toBe("Cancelled");

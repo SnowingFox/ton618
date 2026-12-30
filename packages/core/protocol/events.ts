@@ -280,6 +280,8 @@ export interface TurnRetryingEvent extends TurnRetry {
 export interface TurnCompletedEvent {
   type: "turn_completed";
   turnId: string;
+  /** Earlier turns whose messages the agent has read with that of this one (TON-635). */
+  readTurnIds?: string[];
   completedAt?: string;
   durationMs?: number;
   usage?: TurnUsage;
@@ -289,6 +291,8 @@ export interface TurnCompletedEvent {
 export interface TurnFailedEvent {
   type: "turn_failed";
   turnId: string;
+  /** Earlier turns whose messages the agent has read with that of this one (TON-635). */
+  readTurnIds?: string[];
   code?: string;
   message: string;
   completedAt?: string;
@@ -297,6 +301,8 @@ export interface TurnFailedEvent {
 export interface TurnCancelledEvent {
   type: "turn_cancelled";
   turnId: string;
+  /** Earlier turns whose messages the agent has read with that of this one (TON-635). */
+  readTurnIds?: string[];
   /** "cancelled" (the user stopped it) or "server_restarted" (a server update ended it). */
   reason?: string;
   /** The turn ended before its agent had read the message (TON-635). */

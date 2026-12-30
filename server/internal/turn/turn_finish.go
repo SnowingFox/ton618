@@ -244,6 +244,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			CompletedAt: completedAt,
 			DurationMS:  &durMS,
 			Usage:       finalUsage,
@@ -268,6 +269,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			Reason:      reason,
 			Code:        code,
 			Message:     msg,
@@ -292,6 +294,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			Code:        classified.Code,
 			Message:     classified.Message,
 			CompletedAt: completedAt,
@@ -330,6 +333,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			CompletedAt: completedAt,
 			DurationMS:  &durMS,
 			Usage:       finalUsage,

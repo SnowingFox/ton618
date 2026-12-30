@@ -12,5 +12,5 @@ export function cancelledLabel(turn: Pick<TurnRecord, "delivery" | "source" | "u
   if (turn.delivery !== "pending") return "Cancelled";
   const kept = !turn.source || KEPT_SOURCES.has(turn.source.kind);
   const command = /^\s*\/[A-Za-z][\w.:-]*(?:\s|$)/.test(turn.userMessage);
-  return kept && !command ? "Cancelled · not read yet, goes along with the next message" : "Cancelled";
+  return kept && !command ? "Cancelled · not read yet, goes with your next message" : "Cancelled";
 }

@@ -53,6 +53,16 @@ func (r *reading) has() bool {
 	return r.taken
 }
 
+// earlier are the turns whose messages the agent has read with that of its own.
+func (r *reading) earlier() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.taken {
+		return nil
+	}
+	return slices.Clone(r.turns)
+}
+
 func (r *reading) inSession(id string) {
 	r.mu.Lock()
 	r.session = id

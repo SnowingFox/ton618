@@ -74,7 +74,11 @@ describe("a message that was stopped before the agent read it (TON-635)", () => 
     await settle();
     assert.deepEqual(p.asked, []);
     assert.equal(draft(), "resume");
-    assert.equal(useThreadStreamStore.getState().threads[ID]?.turnsById.t1?.delivery, "pending");
+    const delivery = () => useThreadStreamStore.getState().threads[ID]?.turnsById.t1?.delivery;
+    assert.equal(delivery(), "pending");
+    event({ type: "turn_started", turnId: "t2", userMessage: "resume" });
+    event({ type: "turn_completed", turnId: "t2", readTurnIds: ["t1"] });
+    assert.equal(delivery(), "delivered");
   });
 
   it("is not here when another page has it", async () => {
