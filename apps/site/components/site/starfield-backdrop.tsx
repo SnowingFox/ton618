@@ -11,7 +11,7 @@ export function StarfieldBackdrop() {
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute inset-x-0 top-0 h-[760px] text-foreground opacity-70 [mask-image:linear-gradient(180deg,#000_0%,#000_45%,transparent_100%)] dark:opacity-90"
+      className="pointer-events-none absolute inset-x-0 top-0 h-[760px] text-foreground opacity-45 [mask-image:linear-gradient(180deg,#000_0%,#000_45%,transparent_100%)] dark:opacity-65"
     >
       <PixelStarfield />
     </div>
