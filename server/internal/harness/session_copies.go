@@ -23,12 +23,13 @@ var ErrOtherSessionFile = errors.New("the session has another file there")
 
 const severalSessionFiles = 5
 
-// sessionFiles is the shell command that lists the files of a session below the config dir dir, a shell expression.
+// sessionFiles is the shell command that lists the files of a session below the config dir dir, a shell expression. It follows links:
+// what it doesn't list is not compared before it is written over.
 func sessionFiles(h protocol.HarnessID, sessionID, dir string) string {
 	if h == protocol.HarnessCodex {
-		return `find ` + dir + `/sessions -maxdepth 4 -type f -name ` + target.ShellQuote(`rollout-*`+sessionID+`.jsonl`) + ` 2>/dev/null`
+		return `find -L ` + dir + `/sessions -maxdepth 4 -type f -name ` + target.ShellQuote(`rollout-*`+sessionID+`.jsonl`) + ` 2>/dev/null`
 	}
-	return `find ` + dir + `/projects -maxdepth 2 -type f -name ` + target.ShellQuote(sessionID+`.jsonl`) + ` 2>/dev/null`
+	return `find -L ` + dir + `/projects -maxdepth 2 -type f -name ` + target.ShellQuote(sessionID+`.jsonl`) + ` 2>/dev/null`
 }
 
 // newestSessionFile is shell that sets f to the newest file of the session o. It exits with 3 when there is none. Files from before
@@ -44,15 +45,19 @@ func newestSessionFile(o protocol.SessionOrigin) string {
 }
 
 // onlyOlder is shell that exits when one of files is no older copy of the file $n. An agent only writes behind what is there, so an
-// older copy is the start of the newest file.
+// older copy is the start of the newest file. A link is none: the file that it names could be the newest one.
 func onlyOlder(files string) string {
-	return files + ` | while IFS= read -r o; do [ "$o" -ef "$n" ] || head -c "$(wc -c < "$o" | tr -d ' ')" "$n" | cmp -s - "$o" || exit 1; done || ` +
+	return files + ` | while IFS= read -r o; do [ ! -L "$o" ] || exit 1; [ "$o" -ef "$n" ] || ` +
+		`head -c "$(wc -c < "$o" | tr -d ' ')" "$n" | cmp -s - "$o" || exit 1; done || ` +
 		`{ rm -f "$t"; exit ` + strconv.Itoa(severalSessionFiles) + `; }`
 }
 
-// dropOlder is shell that removes all of files except $p. onlyOlder comes before it.
+// dropOlder is shell that removes all of files except $p. onlyOlder comes before it. The file $p can be listed under another path:
+// a Mac takes /w/Dev for /w/dev, and a folder can be a link to another one. So the folders are compared, not the paths, and not the
+// files either: a second name of the newest file has to go.
 func dropOlder(files string) string {
-	return files + ` | while IFS= read -r o; do [ "$o" = "$p" ] || rm -f "$o" || exit 1; done`
+	return files + ` | while IFS= read -r o; do { [ "${o##*/}" = "${p##*/}" ] && [ "$(dirname "$o")" -ef "$(dirname "$p")" ]; } || ` +
+		`rm -f "$o" || exit 1; done`
 }
 
 // takeName is shell that gives the whole new file $t of f its name, below the config dir dir. That is $p, or that of an older copy

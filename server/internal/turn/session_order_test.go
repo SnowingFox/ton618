@@ -169,6 +169,26 @@ func TestAnAgentKnowsEveryMessageWhereverTheThreadWas(t *testing.T) {
 	}
 }
 
+// A Mac takes the folder W for w, and the thread has what somebody typed. Back there, its agent goes on in its own session.
+func TestAFolderTypedInOtherLetters(t *testing.T) {
+	const claude = protocol.HarnessClaudeCode
+	for name, there := range map[string]string{"another computer in between": "B", "another folder in between": "A"} {
+		t.Run(name, func(t *testing.T) {
+			e := newTravelEnv(t)
+			on := map[string]string{"A": e.computer("A"), "B": e.computer("B")}
+			session := ""
+			for i, s := range [][2]string{{"A", "w"}, {there, "x"}, {"A", "W"}, {there, "x"}, {"A", "W"}} {
+				e.says(claude, on[s[0]], s[1])
+				th, err := e.store.GetThread(context.Background(), e.th.ID)
+				if err != nil || th.HarnessSessionID == "" || i > 0 && th.HarnessSessionID != session {
+					t.Fatalf("turn %d: session %q after %q, %v", i+1, th.HarnessSessionID, session, err)
+				}
+				session = th.HarnessSessionID
+			}
+		})
+	}
+}
+
 // Somebody has worked in the old file outside of ton618. It stays, and the agent gets the conversation from the log.
 func TestAnOwnSessionIsNotPutOverAnotherOne(t *testing.T) {
 	e := newTravelEnv(t)
