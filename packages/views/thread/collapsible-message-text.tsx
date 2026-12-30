@@ -67,7 +67,7 @@ export function CollapsibleMessageText({
         style={collapsed ? collapsedStyle(collapsedPx) : undefined}
         className={cn("relative transition-opacity duration-200", collapsed && "overflow-hidden", waiting && "opacity-60")}
       >
-        <div ref={innerRef}>{children}</div>
+        <div ref={innerRef} className="conversation-text">{children}</div>
       </div>
       {overflows && (
         <Pressable
