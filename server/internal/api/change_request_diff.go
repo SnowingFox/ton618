@@ -88,14 +88,16 @@ func diffRepository(projects []protocol.Project, agent *protocol.Thread, named, 
 		}
 		return "", notInProjects
 	}
+	for _, p := range projects { // its own first: another project of the team can have the same repository
+		if _, err := githost.ParseURL(p.RepoURL); err == nil && agent != nil && !agent.IsCaptain && p.ID == agent.ProjectID {
+			return p.RepoURL, nil
+		}
+	}
 	var addresses, names []string
 	for _, p := range oncePerRepository(projects) {
 		ref, err := githost.ParseURL(p.RepoURL)
 		if err != nil { // a folder on a computer
 			continue
-		}
-		if agent != nil && !agent.IsCaptain && p.ID == agent.ProjectID {
-			return p.RepoURL, nil
 		}
 		addresses, names = append(addresses, p.RepoURL), append(names, ref.RepoPath)
 	}

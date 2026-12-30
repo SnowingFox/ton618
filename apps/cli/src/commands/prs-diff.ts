@@ -10,10 +10,11 @@ import type { PRsCommandOptions } from './prs-scope';
 
 const USAGE = 'Usage: ton prs diff <number|url|owner/name#number> [--stat] [--file <path>] [--project <id>]';
 
-/** How much diff one answer shows, in characters. The programs that agents run cut a longer output in its middle. */
+/** How long the files, the checks and the diff may be together, in characters. The programs that agents run cut a longer output in its middle. */
 export const MAX_DIFF_CHARS = 24_000;
-/** How many files are listed above a diff. `--stat` lists all of them. */
+/** How many files are listed above a diff, and how long that list may be. `--stat` lists all of them. */
 export const MAX_LISTED_FILES = 200;
+const MAX_LIST_CHARS = 10_000;
 const MAX_NAMED_FILES = 20;
 
 /** The number, and the repository when it is named. Which forms an address has depends on the Git host. */
@@ -31,11 +32,13 @@ export const parsePullArgument = (raw: string): { number: number; repo?: string 
 };
 
 /** What a terminal would act on, or what hides text from a reader, is written out. */
+const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\u2028\u2029\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
 const visible = (text: string): string =>
-  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => {
+  text.replace(HIDDEN, (c) => {
     if (c === '\r') return '\\r';
-    const code = c.charCodeAt(0);
-    return code < 256 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16)}`;
+    const code = c.codePointAt(0)!;
+    const hex = code.toString(16);
+    return code < 256 ? `\\x${hex.padStart(2, '0')}` : code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
   });
 
 const line = (text: string): string => visible(text).replace(/[\n\t]+/g, ' ');
@@ -84,35 +87,36 @@ const headLines = ({ pullRequest: pr, repo }: ReadGitHostPullResult): string[] =
 export const formatPullDiff = (res: ReadGitHostPullResult, opts: { stat?: boolean; again: string }): string => {
   const { files } = res;
   const sum = (key: 'additions' | 'deletions') => files.reduce((n, f) => n + f[key], 0);
-  const shown: string[] = [];
-  const left: GitHostChangedFile[] = [];
-  let room = MAX_DIFF_CHARS;
-  if (!opts.stat) {
-    for (const f of files) {
-      const text = f.noPatch === 'left_out' ? undefined : patchText(f);
-      if (text === undefined || text.length > room) {
-        left.push(f);
-      } else {
-        shown.push(text);
-        room -= text.length;
-      }
-    }
-  }
-
   const out = [...headLines(res), '', `Files: ${res.fileCount} changed, +${sum('additions')} -${sum('deletions')}`];
-  const listed = opts.stat ? files : files.slice(0, MAX_LISTED_FILES);
-  out.push(...listed.map(fileLine));
+  let listed = files.map(fileLine);
+  if (!opts.stat) {
+    let chars = 0;
+    listed = listed.filter((text, i) => i < MAX_LISTED_FILES && (chars += text.length + 1) <= MAX_LIST_CHARS);
+  }
+  out.push(...listed);
   if (listed.length < files.length) out.push(`  … and ${files.length - listed.length} more: ${opts.again} --stat`);
   if (files.length < res.fileCount) out.push(`  The Git host lists only ${files.length} of ${res.fileCount} files. The totals are of those.`);
   out.push('', ...checkLines(res.checks, res.checksUnknown));
   if (opts.stat) return out.join('\n');
 
+  const shown: string[] = [];
+  const left: GitHostChangedFile[] = [];
+  let room = MAX_DIFF_CHARS - out.join('\n').length;
+  for (const f of files) {
+    const text = f.noPatch === 'left_out' ? undefined : patchText(f);
+    if (text === undefined || text.length + 2 > room) {
+      left.push(f);
+    } else {
+      shown.push(text);
+      room -= text.length + 2;
+    }
+  }
   const cut = `The diff is cut: ${plural(left.length, 'file')} of ${files.length} not shown`;
   out.push('', left.length > 0 ? `Diff (${cut.toLowerCase()}, named at the end)` : 'Diff', '', shown.join('\n\n'));
   if (left.length > 0) {
     out.push('', `${cut}. Read each one with:`);
     out.push(...left.slice(0, MAX_NAMED_FILES).map((f) => `  ${opts.again} --file ${quote(line(f.path))}`));
-    if (left.length > MAX_NAMED_FILES) out.push(`  … and ${left.length - MAX_NAMED_FILES} more: every file above without a "===" part`);
+    if (left.length > MAX_NAMED_FILES) out.push(`  … and ${left.length - MAX_NAMED_FILES} more: every file without a "===" part`);
   }
   return out.join('\n');
 };

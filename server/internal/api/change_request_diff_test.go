@@ -185,6 +185,12 @@ func TestWhoReadsAPullRequest(t *testing.T) {
 	if got, _, body := f.readPull(crew.token, named("acme/api")); got.PullRequest.Title != "Secret api" {
 		t.Errorf("crew reads the captain's repository: %s", body)
 	}
+	// The captain's project has the same repository as this crew's, and other crew works elsewhere.
+	for range 3 { // the order of the projects is by their random ids
+		if got, status, body := f.readPull(f.crewOf(cap, f.project(gitHubPrivate), f.ada).token, "7"); status != http.StatusOK || got.PullRequest.Title != "Secret api" {
+			t.Errorf("crew in a second project of one repository: %d %s", status, body)
+		}
+	}
 	refused("a thread without a captain", f.liveTurn(web, f.ada, f.ada, nil).token, named("acme/api"), http.StatusNotFound)
 
 	// A project of one person stays theirs, also for a captain that has crew in it.

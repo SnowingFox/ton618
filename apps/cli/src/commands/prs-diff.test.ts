@@ -85,7 +85,7 @@ Diff
 });
 
 test('a very large diff is cut after whole files, and says how to read the rest', async () => {
-  const big = '+'.repeat(MAX_DIFF_CHARS - 200);
+  const big = '+'.repeat(MAX_DIFF_CHARS - 1500); // one of them fits beside the list and the checks
   const files = [
     { path: 'a.ts', status: 'modified', additions: 1, deletions: 0, patch: big },
     { path: 'b c.ts', status: 'modified', additions: 1, deletions: 0, patch: big },
@@ -102,6 +102,11 @@ test('a very large diff is cut after whole files, and says how to read the rest'
   expect(out).toContain(`The diff is cut: 2 files of 5 not shown. Read each one with:
   ton prs diff 'acme/api#42' --file 'b c.ts'
   ton prs diff 'acme/api#42' --file e.ts`);
+
+  const long = Array.from({ length: 164 }, (_, i) => ({ path: `${'dir/'.repeat(20)}f${i}`, status: 'modified', additions: 9, deletions: 0, patch: `+${'x'.repeat(400)}` }));
+  const whole = (await run(['42'], answer({ files: long, fileCount: 164 }))).out;
+  expect(whole.length).toBeLessThan(MAX_DIFF_CHARS + 3000); // the list, the checks and the diff together
+  expect(whole).toContain('more: ton prs diff 42 --stat');
 
   const many = Array.from({ length: 300 }, (_, i) => ({ path: `f${i}`, status: 'added', additions: 1, deletions: 0, patch: '+x' }));
   expect((await run(['42'], answer({ files: many, fileCount: 300 }))).out).toContain('… and 100 more: ton prs diff 42 --stat');
@@ -125,6 +130,10 @@ test('what is not known is not "none", and hidden characters are written out', a
   const { out } = await run(['42'], answer({ checks: [], checksUnknown: true, files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, patch: '+\u001b[2Kok\u202e' }] }));
   expect(out).toContain('Checks: not known');
   expect(out).toContain('+\\x1b[2Kok\\u202e');
+  // Tag characters carry text that a model reads and a person doesn't see.
+  const hidden = await run(['42'], answer({ files: [{ path: 'a\u2060.ts', status: 'modified', additions: 1, deletions: 0, patch: '+\u{e0041}\u00ad\u2062\u061c\u2028\ufe0f\u3164\t中文 é 👍' }] }));
+  expect(hidden.out).toContain('=== a\\u2060.ts');
+  expect(hidden.out).toContain('+\\u{e0041}\\xad\\u2062\\u061c\\u2028\\ufe0f\\u3164\t中文 é 👍');
   expect((await run(['42', '--stat'], answer({ checks: [] }))).out).toContain('Checks: none');
 });
 
