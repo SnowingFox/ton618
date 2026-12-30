@@ -92,6 +92,7 @@ type Platform struct {
 	instTokens map[string]Token
 	lastSync   map[string]time.Time
 	users      userTokenState
+	kept       keptPulls
 }
 
 type loadedApp struct {

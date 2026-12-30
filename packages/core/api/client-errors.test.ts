@@ -77,7 +77,7 @@ describe("shouldRetryQuery (TON-38)", () => {
   });
 
   it("never retries a 4xx, including 401 and 429", () => {
-    for (const status of [400, 401, 403, 404, 409, 422, 429]) {
+    for (const status of [400, 401, 403, 404, 409, 422, 424, 429]) {
       assert.equal(shouldRetryQuery(0, apiError(status)), false, `status ${status}`);
     }
     assert.equal(shouldRetryQuery(0, { status: 401 }), false);

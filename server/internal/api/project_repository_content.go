@@ -210,6 +210,6 @@ func (s *Server) writeRepositoryProblem(w http.ResponseWriter, r *http.Request, 
 	case errors.As(err, &denied), errors.Is(err, errNoContents), errors.Is(err, githost.ErrInvalidURL), errors.Is(err, githost.ErrNotConfigured):
 		writeError(w, http.StatusConflict, firstNonEmpty(about.Codes.NoAccess, "checkout_required"), message)
 	default:
-		writeError(w, http.StatusBadGateway, about.CodeFailed(), message)
+		writeGitHostFailure(w, about.CodeFailed(), message, err)
 	}
 }

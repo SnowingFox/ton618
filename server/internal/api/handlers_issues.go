@@ -765,7 +765,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 			return issues, nil
 		}
 		if !errors.Is(err, errNoRepoAccess) {
-			return nil, errors.New(githubErrorMessage(err))
+			return nil, &turn.GitHostProblem{Message: githubErrorMessage(err), Err: err, Host: "github.com", Away: gitHostAway(err), Limited: gitHostLimits(err)}
 		}
 		noAccess = err
 		if isCloudProject(proj) {
@@ -855,7 +855,7 @@ func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Re
 
 	issues, err := s.fetchProjectGitHubIssues(r.Context(), s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
+		writeGitHostFailure(w, "github_issues_failed", s.repoAccessMessage(r, err), err)
 		return
 	}
 	if issues == nil {
@@ -905,7 +905,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 
 	ghIssues, err := s.fetchProjectGitHubIssues(ctx, s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
+		writeGitHostFailure(w, "github_issues_failed", s.repoAccessMessage(r, err), err)
 		return
 	}
 

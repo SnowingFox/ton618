@@ -63,6 +63,10 @@ ton618 is cloud-first: nobody needs the GitHub CLI.
 - **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) act on the server with your account. An agent can only open PRs for its own thread's repository.
 - **`gh`**: while you haven't connected an account, `ton prs create` and the lists use `gh` on your own computer. It never answers for anybody else, also when you share that computer.
 
+### GitHub's request limits
+
+GitHub allows an account 5,000 requests an hour. For a public repository without a connected account, ton618 asks through the GitHub App if the workspace has it installed, and otherwise as nobody: that is 60 requests an hour for everybody on the server together. When a limit is used up, the app and `ton` say until when. Connecting your account gives you a limit of your own.
+
 ### News about a pull request
 
 The server reads the open pull requests of its threads by itself, with the access of the person each thread works for. The thread hears of failed checks, conflicts, reviews and comments without a trigger. See [Pull requests](/docs/agent/pull-requests). An operator can turn this off with `TON618_PR_UPDATES=off`.

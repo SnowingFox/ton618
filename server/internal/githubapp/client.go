@@ -49,6 +49,10 @@ type APIError struct {
 	Path    string
 	// Limited: GitHub refused because of how often it was asked. That says nothing about access.
 	Limited bool
+	// Until is when such a limit ends, zero when GitHub doesn't say. Nobody: it was asked without an account, because the person
+	// has connected none that works.
+	Until  time.Time
+	Nobody bool
 }
 
 // IsLimited reports whether err is GitHub limiting requests.
@@ -135,7 +139,11 @@ func (p *Platform) call(ctx context.Context, method, url, auth string, body any,
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		return &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url), Limited: githttp.Limited(resp.StatusCode, resp.Header, e.Message)}
+		refused := &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url), Limited: githttp.Limited(resp.StatusCode, resp.Header, e.Message)}
+		if refused.Limited {
+			refused.Until = githttp.LimitedUntil(resp.Header, time.Now())
+		}
+		return refused
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil

@@ -125,10 +125,12 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	owner, cause := s.turnGitOwner(ctx, th, turnID)
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: owner, CausedBy: cause, TurnID: turnID, RepoURL: proj.RepoURL, Write: write, Shared: true})
 	if err != nil {
-		status, code := http.StatusBadGateway, "github_error"
+		status, code := http.StatusFailedDependency, "github_error"
 		switch {
-		case githubapp.IsLimited(err):
-			code = "git_host_limited"
+		case gitHostLimits(err):
+			status, code = http.StatusTooManyRequests, "git_host_limited"
+			until, _, _ := hostLimit(err)
+			setRetryAfter(w, until)
 		case errors.Is(err, errNoGitHubToken):
 			code = "git_token_refused"
 		case errors.Is(err, githubapp.ErrAccountChanged):

@@ -202,7 +202,7 @@ func TestWhyARepositoryCantBeRead(t *testing.T) {
 	}
 	h := &forgeWithContents{forge: f.onForge(silent)}
 	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Provider: "forge", Hosts: []githost.Host{h}, Policy: githost.DialPolicy{AllowAllForTests: true}}))
-	reads("silent", f.ada, "Forge didn't answer. Try again", http.StatusOK, http.StatusBadGateway)
+	reads("silent", f.ada, "Forge didn't answer. Try again", http.StatusOK, http.StatusFailedDependency)
 	f.onForge(gitLabStub)
 	reads("no contents", f.ada, "only read from a checkout", http.StatusOK, http.StatusConflict)
 	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{GitHub: f.srv.github, Policy: githost.DialPolicy{AllowAllForTests: true}}))

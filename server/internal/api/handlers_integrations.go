@@ -664,7 +664,7 @@ func (s *Server) handleListGitHubIntegrationRepos(w http.ResponseWriter, r *http
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+		writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, filterIntegrationRepos(repos, r.URL.Query().Get("q"), limit))
@@ -711,10 +711,20 @@ func githubErrorMessage(err error) string {
 		return "The connected GitHub account can't use this repository any more: Settings → Integrations → GitHub shows why"
 	case errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(ae.Message, "not accessible by integration"):
 		return "GitHub refused this. The ton618 GitHub App has to be installed for this repository, with the permission for it: Settings → Integrations → GitHub"
+	case gitHostAway(err):
+		return gitHostProblem("GitHub", err)
 	case errors.As(err, &ae):
 		return ae.Error()
 	}
 	return "GitHub request failed"
+}
+
+// gitHubSetupMessage is for whoever sets the GitHub App up: GitHub's own words, but a limit or a missing answer in plain ones.
+func gitHubSetupMessage(err error) string {
+	if gitHostAway(err) {
+		return gitHostProblem("GitHub", err)
+	}
+	return err.Error()
 }
 
 // POST /api/integrations/github/sync: the caller's installations, read again from GitHub.
@@ -731,7 +741,7 @@ func (s *Server) handleSyncGitHubIntegration(w http.ResponseWriter, r *http.Requ
 	rows, err := s.github.PersonalInstallations(ctx, ws, uid)
 	needsUserAuth := errors.Is(err, githubapp.ErrNoUserToken) || errors.Is(err, githubapp.ErrReauthorize)
 	if err != nil && !needsUserAuth {
-		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+		writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 		return
 	}
 	list := make([]GitHubIntegrationInstallation, 0, len(rows))
@@ -794,7 +804,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	event := r.Header.Get("X-GitHub-Event")
 	if event == "github_app_authorization" && ev.Action == "revoked" { // about a person, not an installation
 		if err := s.github.EndRevokedConnections(ctx, ev.Sender.ID); err != nil {
-			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"received": true})
@@ -817,7 +827,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		err = s.github.RefreshInstallationEverywhere(ctx, id)
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+		writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"received": true})

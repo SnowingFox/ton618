@@ -449,8 +449,8 @@ func TestProjectOnTeammatePersonalDevice(t *testing.T) {
 		t.Fatalf("device owner reading her own project's file = %d, want past the device check: %s", rec.Code, rec.Body)
 	}
 	// The gh fallbacks never run on Ada's device for someone else either.
-	f.expect(http.StatusBadGateway, f.memberSess, http.MethodGet, path+"/github-issues", nil)
-	f.expect(http.StatusBadGateway, f.memberSess, http.MethodPost, "/api/issues/import-github", map[string]any{"projectId": proj.ID})
+	f.expect(http.StatusFailedDependency, f.memberSess, http.MethodGet, path+"/github-issues", nil)
+	f.expect(http.StatusFailedDependency, f.memberSess, http.MethodPost, "/api/issues/import-github", map[string]any{"projectId": proj.ID})
 	// Nor re-aim it at another folder on Ada's device ("~" = her home) without moving it.
 	f.expect(http.StatusNotFound, f.memberSess, http.MethodPatch, path, map[string]any{"cwd": "~"})
 	f.expect(http.StatusNotFound, f.ownerSess, http.MethodPatch, path, map[string]any{"cwd": "~"})

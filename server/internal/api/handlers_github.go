@@ -99,7 +99,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !errors.Is(err, githubapp.ErrNoUserToken) && !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrNotConfigured) {
-			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 			return
 		}
 	}
@@ -125,7 +125,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", err.Error(), err)
 		return
 	}
 	if res == nil || res.ExitCode != 0 {
@@ -133,7 +133,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 		if res != nil && strings.TrimSpace(res.Stderr) != "" {
 			msg = firstLine(res.Stderr)
 		}
-		writeError(w, http.StatusBadGateway, "github_error", msg)
+		writeGitHostFailure(w, "github_error", msg, nil)
 		return
 	}
 
@@ -153,7 +153,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt string `json:"updatedAt"`
 	}
 	if err := json.Unmarshal([]byte(res.Stdout), &rawRepos); err != nil {
-		writeError(w, http.StatusBadGateway, "github_parse_error", err.Error())
+		writeGitHostFailure(w, "github_parse_error", err.Error(), err)
 		return
 	}
 
@@ -214,13 +214,13 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 	if who, err := s.repoReader(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r), owner+"/"+repo); err == nil {
 		def, branches, err := who.RepoBranches(r.Context())
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 			return
 		}
 		writeJSON(w, http.StatusOK, protocol.BranchList{Current: def, DefaultBranch: def, Branches: branches})
 		return
 	} else if !errors.Is(err, errNoRepoAccess) {
-		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+		writeGitHostFailure(w, "github_error", githubErrorMessage(err), err)
 		return
 	} else if err != errNoRepoAccess {
 		why = s.repoAccessMessage(r, err)
@@ -249,7 +249,7 @@ gh api %s --jq '.[].name'`,
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_error", err.Error())
+		writeGitHostFailure(w, "github_error", err.Error(), err)
 		return
 	}
 	if res == nil || res.ExitCode != 0 {
@@ -257,7 +257,7 @@ gh api %s --jq '.[].name'`,
 		if res != nil && strings.TrimSpace(res.Stderr) != "" {
 			msg = firstLine(res.Stderr)
 		}
-		writeError(w, http.StatusBadGateway, "github_error", msg)
+		writeGitHostFailure(w, "github_error", msg, nil)
 		return
 	}
 
