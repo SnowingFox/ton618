@@ -39,7 +39,7 @@ const UNLIMITED = (billing, used = {}) => ({
   "/api/billing/caps": { ...BILLING["/api/billing/caps"], enforced: false, canEdit: false },
 });
 
-async function open(path, { workspaces = [ACME, SIDE], more = {}, slow, ...options } = {}) {
+async function open(path, { workspaces = [ACME, SIDE], more = {}, slow, fails, ...options } = {}) {
   const data = {
     ...answers({ role: "owner" }),
     ...BILLING,
@@ -52,6 +52,7 @@ async function open(path, { workspaces = [ACME, SIDE], more = {}, slow, ...optio
     script, css, path, data, ...options,
     onRequest: async ({ path: to, method, body }) => {
       if (to === slow) await new Promise((done) => setTimeout(done, 700));
+      if (to === fails) return { status: 500, json: { code: "internal_error", error: "Down" } };
       if (method === "GET") return undefined;
       saved.push({ to, method, body });
       if (to === "/api/workspaces/ws/logo") return { json: { ...ACME, logoUrl: "" } };
@@ -156,6 +157,21 @@ describe.skipIf(!hasChromium())("a server without limits", () => {
     const t = await open("/settings/billing", { more });
     await t.page.getByRole("heading", { name: "Plans" }).waitFor();
     await t.page.waitForTimeout(400);
+    expect(await t.page.getByRole("heading", { name: "Plans" }).count()).toBe(1);
+    // Also when the browser remembers another server.
+    for (const other of ["use", "none"]) {
+      await t.page.evaluate((mode) => localStorage.setItem("ton618.billingMode", mode), other);
+      await t.page.reload();
+      await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+      await list(t).locator('a[href="/settings/billing"][aria-current=page]').waitFor();
+    }
+    await t.close();
+  }, 30_000);
+
+  test("Billing comes also while the start answer keeps failing", async () => {
+    const t = await open("/settings/billing", { fails: "/api/bootstrap" });
+    await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+    await t.page.waitForTimeout(1500);
     expect(await t.page.getByRole("heading", { name: "Plans" }).count()).toBe(1);
     await t.close();
   }, 30_000);

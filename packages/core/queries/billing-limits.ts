@@ -37,7 +37,9 @@ export function useKnownBillingMode(): BillingMode | undefined {
 export function useBillingMode(): BillingMode | undefined {
   const known = useKnownBillingMode();
   const [last] = React.useState(lastBillingMode);
-  return known ?? last;
+  // An older server that has answered without the field is not the one that the browser remembers.
+  const answered = Boolean(useBootstrap().data);
+  return known ?? (answered ? undefined : last);
 }
 
 /** False on a server where no plan or credit limits anything: nothing can run out there. */
@@ -49,7 +51,9 @@ export function useLimitsHold(): boolean {
 /** True while it isn't known yet whether limits hold: the first visit in this browser, until the server has answered. */
 export function useLimitsUnknown(): boolean {
   const mode = useBillingMode();
-  return useBootstrap().isLoading && !mode;
+  const start = useBootstrap();
+  // Once it has failed the page comes: each new reader asks again, and would bring the placeholder back.
+  return !mode && start.isLoading && start.errorUpdateCount === 0;
 }
 
 export function useBillingCaps(options?: { enabled?: boolean }) {
