@@ -122,20 +122,22 @@ describe.skipIf(!hasChromium())("text in a thread", () => {
   const thinking = (seq, more) => ({ id: `th-${seq}`, turnId: "t1", seq, kind: "thinking", content: "The retry makes a new key.", createdAt: iso(5000), updatedAt: iso(4000), ...more });
   const work = [thinking(1, { durationMs: 4000 }), shell("t1", 2, "ls"), shell("t1", 3, "rg key"), text("t1", 4, "先查一下。The retry path."), shell("t1", 5, "cat a"), shell("t1", 6, "cat b")];
   const answer = text("t1", 9, "已经查清了。The fix keeps one key.\n\n```ts\nconst a = 1\n```");
+  const plan = { id: "pl-8", turnId: "t1", seq: 7, kind: "plan", planId: "p1", title: "Retry key", markdown: "先写测试。Then keep one key.", status: "approved", createdAt: iso(1500), updatedAt: iso(1500) };
   const row = (page, find) => page.locator('[data-slot="collapsible-step-trigger"]', { hasText: find }).first();
   const label = (at) => at.locator('[data-slot="collapsible-step-action"], [data-slot="text-shimmer"]').first();
 
   const look = async (options) => {
-    const [live, done] = await Promise.all([open(running, [...work, thinking(7, { streaming: true })], options), open({}, [...work, answer], options)]);
+    const [live, done] = await Promise.all([open(running, [...work, thinking(7, { streaming: true })], options), open({}, [...work, plan, answer], options)]);
     if (options.thread) {
       const verb = '[data-slot="work-group-trigger"]';
       await Promise.all([live.locator(verb).click(), done.locator(verb).click()]);
       await row(done, /^Ran\s*2/).click();
-      await row(done, "Thought").waitFor();
+      await row(done, "Plan approved").click();
+      await Promise.all([row(done, "Thought").waitFor(), done.getByText("先写测试").waitFor()]);
     }
     const at = {
       ...(options.thread && {
-        message: done.locator('[data-slot="user-message"] p'), between: done.locator('[data-slot="step-text"] p'),
+        message: done.locator('[data-slot="user-message"] p'), between: done.locator('[data-slot="step-text"] p'), plan: done.locator(".markdown-content p", { hasText: "先写测试" }), approved: label(row(done, "Plan approved")),
         working: live.locator('[data-slot="work-group-verb"]'), tokens: live.locator('[data-slot="work-group-tokens"]'), thinking: label(row(live, "Thinking")),
         worked: done.locator('[data-slot="work-group-header"]').getByText("Worked"), duration: done.locator('[data-slot="work-group-duration"]'),
         ran: label(row(done, /^Ran\s*2/)), command: label(row(done, /^Ran\s*ls/)), thought: label(row(done, "Thought")),
@@ -150,9 +152,9 @@ describe.skipIf(!hasChromium())("text in a thread", () => {
 
   test("messages and the agent's text keep the system's smoothing; the lines about its work stay light", async () => {
     const [light, dark, chat] = await Promise.all([look({ thread: true }), look({ thread: true, dark: true }), look({})]);
-    const { message, between, answer: said, ...around } = smoothing(light);
-    expect({ message, between, said }).toEqual({ message: "auto", between: "auto", said: "auto" });
-    expect(around).toEqual(Object.fromEntries(["working", "tokens", "thinking", "worked", "duration", "ran", "command", "thought", "code"].map((name) => [name, "antialiased"])));
+    const { message, between, plan: planned, answer: said, ...around } = smoothing(light);
+    expect({ message, between, planned, said }).toEqual({ message: "auto", between: "auto", planned: "auto", said: "auto" });
+    expect(around).toEqual(Object.fromEntries(["working", "tokens", "thinking", "worked", "duration", "ran", "command", "thought", "approved", "code"].map((name) => [name, "antialiased"])));
     for (const styles of [dark, chat]) expect(new Set(Object.values(smoothing(styles)))).toEqual(new Set(["antialiased"]));
     for (const { answer: a } of [light, dark, chat]) expect(a.weight).toBe("400"); // above that, Chinese jumps to Medium
   }, 30_000);
