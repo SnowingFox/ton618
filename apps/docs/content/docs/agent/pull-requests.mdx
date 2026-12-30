@@ -27,7 +27,7 @@ ton prs diff acme/api#42 --stat        # files and checks only, of a repository 
 ton prs diff 42 --file src/server.ts   # one file in full
 ```
 
-`ton prs diff` needs no checkout and no `gh`: the server reads the pull request with the access of the person the thread works for. It works for open, closed and merged ones. A captain uses it to review what its crew made before it reports it. A captain and its crew can read the repositories of their own projects, no others. When the captain's crew works on several repositories, it has to name one.
+`ton prs diff` needs no checkout and no `gh`: the server reads the pull request with the access of the person the thread works for. It works for open, closed and merged ones. A captain uses it to review what its crew made before it reports it. A captain and its crew can read the repositories of their own projects, no others. An [API key](/docs/account/api-keys) can't read a diff, just as it can't read a project's files. When the captain's crew works on several repositories, it has to name one.
 
 A long diff is cut after whole files, and the output names every file that is missing. Each check has its name, its result and a link. One that still runs says `running`, never a result.
 

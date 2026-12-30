@@ -66,7 +66,7 @@ func (x *Person) PullFiles(ctx context.Context, number, count int) ([]PullFile, 
 		places <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-places }()
-			errs[i] = x.send(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d/files?per_page=%d&page=%d", base, number, pullFilePage, i+1), nil, &pages[i])
+			pages[i], errs[i] = x.pullFilePage(ctx, fmt.Sprintf("%s/pulls/%d/files", base, number), i+1, pullFilePage)
 		})
 	}
 	wg.Wait()
@@ -75,6 +75,23 @@ func (x *Person) PullFiles(ctx context.Context, number, count int) ([]PullFile, 
 		out = append(out, p...)
 	}
 	return out, errors.Join(errs...)
+}
+
+// pullFilePage is one page of size files. When their patches are too large for one answer it asks again for a tenth at a time.
+func (x *Person) pullFilePage(ctx context.Context, path string, page, size int) (out []PullFile, err error) {
+	err = x.send(ctx, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", path, size, page), nil, &out)
+	if size < 10 || !errors.Is(err, ErrAnswerTooLarge) {
+		return out, err
+	}
+	out = nil
+	for i := range 10 {
+		part, err := x.pullFilePage(ctx, path, (page-1)*10+i+1, size/10)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
 }
 
 // errMoreChecks: the commit has more checks than were read.

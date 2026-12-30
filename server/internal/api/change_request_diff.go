@@ -187,8 +187,13 @@ func limitPatches(files []githost.ChangedFile, statOnly bool, file string) {
 }
 
 // GET /api/git-hosts/pulls/{number}?repo=&projectId=&stat=1&file=: a pull request with the files it changes, their diffs and its
-// checks. It writes nothing, and works for closed and merged ones too.
+// checks. It writes nothing, and works for closed and merged ones too. A diff is code, so an API key gets the answer that it gets
+// for the files of a project. Agents ask with the token of their turn, people with their sign-in.
 func (s *Server) handleReadChangeRequest(w http.ResponseWriter, r *http.Request) {
+	if auth.FromContext(r.Context()).APIKeyID != "" {
+		writeError(w, http.StatusForbidden, "forbidden", appOnlyMessage)
+		return
+	}
 	number, ok := changeRequestNumber(w, r)
 	if !ok {
 		return

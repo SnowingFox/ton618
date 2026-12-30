@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/grants"
@@ -139,6 +140,36 @@ func TestAVeryLargePullRequest(t *testing.T) {
 	}
 }
 
+// GitHub sends the patches of 100 files at once. When that is too much for one answer, they are read in smaller parts.
+func TestAPageOfFilesThatIsTooLarge(t *testing.T) {
+	f := newGitPeople(t)
+	cap := f.captain(f.project(gitHubPrivate), f.ada)
+	patch := "+" + strings.Repeat("x", 100_000)
+	d := githubstub.PullDiff{State: "open", HeadSHA: "abc"}
+	for i := range 120 {
+		d.Files = append(d.Files, changed(fmt.Sprintf("f%03d.txt", i), "added", patch, 1, 0))
+	}
+	f.gh.SetPullDiff("acme/api", 7, d)
+	for query, want := range map[string]int{"7": maxDiffBytes / len(patch), "7?stat=1": 0, "7?file=f099.txt": 1} {
+		got, status, body := f.readPull(cap.token, query)
+		if status != http.StatusOK || len(got.Files) != 120 {
+			t.Fatalf("%s: %d, %d files, %.200s", query, status, len(got.Files), body)
+		}
+		whole := 0
+		for i, file := range got.Files {
+			if file.Path != fmt.Sprintf("f%03d.txt", i) {
+				t.Fatalf("%s: file %d is %s", query, i, file.Path)
+			}
+			if file.Patch == patch {
+				whole++
+			}
+		}
+		if whole != want {
+			t.Errorf("%s: %d files with their diff, want %d", query, whole, want)
+		}
+	}
+}
+
 // Nobody without access gets a line, and an agent only gets the repositories of its team, whoever it works for.
 func TestWhoReadsAPullRequest(t *testing.T) {
 	f := newGitPeople(t)
@@ -159,6 +190,24 @@ func TestWhoReadsAPullRequest(t *testing.T) {
 	refused("eve's captain", f.captain(api, f.eve).token, "7", http.StatusConflict)
 	if got, status, body := f.readPull(f.session(f.bob), named(gitHubPrivate)); status != http.StatusOK || got.PullRequest.Title != "Secret api" {
 		t.Errorf("bob can read it: %d %s", status, body)
+	}
+
+	// A diff is code: an API key gets the same answer as for the files of a project, also when it names a thread.
+	for _, scopes := range [][]auth.Scope{{auth.ScopeRead}, {auth.ScopeAll}} {
+		key, err := f.authSvc.CreateAPIKey(f.ctx, auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.ws, UserID: f.ada, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}, auth.CreateAPIKeyInput{Name: "k", Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, calls := f.call("GET", "/api/projects/"+api+"/file?path=secret.txt", key.Secret, ""), len(f.gh.Calls())
+		for _, thread := range []string{"", f.captain(api, f.ada).thread} {
+			rec := f.callWith("GET", "/api/git-hosts/pulls/"+named("acme/api"), map[string]string{"Authorization": "Bearer " + key.Secret, ActingThreadHeader: thread}, "")
+			if rec.Code != http.StatusForbidden || rec.Code != files.Code || rec.Body.String() != files.Body.String() || len(f.gh.Calls()) != calls {
+				t.Errorf("an API key with %v: %d %s, for a file %d %s", scopes, rec.Code, rec.Body, files.Code, files.Body)
+			}
+		}
+	}
+	if _, status, body := f.readPull(f.session(f.ada), named("acme/api")); status != http.StatusOK {
+		t.Errorf("ada, signed in on the command line: %d %s", status, body)
 	}
 
 	// A captain with one repository. ada can read the other one, her captain has nothing to do with it.
