@@ -445,6 +445,7 @@ type FlowStepRef struct {
 	FlowID    string
 	FlowCode  string
 	FlowTitle string
+	IssueID   string
 	StepKey   string
 	StepTitle string
 	After     []string
@@ -459,11 +460,13 @@ func (d *DB) ListFlowStepsForThread(ctx context.Context, threadID string) ([]Flo
 		return nil, nil
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT f.id, f.code, f.title, s.key, s.title,
+		SELECT f.id, f.code, f.title, COALESCE(s.issue_id, ''), s.key, s.title,
 			COALESCE((SELECT array_agg(p.key ORDER BY p.key) FROM flow_edges e JOIN flow_steps p ON p.id = e.from_step_id WHERE e.to_step_id = s.id), '{}'),
 			COALESCE((SELECT array_agg(n.key ORDER BY n.key) FROM flow_edges e JOIN flow_steps n ON n.id = e.to_step_id WHERE e.from_step_id = s.id), '{}')
 		FROM flow_steps s JOIN flows f ON f.id = s.flow_id
+		JOIN threads t ON t.id = s.thread_id AND t.workspace_id = f.workspace_id
 		WHERE s.thread_id = $1 AND f.state = 'active'
+		  AND (t.captain_id IS NULL OR f.captain_id = t.captain_id)
 		ORDER BY f.number ASC, s.position ASC`, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("flow steps for thread: %w", err)
@@ -472,7 +475,7 @@ func (d *DB) ListFlowStepsForThread(ctx context.Context, threadID string) ([]Flo
 	var out []FlowStepRef
 	for rows.Next() {
 		var r FlowStepRef
-		if err := rows.Scan(&r.FlowID, &r.FlowCode, &r.FlowTitle, &r.StepKey, &r.StepTitle, &r.After, &r.Next); err != nil {
+		if err := rows.Scan(&r.FlowID, &r.FlowCode, &r.FlowTitle, &r.IssueID, &r.StepKey, &r.StepTitle, &r.After, &r.Next); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -3,11 +3,13 @@ package turn
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -270,35 +272,27 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		extraEnv["TON618_PROJECT_DIR"] = p
 	}
 	if !thread.IsCaptain {
-		if is, ok := c.store.(IssueStore); ok {
-			issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
-			issues, iErr := is.ListIssuesForThread(issCtx, thread.WorkspaceID, thread.ID)
-			cancelIss()
-			if iErr == nil && len(issues) > 0 {
-				primaryCode := ""
-				for _, iss := range issues {
-					if iss.AssignedThreadID == thread.ID && strings.TrimSpace(iss.Code) != "" {
-						primaryCode = strings.TrimSpace(iss.Code)
-						break
-					}
-				}
-				if primaryCode == "" {
-					primaryCode = strings.TrimSpace(issues[0].Code)
-				}
-				if primaryCode != "" {
-					extraEnv["TON618_ISSUE_CODE"] = primaryCode
-				}
-				if section := AssignedIssuesSection(issues, primaryCode); section != "" {
-					crewExtras = append(crewExtras, section)
-				}
-			}
+		crew := thread.CaptainID != "" || isCaptainDispatch(l.turnRecord.Source)
+		if crew {
+			delete(extraEnv, "TON618_ISSUE_CODE")
+			delete(extraEnv, "TON618_FLOW_CODE")
+			delete(extraEnv, "TON618_FLOW_STEP")
 		}
-	}
-	if !thread.IsCaptain {
+		issues, primary := c.launchIssues(ctx, thread, l.turnRecord)
+		if primary.Code != "" {
+			extraEnv["TON618_ISSUE_CODE"] = primary.Code
+		}
+		if section := AssignedIssuesSection(issues, primary.Code); section != "" {
+			crewExtras = append(crewExtras, section)
+		}
 		if fs, ok := c.store.(FlowStepStore); ok {
 			fctx, cancelFlows := context.WithTimeout(ctx, 3*time.Second)
 			refs, fErr := fs.ListFlowStepsForThread(fctx, thread.ID)
 			cancelFlows()
+			if crew {
+				threadOnly := (len(issues) == 0 || primary.ID != "") && !isIssueDispatch(thread, l.turnRecord.Source)
+				refs = crewLaunchSteps(refs, primary.ID, threadOnly)
+			}
 			if fErr == nil && len(refs) > 0 {
 				extraEnv["TON618_FLOW_CODE"] = refs[0].FlowCode
 				extraEnv["TON618_FLOW_STEP"] = refs[0].StepKey
@@ -457,6 +451,67 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		mode:               mode,
 		readOnly:           readOnly,
 	}, true
+}
+
+// launchIssues uses the assignment stored with this crew turn, not the thread's
+// current first issue. A link alone is not an assignment for a crew update.
+func (c *Coordinator) launchIssues(ctx context.Context, thread protocol.Thread, tr protocol.TurnRecord) ([]protocol.Issue, protocol.Issue) {
+	user := TurnActingUser(thread, tr.UserID)
+	ctx = db.WithIssueViewer(ctx, user, thread.ID)
+	if thread.CaptainID != "" {
+		if iss, ok := c.crewTurnIssue(ctx, thread.ID, tr.ID); ok {
+			return []protocol.Issue{iss}, iss
+		}
+	}
+	if isIssueDispatch(thread, tr.Source) {
+		return nil, protocol.Issue{}
+	}
+	store, ok := c.store.(IssueStore)
+	if !ok {
+		return nil, protocol.Issue{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	issues, err := store.ListIssuesForThread(ctx, thread.WorkspaceID, thread.ID)
+	if err != nil {
+		return nil, protocol.Issue{}
+	}
+	issues = slices.DeleteFunc(issues, func(iss protocol.Issue) bool {
+		return (iss.ProjectOnlyUserID != "" && iss.ProjectOnlyUserID != user) ||
+			(thread.CaptainID != "" && iss.CaptainID != "" && iss.CaptainID != thread.CaptainID)
+	})
+	// Only standalone threads use the old primary issue rule. For crew these
+	// links are context, even if only one remains by the time the runner starts.
+	if thread.CaptainID == "" && len(issues) > 0 {
+		for _, iss := range issues {
+			if iss.AssignedThreadID == thread.ID {
+				return issues, iss
+			}
+		}
+		return issues, issues[0]
+	}
+	return issues, protocol.Issue{}
+}
+
+// A lone thread-only step still works without an explicit assignment. Two
+// matches do not establish which step to report on, even for the same issue.
+func crewLaunchSteps(refs []db.FlowStepRef, issueID string, threadOnly bool) []db.FlowStepRef {
+	if threadOnly && len(refs) == 1 && refs[0].IssueID == "" {
+		return refs
+	}
+	if issueID == "" {
+		return nil
+	}
+	var match []db.FlowStepRef
+	for _, ref := range refs {
+		if ref.IssueID == issueID {
+			if len(match) != 0 {
+				return nil
+			}
+			match = append(match, ref)
+		}
+	}
+	return match
 }
 
 func (c *Coordinator) loadCrewRulesFromBot(

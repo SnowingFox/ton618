@@ -19,7 +19,29 @@ import (
 // (harness.ErrInputUnknown). A plan is always a turn of its own: it never goes into the running one, it waits
 // behind it and stays a plan (TON-535).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	// A job, unlike a follow-up, needs a fresh brief and tool environment.
+	// Reserve the turn atomically (as for a plan), or wait behind the live one.
+	if isCaptainDispatch(input.Source) {
+		return c.sendInOrder(ctx, threadID, input, c.StartOrHold)
+	}
+	if input.Source != nil && input.Source.Kind == protocol.MessageSourceIssueComment {
+		thread, err := c.store.GetThread(ctx, threadID)
+		if err != nil {
+			return SendResult{}, err
+		}
+		if thread.CaptainID != "" && !thread.IsCaptain {
+			return c.sendInOrder(ctx, threadID, input, c.StartOrHold)
+		}
+	}
 	return c.sendInOrder(ctx, threadID, input, c.steerOrStart)
+}
+
+func isIssueDispatch(thread protocol.Thread, src *protocol.MessageSource) bool {
+	return isCaptainDispatch(src) || (thread.CaptainID != "" && !thread.IsCaptain && src != nil && src.Kind == protocol.MessageSourceIssueComment)
+}
+
+func isCaptainDispatch(src *protocol.MessageSource) bool {
+	return src != nil && src.Kind == protocol.MessageSourceThread && src.Relation == "captain" && src.IssueCode != ""
 }
 
 // SteerOrQueue is SendOrSteer that never starts a turn: ErrNoActiveTurn when none runs and nothing waits.
@@ -60,7 +82,7 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 		}
 	case isPlanInput(input) && c.isRetiring(thread):
 		return SendResult{}, ErrThreadRetiring // as without messages before it
-	case !isPlanInput(input) && c.mayPass(threadID, input.UserID, waiting):
+	case !isPlanInput(input) && !isIssueDispatch(thread, input.Source) && c.mayPass(threadID, input.UserID, waiting):
 		res, err := c.steerActiveOnly(ctx, threadID, input)
 		if !threadBusy(err) && !errors.Is(err, ErrNoActiveTurn) {
 			return res, err
