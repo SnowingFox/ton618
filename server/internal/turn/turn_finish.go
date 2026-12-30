@@ -106,6 +106,7 @@ func (c *Coordinator) finishTurn(
 			retryReq.ResumeSessionAt = ""
 			retryReq.ForkSession, retryReq.ForkInto = false, ""
 			retryReq.ResumeFallback = nil
+			retryReq.Prompt, retryReq.Missed = strings.TrimPrefix(retryReq.Prompt, retryReq.Missed), ""
 			// The session file is gone: carry the conversation into the fresh session
 			// (unless this turn already carried it over) (TON-141).
 			if !m.carried.Load() {
@@ -140,8 +141,11 @@ func (c *Coordinator) finishTurn(
 	} else if persona, ok := c.integrationPersona(ctx, thread); ok {
 		c.absorbIntegrationFiles(thread, persona, execTarget)
 	}
-	if outcome.SessionID != "" && (turnReq.ForkInto == "" || m.reading.has()) {
+	read := m.reading.has() || !outcome.Cancelled && outcome.ErrorMessage == ""
+	if outcome.SessionID != "" && (read || turnReq.ForkInto == "" && turnReq.Missed == "") {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
+	}
+	if outcome.SessionID != "" && read { // else the session doesn't hold this turn
 		c.recordSessionOrigin(ctx, thread, turnReq, outcome.SessionID, turnRecord.ID)
 	}
 	if outcome.UserMessageID != "" || outcome.AssistantMessageID != "" {

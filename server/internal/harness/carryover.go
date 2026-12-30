@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,6 +196,11 @@ func configDirExpr(h protocol.HarnessID, configDir string) string {
 // ReadSessionFile reads the native session file of sessionID from execTarget. configDir is the
 // CLAUDE_CONFIG_DIR / CODEX_HOME the session ran with ("" = the harness default).
 func ReadSessionFile(ctx context.Context, execTarget target.ExecutionTarget, h protocol.HarnessID, sessionID, configDir string) (*SessionFile, error) {
+	return ReadSessionFileUpTo(ctx, execTarget, h, sessionID, configDir, MaxSessionFileBytes)
+}
+
+// ReadSessionFileUpTo is ReadSessionFile for a file of at most limit bytes.
+func ReadSessionFileUpTo(ctx context.Context, execTarget target.ExecutionTarget, h protocol.HarnessID, sessionID, configDir string, limit int) (*SessionFile, error) {
 	if execTarget == nil {
 		return nil, errors.New("execution target is required")
 	}
@@ -212,9 +218,10 @@ func ReadSessionFile(ctx context.Context, execTarget target.ExecutionTarget, h p
 		findDir, name = dir+`/projects`, sessionID+`.jsonl`
 	}
 	// Print "<path relative to the config dir>\n<base64 of the file>" for the newest match.
+	piece := strconv.Itoa(sessionPieceBytes)
 	script := `d=` + dir + `; f=$(find ` + findDir + ` -maxdepth 4 -type f -name ` + target.ShellQuote(name) + ` 2>/dev/null | head -n 1); ` +
-		`[ -n "$f" ] || exit 3; s=$(wc -c < "$f"); [ "$s" -le ` + fmt.Sprint(MaxSessionFileBytes) + ` ] || exit 4; ` +
-		`printf '%s\n' "${f#"$d"/}"; base64 < "$f" | tr -d '\n'`
+		`[ -n "$f" ] || exit 3; s=$(wc -c < "$f"); [ "$s" -le ` + strconv.Itoa(limit) + ` ] || exit 4; ` +
+		`printf '%s\n' "${f#"$d"/}"; if [ "$s" -le ` + piece + ` ]; then base64 < "$f" | tr -d '\n'; else printf 'size:%s' "$s"; fi`
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: 60 * time.Second})
 	if err != nil {
 		return nil, err
@@ -235,7 +242,12 @@ func ReadSessionFile(ctx context.Context, execTarget target.ExecutionTarget, h p
 	if !ok {
 		return nil, errors.New("read session file: unexpected output")
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	var data []byte
+	if size, long := strings.CutPrefix(strings.TrimSpace(b64), "size:"); long {
+		data, err = readSessionPieces(ctx, execTarget, dir+`/`+target.ShellQuote(strings.TrimSpace(rel)), size)
+	} else {
+		data, err = base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("decode session file: %w", err)
 	}
@@ -274,6 +286,9 @@ func WriteSessionFile(ctx context.Context, execTarget target.ExecutionTarget, f 
 		dest = dir + `/projects/` + target.ShellQuote(claudeProjectDirName(cwd)) + `/` + target.ShellQuote(f.ID+".jsonl")
 	default:
 		return fmt.Errorf("moving %s sessions is not supported", f.Harness)
+	}
+	if len(f.Data) > sessionPieceBytes {
+		return writeSessionPieces(ctx, execTarget, dest, f.Data)
 	}
 	// base64 -d decodes on GNU coreutils, busybox and macOS alike.
 	script := `p=` + dest + `; [ -e "$p" ] && exit 0; mkdir -p "$(dirname "$p")" && base64 -d > "$p.ton618-tmp" && ` +

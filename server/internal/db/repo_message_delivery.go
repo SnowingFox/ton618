@@ -50,9 +50,21 @@ func (d *DB) WithdrawTurn(ctx context.Context, threadID, turnID, userID string) 
 	return tag.RowsAffected() > 0, nil
 }
 
-// LastTurnBefore is the thread's newest turn other than turnID, or nil.
+// TurnsBetween lists the thread's turns after one index and before another, oldest first, at most limit.
+func (d *DB) TurnsBetween(ctx context.Context, threadID string, after, before, limit int) ([]protocol.TurnRecord, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+turnListCols+` FROM turns WHERE thread_id = $1 AND turn_index > $2 AND turn_index < $3
+		ORDER BY turn_index, created_at LIMIT $4`, threadID, after, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list turns between two: %w", err)
+	}
+	defer rows.Close()
+	return scanTurnRows(rows)
+}
+
+// LastTurnBefore is the thread's newest turn other than turnID whose message an agent has read, or nil.
 func (d *DB) LastTurnBefore(ctx context.Context, threadID, turnID string) (*protocol.TurnRecord, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+turnListCols+` FROM turns WHERE thread_id = $1 AND id <> $2 ORDER BY turn_index DESC, created_at DESC LIMIT 1`, threadID, turnID)
+	rows, err := d.pool.Query(ctx, `SELECT `+turnListCols+` FROM turns WHERE thread_id = $1 AND id <> $2
+		AND NOT (delivery IN ('pending', 'withdrawn') AND status IN ('failed', 'cancelled')) ORDER BY turn_index DESC, created_at DESC LIMIT 1`, threadID, turnID)
 	if err != nil {
 		return nil, fmt.Errorf("read the last turn: %w", err)
 	}

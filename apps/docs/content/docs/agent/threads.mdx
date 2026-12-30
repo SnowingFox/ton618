@@ -49,6 +49,8 @@ When a turn failed, the thread says why in one line. **Retry** runs it again in 
 
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
 
+A message counts as read once the agent has it. When you stop a turn before that, your message goes back into the composer with its files, so you can change it, send it or drop it. If something is written there already, the message stays in the thread and goes to the agent together with your next one. The same happens to what another agent or a chat sent, and the line under a stopped message says so.
+
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
 A paste goes into the input as text. Only a very long one (40 lines or more, or 4,000 characters or more) becomes a small **Clipboard** mark in your text, at the place where you pasted it. Click it to read the paste, and choose **Expand into text** or **Remove** there. The agent always gets the whole text. When a paste is too large to be kept over a reload, the mark says **Lost on reload**. To paste a long text without the mark, press **Cmd/Ctrl+Shift+V** (**Cmd+Option+Shift+V** in the Mac app).
@@ -130,7 +132,9 @@ The panel on the right has **Overview**, with the thread's captain and issue, it
 
 The ring next to the model in the composer shows how full the context window is. Open it for a breakdown by category. On Claude Code the numbers come from the harness itself; on Codex and OpenCode they are an estimate from the last turn's usage, marked *Estimated*.
 
-**Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle.
+**Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle. Compacting changes only what the agent has in mind: the thread keeps every message, and the agent can read the originals with `ton threads chat me`.
+
+When you change the agent of a thread and later change back, the first agent goes on in its own session and is told what happened in between. On a cloud sandbox ton618 keeps an encrypted copy of the agent's session after each turn, so the conversation goes on in the next sandbox too.
 
 ```bash
 ton threads compact abe88bb5

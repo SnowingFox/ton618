@@ -106,6 +106,9 @@ type TurnRequest struct {
 	// OpenCode session/load) calls it once and puts the result before the prompt of that fresh
 	// session, so the conversation is never lost unnoticed. It may record a status line.
 	ResumeFallback func() string
+	// Missed is the start of Prompt that tells the agent what happened since its session's last turn. When the session can't be
+	// resumed the whole conversation comes instead, and has that too.
+	Missed string
 	// Agents notes the processes of this turn's agent (nil: nobody asks).
 	Agents *AgentProcesses
 }
@@ -349,7 +352,7 @@ func resumeFallbackPrompt(req TurnRequest) (string, bool) {
 	if fb == "" {
 		return req.Prompt, false
 	}
-	return fb + "\n\n" + req.Prompt, true
+	return fb + "\n\n" + strings.TrimPrefix(req.Prompt, req.Missed), true
 }
 
 // EffectiveModelID returns the provider-specific model ID when present, falling back to req.Model.

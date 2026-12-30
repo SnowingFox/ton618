@@ -178,6 +178,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// resume (another agent or model, a lost file), carry the transcript into the new session.
 	// Keep pending queueing open while carry-over runs (summarization / session move can take
 	// 90-150s) so follow-up steers queue immediately instead of hitting liveTurn's 30s launchWait.
+	l.m.newDisk = cloud != nil && !cloud.started.Reused && !cloud.started.Resumed
 	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, l.m, norm)
 	// A side thread's first turn starts with its parent's conversation (TON-163).
 	if assembled.readOnly && carry.prefix == "" && strings.TrimSpace(thread.HarnessSessionID) == "" {
@@ -237,7 +238,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	cutNote := c.noteAfterCut(ctx, thread.ID, input.Message)
 	prompt = assembled.botPromptPrefix + cutNote + earlier + prompt + assembled.briefNote
 
-	turnReq.Prompt = carry.prefix + prompt
+	turnReq.Missed = carry.missed
+	turnReq.Prompt = carry.missed + carry.prefix + prompt
 	turnReq.Attachments = harnessAttachments
 	turnReq.ResumeFallback = carry.fallback
 	turnReq.Agents = &l.m.agents // from here on: what prepared the session was not the agent
@@ -281,6 +283,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		l.m.beforeRelease = func() {
 			c.syncCloudDriveTurnEnd(cloud, pushThread)
 			c.pushCloudBranch(cloud, pushThread, pushCwd, turnRecord, assembled.git)
+			c.copySession(cloud, pushThread, turnRecord.ID)
 		}
 	}
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, ws.effectiveCwd, turnReq)
@@ -347,9 +350,11 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 			},
 			OnSessionID: func(sessionID string) {
 				m.reading.inSession(sessionID)
-				if turnReq.ForkInto != "" { // its file is there once the prompt is in it; stopped before that, the old one goes on
+				if turnReq.ForkInto != "" || turnReq.Missed != "" { // stopped before the prompt is in it, the thread goes on as before
 					m.reading.then(func() {
-						c.nameOldSession(m, thread.Harness, turnReq.ProviderSessionID)
+						if turnReq.ForkInto != "" {
+							c.nameOldSession(m, thread.Harness, turnReq.ProviderSessionID)
+						}
 						c.persistSessionID(context.Background(), thread.ID, sessionID)
 					})
 					return

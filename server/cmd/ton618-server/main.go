@@ -308,6 +308,9 @@ func main() {
 	coordinator.SetMergeWindow(turn.MergeWindow(os.Getenv))
 	coordinatorRef.Store(coordinator)
 	coordinator.SetBlobStore(blobStore)
+	if secretBox != nil {
+		coordinator.SetSessionSealer(secretBox)
+	}
 	// TON-114: a thread only ever runs on a node of its own workspace (and a personal device
 	// only for its owner's threads), whatever target row it points at.
 	coordinator.SetStrictNodeTenancy(cfg.AuthMode == "jwt")

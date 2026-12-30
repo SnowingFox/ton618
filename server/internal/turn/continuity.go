@@ -1022,14 +1022,16 @@ type carryState struct {
 	fallback func() string
 	// carried: the prompt already holds the prior conversation (prefix non-empty).
 	carried bool
+	// missed is what happened since the agent's own session, for the start of the prompt (own_session.go).
+	missed string
 }
 
 // prepareCarryover decides how the conversation continues for a turn about to start:
 //
 //  1. the thread has a native session: resume it (fallback renders the transcript only if the
 //     harness finds the session gone);
-//  2. it has none, but its last session ran on another machine with the same harness, and no
-//     turn ran since: move that session file here and resume it natively;
+//  2. it has none, but this agent has worked here before: resume that session, moved here if need
+//     be, and tell it what happened since;
 //  3. otherwise carry the transcript into the new session.
 //
 // It may set thread.HarnessSessionID / req.ProviderSessionID (case 2).
@@ -1038,14 +1040,21 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 		return carryState{}
 	}
 	window := req.RouteMeta.ContextWindow
+	missed := ""
+	if strings.TrimSpace(thread.HarnessSessionID) != "" {
+		c.restoreOnNewDisk(ctx, *thread, execTarget, *req, m)
+	} else {
+		missed = c.goOnInOwnSession(ctx, thread, execTarget, req, turnRecord, m, norm)
+	}
 	if strings.TrimSpace(thread.HarnessSessionID) != "" {
 		th := *thread
 		turnID := turnRecord.ID
-		return carryState{fallback: func() string {
+		return carryState{missed: missed, fallback: func() string {
 			return c.carryoverPrefix(m.onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
 		}}
 	}
-	if sid := c.moveSessionHere(ctx, *thread, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm); sid != "" {
+	if m.noSession { // it was looked for
+	} else if sid := c.moveSessionHere(ctx, *thread, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm); sid != "" {
 		thread.HarnessSessionID = sid
 		req.ProviderSessionID = sid
 		th := *thread
@@ -1107,68 +1116,4 @@ func (c *Coordinator) summarizerFor(thread protocol.Thread) ContextSummarizer {
 		return fn
 	}
 	return c.completeOutOfTurn
-}
-
-// moveSessionHere moves the thread's last native session file from the machine it ran on to
-// execTarget, when that is safe: same harness, a harness that keeps one file per session, the
-// session holds the thread's newest turn, and both machines are reachable. It returns the
-// session id to resume, or "" (the caller carries the transcript instead).
-func (c *Coordinator) moveSessionHere(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, turnID, sender string, norm *Normalizer) string {
-	st, ok := c.store.(SessionOriginStore)
-	if !ok || execTarget == nil || !harness.SessionMoveSupported(thread.Harness) {
-		return ""
-	}
-	origin, err := st.GetThreadSessionOrigin(ctx, thread.ID)
-	if err != nil || origin == nil || origin.Harness != thread.Harness || strings.TrimSpace(origin.SessionID) == "" {
-		return ""
-	}
-	if origin.TargetID == thread.TargetID {
-		// Same machine: the session id was cleared on purpose (edit of the first turn,
-		// harness switch back and forth). Nothing to move.
-		return ""
-	}
-	if last := c.lastFinishedTurn(ctx, thread.ID, turnID); last == nil || last.ID != origin.LastTurnID {
-		// Turns ran elsewhere since (another harness, a carried-over session): the file is
-		// behind the thread. The transcript is the faithful record.
-		return ""
-	}
-	srcCfg, err := c.store.GetTarget(ctx, origin.TargetID)
-	if err != nil || (srcCfg.WorkspaceID != "" && thread.WorkspaceID != "" && srcCfg.WorkspaceID != thread.WorkspaceID) {
-		return ""
-	}
-	// The old machine must be one the turn's sender may use (someone else's personal device
-	// is never read, TON-120); the node check below enforces workspace tenancy.
-	if check := c.senderDeviceCheckFn(); check != nil {
-		onOld := thread
-		onOld.TargetID = origin.TargetID
-		if !check(ctx, onOld, sender) {
-			return ""
-		}
-	}
-	rt, err := c.resolveThreadNode(ctx, thread, srcCfg.NodeID)
-	if err != nil {
-		return ""
-	}
-	src, err := rt.Target(srcCfg)
-	if err != nil || src == nil {
-		return ""
-	}
-	mctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	file, err := harness.ReadSessionFile(mctx, src, thread.Harness, origin.SessionID, origin.ConfigDir)
-	if err != nil {
-		log.Printf("carryover: thread %s: read session %s on %s: %s", thread.ID, origin.SessionID, origin.TargetID, errkind.Of(err))
-		return ""
-	}
-	if err := harness.WriteSessionFile(mctx, execTarget, file, req.Cwd, harnessConfigDir(thread.Harness, req.ExtraEnv)); err != nil {
-		log.Printf("carryover: thread %s: write session %s on %s: %s", thread.ID, origin.SessionID, thread.TargetID, errkind.Of(err))
-		return ""
-	}
-	_ = c.store.UpdateThreadSessionID(ctx, thread.ID, origin.SessionID, true)
-	in := map[string]any{"mode": protocol.CarryoverModeSessionMoved, "reason": carryoverReasonRuntime}
-	if name := strings.TrimSpace(srcCfg.Name); name != "" {
-		in["from"] = name
-	}
-	emitCarryoverStatus(ctx, norm, turnID, in)
-	return origin.SessionID
 }

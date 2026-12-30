@@ -18,6 +18,8 @@ const (
 	// CarryoverModeSessionMoved: the native session file moved to the new machine; the
 	// harness resumed it as if nothing happened.
 	CarryoverModeSessionMoved = "session_moved"
+	// CarryoverModeCaughtUp: the agent goes on in its own session from before, and is told the turns since (TON-635).
+	CarryoverModeCaughtUp = "caught_up"
 )
 
 // ThreadContextSummary is a stored compaction of a thread's earliest turns, reused by later

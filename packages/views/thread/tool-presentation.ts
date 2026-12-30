@@ -132,6 +132,9 @@ function carryoverLine(input: Record<string, unknown>, running: boolean): ToolPr
     return { kind: "quiet", action: running ? "Moving session" : "Moved session", detail: from ? `from ${from}` : undefined };
   }
   const turns = count(input.turns);
+  if (mode === "caught_up") {
+    return { kind: "quiet", action: running ? "Catching up" : turns ? `Caught up on ${turnsLabel(turns)}` : "Caught up" };
+  }
   const action = running ? "Carrying over conversation" : turns ? `Carried over ${turnsLabel(turns)}` : "Carried over conversation";
   const summarized = count(input.summarized);
   const omitted = count(input.omitted);

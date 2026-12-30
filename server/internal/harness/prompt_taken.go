@@ -1,11 +1,19 @@
 package harness
 
-import "strings"
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 // An agent has taken the turn's prompt once its own session holds it. Until then a Stop loses the message, so whoever sent
-// it has to get it back (TON-635). Measured with Claude Code 2.1.355, stopped at each step: "queued" and "started" of
-// command_lifecycle come before the message is in the session file, "requesting" comes after. Codex 0.175 has it once it starts
-// the item of the message, OpenCode 2.5 as soon as it has read the request, also when the stop follows at once.
+// it has to get it back (TON-635). Measured by stopping the real programs at each step:
+//   - Claude Code 2.1.355: "queued" and "started" of command_lifecycle come before the message is in the session file,
+//     "requesting" comes after.
+//   - Codex 0.175 has it once it starts the item of the message.
+//   - OpenCode 2.5 never says so. What it writes is a sign, and so is its answer to the prompt, also to one that was stopped. A
+//     process that is ended right after the Stop has kept nothing.
 
 // promptTaken tells the coordinator, which counts only the first call.
 func (c Callbacks) promptTaken() {
@@ -25,4 +33,22 @@ func (t *claudeActiveTurn) notePromptRequested(status string, userMsgUUIDs []str
 			return
 		}
 	}
+}
+
+// stopAnswerWait is how long a stopped OpenCode has to answer its prompt. It takes a few hundredths of a second.
+const stopAnswerWait = 2 * time.Second
+
+// askFirst sends the turn's prompt. After a Stop it still waits for the answer, which says that the session holds the prompt.
+func (t *openCodeACPTurn) askFirst(prompt any) (json.RawMessage, error) {
+	if err := t.turnCtx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.turnCtx))
+	defer cancel()
+	defer context.AfterFunc(t.turnCtx, func() { time.AfterFunc(stopAnswerWait, cancel) })()
+	answer, err := t.conn.Call(ctx, "session/prompt", map[string]any{"sessionId": t.sessionID, "prompt": prompt})
+	if err == nil {
+		t.cb.promptTaken()
+	}
+	return answer, err
 }

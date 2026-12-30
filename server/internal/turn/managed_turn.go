@@ -39,6 +39,10 @@ type managedTurn struct {
 	agents harness.AgentProcesses
 	// reading: how far the agent has read, and what is in its prompt besides the turn's message (message_delivery.go).
 	reading reading
+	// newDisk: its sandbox started with an empty disk, so no agent's session is there.
+	newDisk bool
+	// noSession: the agent's session from before can't be reached.
+	noSession bool
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
 	// storesMessages: what is sent to the turn is stored and becomes the next turn. A Cloud turn does that until it
