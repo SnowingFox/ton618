@@ -21,6 +21,13 @@ describe("work that is only in a sandbox (TON-639)", () => {
     expect([text, action]).toEqual(["Couldn't push the work in this sandbox.", "Try again"]);
     expect(hint).toMatch(/^Commits on this branch contain \.env\. The sandbox is kept at least until \w{3} \d+, \d\d:\d\d\. A message in this thread keeps it longer\.$/);
   });
+  test("a push that failed before the update has its reason in the error", () => {
+    expect(line({ saveReason: undefined, error: "Not pushed: the network is away" })!.hint).toStartWith("Not pushed: the network is away. ");
+    expect(line({ saveReason: undefined, error: undefined })!.hint).toStartWith("The sandbox is kept "); // other readers don't get it
+  });
+  test("the name ton618 stays small", () => {
+    expect(line({ stateReason: "left_out", files: [".env"], keepUntil: inDays(2) })!.hint).toStartWith("ton618 never pushes files like these.");
+  });
   test("work that waits for its person", () => {
     expect([waits()!.text, waits()!.action]).toEqual(["Work in this sandbox isn't pushed.", "Save"]);
     for (const pushed of ["unknown", undefined] as const) expect(waits({ pushed })!.text).toBe("Can't tell if everything is pushed."); // an older server says nothing

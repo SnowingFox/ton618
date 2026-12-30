@@ -22,7 +22,7 @@ const REMOVED = ["project_device_only", "Notes has no folder on a computer any m
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
@@ -37,6 +37,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     if (request.method() !== "GET") {
       if (!p.endsWith("/sandbox/wake")) sent.push([p.replace("/api/", ""), request.postDataJSON()]); // opening the thread does that
       if (p.endsWith("/warned")) return route.fulfill({ status: 204 });
+      if (p.endsWith("/save") && save) return json(...(await save()));
       if (p.endsWith("/enable-bypass-permissions")) return json(await enable());
       if (request.method() === "PATCH") return json(Object.assign(thread, request.postDataJSON()));
       if (p.endsWith("/sandbox/wake")) return json((sandbox = { ...(sandbox ?? DISK), state: "running", display: "running" }));
@@ -59,6 +60,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       ...(added && turn.id === "turn-1" ? [{ id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at }] : []),
     ], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
     if (p === "/api/threads/th-a/sandbox") return json(sandbox);
+    if (p === "/api/threads/th-a/cloud-changes" && changes) return json(await changes());
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
     if (p === "/api/fleet/summary") return json({ threads: [], captains: [], totalThreads: 0, workingCount: 0 });
@@ -286,4 +288,42 @@ describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a
       }
     }, 60_000);
   }
+
+  const COPY = { threadId: "th-a", mode: "folder", hasChanges: false, notSaved: "the sandbox couldn't be reached" };
+  test("a line that comes while the popover is open waits for the next time, so nothing in it moves", async () => {
+    let answer;
+    const t = await open([], { cloud: true, sandbox: CASES.saved.sandbox, changes: () => new Promise((resolve) => (answer = () => resolve(COPY))) });
+    const chip = t.page.locator('[data-slot="composer-target-footer"]'), popover = t.page.locator('[data-slot="footer-cloud-summary"]');
+    const line = popover.locator('[data-slot="footer-sandbox-warning"]');
+    await chip.click();
+    await popover.waitFor();
+    await t.page.waitForTimeout(300);
+    const before = await popover.boundingBox();
+    answer();
+    await t.page.waitForTimeout(400);
+    expect([await line.count(), await popover.boundingBox()]).toEqual([0, before]);
+    await t.page.keyboard.press("Escape");
+    await popover.waitFor({ state: "detached" });
+    await chip.click();
+    await line.waitFor();
+    expect((await line.innerText()).trim()).toBe("The newest work isn't saved.");
+    await t.shot("copy-not-saved");
+    await t.close();
+  }, 30_000);
+
+  test("a save that fails: the button stays pressed until the answer, and then says why", async () => {
+    let answer;
+    const t = await open([], { cloud: true, sandbox: CASES.failed.sandbox, save: () => new Promise((resolve) => (answer = () => resolve([{ code: "not_saved", error: "The network is away", message: "The network is away" }, 409]))) });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Try again" }).click();
+    const pushing = line.getByRole("button", { name: "Pushing" });
+    await pushing.waitFor();
+    expect(await pushing.isDisabled()).toBe(true);
+    answer();
+    await t.page.getByText("The network is away").waitFor();
+    await line.getByRole("button", { name: "Try again" }).waitFor();
+    expect(t.sent.filter(([p]) => p.includes("/save")).length).toBe(1);
+    await t.close();
+  }, 30_000);
 });

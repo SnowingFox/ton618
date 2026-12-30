@@ -92,6 +92,7 @@ export function CloudTargetFooter({
   const state = isStreaming && waitsForPlace(thread.checkoutStatus) ? CLOUD_STATES.waiting : cloudStateMeta(sandbox, sandboxStatus?.stage);
   // Only need the last record for the history link after the live sandbox has gone away.
   const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open && !sandbox });
+  useThreadCloudChanges(thread.id); // read before the popover opens, so that nothing it says comes later
   const { refetch: refetchSandbox } = sandboxQuery;
   // A sandbox that started or ended while the popover was closed: refresh on open.
   React.useEffect(() => {
@@ -194,6 +195,8 @@ export function CloudFooterSummary({
   const showMenu = Boolean((live && !readOnly) || canDownload);
   const work = open && sandbox && workLine(sandbox) ? sandbox : null;
   const notCopied = open && !work ? changesQuery.data?.notSaved : undefined; // the copy that goes back to a device
+  // A line that comes while the popover is open would move everything below it. It waits for the next time.
+  const [saysSomething] = React.useState(Boolean(work || notCopied));
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -237,9 +240,9 @@ export function CloudFooterSummary({
           </span>
         )}
       </div>
-      {(work || notCopied) && (
+      {saysSomething && (work || notCopied) && (
         <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-3.5 py-2.5">
-          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={notCopied}>The newest work isn't saved.</Notice>}
+          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={`${notCopied} A message in this thread saves it again.`}>The newest work isn't saved.</Notice>}
         </div>
       )}
       {showMetrics && live && (

@@ -90,6 +90,37 @@ describe("the warning that work is not saved", () => {
     await settle();
     expect(reports[1]).toStartWith("POST /api/cloud/sandboxes/sbx_1/save");
   });
+  test("Save stays pressed while the server counts it as a use, and the new use is reported too", async () => {
+    const waits = { ...KEPT, stateReason: "waits_for_person", pushed: "not" } as CloudSandbox;
+    let answer: (r: Response) => void = () => undefined;
+    const queryClient = createDefaultQueryClient();
+    queryClient.setQueryData(queryKeys.auth.whoami(), { userId: "ada" });
+    const sent = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input)).pathname.includes("/save") ? new Promise<Response>((resolve) => (answer = resolve)) : sent(input, init)) as typeof fetch;
+    let set: (sandbox: CloudSandbox) => void = () => undefined;
+    const Changing = () => {
+      const [sandbox, change] = React.useState(waits);
+      set = change;
+      return <SandboxWorkLine sandbox={sandbox} />;
+    };
+    mount(<CoreProvider platform={PLATFORM} queryClient={queryClient} autoConnectWorkspaceEvents={false}><Changing /></CoreProvider>);
+    await settle();
+    const button = () => document.querySelector('[data-slot="notice-action"]') as unknown as Record<string, { onClick(e: object): void; disabled?: boolean; children?: unknown }> & { textContent: string };
+    const props = () => button()[Object.keys(button()).find((k) => k.startsWith("__reactProps"))!]!;
+    expect(button().textContent).toBe("Save");
+    props().onClick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    set({ ...waits, useCount: 5 }); // the server's event at the begin of the save
+    await settle();
+    expect([button().textContent, props().disabled]).toEqual(["Pushing", true]);
+    look!(1);
+    await settle();
+    expect(reports.at(-1)).toContain('"use":5');
+    answer(new Response(JSON.stringify({ error: "no", message: "no" }), { status: 409 }));
+    await settle();
+    expect([button().textContent, Boolean(props().disabled)]).toEqual(["Save", false]);
+  });
   test("a hidden tab has shown nothing", async () => {
     await show(KEPT);
     (document as unknown as { visibilityState: string }).visibilityState = "hidden";

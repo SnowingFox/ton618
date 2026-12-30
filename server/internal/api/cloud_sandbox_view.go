@@ -182,6 +182,9 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 	switch v.StateReason {
 	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateWaits, protocol.CloudStateUnproven:
 		out.StateReason, out.Pushed = v.StateReason, v.Pushed // the files and the reason can name what is in the work
+		if len(v.Files) > 0 && v.Pushed == db.CloudPushedAll {
+			out.StateReason = protocol.CloudStateLeftOut // that some are only there, without their names
+		}
 	}
 	return out
 }

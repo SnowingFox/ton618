@@ -3,7 +3,7 @@ import type { CloudSandbox } from "@ton618/core";
 /** How long before its date a sandbox says what is only in it. The server only counts a look at files that are never saved from then on. */
 const WARN_BEFORE_MS = 72 * 3_600_000;
 
-type Saved = Pick<CloudSandbox, "state" | "stateReason" | "keepUntil" | "pushed" | "files" | "saveReason">;
+type Saved = Pick<CloudSandbox, "state" | "stateReason" | "keepUntil" | "pushed" | "files" | "saveReason" | "error">;
 
 /** Work that is only in a sandbox, as the one line about it says it (TON-639). */
 export interface WorkLine {
@@ -37,7 +37,7 @@ export function workLine(sandbox: Saved | null | undefined, now = Date.now()): W
     if (!near) return null;
     return line(files.length > 0 ? `Only here: ${fileNames(files)}.` : "Some files are only here.", "ton618 never pushes files like these.");
   }
-  if (!waits) return line("Couldn't push the work in this sandbox.", sandbox.saveReason ?? "", "Try again");
+  if (!waits) return line("Couldn't push the work in this sandbox.", sandbox.saveReason || sandbox.error || "", "Try again"); // a push from before the update has only the error
   return line(pushed === "not" ? "Work in this sandbox isn't pushed." : "Can't tell if everything is pushed.", sandbox.saveReason ?? "", "Save");
 }
 
@@ -48,7 +48,8 @@ function fileNames(files: readonly string[]): string {
 
 function sentence(line: string): string {
   const text = line.trim();
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
+  const first = text.startsWith("ton618") ? "t" : text.charAt(0).toUpperCase();
+  return `${first}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
 }
 
 /** "Dec 29, 14:02" in the reader's time zone. */

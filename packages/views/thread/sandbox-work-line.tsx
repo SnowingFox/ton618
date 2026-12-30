@@ -43,7 +43,8 @@ function useReportSeen(
 /** Work that is only in this sandbox: one short line and one button, nothing when there is none (TON-639). */
 export function SandboxWorkLine({ sandbox, className }: { sandbox: CloudSandbox; className?: string }): React.JSX.Element | null {
   const line = workLine(sandbox);
-  return line ? <DrawnLine key={`${sandbox.id}:${sandbox.useCount}:${sandbox.failure}:${line.text}`} sandbox={sandbox} line={line} className={className} /> : null;
+  // One line for the whole sandbox: a save counts as a use when it begins, and the button has to stay pressed and show its error.
+  return line ? <DrawnLine key={sandbox.id} sandbox={sandbox} line={line} className={className} /> : null;
 }
 
 function DrawnLine({ sandbox, line, className }: { sandbox: CloudSandbox; line: NonNullable<ReturnType<typeof workLine>>; className?: string }): React.JSX.Element {
