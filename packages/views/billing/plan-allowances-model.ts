@@ -1,6 +1,6 @@
 import type { BillingAccount, PlanLimits } from "@ton618/core";
 import { creditSources, formatBytes, formatCount, formatDate, formatMachineMinutes, formatMicros } from "../admin/admin-format";
-import { hasIncludedPlan } from "./billing-checkout-model";
+import { everythingIncluded } from "./billing-checkout-model";
 import { formatMemoryGb } from "./billing-plans-model";
 
 export interface AllowanceRow {
@@ -38,7 +38,7 @@ export function allowanceRows(account: BillingAccount, limits: PlanLimits | unde
     rows.push({ key: "machine_minutes", label: "Machine minutes", aside, value: formatMachineMinutes(account.machineMinutesUsed), note: "Used" });
     if (official) rows.push({ key: "model_credits", label: "Official models", aside, value: formatMicros(account.modelMicrosUsed), note: "Used" });
   }
-  if (account.balanceMicros || (limited && !hasIncludedPlan(account))) {
+  if (account.balanceMicros || !everythingIncluded(account)) {
     rows.push({
       key: "balance", label: "Purchased balance", aside: "Doesn't expire", value: formatMicros(account.balanceMicros),
       hint: official
@@ -58,15 +58,16 @@ export function allowanceRows(account: BillingAccount, limits: PlanLimits | unde
   if (capGb > 0) {
     const size = plan.maxVcpu > 0 ? `Up to ${plan.maxVcpu} vCPU, ${formatMemoryGb(plan.maxMemoryGb)}` : "Any size";
     rows.push({
-      key: "memory", label: "Memory at once", aside: `Plan cap ${formatMemoryGb(capGb)}`, share: usedGb / capGb, value: `${gb(usedGb)} / ${formatCount(capGb)} GB`,
-      note: limits?.waiting ? `${formatCount(limits.waiting)} waiting` : `${size} · ${formatCount(plan.apiRpm)} rpm`,
+      key: "memory", label: "Memory at once", aside: `${limits?.waiting ? `${formatCount(limits.waiting)} waiting · ` : ""}Plan cap ${formatMemoryGb(capGb)}`, share: usedGb / capGb, value: `${gb(usedGb)} / ${formatCount(capGb)} GB`,
+      note: `${size} · ${formatCount(plan.apiRpm)} rpm`,
     });
   }
   for (const [key, label, use] of [["drive", "Drive", limits?.driveBytes], ["snapshots", "Snapshots", limits?.snapshotBytes]] as const) {
     // A size that a provider doesn't say would make the sum too low.
     if (!use?.limit || (key === "snapshots" && limits?.snapshotSizeUnknown)) continue;
     const cap = use.limit / GIB;
-    rows.push({ key, label, aside: `Plan cap ${formatMemoryGb(cap)}`, share: use.used / use.limit, value: `${gb(use.used / GIB)} / ${formatCount(cap)} GB`, note: "Used" });
+    const used = gb(use.used / GIB);
+    rows.push({ key, label, aside: `Plan cap ${formatMemoryGb(cap)}`, share: use.used / use.limit, value: `${used === "0" && use.used ? formatBytes(use.used) : used} / ${formatCount(cap)} GB`, note: "Used" });
   }
   return rows;
 }

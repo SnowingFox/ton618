@@ -20,7 +20,7 @@ import {
   canManageBilling,
   openBillingExternalUrl,
 } from "../billing/billing-shared";
-import { hasIncludedPlan } from "../billing/billing-checkout-model";
+import { everythingIncluded } from "../billing/billing-checkout-model";
 import { EnterpriseCard } from "../billing/enterprise-card";
 import { SpendingCaps } from "../billing/spending-caps";
 import { pauseHint, pauseText } from "../billing/work-pause-model";
@@ -47,7 +47,7 @@ export function BillingSettings(): React.JSX.Element {
     (billingParam === "success" || billingParam === "cancelled");
 
   const account = accountQuery.data;
-  const included = hasIncludedPlan(account);
+  const included = everythingIncluded(account);
   const official = account?.officialRoutes !== false;
   const workspace = bootstrapQuery.data?.workspace;
   const canManage = canManageBilling(meQuery.data, workspace);
@@ -172,20 +172,20 @@ export function BillingSettings(): React.JSX.Element {
               Read-only billing view
             </span>
             <span className="text-micro text-muted-foreground-2">
-              You’re a workspace member. Ask a workspace owner or admin to switch plans, add credits, or set limits.
+              You’re a workspace member. Ask a workspace owner or admin to switch plans{account.billingEnforced === false ? " or add credits." : ", add credits, or set limits."}
             </span>
           </div>
         </div>
       )}
 
-      <PlanAllowancesCard
+      {(account || !accountQuery.isError) && <PlanAllowancesCard
         account={account}
         limits={limitsQuery.data}
         loading={accountQuery.isLoading}
         limitsLoading={limitsQuery.isLoading}
         canManage={canManage}
         onAddCredits={canBuy ? () => setAddCreditsOpen(true) : undefined}
-      />
+      />}
 
       <PlanComparisonGrid
         plans={plansQuery.data}

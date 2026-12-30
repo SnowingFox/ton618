@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
 import type { BillingAccount, BillingPlan } from "@ton618/core";
 import {
   countAwake,
@@ -14,6 +15,7 @@ import {
   formatSignedMicros,
   granularityForRange,
   ledgerAmount,
+  LEDGER_SOURCE_LABEL,
   ledgerTypeLabel,
   meterTone,
   parseUsdToMicros,
@@ -70,6 +72,18 @@ describe("ledger sign rendering", () => {
     expect(ledgerTypeLabel("machine_time")).toBe("Machine time");
     expect(ledgerTypeLabel("topup")).toBe("Top-up");
     expect(ledgerTypeLabel("refund")).toBe("refund");
+  });
+
+  test("every type and source that the server writes into the ledger has a name", () => {
+    const dir = new URL("../../../server/internal/billing/", import.meta.url);
+    const code = readdirSync(dir).filter((f) => f.endsWith(".go") && !f.endsWith("_test.go")).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
+    const written = (kind: string) => [...code.matchAll(new RegExp(`^\\s*(?:const )?${kind}[A-Z]\\w*\\s*=\\s*"(\\w+)"`, "gm"))].map((m) => m[1]!);
+    const types = written("Entry");
+    const sources = written("Source");
+    expect(types).toContain("sandbox_time");
+    expect(sources).toContain("unbilled");
+    expect(types.filter((type) => ledgerTypeLabel(type) === type)).toEqual([]);
+    expect(sources.filter((source) => !LEDGER_SOURCE_LABEL[source])).toEqual([]);
   });
 });
 

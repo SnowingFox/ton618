@@ -22,11 +22,15 @@ describe("Plan & allowances", () => {
       ["machine_minutes", "10,800 min left", "1,200 of 12,000 min used"],
       ["model_credits", "$7.50 left", "$2.50 of $10.00 used"],
       ["balance", "-$1.25", undefined],
-      ["memory", "8 / 16 GB", "2 waiting"],
+      ["memory", "8 / 16 GB", "Up to 4 vCPU, 16 GB · 60 rpm"],
       ["drive", "3.2 / 10 GB", "Used"],
     ]);
     expect(rows.find((row) => row.key === "memory")!.share).toBe(0.5);
-    expect(allowanceRows(account, { ...limits, waiting: 0 }).find((row) => row.key === "memory")!.note).toBe("Up to 4 vCPU, 16 GB · 60 rpm");
+    const beside = (waiting: number) => allowanceRows(account, { ...limits, waiting }).find((row) => row.key === "memory")!.aside;
+    expect([beside(2), beside(0)]).toEqual(["2 waiting · Plan cap 16 GB", "Plan cap 16 GB"]);
+    // A little is not nothing.
+    const small = { ...limits, driveBytes: { used: 40 * 1024 ** 2, limit: limits.driveBytes.limit } };
+    expect(allowanceRows(account, small).find((row) => row.key === "drive")!.value).toBe("40 MB / 10 GB");
   });
 
   test("one without Official has no credits", () => {
@@ -42,6 +46,8 @@ describe("Plan & allowances", () => {
     ]);
     expect(rows.some((row) => row.share !== undefined || /left|of \d/.test(`${row.value} ${row.note}`))).toBe(false);
     expect(allowanceRows(open, { ...free, snapshotSizeUnknown: true }).map((row) => row.key)).not.toContain("snapshots");
+    // Where credits can be bought the balance has its row, also at zero.
+    expect(allowanceRows({ ...open, checkout: "stripe" }, free).map((row) => row.key)).toContain("balance");
     expect(allowanceRows({ ...open, balanceMicros: 5_000_000 }, free).map((row) => row.key)).toContain("balance");
   });
 

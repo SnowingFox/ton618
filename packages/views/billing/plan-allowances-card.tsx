@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
-import type { BillingAccount, PlanLimits } from "@ton618/core";
+import { useBillingMode, type BillingAccount, type BillingMode, type PlanLimits } from "@ton618/core";
 import {
   NumberRoll,
   Pill as UiPill,
@@ -10,7 +10,7 @@ import {
 import { formatDate, formatMicros } from "../admin/admin-format";
 import { Pill } from "../admin/admin-shared";
 import { UsageCard } from "../settings/usage/usage-parts";
-import { hasIncludedPlan } from "./billing-checkout-model";
+import { everythingIncluded } from "./billing-checkout-model";
 import {
   BillingSegmentedMeter,
   formatPlanPrice,
@@ -19,8 +19,11 @@ import {
 import { creditsExhausted } from "./credits-model";
 import { allowanceRows, type AllowanceRow } from "./plan-allowances-model";
 
-/** As many rows as a plan has, while it loads. */
-const LOADING_ROWS = ["machine_minutes", "model_credits", "balance", "memory", "drive"] as const;
+/** As many rows as there will be, as far as it is known while they load. */
+function loadingRows(mode: BillingMode | undefined, account: BillingAccount | undefined): AllowanceRow["key"][] {
+  if (mode === "none") return ["machine_minutes", "model_credits"];
+  return ["machine_minutes", "model_credits", "balance", "memory", "drive", ...(account?.plan.snapshotGb ? (["snapshots"] as const) : [])];
+}
 
 export function PlanAllowancesCard({
   account,
@@ -40,7 +43,8 @@ export function PlanAllowancesCard({
   const plan = account?.plan;
   const interval: BillingInterval =
     account?.billingInterval === "annual" ? "annual" : "monthly";
-  const included = hasIncludedPlan(account);
+  const included = everythingIncluded(account);
+  const mode = useBillingMode();
   // All rows at once: the caps come with a second answer.
   const rows = account && !loading && !limitsLoading ? allowanceRows(account, limits) : undefined;
 
@@ -85,7 +89,7 @@ export function PlanAllowancesCard({
 
       {/* 20-segment meters */}
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
-        {(rows ?? LOADING_ROWS.map((key) => ({ key, share: 0 }) as Partial<AllowanceRow> & Pick<AllowanceRow, "key">)).map((row) => (
+        {(rows ?? loadingRows(mode, account).map((key) => ({ key, share: 0 }) as Partial<AllowanceRow> & Pick<AllowanceRow, "key">)).map((row) => (
           <div
             key={row.key}
             className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5 first:pt-0 last:pb-0"
