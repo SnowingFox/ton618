@@ -181,7 +181,7 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
 	switch v.StateReason {
 	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateWaits, protocol.CloudStateUnproven:
-		out.StateReason = v.StateReason
+		out.StateReason, out.Pushed = v.StateReason, v.Pushed // the files and the reason can name what is in the work
 	}
 	return out
 }

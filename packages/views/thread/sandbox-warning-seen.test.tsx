@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as React from "react";
 import { CoreProvider, createDefaultQueryClient, queryKeys, type CloudSandbox, type PlatformAdapter } from "@ton618/core";
 import { useFakeDom } from "../workspace-panel/fake-dom-fixtures";
-import { SandboxIdleLine } from "./cloud-transcript-lines";
+import { SandboxWorkLine } from "./sandbox-work-line";
 
 // TON-362: unsaved work may end at its date only when its person has seen the warning. So the app says that only when it is true.
 
@@ -61,7 +61,7 @@ const show = async (sandbox: CloudSandbox, me = "ada") => {
   queryClient.setQueryData(queryKeys.auth.whoami(), { userId: me });
   mount(
     <CoreProvider platform={PLATFORM} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
-      <SandboxIdleLine sandbox={sandbox} />
+      <SandboxWorkLine sandbox={sandbox} />
     </CoreProvider>,
   );
   await settle();
@@ -80,8 +80,8 @@ describe("the warning that work is not saved", () => {
     await settle();
     expect(reports).toEqual(['POST /api/cloud/sandboxes/sbx_1/warned {"id":"sbx_1","use":4,"failure":2}']);
   });
-  test("the quiet line about work that waits for its person counts too, and Save saves it", async () => {
-    await show({ ...KEPT, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push there" });
+  test("the line about work that waits for its person counts too, and Save saves it", async () => {
+    await show({ ...KEPT, stateReason: "waits_for_person", pushed: "not" });
     look!(1);
     await settle();
     expect(reports).toEqual(['POST /api/cloud/sandboxes/sbx_1/warned {"id":"sbx_1","use":4,"failure":2}']);
@@ -111,9 +111,12 @@ describe("the warning that work is not saved", () => {
     expect(look).toBeUndefined();
     await show({ ...KEPT, warned: true });
     expect(look).toBeUndefined();
-    for (const stateReason of [undefined, "left_out", "unproven"]) {
-      await show({ ...KEPT, stateReason }); // no warning, or only the quiet line
+  });
+  test("what is not on the page is never reported: everything pushed, or files long before the date", async () => {
+    for (const more of [{ stateReason: undefined }, { stateReason: "unproven" }, { stateReason: "left_out", files: [".env"] }, { stateReason: "waits_for_person", pushed: "all" }, { stateReason: "waits_for_person", pushed: "all", files: [".env"] }] as Partial<CloudSandbox>[]) {
+      await show({ ...KEPT, ...more });
       expect(look).toBeUndefined();
+      expect(document.querySelector('[data-slot="sandbox-work-line"]')).toBeNull();
     }
   });
 });

@@ -249,52 +249,41 @@ describe.skipIf(!hasChromium())("a project that can't run where its thread is (T
   }
 });
 
-describe.skipIf(!hasChromium())("a sandbox with a date", () => {
-  test("no line, the date is on the Cloud chip and in its popover", async () => {
-    const t = await open([], { cloud: true, sandbox: { ...DISK, keepUntil: inDays(20) } });
-    const chip = t.chat.locator('[data-slot="composer-target-footer"]');
-    await chip.waitFor();
-    await t.chat.locator('[data-cloud-state="Idle"]').waitFor(); // the open thread has woken it, and the date is the same
-    expect(await t.line.count()).toBe(0);
-    await chip.hover();
-    await t.page.locator('[data-slot="tooltip-content"]', { hasText: /^Kept at least until \w{3} \d+, \d\d:\d\d$/ }).waitFor();
-    await t.shot("sleeping");
-    await chip.click();
-    await t.page.locator('[data-slot="footer-kept-until"]').waitFor();
-    await t.page.locator('[data-slot="tooltip-content"]').waitFor({ state: "detached" });
-    await t.close();
-  }, 20_000);
-
-  test("no sandbox warnings or Save button appear in chat; opening the Cloud popover shows the warning and reports it once (TON-598)", async () => {
-    const cases = [
-      { sandbox: { ...DISK, keepUntil: inDays(2) }, warnsInPopover: false },
-      { sandbox: { ...DISK, stateReason: "not_pushed", error: "The sandbox's agent is not connected", keepUntil: inDays(6), useCount: 3, failure: 1 }, warnsInPopover: true },
-      { sandbox: { ...DISK, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push", keepUntil: inDays(2), useCount: 3, failure: 1 }, warnsInPopover: true, hasSave: true },
-      { sandbox: { ...DISK, stateReason: "left_out", error: ".env", keepUntil: inDays(2), useCount: 3, failure: 1 }, warnsInPopover: true },
-      { sandbox: { ...DISK, state: "killed", display: "ended", endReason: "retention", workLost: true }, warnsInPopover: false },
-    ];
-    for (const { sandbox, warnsInPopover, hasSave } of cases) {
-      const t = await open([], { cloud: true, sandbox });
-      const chip = t.chat.locator('[data-slot="composer-target-footer"]');
-      await chip.waitFor();
-      // Chat transcript stays clean and never acknowledges a warning from the chip alone.
-      expect(await t.line.count()).toBe(0);
-      expect(await t.chat.locator('[data-slot="sandbox-idle-line"], [data-slot="sandbox-not-pushed"], [data-slot="sandbox-waits"], [data-slot="sandbox-work-lost"]').count()).toBe(0);
-      expect(await t.chat.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
-      expect(t.sent.filter(([p]) => p.endsWith("/warned"))).toEqual([]);
-      // Explicitly opening the Cloud popover shows the warning (and Save for waits_for_person) and reports /warned once.
-      if (warnsInPopover) {
-        const warnedReq = t.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/warned"));
+describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a sandbox (TON-639)", () => {
+  const UNSAVED = { ...DISK, size: "xlarge", vcpu: 8, memoryMb: 16384, diskMb: 40960, useCount: 3, failure: 1, keepUntil: inDays(6) };
+  const CASES = {
+    saved: { sandbox: { ...DISK, vcpu: 8, memoryMb: 16384, diskMb: 40960, keepUntil: inDays(2) } },
+    pushed: { sandbox: { ...UNSAVED, stateReason: "waits_for_person", error: "Everything was pushed when ton618 last looked. Only you can push", pushed: "all", saveReason: "Only you can push" } },
+    "left-out": { sandbox: { ...UNSAVED, stateReason: "left_out", error: ".env", pushed: "all", files: [".env"] } },
+    failed: { sandbox: { ...UNSAVED, stateReason: "not_pushed", error: "Not pushed: commits on this branch contain .env", pushed: "not", saveReason: "commits on this branch contain .env" }, says: /^Couldn't push the work in this sandbox\. Try again$/ },
+    "not-pushed": { sandbox: { ...UNSAVED, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push", pushed: "not", saveReason: "Only you can push" }, says: /^Work in this sandbox isn't pushed\. Save$/ },
+    unknown: { sandbox: { ...UNSAVED, stateReason: "waits_for_person", error: "ton618 can't tell whether everything in it is pushed. Only you can push", pushed: "unknown", saveReason: "Only you can push" }, says: /^Can't tell if everything is pushed\. Save$/ },
+    "not-pushed-near": { sandbox: { ...UNSAVED, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push", pushed: "not", saveReason: "Only you can push", keepUntil: inDays(2) }, says: /^Work in this sandbox isn't pushed\. It can be deleted from \w{3} \d+, \d\d:\d\d\. Save$/ },
+    "left-out-near": { sandbox: { ...UNSAVED, stateReason: "left_out", error: ".env", pushed: "all", files: [".env"], keepUntil: inDays(2) }, says: /^Only here: \.env\. It can be deleted from \w{3} \d+, \d\d:\d\d\.$/ },
+    lost: { sandbox: { ...DISK, state: "killed", display: "ended", endReason: "retention", workLost: true } },
+  };
+  const VIEWS = [[1280, false], ...(SHOTS ? [[1280, true], [390, false], [390, true]] : [])];
+  for (const [name, { sandbox, says }] of Object.entries(CASES)) {
+    test(`${name}: ${says ? "one line, reported once" : "no line, and nobody is told that the person has seen one"}`, async () => {
+      for (const [width, dark] of VIEWS) {
+        const t = await open([], { cloud: true, sandbox, width, dark, touch: width < 500 });
+        const warned = () => t.sent.filter(([p]) => p.endsWith("/warned")).map(([, body]) => body);
+        const chip = t.page.locator('[data-slot="composer-target-footer"]');
+        await chip.waitFor();
+        expect([await t.line.count(), warned()]).toEqual([0, []]); // nothing in the chat, and the chip alone is no warning
         await chip.click();
-        const warning = t.page.locator('[data-slot="footer-sandbox-warning"]');
-        await warning.waitFor();
-        if (hasSave) await warning.getByRole("button", { name: "Save", exact: true }).waitFor();
-        await warnedReq;
-        await t.page.waitForTimeout(150);
-        expect(t.sent.filter(([p]) => p.endsWith("/warned")).map(([, body]) => body)).toEqual([{ id: "sbx_1", use: 3, failure: 1 }]);
+        const popover = t.page.locator('[data-slot="footer-cloud-summary"]');
+        await popover.waitFor();
+        await t.page.waitForTimeout(400);
+        const line = popover.locator('[data-slot="footer-sandbox-warning"]');
+        expect(await line.count()).toBe(says ? 1 : 0);
+        if (says) expect((await line.innerText()).replace(/\s+/g, " ").trim()).toMatch(says);
+        expect(await popover.innerText()).not.toMatch(/Kept at least|Work saved|was pushed when/);
+        expect(warned()).toEqual(says ? [{ id: "sbx_1", use: 3, failure: 1 }] : []);
+        expect(t.errors).toEqual([]);
+        await t.shot(name);
+        await t.close();
       }
-      expect(t.errors).toEqual([]);
-      await t.close();
-    }
-  }, 40_000);
+    }, 60_000);
+  }
 });

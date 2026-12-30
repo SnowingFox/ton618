@@ -6,6 +6,7 @@
 // environment prebuild (kind "prebuild"). Records are history: they are never deleted.
 // ---------------------------------------------------------------------------
 
+import type { CloudDiskCopy } from "./cloud-disk-copy";
 import type { CloudRunning } from "./cloud-memory";
 import type { CloudSharedThreads } from "./cloud-shared-threads";
 
@@ -465,6 +466,12 @@ export interface CloudSandbox extends CloudSharedThreads {
   savesFirst?: boolean;
   /** No thread uses it any more, but its service still has it. */
   spare?: boolean;
+  /** What the last save knows about the work in it. Left out when nothing is unsaved, and by an older server. */
+  pushed?: "all" | "not" | "unknown";
+  /** Files that are never saved, like .env: they are only here. */
+  files?: string[];
+  /** Why the work can't be saved, in the server's words. */
+  saveReason?: string;
   /** Its person was warned that work in it is not saved, since the last use. */
   warned?: boolean;
   /** Its work waits for its person, and its service keeps almost as many sandboxes as it may. */
@@ -540,26 +547,6 @@ export interface CloudSandboxDetail {
   provider?: CloudProviderInfo;
   /** Checked copies of its files, the newest first. Only for a reader who can open every thread in them. */
   copies?: CloudDiskCopy[];
-}
-
-/** One checked copy of a sandbox's /workspace on the server (TON-362). */
-export interface CloudDiskCopy {
-  id: string;
-  at: string;
-  bytes: number;
-  complete: boolean;
-  notSaved?: string[];
-  notSavedCount?: number;
-  /** Secret files in Git's history: every commit is there, but not what these had in it. */
-  emptied?: string[];
-  emptiedCount?: number;
-  /** Why the list of the files itself may not be all. */
-  doubts?: string[];
-  /** Packages and caches, which are never copied. */
-  installed?: string[];
-  threads: CloudThreadRef[];
-  /** Missing while the sandbox is there: then the copy has no date. */
-  keptUntil?: string;
 }
 
 /** GET /api/cloud/sandboxes */

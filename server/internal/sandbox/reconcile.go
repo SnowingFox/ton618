@@ -151,6 +151,11 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			return
 		}
 	}
+	if info.DiskMB > 0 && info.DiskMB != r.DiskMB && (r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxPaused) {
+		if out, err := s.transition(ctx, r, "", db.CloudSandboxPatch{DiskMB: intp(info.DiskMB)}, nil); err == nil { // the size only asked for one (TON-639)
+			r = out
+		}
+	}
 	if r.State == protocol.CloudSandboxPaused {
 		s.restPaused(ctx, r, info)
 		return
