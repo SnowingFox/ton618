@@ -29,9 +29,13 @@ func TestALongSessionGoesOnInANewFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv("HOME", dir)
 			folder := filepath.Join(dir, "projects", "-w")
 			for _, d := range []string{"subagents", "tool-results"} {
 				if err := os.MkdirAll(filepath.Join(folder, sid, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(folder, sid, d, "one"), []byte(d), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -53,10 +57,27 @@ func TestALongSessionGoesOnInANewFile(t *testing.T) {
 			if !tc.want {
 				return
 			}
+			// Stopped before the new session came to be, the thread tries again with another one.
+			last, err := goOnInNewFile(context.Background(), target.NewLocalTarget(dir, "", nil), req, 40<<10, 20<<10)
+			if err != nil || last == "" || last == next {
+				t.Fatalf("the second try = %q, %v", last, err)
+			}
 			for _, d := range []string{"subagents", "tool-results"} {
-				if to, err := filepath.EvalSymlinks(filepath.Join(folder, next, d)); err != nil || filepath.Base(filepath.Dir(to)) != sid {
-					t.Fatalf("%s leads to %q, %v", d, to, err)
+				for _, id := range []string{last, sid} {
+					if raw, err := os.ReadFile(filepath.Join(folder, id, d, "one")); err != nil || string(raw) != d {
+						t.Fatalf("%s doesn't reach its %s: %q, %v", id, d, raw, err)
+					}
 				}
+				// Claude Code deletes the old session one day.
+				if info, err := os.Lstat(filepath.Join(folder, last, d)); err != nil || !info.IsDir() {
+					t.Fatalf("the newest session has no %s of its own: %v", d, err)
+				}
+			}
+			if err := os.RemoveAll(file); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(dir, ".ton618", "agent-sessions", sid+".jsonl")); err != nil || string(raw) != tc.text {
+				t.Fatalf("the old file is gone with its first name: %v", err)
 			}
 			if args := strings.Join(buildClaudeArgs(TurnRequest{ProviderSessionID: sid, ForkSession: true, ForkInto: next}), " "); !strings.Contains(args, "--resume "+sid+" --fork-session --session-id "+next) {
 				t.Fatalf("args = %s", args)
