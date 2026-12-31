@@ -3,9 +3,20 @@
  *
  * Uses `DOMParser` (`image/svg+xml`) in browser environments and a pure XML
  * fallback parser in non-DOM runtimes (SSR, Bun tests). Both parsers feed a
- * single AST sanitizer so the exact same allowlist, URI rules, CSS rules, and
- * ID-prefix rewriting apply everywhere.
+ * single AST sanitizer so the exact same allowlist, URI rules, CSS rules
+ * (drawing-css.ts), and ID-prefix rewriting apply everywhere.
  */
+
+import {
+  DRAWING_MARK,
+  cleanClasses,
+  cleanStyleAttribute,
+  cleanStyleSheet,
+  cleanStyleValue,
+  namesOfDrawing,
+  sizeOfDrawing,
+} from "./drawing-css"
+import { isStyleAttribute, type DrawingNames } from "./drawing-css-values"
 
 export type SanitizeSvgResult =
   | { svg: string; viewBox?: string }
@@ -253,145 +264,11 @@ function escapeXmlText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
-/* ── Dangerous value & CSS checks ───────────────────────────────────────── */
-
-function normalizeForDangerCheck(value: string): string {
-  return value
-    .replace(/[\x00-\x20\x7f]+/g, "")
-    .toLowerCase()
-}
+/* ── Dangerous values ───────────────────────────────────────────────────── */
 
 function hasDangerousSchemeOrExpr(value: string): boolean {
-  const compact = normalizeForDangerCheck(value)
-  return (
-    compact.includes("javascript:") ||
-    compact.includes("vbscript:") ||
-    compact.includes("data:text/html") ||
-    compact.includes("data:image/svg") ||
-    compact.includes("expression(") ||
-    compact.includes("-moz-binding") ||
-    compact.includes("behavior:")
-  )
-}
-
-function decodeCssEscapes(css: string): string {
-  return css
-    .replace(/\\([0-9a-fA-F]{1,6})[\t\n\f\r ]?/g, (_, hex: string) => {
-      const code = Number.parseInt(hex, 16)
-      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return ""
-      return String.fromCodePoint(code)
-    })
-    .replace(/\\([^\n\r\f0-9a-fA-F])/g, "$1")
-}
-
-/**
- * Rewrite every `url(...)` inside an attribute or CSS value.
- * Only internal `url(#fragment)` references are allowed; any external or
- * data/script URL causes this function to return `null`.
- */
-function rewriteUrlsStrict(value: string, prefix: string): string | null {
-  if (!/url\s*\(/i.test(value)) return value
-  let safe = true
-  const rewritten = value.replace(/url\s*\(([^)]*)\)/gi, (_match, rawInner: string) => {
-    const inner = rawInner.trim().replace(/^["']|["']$/g, "").trim()
-    const frag = FRAGMENT_HREF_RE.exec(inner)
-    if (!frag) {
-      safe = false
-      return ""
-    }
-    return `url(#${prefix}${frag[1]})`
-  })
-  return safe ? rewritten : null
-}
-
-function sanitizeCssDeclarations(rawDecls: string, prefix: string): string {
-  const cleaned: string[] = []
-  for (const part of rawDecls.split(";")) {
-    const trimmed = part.trim()
-    if (!trimmed) continue
-    const colon = trimmed.indexOf(":")
-    if (colon <= 0) continue
-    const prop = trimmed.slice(0, colon).trim()
-    const val = trimmed.slice(colon + 1).trim()
-    if (!prop || !val) continue
-    if (!/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(prop)) continue
-    const propLower = prop.toLowerCase()
-    if (propLower === "behavior" || propLower === "-moz-binding") continue
-    if (hasDangerousSchemeOrExpr(val)) continue
-    if (val.includes("<") || val.includes(">")) continue
-    const rewritten = rewriteUrlsStrict(val, prefix)
-    if (rewritten === null) continue
-    cleaned.push(`${prop}: ${rewritten}`)
-  }
-  return cleaned.join("; ")
-}
-
-function rewriteSelectorIds(selector: string, prefix: string, definedIds: ReadonlySet<string>): string {
-  return selector.replace(/#([A-Za-z_][\w.-]*)/g, (match, id: string) => {
-    return definedIds.has(id) ? `#${prefix}${id}` : match
-  })
-}
-
-function sanitizeStyleSheet(
-  rawCss: string,
-  prefix: string,
-  definedIds: ReadonlySet<string>
-): string {
-  // Strip comments, decode CSS escapes, and eliminate `<` so `</style>` breakouts are impossible.
-  let css = rawCss.replace(/\/\*[\s\S]*?\*\//g, "")
-  css = decodeCssEscapes(css)
-  css = css.replace(/</g, "")
-  // Remove any @import / @charset / @namespace statements.
-  css = css.replace(/@(?:import|charset|namespace)\b[^;{}]*(?:;|$)/gi, "")
-
-  const out: string[] = []
-  let i = 0
-  const len = css.length
-
-  while (i < len) {
-    while (i < len && /\s/.test(css[i]!)) i++
-    if (i >= len) break
-
-    const braceStart = css.indexOf("{", i)
-    if (braceStart === -1) break
-
-    const prelude = css.slice(i, braceStart).trim()
-    // Find matching closing brace.
-    let depth = 1
-    let j = braceStart + 1
-    while (j < len && depth > 0) {
-      if (css[j] === "{") depth++
-      else if (css[j] === "}") depth--
-      j++
-    }
-    if (depth !== 0) break
-
-    const body = css.slice(braceStart + 1, j - 1)
-    i = j
-
-    if (!prelude) continue
-    if (/^@(?:import|charset|namespace)\b/i.test(prelude)) continue
-
-    if (prelude.startsWith("@")) {
-      // Allow safe nested rules like @media / @supports / @keyframes.
-      if (/^@(?:media|supports|keyframes|-webkit-keyframes)\b/i.test(prelude)) {
-        if (hasDangerousSchemeOrExpr(prelude) || /url\s*\(/i.test(prelude)) continue
-        const inner = sanitizeStyleSheet(body, prefix, definedIds)
-        if (inner) out.push(`${prelude} { ${inner} }`)
-      }
-      continue
-    }
-
-    if (hasDangerousSchemeOrExpr(prelude) || /url\s*\(/i.test(prelude) || prelude.includes("/")) {
-      continue
-    }
-    const safeDecls = sanitizeCssDeclarations(body, prefix)
-    if (!safeDecls) continue
-    const safeSelector = rewriteSelectorIds(prelude, prefix, definedIds)
-    out.push(`${safeSelector} { ${safeDecls} }`)
-  }
-
-  return out.join("\n")
+  const compact = value.replace(/[\x00-\x20\x7f]+/g, "").toLowerCase()
+  return /javascript:|vbscript:|data:text\/html|data:image\/svg|expression\(/.test(compact)
 }
 
 /* ── Prolog validation & cleaning ───────────────────────────────────────── */
@@ -618,22 +495,27 @@ function parseWithFallbackXmlParser(xml: string): { root: SvgAstNode } | { error
 
 /* ── Unified AST sanitizer & serializer ─────────────────────────────────── */
 
-function collectIds(node: SvgAstNode, out: Set<string>): void {
-  if (node.type !== "element") return
-  if (!ALLOWED_ELEMENTS.has(node.tag)) return
-  const id = node.attrs.get("id")?.trim()
-  if (id && VALID_ID_RE.test(id)) out.add(id)
-  for (const child of node.children) collectIds(child, out)
+const textOf = (node: Extract<SvgAstNode, { type: "element" }>) => node.children.map((c) => (c.type === "text" ? c.value : "")).join("")
+
+/** The CSS of a drawing: its style sheets, and what stands in `style` attributes. */
+function collectCss(node: SvgAstNode, out: string[]): string[] {
+  if (node.type !== "element" || !ALLOWED_ELEMENTS.has(node.tag)) return out
+  const style = node.attrs.get("style")
+  if (style) out.push(style)
+  if (node.tag === "style") out.push(textOf(node))
+  for (const child of node.children) collectCss(child, out)
+  return out
 }
 
 function sanitizeElement(
   node: Extract<SvgAstNode, { type: "element" }>,
-  prefix: string,
-  definedIds: ReadonlySet<string>,
-  state: { usesXlink: boolean }
+  names: DrawingNames,
+  state: { usesXlink: boolean },
+  whole: boolean
 ): Extract<SvgAstNode, { type: "element" }> | null {
   if (!ALLOWED_ELEMENTS.has(node.tag)) return null
 
+  const { prefix } = names
   const cleanAttrs = new Map<string, string>()
 
   for (const [name, rawValue] of node.attrs.entries()) {
@@ -654,11 +536,22 @@ function sanitizeElement(
       continue
     }
 
-    // Handle inline `style` attribute per-declaration so unsafe declarations are stripped
-    // while safe declarations (e.g. `opacity: 0.8`, `fill: url(#id)`) are preserved.
     if (name === "style") {
-      const safeInline = sanitizeCssDeclarations(decodeCssEscapes(rawValue), prefix)
+      const safeInline = cleanStyleAttribute(rawValue, names, whole)
       if (safeInline) cleanAttrs.set("style", safeInline)
+      continue
+    }
+
+    if (name === "class") {
+      const classes = cleanClasses(rawValue, names)
+      if (classes) cleanAttrs.set("class", classes)
+      continue
+    }
+
+    // `fill`, `transform` and the like are CSS as well, with its escapes and comments.
+    if (isStyleAttribute(name)) {
+      const value = cleanStyleValue(name, rawValue, names, whole)
+      if (value !== null) cleanAttrs.set(name, value)
       continue
     }
 
@@ -684,20 +577,14 @@ function sanitizeElement(
       continue
     }
 
-    // Rewrite and strictly validate any `url(...)` in SVG presentation attributes.
-    const rewritten = rewriteUrlsStrict(rawValue, prefix)
-    if (rewritten === null) continue
-
-    cleanAttrs.set(name, rewritten)
+    // What is left are numbers, paths and words. None of them needs an escape or a function that loads something.
+    if (/\\|url\s*\(/i.test(rawValue)) continue
+    cleanAttrs.set(name, rawValue)
   }
 
   // Handle `<style>` children via CSS sanitizer
   if (node.tag === "style") {
-    const rawCss = node.children
-      .filter((c): c is Extract<SvgAstNode, { type: "text" }> => c.type === "text")
-      .map((c) => c.value)
-      .join("")
-    const safeCss = sanitizeStyleSheet(rawCss, prefix, definedIds)
+    const safeCss = cleanStyleSheet(textOf(node), names)
     if (!safeCss) return null
     return {
       type: "element",
@@ -712,7 +599,7 @@ function sanitizeElement(
     if (child.type === "text") {
       cleanChildren.push(child)
     } else {
-      const sanitizedChild = sanitizeElement(child, prefix, definedIds, state)
+      const sanitizedChild = sanitizeElement(child, names, state, false)
       if (sanitizedChild) cleanChildren.push(sanitizedChild)
     }
   }
@@ -764,17 +651,21 @@ export function sanitizeSvg(raw: string, idPrefix?: string): SanitizeSvgResult {
     return { error: "Root element must be <svg>" }
   }
 
-  const prefix = normalizePrefix(idPrefix)
-  const definedIds = new Set<string>()
-  collectIds(parsed.root, definedIds)
-
+  const names = namesOfDrawing(normalizePrefix(idPrefix), collectCss(parsed.root, []))
   const state = { usesXlink: false }
-  const cleanRoot = sanitizeElement(parsed.root, prefix, definedIds, state)
+  const cleanRoot = sanitizeElement(parsed.root, names, state, true)
   if (!cleanRoot) {
     return { error: "SVG root element could not be sanitized" }
   }
 
   cleanRoot.attrs.set("xmlns", SVG_NS)
+  cleanRoot.attrs.set(DRAWING_MARK, names.prefix)
+  const size = sizeOfDrawing(parsed.root.attrs.get("style") ?? "")
+  const width = size.width ?? cleanRoot.attrs.get("width")
+  const known = width && NUMERIC_DIM_RE.test(width) ? Number.parseFloat(width) : Infinity
+  if (size.maxWidth !== undefined && size.maxWidth < known) cleanRoot.attrs.set("width", String(size.maxWidth))
+  else if (size.width) cleanRoot.attrs.set("width", size.width)
+  if (size.height && !cleanRoot.attrs.has("viewBox")) cleanRoot.attrs.set("height", size.height)
   if (state.usesXlink) {
     cleanRoot.attrs.set("xmlns:xlink", XLINK_NS)
   }

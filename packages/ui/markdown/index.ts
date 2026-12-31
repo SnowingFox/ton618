@@ -26,6 +26,7 @@ export {
 } from "./StreamingMarkdown"
 export { DiagramBlock, type DiagramBlockProps } from "./DiagramBlock"
 export { ZoomPanLightbox, type ZoomPanLightboxProps } from "./ZoomPanLightbox"
+export { DrawingFrame, type DrawingFrameProps } from "./DrawingFrame"
 export { SvgBlock, type SvgBlockProps } from "./SvgBlock"
 export {
   getSvgTitle,

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, Copy, Eye, Pencil, Undo2 } from "lucide-react";
 import { useBotFile, usePlatform, useSaveBotFile } from "@ton618/core";
-import { Button, Markdown, Skeleton, Textarea, cn, copyText, sanitizeSvg, toast } from "@ton618/ui";
+import { Button, DrawingFrame, Markdown, Skeleton, Textarea, cn, copyText, sanitizeSvg, toast } from "@ton618/ui";
 import { DocumentAction, DocumentHeader } from "./document-header";
 import { saveHomeDraft, setHomeDraft, useHomeDraft } from "./home-drafts";
 
@@ -14,7 +14,7 @@ function HomePreview({ path, content }: { path: string; content: string }): Reac
   if (/\.svg$/i.test(path)) {
     const clean = sanitizeSvg(content);
     if ("error" in clean) return <p className="px-4 py-5 text-caption text-muted-foreground-2">This picture can't be shown. {clean.error}</p>;
-    return <div className="flex justify-center p-4 [&_svg]:h-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: clean.svg }} />;
+    return <DrawingFrame svg={clean.svg} label={path} className="flex justify-center p-4 [&>svg]:h-auto [&>svg]:max-w-full" />;
   }
   if (/\.html?$/i.test(path)) return <iframe sandbox="" srcDoc={content} title={path} className="size-full bg-white" />;
   return <pre className="px-4 py-3 font-mono text-[12px] leading-[18px] break-words whitespace-pre-wrap text-foreground/90">{content}</pre>;

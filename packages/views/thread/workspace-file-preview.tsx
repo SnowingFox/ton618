@@ -8,6 +8,7 @@ import {
   Markdown,
   Skeleton,
   cn,
+  DrawingFrame,
   getSvgTitle,
   sanitizeSvg,
   type LineHighlightRange,
@@ -157,11 +158,10 @@ export function FileViewerCanvas({
                   style={SVG_CHECKER_STYLE}
                   className="flex max-h-full max-w-full items-center justify-center overflow-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-card p-6 shadow-plate"
                 >
-                  <div
-                    role="img"
-                    aria-label={getSvgTitle(sanitizedSvg.svg) ?? filePath}
+                  <DrawingFrame
+                    svg={sanitizedSvg.svg}
+                    label={getSvgTitle(sanitizedSvg.svg) ?? filePath}
                     className="flex items-center justify-center [&>svg]:h-auto [&>svg]:max-h-[70dvh] [&>svg]:max-w-full"
-                    dangerouslySetInnerHTML={{ __html: sanitizedSvg.svg }}
                   />
                 </div>
               </div>

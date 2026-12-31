@@ -6,6 +6,7 @@ import { Check, Copy, Maximize2 } from "lucide-react"
 import { cn } from "../lib/utils"
 import { copyText } from "../lib/clipboard"
 import { CodeBlock } from "./CodeBlock"
+import { DiagramPicture } from "./diagram-picture"
 import { getDiagramLabel } from "./diagram-utils"
 import { ZoomPanLightbox } from "./ZoomPanLightbox"
 
@@ -69,6 +70,9 @@ function remember<V>(cache: Map<string, V>, key: string, value: V): void {
   cache.set(key, value)
 }
 
+/** Settings that the source of a diagram can't change: Mermaid's own list, which this one replaces, and the style sheet. */
+const LOCKED_SETTINGS = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "themeCSS"]
+
 // `mermaid.initialize` is global, so renders with different themes must not
 // interleave. Chain them.
 let renderQueue: Promise<unknown> = Promise.resolve()
@@ -93,10 +97,15 @@ function renderDiagram(
       theme: theme === "dark" ? "dark" : "neutral",
       fontFamily,
       suppressErrorRendering: true,
+      secure: LOCKED_SETTINGS,
     })
     const id = nextRenderId()
+    // Mermaid measures the picture in the page before its styles are cleaned: out of sight, in a frame of its own.
+    const host = document.createElement("div")
+    host.style.cssText = "position:fixed;top:0;left:-300vw;width:100vw;height:100vh;overflow:hidden;contain:strict;pointer-events:none"
+    document.body.appendChild(host)
     try {
-      const { svg } = await mermaid.render(id, code)
+      const { svg } = await mermaid.render(id, code, host)
       const result = { svg, id }
       remember(svgCache, cacheKey, result)
       return result
@@ -104,9 +113,7 @@ function renderDiagram(
       remember(errorCache, cacheKey, errorMessage(error))
       throw error
     } finally {
-      // Mermaid renders into a temporary node under <body>; on parse errors
-      // it can be left behind.
-      document.getElementById(`d${id}`)?.remove()
+      host.remove()
     }
   }
 
@@ -120,8 +127,9 @@ function renderDiagram(
  * Give every mounted copy its own element ids: two diagrams with the same id
  * would resolve each other's arrow markers and scoped styles.
  */
-function withFreshIds(diagram: RenderedDiagram): string {
-  return diagram.svg.split(diagram.id).join(nextRenderId())
+function withFreshIds(diagram: RenderedDiagram): RenderedDiagram {
+  const id = nextRenderId()
+  return { svg: diagram.svg.split(diagram.id).join(id), id }
 }
 
 function errorMessage(error: unknown): string {
@@ -160,9 +168,9 @@ function useDocumentTheme(): DiagramTheme {
 /* ── Component ───────────────────────────────────────────────────────────── */
 
 type RenderState =
-  | { status: "loading"; svg?: undefined; diagram?: undefined }
-  | { status: "ready"; svg: string; diagram: RenderedDiagram }
-  | { status: "error"; message: string; svg?: undefined; diagram?: undefined }
+  | { status: "loading"; shown?: undefined; diagram?: undefined }
+  | { status: "ready"; shown: RenderedDiagram; diagram: RenderedDiagram }
+  | { status: "error"; message: string; shown?: undefined; diagram?: undefined }
 
 const toolbarButtonClass =
   "inline-flex h-5 cursor-pointer items-center justify-center rounded-[5px] px-1.5 text-micro font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -193,7 +201,7 @@ export function DiagramBlock({
     const hit = svgCache.get(key)
     if (hit) {
       shownKeyRef.current = key
-      return { status: "ready", svg: withFreshIds(hit), diagram: hit }
+      return { status: "ready", shown: withFreshIds(hit), diagram: hit }
     }
     const failed = errorCache.get(key)
     if (failed !== undefined) {
@@ -220,7 +228,7 @@ export function DiagramBlock({
     }
     const run = () => {
       renderDiagram(code, theme, fontFamily).then(
-        (diagram) => settle({ status: "ready", svg: withFreshIds(diagram), diagram }),
+        (diagram) => settle({ status: "ready", shown: withFreshIds(diagram), diagram }),
         (error: unknown) => settle({ status: "error", message: errorMessage(error) })
       )
     }
@@ -249,7 +257,7 @@ export function DiagramBlock({
   }, [code])
 
   // Fresh IDs for the open lightbox so inline + zoomed Mermaid SVGs never collide.
-  const zoomedSvg = React.useMemo(() => {
+  const zoomed = React.useMemo(() => {
     if (!zoomOpen || state.status !== "ready") return null
     return withFreshIds(state.diagram)
   }, [zoomOpen, state])
@@ -345,12 +353,7 @@ export function DiagramBlock({
           <CodeBlock code={code} language={language} mode="minimal" className="text-[13px]" />
         </div>
       ) : state.status === "ready" ? (
-        <div
-          role="img"
-          aria-label={label}
-          className="flex justify-center overflow-x-auto p-4 [&>svg]:h-auto [&>svg]:max-w-full"
-          dangerouslySetInnerHTML={{ __html: state.svg }}
-        />
+        <DiagramPicture {...state.shown} label={label} className="flex justify-center p-4 [&>svg]:h-auto [&>svg]:max-w-full" />
       ) : (
         <div className="p-4" aria-busy="true" aria-label="Rendering diagram">
           <div className="mx-auto h-28 max-w-md animate-pulse rounded-md bg-secondary/50 motion-reduce:animate-none" />
@@ -373,12 +376,11 @@ export function DiagramBlock({
           </button>
         }
       >
-        {zoomedSvg && (
-          <div
-            role="img"
-            aria-label={label}
+        {zoomed && (
+          <DiagramPicture
+            {...zoomed}
+            label={label}
             className="flex items-center justify-center [&>svg]:h-auto [&>svg]:max-h-[75dvh] [&>svg]:max-w-[82vw]"
-            dangerouslySetInnerHTML={{ __html: zoomedSvg }}
           />
         )}
       </ZoomPanLightbox>
