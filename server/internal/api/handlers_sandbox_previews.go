@@ -504,7 +504,7 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 		} else if errors.Is(err, db.ErrConflict) {
 			status = http.StatusConflict
 		}
-		writeError(w, status, code, err.Error())
+		writeError(w, status, code, s.wakeProblem(r, err))
 		return
 	}
 	_ = s.db.UpdateSandboxPreviewSandboxID(r.Context(), preview.ThreadID, row.ID)

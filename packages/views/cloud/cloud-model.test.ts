@@ -251,9 +251,11 @@ describe("review nits (captain)", () => {
         data: { branch: "ton/x", commit: "5d1e9a07c3b2", not_saved: [".env", "a/id_rsa", "b.pem", "c.pem"], not_saved_count: 60 },
       }),
       ev(2, "wip_failed", "2026-12-18T14:01:00Z", { data: { branch: "ton/x", error: "not saved: .env", not_saved: [".env"], not_saved_count: 1 } }),
+      ev(3, "wip_failed", "2026-12-18T14:02:00Z", { data: { branch: "ton/x", commit: "5d1e9a07c3b2", error: "there is a stash" } }),
     ]);
     expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/x @ 5d1e9a0 · not saved: .env, a/id_rsa, b.pem and 57 more" });
     expect(rows[1]).toMatchObject({ label: "Couldn't save work", detail: "ton/x · not saved: .env", tone: "error" });
+    expect(rows[2]).toMatchObject({ label: "Not everything is saved", detail: "ton/x @ 5d1e9a0 · there is a stash", tone: "error" });
   });
 });
 

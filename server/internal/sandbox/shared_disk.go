@@ -150,7 +150,8 @@ func (e sharedFailure) allPushed() (db.CloudSaveState, bool) {
 	out := db.CloudSaveState{Pushed: db.CloudPushedAll, Files: slices.Clone(e.notSaved)}
 	for _, err := range e.failed {
 		var waits waitsForPerson
-		if e.doubt != "" || !errors.As(err, &waits) || waits.state.Pushed != db.CloudPushedAll {
+		// An error that says more, like a file that couldn't be copied to Drive, is not only that wait.
+		if e.doubt != "" || !errors.As(err, &waits) || err.Error() != waits.text || waits.state.Pushed != db.CloudPushedAll {
 			return db.CloudSaveState{}, false
 		}
 		out.Files, out.Reason = append(out.Files, waits.state.Files...), firstNonEmpty(out.Reason, waits.state.Reason)
@@ -275,7 +276,7 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 	if req.OnlyKept {
 		return false, ErrNoneKept // it would have none, so its work stays where it is
 	}
-	refuse := func(why error) error {
+	refuse := func(why error) *GateError {
 		return &GateError{Code: protocol.CloudErrWorkElsewhere, SandboxID: r.ID, RequestID: r.RequestID, Err: fmt.Errorf("%w: %s", ErrWorkElsewhere, notSavedText(why)), transient: true}
 	}
 	var whole *time.Time // of the save that proved the whole disk
@@ -304,9 +305,17 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 			sctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
 			saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
 			cancel()
+			res, why := judgeSave(saved, serr, 0)
+			if serr == nil && !saved.Complete {
+				serr = why // else the event wouldn't say why, and the turn can't: it could name files
+			}
 			s.recordSavedWork(ctx, r, saved, serr)
-			if res, why := judgeSave(saved, serr, 0); !res.Complete {
-				return false, refuse(why)
+			if !res.Complete {
+				ge := refuse(why)
+				if ge.Open = ErrWorkElsewhere.Error(); !errors.Is(serr, ErrWaitsForPerson) || errors.Is(serr, ErrNotCopied) { // else it has no event
+					ge.Open += ". The sandbox's owner can see why in Cloud history"
+				}
+				return false, ge
 			}
 		}
 	}

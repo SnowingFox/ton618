@@ -44,7 +44,6 @@ import { Pressable,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Notice,
   Popover,
   PopoverContent,
   Skeleton,
@@ -63,8 +62,7 @@ import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { CloudFooterChip, CloudFooterSkeleton } from "./cloud-footer-chip";
-import { SandboxWorkLine } from "./sandbox-work-line";
-import { copyHint, workLine } from "./sandbox-work-line-model";
+import { PopoverWorkLine } from "./sandbox-work-line";
 import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -92,7 +90,8 @@ export function CloudTargetFooter({
   const state = isStreaming && waitsForPlace(thread.checkoutStatus) ? CLOUD_STATES.waiting : cloudStateMeta(sandbox, sandboxStatus?.stage);
   // Only need the last record for the history link after the live sandbox has gone away.
   const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open && !sandbox });
-  useThreadCloudChanges(thread.id); // read before the popover opens, so that nothing it says comes later
+  useThreadCloudChanges(thread.id); // both are read before the popover opens, so that nothing in it comes later
+  useWhoAmI();
   const { refetch: refetchSandbox } = sandboxQuery;
   // A sandbox that started or ended while the popover was closed: refresh on open.
   React.useEffect(() => {
@@ -193,12 +192,6 @@ export function CloudFooterSummary({
   const changesQuery = useThreadCloudChanges(thread.id);
   const canDownload = Boolean(changesQuery.data?.downloadable);
   const showMenu = Boolean((live && !readOnly) || canDownload);
-  const work = open && sandbox && workLine(sandbox) ? sandbox : null;
-  const notCopied = open && !work ? changesQuery.data?.notSaved : undefined; // the copy that goes back to a device
-  // A line that comes or changes its kind while the popover is open would move what is around it. It waits for the next time.
-  const kind = work ? "work" : notCopied ? "copy" : "";
-  const [said, setSaid] = React.useState(kind);
-  if (said && said !== kind) setSaid("");
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -242,11 +235,7 @@ export function CloudFooterSummary({
           </span>
         )}
       </div>
-      {said && said === kind && (
-        <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-3.5 py-2.5">
-          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={copyHint(notCopied)}>The newest work isn't saved.</Notice>}
-        </div>
-      )}
+      {open && <PopoverWorkLine sandbox={sandbox} notCopied={changesQuery.data?.notSaved} />}
       {showMetrics && live && (
         <CloudMetricsPanel key={live.id} sandboxId={live.id} provider={live.provider} hardware={hardware} enabled={open} />
       )}

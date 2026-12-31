@@ -67,7 +67,7 @@ func TestOnlyTheSandboxsPersonReadsWhatIsUnsaved(t *testing.T) {
 			if strings.Contains(raw, "0020-") {
 				t.Errorf("%s/%s, %s, %s: more than 20 names", about.reason, about.pushed, who, what)
 			}
-			if strings.Contains(raw, "5000") != mine {
+			if strings.Contains(raw, `":5000`) != mine {
 				t.Errorf("%s/%s, %s, %s: has the number: %v", about.reason, about.pushed, who, what, !mine)
 			}
 			if len(raw) > 60_000 {
@@ -168,7 +168,7 @@ func TestOnlyThePersonReadsWhatACopyLacks(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || out.NotSaved == "" || out.Summary == nil || out.LastApply == nil {
 			t.Fatalf("%s: %d %.300s", who, rec.Code, raw)
 		}
-		if strings.Contains(raw, leftName) != mine || strings.Contains(raw, "0020-") || strings.Contains(raw, "5000") != mine {
+		if strings.Contains(raw, leftName) != mine || strings.Contains(raw, "0020-") || strings.Contains(raw, `":5000`) != mine {
 			t.Errorf("%s: %d bytes, %.300s", who, len(raw), raw)
 		}
 		if mine && (len(out.Summary.Skipped) != 20 || out.Summary.SkippedCount != 5000 || len(out.LastApply.Conflicts) != 20 || out.LastApply.ConflictsCount != 5000) {

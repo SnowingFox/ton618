@@ -220,12 +220,12 @@ func cloudGateCode(err error) string {
 	return protocol.CloudErrSandboxStartFailed
 }
 
-// cloudGateMessage is the one-line failure a turn shows.
+// cloudGateMessage is the one-line failure a turn shows. Everybody who may open the thread reads it.
 func cloudGateMessage(err error) string {
 	var ge *sandbox.GateError
 	msg := err.Error()
 	if errors.As(err, &ge) {
-		msg = ge.Err.Error()
+		msg = ge.ForEverybody()
 	}
 	switch cloudGateCode(err) {
 	case protocol.CloudErrOutOfCredits:
@@ -240,6 +240,15 @@ func cloudGateMessage(err error) string {
 		return "Cloud is unavailable: " + msg
 	}
 	return "Couldn't start a cloud sandbox: " + msg
+}
+
+// openError is a gate error for a trace, which admins can read: without the names of unsaved files.
+func openError(err error) error {
+	var ge *sandbox.GateError
+	if errors.As(err, &ge) && ge.Open != "" {
+		return errors.New(ge.Open)
+	}
+	return err
 }
 
 // openCloud starts or resumes the owner thread's sandbox and holds a refcounted turn lease on it.
@@ -375,7 +384,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		}
 		// The sandbox paused or ended between Ensure and HoldChecked; ensure again.
 	}
-	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
+	res.addSpan("cloud.ensure", t0, openError(err), map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
 	if err != nil {
 		if ctx.Err() != nil {
 			rep.cancelled()

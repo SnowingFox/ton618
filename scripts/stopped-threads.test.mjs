@@ -22,13 +22,15 @@ const REMOVED = ["project_device_only", "Notes has no folder on a computer any m
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, whoAfter = 0, live = false, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let wait = 0;
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
   const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", projectId, targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
-  await context.routeWebSocket(/.*/, () => undefined);
+  let events;
+  await context.routeWebSocket(/.*/, (socket) => { if (new URL(socket.url()).pathname === "/ws/events") events = socket; });
+  if (live) await context.addInitScript(() => { window.liveWorkspace = true; });
   await context.route("**/*", async (route) => {
     const request = route.request(), p = new URL(request.url()).pathname;
     const json = (value, status = 200) => route.fulfill({ status, json: value });
@@ -53,6 +55,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       thread.planMode = turn.planMode = Boolean(request.postDataJSON()?.planMode);
       return json(turn, 201);
     }
+    if (p.startsWith("/api/auth/")) await new Promise((resolve) => setTimeout(resolve, whoAfter));
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
     if (p === "/api/threads") return json([thread]);
     // The server takes what was added over to the turn that replaces it.
@@ -66,7 +69,8 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     }
     if (p === "/api/threads/th-a/cloud-changes" && changes) return json(await changes());
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
-    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
+    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true, metrics: false }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
+    if (p === "/api/cloud/memory") return json({ usedMb: 16384, allowedMb: 32768 }); // without an answer its row goes away later
     if (p === "/api/fleet/summary") return json({ threads: [], captains: [], totalThreads: 0, workingCount: 0 });
     return p.endsWith("s") ? json([]) : json({ code: "not_found", error: "not found", message: "not found" }, 404);
   });
@@ -81,6 +85,8 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     page, chat, sent, errors, lost,
     /** What the sandbox is from the next read on, which gets its answer after ms. */
     becomes: (next, ms) => { sandbox = next; wait = ms; },
+    /** The server's live update about it. */
+    hears: (next) => { sandbox = next; events.send(JSON.stringify({ workspaceId: "ws", type: "cloud_sandbox.updated", threadId: "th-a", sandbox: next })); },
     line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
     shot: (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${width}-${dark ? "dark" : "light"}.png` }),
     close: () => context.close(),
@@ -346,4 +352,94 @@ describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a
     expect(t.sent.filter(([p]) => p.endsWith("/warned"))).toEqual([]);
     await t.close();
   }, 30_000);
+
+  test("a save after the date that fails: the line stays, and the button works again", async () => {
+    const past = { ...CASES.pushed.sandbox, keepUntil: inDays(-1) };
+    let answer;
+    const t = await open([], { cloud: true, sandbox: past, save: () => new Promise((resolve) => (answer = () => resolve([{ code: "not_saved", error: "The network is away", message: "The network is away" }, 409]))) });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const popover = t.page.locator('[data-slot="footer-cloud-summary"]'), line = popover.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.getByRole("button", { name: "Pushing" }).waitFor();
+    const before = await popover.boundingBox();
+    t.becomes({ ...past, useCount: 4, keepUntil: inDays(7) }, 0); // the save began, so the date is a week away
+    await t.page.waitForTimeout(100);
+    answer();
+    await t.page.getByText("The network is away").waitFor();
+    await line.getByRole("button", { name: "Save" }).waitFor();
+    await t.page.waitForTimeout(400); // the page has read it again
+    // A week from now it can't be deleted "soon" any more.
+    expect((await line.innerText()).replace(/\s+/g, " ").trim()).toBe("Can't tell if everything is still pushed. Save");
+    expect([(await popover.boundingBox()).height <= before.height, t.sent.filter(([p]) => p.includes("/save")).length]).toEqual([true, 1]);
+    expect(t.errors).toEqual([]);
+    await t.shot("save-after-date-failed");
+    await t.close();
+  }, 30_000);
+
+  test("a save that finds another problem: it counts as seen only once its own line is there, and that gets its room", async () => {
+    const first = CASES["not-pushed"].sandbox, next = { ...CASES.failed.sandbox, useCount: 4, failure: 2 };
+    let answer;
+    const t = await open([], { cloud: true, live: true, sandbox: first, save: () => new Promise((resolve) => (answer = () => resolve([{ code: "not_saved", error: "It was refused", message: "It was refused" }, 409]))) });
+    const told = () => t.sent.filter(([p]) => p.endsWith("/warned")).map(([, b]) => b.failure);
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.getByRole("button", { name: "Pushing" }).waitFor();
+    t.hears({ ...next, state: "running", display: "running" }); // the end of the save comes before its answer
+    await t.page.waitForTimeout(500);
+    expect([await line.innerText(), told()]).toEqual([expect.stringContaining("isn't pushed"), [1]]);
+    t.hears(next);
+    answer();
+    await line.getByRole("button", { name: "Try again" }).waitFor();
+    await t.page.waitForTimeout(400);
+    expect([await line.innerText(), told()]).toEqual([expect.stringContaining("Couldn't push the work"), [1, 2]]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("who is signed in comes late: the line stays and gets its button", async () => {
+    const t = await open([], { cloud: true, sandbox: CASES["not-pushed"].sandbox, whoAfter: 1500 });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.waitFor();
+    expect(await line.getByRole("button").count()).toBe(0);
+    await line.getByRole("button", { name: "Save" }).waitFor();
+    await t.close();
+  }, 30_000);
+
+  test("a save after the date that works: the line goes", async () => {
+    const past = { ...CASES.pushed.sandbox, keepUntil: inDays(-1) }, saved = { ...CASES.saved.sandbox, useCount: 4 };
+    const t = await open([], { cloud: true, sandbox: past, save: () => { t.becomes(saved, 0); return [saved, 200]; } });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.waitFor({ state: "detached" });
+    await t.close();
+  }, 30_000);
+
+  for (const [name, first, next] of [
+    ["another problem", CASES["not-pushed"].sandbox, { ...CASES["not-pushed-near"].sandbox, useCount: 4, failure: 2 }],
+    ["the date comes near", CASES["left-out-near"].sandbox, { ...CASES["left-out-near"].sandbox, files: ["a-long-name-of-a-file.pem", "another-long-name.pem", "and-one-more.pem"], useCount: 4, failure: 2 }],
+    ["the service is back", { ...CASES["not-pushed-near"].sandbox, unavailable: true }, CASES["not-pushed-near"].sandbox],
+  ]) {
+    test(`${name}: a line that needs more room waits for the next time`, async () => {
+      const t = await open([], { cloud: true, sandbox: first });
+      const chip = t.page.locator('[data-slot="composer-target-footer"]'), popover = t.page.locator('[data-slot="footer-cloud-summary"]'), line = popover.locator('[data-slot="footer-sandbox-warning"]');
+      t.becomes(next, 500); // the read when the popover opens
+      await chip.click();
+      await line.waitFor();
+      const before = (await popover.boundingBox()).height, told = t.sent.length;
+      await t.page.waitForTimeout(900);
+      expect((await popover.boundingBox()).height).toBeLessThanOrEqual(before);
+      expect(await line.count()).toBe(0);
+      expect(t.sent.slice(told).filter(([p, b]) => p.endsWith("/warned") && b.failure === next.failure && next.failure !== first.failure)).toEqual([]);
+      await t.page.keyboard.press("Escape");
+      await popover.waitFor({ state: "detached" });
+      await chip.click();
+      await line.waitFor();
+      expect((await popover.boundingBox()).height).toBeGreaterThan(before);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
 });

@@ -28,6 +28,9 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 	case err != nil:
 		ev.Type = protocol.CloudEventWIPFailed
 		ev.Data["error"] = err.Error()
+		if saved.Commit != "" { // that much is on the remote
+			ev.Data["commit"] = saved.Commit
+		}
 		s.logSandbox(r, "save work before kill: %v", err)
 	case saved.Commit != "" || (saved.Complete && len(saved.NotSaved)+len(saved.Pulls) > 0): // everything but NotSaved is on the remote
 		ev.Type = protocol.CloudEventWIPPushed

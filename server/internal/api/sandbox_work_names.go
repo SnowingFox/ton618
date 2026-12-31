@@ -1,7 +1,9 @@
 package api
 
 import (
+	"errors"
 	"maps"
+	"net/http"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -85,4 +87,18 @@ func (s *Server) sendByOwner(sb protocol.CloudSandbox, ids []string, send func(*
 	rest := withoutWork(sb)
 	send(&sb, owner)
 	send(&rest, others)
+}
+
+// wakeProblem is why a thread's sandbox didn't wake. What is unsaved in a shared one is only named to its person.
+func (s *Server) wakeProblem(r *http.Request, err error) string {
+	var ge *sandbox.GateError
+	if !errors.As(err, &ge) || ge.ForEverybody() == ge.Error() {
+		return err.Error()
+	}
+	now, member, perr := s.principalNow(r.Context(), auth.FromContext(r.Context())) // the save before it takes minutes
+	row, rerr := s.db.GetCloudSandbox(r.Context(), ge.SandboxID)
+	if perr == nil && member && rerr == nil && s.ownsSandbox(now, row.OwnerUserID) && s.seesInFullNow(r.Context(), s.cloudCallerOf(r), now, row.ID) {
+		return err.Error()
+	}
+	return ge.ForEverybody()
 }

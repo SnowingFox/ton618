@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
@@ -69,4 +70,55 @@ func notCopiedText(s cloudsync.Summary) string {
 		text += fmt.Sprintf(" and %d more", more)
 	}
 	return text
+}
+
+// Everybody who may open a thread reads its status and the errors of its turns, so these only count such files. Their names
+// are for the person of the sandbox, in its history (TON-641).
+
+// onlyNotCopied begins the reason why nothing was stored when only such files are left. Their names follow after ": ".
+const onlyNotCopied = "only files are left that aren't copied"
+
+// inHistory tells a reader of the thread where the names are.
+const inHistory = ". The sandbox's owner can see which in Cloud history"
+
+// withoutNames is a stored reason for all readers of the thread.
+func withoutNames(why string) string {
+	switch {
+	case strings.HasPrefix(why, onlyNotCopied+": "):
+		return onlyNotCopied
+	case strings.HasPrefix(why, "the submodule "): // cloudsync.Refusal
+		return "a submodule has to be committed first"
+	}
+	return why
+}
+
+// stillInSandbox says how many files a copy left out, for the thread.
+func (c *Coordinator) stillInSandbox(ctx context.Context, threadID, branch string, s cloudsync.Summary) string {
+	names := slices.Concat(s.Skipped, s.LeftOut)
+	total, one, many := len(s.Skipped)+max(s.LeftOutCount, len(s.LeftOut)), "file", "files"
+	if total == 0 { // an older agent only counts its secret files
+		total, one, many = s.Secrets, "secret file", "secret files"
+	}
+	if total == 0 {
+		return ""
+	}
+	line := fmt.Sprintf(". Still only in the sandbox: %d %s", total, plural(total, one, many))
+	if len(names) > 0 && c.noteInHistory(ctx, threadID, protocol.CloudEventWIPPushed, map[string]any{
+		"branch": branch, "not_saved": names[:min(len(names), protocol.MaxCloudFileNames)], "not_saved_count": total}) {
+		line += inHistory
+	}
+	return line
+}
+
+// noteInHistory adds an event about its work to the thread's sandbox. false: it isn't there.
+func (c *Coordinator) noteInHistory(ctx context.Context, threadID, kind string, data map[string]any) bool {
+	st, ok := c.store.(interface {
+		liveSandboxStore
+		AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
+	})
+	if !ok {
+		return false
+	}
+	r, err := st.GetLiveThreadSandbox(ctx, threadID)
+	return err == nil && st.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: kind, ActorKind: protocol.CloudActorSystem, Data: data}) == nil
 }

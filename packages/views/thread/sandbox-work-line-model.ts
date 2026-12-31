@@ -17,8 +17,9 @@ export interface WorkLine {
 /**
  * The one line about work that is only in this sandbox, null when there is none. Everything pushed says nothing until its date.
  * A person has to see this line, and 72 hours have to pass, before the server deletes such work (useReportSeen).
+ * asked: they pressed Save and it failed. That moved the date, but the question is still open.
  */
-export function workLine(sandbox: Saved | null | undefined, now = Date.now()): WorkLine | null {
+export function workLine(sandbox: Saved | null | undefined, now = Date.now(), asked = false): WorkLine | null {
   if (!sandbox || !["running", "pausing", "paused", "resuming"].includes(sandbox.state)) return null;
   const { stateReason, pushed, files = [], keepUntil } = sandbox;
   const waits = stateReason === "waits_for_person";
@@ -33,7 +34,7 @@ export function workLine(sandbox: Saved | null | undefined, now = Date.now()): W
   });
   if (stateReason === "left_out" || (waits && pushed === "all")) {
     // Nobody has asked the remote since, so before such a sandbox ends its person sees a line all the same, but only once its date is over.
-    if (waits && files.length === 0) return past ? line("Can't tell if everything is still pushed.", sandbox.saveReason ?? "", "Save") : null;
+    if (waits && files.length === 0) return past || asked ? line("Can't tell if everything is still pushed.", sandbox.saveReason ?? "", "Save") : null;
     if (!near) return null;
     // A sandbox from before the update has the names in its error. Readers other than its person have none.
     const names = files.length > 0 ? fileNames(files, sandbox.filesCount) : stateReason === "left_out" ? namesIn(sandbox.error) : "";

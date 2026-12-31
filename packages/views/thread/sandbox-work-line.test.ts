@@ -16,6 +16,13 @@ describe("work that is only in a sandbox (TON-639)", () => {
   test("nobody has asked the remote since, so once the date is over a line asks, and only then can the sandbox end", () => {
     expect(waits({ pushed: "all", keepUntil: inDays(-1) })).toMatchObject({ text: "Can't tell if everything is still pushed. It can be deleted soon.", action: "Save" });
   });
+  test("a failed Save moves the date, but its question stays until it is settled", () => {
+    const later = { state: "paused", stateReason: "waits_for_person", pushed: "all", saveReason: "Only you can push", keepUntil: "2027-01-08T12:00:00Z" } as const;
+    const now = Date.parse("2027-01-01T12:00:00Z");
+    expect(workLine(later, now)).toBeNull();
+    expect(workLine(later, now, true)).toMatchObject({ text: "Can't tell if everything is still pushed.", action: "Save" });
+    expect(workLine({ ...later, stateReason: undefined }, now, true)).toBeNull();
+  });
   test("a push that failed: one sentence, one button, and the reason in the tooltip", () => {
     const { text, hint, action } = line({})!;
     expect([text, action]).toEqual(["Couldn't push the work in this sandbox.", "Try again"]);

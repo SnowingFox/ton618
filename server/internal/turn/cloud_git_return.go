@@ -133,7 +133,11 @@ func (c *Coordinator) sayNotBack(ctx context.Context, thread protocol.Thread, ta
 		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "No cloud work to bring back", "Everything was undone in the sandbox")
 		return
 	}
-	detail := "The newest work in the sandbox couldn't be saved: " + why
+	open := withoutNames(why)
+	detail := "The newest work in the sandbox couldn't be saved: " + open
+	if open != why && c.noteInHistory(ctx, thread.ID, protocol.CloudEventWIPFailed, map[string]any{"branch": thread.Branch, "error": why}) {
+		detail += inHistory
+	}
 	if c.hasLiveSandbox(ctx, thread.ID) {
 		detail += ". The sandbox is kept with it"
 	}
@@ -327,9 +331,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	if ran, _ := c.newerWork(ctx, thread.ID, row.HandoffAt); ran > 0 {
 		detail += ". The sandbox ran on for " + formatAge(ran) + " after that, and it is kept with anything newer"
 	}
-	if left := notCopiedText(row.HandoffSummary); left != "" {
-		detail += ". Still only in the sandbox: " + left
-	}
+	detail += c.stillInSandbox(ctx, thread.ID, at.Branch, row.HandoffSummary)
 	c.publishApplyCheckoutStatus(latest, tgt, protocol.CheckoutStepCompleted, "Cloud work is back", detail)
 	c.broadcastThreadSnapshot(ctx, thread.ID)
 	return &res, true, nil
@@ -354,7 +356,7 @@ func (c *Coordinator) returnPendingGitWork(ctx context.Context, thread *protocol
 		row.PendingReturnTargetID = "" // there is nothing to wait for
 		return storeSync(ctx, ss, row)
 	} else if why != "" {
-		return &codeMissingError{line: line + ": the newest work in the sandbox couldn't be saved. " + why, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutLocalWork}
+		return &codeMissingError{line: line + ": the newest work in the sandbox couldn't be saved. " + withoutNames(why), fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutLocalWork}
 	}
 	if _, done, err := c.returnGitWork(ctx, ss, blobs, row, *thread, actorUserID, tgtCfg.ID, repo); err != nil || !done {
 		log.Printf("cloud sync: thread %s: bring its work back to %s: %s", thread.ID, tgtCfg.ID, errkind.Of(err))
