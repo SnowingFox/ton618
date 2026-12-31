@@ -121,6 +121,38 @@ describe("the warning that work is not saved", () => {
     await settle();
     expect([button().textContent, Boolean(props().disabled)]).toEqual(["Save", false]);
   });
+  test("another problem that comes during the save is not reported while the line is still about the first one", async () => {
+    const waits = { ...KEPT, stateReason: "waits_for_person", pushed: "not" } as CloudSandbox;
+    let answer: (r: Response) => void = () => undefined;
+    const queryClient = createDefaultQueryClient();
+    queryClient.setQueryData(queryKeys.auth.whoami(), { userId: "ada" });
+    const sent = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input)).pathname.includes("/save") ? new Promise<Response>((resolve) => (answer = resolve)) : sent(input, init)) as typeof fetch;
+    let set: (sandbox: CloudSandbox) => void = () => undefined;
+    const Changing = () => {
+      const [sandbox, change] = React.useState(waits);
+      set = change;
+      return <SandboxWorkLine sandbox={sandbox} />;
+    };
+    mount(<CoreProvider platform={PLATFORM} queryClient={queryClient} autoConnectWorkspaceEvents={false}><Changing /></CoreProvider>);
+    await settle();
+    const seen = () => reports.filter((r) => r.includes("/warned")).map((r) => JSON.parse(r.split(" ").slice(2).join(" ")).failure);
+    look!(1);
+    const button = document.querySelector('[data-slot="notice-action"]') as unknown as Record<string, { onClick(e: object): void }>;
+    button[Object.keys(button).find((k) => k.startsWith("__reactProps"))!]!.onClick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    set({ ...waits, stateReason: "not_pushed", useCount: 5, failure: 3 });
+    await settle();
+    look!(1);
+    await settle();
+    expect(seen()).toEqual([2]);
+    answer(new Response(JSON.stringify({ error: "no", message: "no" }), { status: 409 }));
+    await settle();
+    look!(1);
+    await settle();
+    expect(seen()).toEqual([2, 3]);
+  });
   test("a hidden tab has shown nothing", async () => {
     await show(KEPT);
     (document as unknown as { visibilityState: string }).visibilityState = "hidden";

@@ -22,13 +22,15 @@ const REMOVED = ["project_device_only", "Notes has no folder on a computer any m
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, whoAfter = 0, live = false, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let wait = 0;
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
   const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", projectId, targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
-  await context.routeWebSocket(/.*/, () => undefined);
+  let events;
+  await context.routeWebSocket(/.*/, (socket) => { if (new URL(socket.url()).pathname === "/ws/events") events = socket; });
+  if (live) await context.addInitScript(() => { window.liveWorkspace = true; });
   await context.route("**/*", async (route) => {
     const request = route.request(), p = new URL(request.url()).pathname;
     const json = (value, status = 200) => route.fulfill({ status, json: value });
@@ -53,6 +55,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       thread.planMode = turn.planMode = Boolean(request.postDataJSON()?.planMode);
       return json(turn, 201);
     }
+    if (p.startsWith("/api/auth/")) await new Promise((resolve) => setTimeout(resolve, whoAfter));
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
     if (p === "/api/threads") return json([thread]);
     // The server takes what was added over to the turn that replaces it.
@@ -82,6 +85,8 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     page, chat, sent, errors, lost,
     /** What the sandbox is from the next read on, which gets its answer after ms. */
     becomes: (next, ms) => { sandbox = next; wait = ms; },
+    /** The server's live update about it. */
+    hears: (next) => { sandbox = next; events.send(JSON.stringify({ workspaceId: "ws", type: "cloud_sandbox.updated", threadId: "th-a", sandbox: next })); },
     line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
     shot: (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${width}-${dark ? "dark" : "light"}.png` }),
     close: () => context.close(),
@@ -368,6 +373,37 @@ describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a
     expect([(await popover.boundingBox()).height <= before.height, t.sent.filter(([p]) => p.includes("/save")).length]).toEqual([true, 1]);
     expect(t.errors).toEqual([]);
     await t.shot("save-after-date-failed");
+    await t.close();
+  }, 30_000);
+
+  test("a save that finds another problem: it counts as seen only once its own line is there, and that gets its room", async () => {
+    const first = CASES["not-pushed"].sandbox, next = { ...CASES.failed.sandbox, useCount: 4, failure: 2 };
+    let answer;
+    const t = await open([], { cloud: true, live: true, sandbox: first, save: () => new Promise((resolve) => (answer = () => resolve([{ code: "not_saved", error: "It was refused", message: "It was refused" }, 409]))) });
+    const told = () => t.sent.filter(([p]) => p.endsWith("/warned")).map(([, b]) => b.failure);
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.getByRole("button", { name: "Pushing" }).waitFor();
+    t.hears({ ...next, state: "running", display: "running" }); // the end of the save comes before its answer
+    await t.page.waitForTimeout(500);
+    expect([await line.innerText(), told()]).toEqual([expect.stringContaining("isn't pushed"), [1]]);
+    t.hears(next);
+    answer();
+    await line.getByRole("button", { name: "Try again" }).waitFor();
+    await t.page.waitForTimeout(400);
+    expect([await line.innerText(), told()]).toEqual([expect.stringContaining("Couldn't push the work"), [1, 2]]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("who is signed in comes late: the line stays and gets its button", async () => {
+    const t = await open([], { cloud: true, sandbox: CASES["not-pushed"].sandbox, whoAfter: 1500 });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.waitFor();
+    expect(await line.getByRole("button").count()).toBe(0);
+    await line.getByRole("button", { name: "Save" }).waitFor();
     await t.close();
   }, 30_000);
 
