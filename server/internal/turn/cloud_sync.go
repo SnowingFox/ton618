@@ -693,7 +693,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	if pullBundle.Empty {
 		why, left := cloudsync.AllUndone, notCopiedText(pullBundle.Summary)
 		if left != "" {
-			why = "only files are left that aren't copied: " + left
+			why = onlyNotCopied + ": " + left
 		}
 		return true, left, noteNotNewest(ctx, ss, row, why)
 	}

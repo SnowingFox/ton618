@@ -220,12 +220,12 @@ func cloudGateCode(err error) string {
 	return protocol.CloudErrSandboxStartFailed
 }
 
-// cloudGateMessage is the one-line failure a turn shows.
+// cloudGateMessage is the one-line failure a turn shows. Everybody who may open the thread reads it.
 func cloudGateMessage(err error) string {
 	var ge *sandbox.GateError
 	msg := err.Error()
 	if errors.As(err, &ge) {
-		msg = ge.Err.Error()
+		msg = ge.ForEverybody()
 	}
 	switch cloudGateCode(err) {
 	case protocol.CloudErrOutOfCredits:

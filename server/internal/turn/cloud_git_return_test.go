@@ -85,6 +85,28 @@ func saveAgain(t *testing.T, e *codeEnv, kind string) (protocol.Thread, *outOfTi
 	return th, n
 }
 
+// namedInHistory are the files that the newest event about the work in the thread's sandbox names.
+func namedInHistory(t *testing.T, e *codeEnv) (names []string) {
+	t.Helper()
+	live, err := e.pg.GetLiveThreadSandbox(t.Context(), e.th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := e.pg.ListCloudSandboxEvents(t.Context(), live.ID, 0, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if list, ok := ev.Data["not_saved"].([]any); ok {
+			names = nil
+			for _, n := range list {
+				names = append(names, n.(string))
+			}
+		}
+	}
+	return names
+}
+
 // A thread brings local work into the cloud, works there, and goes back to the device (TON-372).
 func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 	ctx := context.Background()
@@ -262,8 +284,11 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			if got := readFileStr(t, dev, "mine.txt"); got != "mine\n" {
 				t.Errorf("the device's file has %q", got)
 			}
-			if st := th.CheckoutStatus; th.WorktreePath == "" || st == nil || !strings.Contains(st.Steps[0].Detail, "Still only in the sandbox: mine.txt") {
-				t.Errorf("the person isn't told: %+v", st)
+			if st := th.CheckoutStatus; th.WorktreePath == "" || st == nil || !strings.HasSuffix(st.Steps[0].Detail, "Still only in the sandbox: 1 file. The sandbox's owner can see which in Cloud history") || strings.Contains(st.Steps[0].Detail, "mine.txt") {
+				t.Errorf("the thread says: %+v", st)
+			}
+			if left := namedInHistory(t, e); !slices.Equal(left, []string{"mine.txt"}) {
+				t.Errorf("the sandbox's history names %q", left)
 			}
 		})
 	}

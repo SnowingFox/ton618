@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -360,9 +361,13 @@ type GateError struct {
 	Err       error
 	Place     *db.CloudPlace // what is full, when it has room again after another sandbox pauses
 	transient bool
+	Open      string // see ForEverybody
 }
 
 func (e *GateError) Error() string { return e.Err.Error() }
+
+// ForEverybody is the text for people who may not read what is unsaved in the sandbox, and why. Error can name files.
+func (e *GateError) ForEverybody() string { return cmp.Or(e.Open, e.Error()) }
 
 // Transient reports a failure worth retrying with the same sandbox (it was left as it was).
 func (e *GateError) Transient() bool { return e.transient }

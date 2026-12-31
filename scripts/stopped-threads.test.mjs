@@ -66,7 +66,8 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     }
     if (p === "/api/threads/th-a/cloud-changes" && changes) return json(await changes());
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
-    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
+    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true, metrics: false }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
+    if (p === "/api/cloud/memory") return json({ usedMb: 16384, allowedMb: 32768 }); // without an answer its row goes away later
     if (p === "/api/fleet/summary") return json({ threads: [], captains: [], totalThreads: 0, workingCount: 0 });
     return p.endsWith("s") ? json([]) : json({ code: "not_found", error: "not found", message: "not found" }, 404);
   });
@@ -346,4 +347,63 @@ describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a
     expect(t.sent.filter(([p]) => p.endsWith("/warned"))).toEqual([]);
     await t.close();
   }, 30_000);
+
+  test("a save after the date that fails: the line stays, and the button works again", async () => {
+    const past = { ...CASES.pushed.sandbox, keepUntil: inDays(-1) };
+    let answer;
+    const t = await open([], { cloud: true, sandbox: past, save: () => new Promise((resolve) => (answer = () => resolve([{ code: "not_saved", error: "The network is away", message: "The network is away" }, 409]))) });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const popover = t.page.locator('[data-slot="footer-cloud-summary"]'), line = popover.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.getByRole("button", { name: "Pushing" }).waitFor();
+    const before = await popover.boundingBox();
+    t.becomes({ ...past, useCount: 4, keepUntil: inDays(7) }, 0); // the save began, so the date is a week away
+    await t.page.waitForTimeout(100);
+    answer();
+    await t.page.getByText("The network is away").waitFor();
+    await line.getByRole("button", { name: "Save" }).waitFor();
+    await t.page.waitForTimeout(400); // the page has read it again
+    // A week from now it can't be deleted "soon" any more.
+    expect((await line.innerText()).replace(/\s+/g, " ").trim()).toBe("Can't tell if everything is still pushed. Save");
+    expect([(await popover.boundingBox()).height <= before.height, t.sent.filter(([p]) => p.includes("/save")).length]).toEqual([true, 1]);
+    expect(t.errors).toEqual([]);
+    await t.shot("save-after-date-failed");
+    await t.close();
+  }, 30_000);
+
+  test("a save after the date that works: the line goes", async () => {
+    const past = { ...CASES.pushed.sandbox, keepUntil: inDays(-1) }, saved = { ...CASES.saved.sandbox, useCount: 4 };
+    const t = await open([], { cloud: true, sandbox: past, save: () => { t.becomes(saved, 0); return [saved, 200]; } });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    const line = t.page.locator('[data-slot="footer-sandbox-warning"]');
+    await line.getByRole("button", { name: "Save" }).click();
+    await line.waitFor({ state: "detached" });
+    await t.close();
+  }, 30_000);
+
+  for (const [name, first, next] of [
+    ["another problem", CASES["not-pushed"].sandbox, { ...CASES["not-pushed-near"].sandbox, useCount: 4, failure: 2 }],
+    ["the date comes near", CASES["left-out-near"].sandbox, { ...CASES["left-out-near"].sandbox, files: ["a-long-name-of-a-file.pem", "another-long-name.pem", "and-one-more.pem"], useCount: 4, failure: 2 }],
+    ["the service is back", { ...CASES["not-pushed-near"].sandbox, unavailable: true }, CASES["not-pushed-near"].sandbox],
+  ]) {
+    test(`${name}: a line that needs more room waits for the next time`, async () => {
+      const t = await open([], { cloud: true, sandbox: first });
+      const chip = t.page.locator('[data-slot="composer-target-footer"]'), popover = t.page.locator('[data-slot="footer-cloud-summary"]'), line = popover.locator('[data-slot="footer-sandbox-warning"]');
+      t.becomes(next, 500); // the read when the popover opens
+      await chip.click();
+      await line.waitFor();
+      const before = (await popover.boundingBox()).height, told = t.sent.length;
+      await t.page.waitForTimeout(900);
+      expect((await popover.boundingBox()).height).toBeLessThanOrEqual(before);
+      expect(await line.count()).toBe(0);
+      expect(t.sent.slice(told).filter(([p, b]) => p.endsWith("/warned") && b.failure === next.failure && next.failure !== first.failure)).toEqual([]);
+      await t.page.keyboard.press("Escape");
+      await popover.waitFor({ state: "detached" });
+      await chip.click();
+      await line.waitFor();
+      expect((await popover.boundingBox()).height).toBeGreaterThan(before);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
 });

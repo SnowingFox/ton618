@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
@@ -17,5 +18,20 @@ func TestNotCopiedText(t *testing.T) {
 		if got := notCopiedText(s); got != want {
 			t.Errorf("%+v: %q, want %q", s, got, want)
 		}
+	}
+}
+
+func TestAReasonForAllReadersNamesNoFile(t *testing.T) {
+	for why, want := range map[string]string{
+		onlyNotCopied + ": .env, key.pem":                onlyNotCopied,
+		"the submodule lib/ui has to be committed first": "a submodule has to be committed first",
+		"the changes are too large":                      "the changes are too large",
+	} {
+		if got := withoutNames(why); got != want {
+			t.Errorf("%q: %q", why, got)
+		}
+	}
+	if got := withoutNames(cloudsync.Refusal(errors.New("commit submodule lib/ui separately"))); got != "a submodule has to be committed first" {
+		t.Errorf("a refusal: %q", got)
 	}
 }
