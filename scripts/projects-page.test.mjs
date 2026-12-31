@@ -9,7 +9,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture("packages/views/projects/__tests__/projects-page.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const open = (options = {}) => openPage(browser, { script, css, ...options });

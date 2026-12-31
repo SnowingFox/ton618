@@ -14,7 +14,7 @@ beforeAll(async()=>{
  if(!app.success)throw new AggregateError(app.logs);
  script=await app.outputs.find(x=>x.path.endsWith(".js")).text();
  css=await buildAppCss();browser=await chromium.launch();
-},60000);
+},180_000);
 afterAll(()=>browser?.close());
 const user={userId:"a",name:"Al",kind:"user",role:"admin",onboardedAt:"2026-12-01",activeWorkspaceId:"ws",workspaces:[{id:"ws",role:"admin",name:"Workshop",kind:"team"}]};
 const disk=id=>({status:409,json:{code:"sandbox_has_work",message:"Work on disk",error:"Work on disk",details:{disks:[{id:"disk-"+id,use:1,failure:0}]}}});

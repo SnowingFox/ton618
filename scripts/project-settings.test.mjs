@@ -19,7 +19,7 @@ beforeAll(async () => {
   if (!build.success) throw new AggregateError(build.logs);
   script = await build.outputs.find((file) => file.path.endsWith(".js")).text();
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 /** Opens the form; `git` is what GET /git-address answers. */

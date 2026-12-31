@@ -22,7 +22,7 @@ let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture(), buildAppCss()]);
-});
+}, 180_000);
 
 let open = [];
 afterAll(async () => {

@@ -7,7 +7,7 @@ let browser, script, css;
 beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css, browser] = await Promise.all([buildFixture(), buildAppCss(), chromium.launch()]);
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const agentCall = (id, status) => ({

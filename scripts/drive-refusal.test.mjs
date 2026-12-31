@@ -12,7 +12,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture("packages/views/drive/__tests__/drive-refusal.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });

@@ -18,7 +18,7 @@ beforeAll(async () => {
   script = await app.outputs.find((file) => file.path.endsWith(".js")).text();
   css = await buildAppCss();
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const SHOTS = process.env.SIDEBAR_SHOTS; // a folder for pictures

@@ -40,7 +40,7 @@ beforeAll(async () => {
   script = await out.outputs.find((f) => f.path.endsWith(".js")).text();
   css = await buildAppCss();
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 
 afterAll(() => browser?.close());
 

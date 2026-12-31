@@ -12,6 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-350 review v4 (TH-2784). Request paths never settle flows: they mark them dirty and return;
@@ -138,15 +139,13 @@ func TestCommittedWriteDoesNoFlowWorkInRequest(t *testing.T) {
 	if _, err := tx.Exec(fx.ctx, `LOCK TABLE flow_edges IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(fx.botCx, 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(fx.botCx, 30*time.Second)
 	defer cancel()
-	start := time.Now()
-	if err := fx.setIssue(ctx, iss.ID, protocol.IssueStatusDone); err != nil {
-		t.Fatalf("a committed write returned an error while flow reads were blocked: %v", err)
-	}
-	if took := time.Since(start); took > 200*time.Millisecond {
-		t.Fatalf("the write waited %v on flow work", took)
-	}
+	testdb.NeverWaitsFor(t, fx.store.Pool(), tx, func() {
+		if err := fx.setIssue(ctx, iss.ID, protocol.IssueStatusDone); err != nil {
+			t.Errorf("a committed write returned an error while flow reads were blocked: %v", err)
+		}
+	})
 	release()
 	if !fx.srv.flowRec().isDirty(f.ID) {
 		t.Fatal("the issue change marked its flow dirty for the reconciler")

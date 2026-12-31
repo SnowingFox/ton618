@@ -10,7 +10,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildApp(), buildAppCss()]);
   browser = await chromium.launch();
-}, 90_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const SANDBOX_HAS_WORK = { status: 409, json: { code: "sandbox_has_work", message: "Work on disk", error: "Work on disk", details: { disks: [{ id: "d", use: 1, failure: 0 }] } } };

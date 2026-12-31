@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-350 review v2 (TH-2784): decide from event data only, never from timestamps that ordinary
@@ -100,19 +101,18 @@ func TestCommittedIssueWriteIgnoresSettleContention(t *testing.T) {
 	if _, err := tx.Exec(fx.ctx, `SELECT 1 FROM flows WHERE id = ANY($1) FOR UPDATE`, flows); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(fx.botCx, 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(fx.botCx, 30*time.Second)
 	defer cancel()
-	start := time.Now()
 	done := protocol.IssueStatusDone
-	got, err := fx.store.UpdateIssueFields(ctx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{Status: &done})
+	var got protocol.Issue
+	testdb.NeverWaitsFor(t, fx.store.Pool(), tx, func() {
+		got, err = fx.store.UpdateIssueFields(ctx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{Status: &done})
+	})
 	if err != nil {
 		t.Fatalf("a committed write returned the settle's error: %v", err)
 	}
 	if got.Status != protocol.IssueStatusDone {
 		t.Fatalf("returned status = %s", got.Status)
-	}
-	if took := time.Since(start); took > 300*time.Millisecond {
-		t.Fatalf("the write waited %v on locked flows", took)
 	}
 	release()
 	for _, id := range flows {

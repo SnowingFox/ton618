@@ -243,7 +243,7 @@ func TestStoppedCrewTurn(t *testing.T) {
 			if err := c.CancelTurn(ctx, crew.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.WaitThreadIdle(ctx, crew.ID); err != nil {
+			if err := c.WaitReported(ctx, crew.ID); err != nil {
 				t.Fatal(err)
 			}
 			if tc.goesOn {

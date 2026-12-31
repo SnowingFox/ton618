@@ -51,6 +51,7 @@ func newNewsFixture(t *testing.T) *newsFixture {
 	reg := harness.NewRegistry(nil)
 	reg.Register(&heldTurnRunner{release: make(chan struct{}), started: make(chan string, 1)})
 	f.coord = turn.NewCoordinator(f.store, hub, reg, nil, nil)
+	f.coord.SetCrewWakeDebounce(time.Hour) // these turns fail, and their captain would hear of that when the test takes longer
 	f.srv.nodeHub, f.srv.coordinator = hub, f.coord
 	f.thread = f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil).thread
 	f.peer = &toldPeer{livePeer: f.gitPeople.peer}

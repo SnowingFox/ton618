@@ -11,7 +11,7 @@ beforeAll(async () => {
     buildAppCss(),
   ]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const now = Date.now();

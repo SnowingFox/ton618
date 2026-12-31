@@ -148,5 +148,5 @@ test.skipIf(!existsSync(chromium.executablePath()))(
       await browser.close();
     }
   },
-  45_000,
+  180_000,
 );

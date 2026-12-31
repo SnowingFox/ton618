@@ -293,7 +293,7 @@ func TestAUseDuringTheDeletionStopsIt(t *testing.T) {
 			r := k.sandboxFor(th, false)
 			peer := &turnsPeer{stubCloudPeer: &stubCloudPeer{}, stopped: map[string]int{}}
 			k.srv.coordinator.SetPeerProxy(peer)
-			ctx, cancel := context.WithTimeout(k.ctx, 12*time.Second)
+			ctx, cancel := context.WithTimeout(k.ctx, 60*time.Second)
 			defer cancel()
 			tx, err := k.store.Pool().Begin(ctx)
 			if err != nil {
@@ -306,7 +306,11 @@ func TestAUseDuringTheDeletionStopsIt(t *testing.T) {
 			reply := make(chan int, 1)
 			go func() { reply <- k.do(k.creatorTok, k.teamWS.ID, http.MethodDelete, path+th.ID, nil).Code }()
 			var waiting bool
-			for until := time.Now().Add(4 * time.Second); !waiting && time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+			for until := time.Now().Add(20 * time.Second); !waiting && time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				// In a transaction Postgres goes on showing the connections of the first look, and the deletion may open its own later.
+				if _, err = tx.Exec(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
+					t.Fatal(err)
+				}
 				if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)) AND pid <> pg_backend_pid())").Scan(&waiting); err != nil {
 					t.Fatal(err)
 				}

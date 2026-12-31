@@ -36,6 +36,30 @@ func SteerFromChat(c *Coordinator, threadID string) {
 	c.active[threadID].rememberSteerSource("s1", &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "c1"})
 }
 
+// WaitReported waits until the turn that runs in the thread has ended and has told its captain. WaitThreadIdle answers a moment
+// earlier, when the thread is free for the next turn: that is what its callers need.
+func (c *Coordinator) WaitReported(ctx context.Context, threadID string) error {
+	c.mu.RLock()
+	var turns []*managedTurn
+	if m := c.active[threadID]; m != nil {
+		turns = append(turns, m)
+	}
+	for m := range c.finishing {
+		if m.threadID == threadID {
+			turns = append(turns, m)
+		}
+	}
+	c.mu.RUnlock()
+	for _, m := range turns {
+		select {
+		case <-m.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // SetMaxHeldBytes changes how much of one turn waits in memory.
 func SetMaxHeldBytes(n int) (restore func()) {
 	old := maxHeldBytes

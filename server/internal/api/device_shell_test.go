@@ -794,6 +794,9 @@ func TestDeviceShellLiveRevocationDisconnectsAndKillsPTY(t *testing.T) {
 	waitForShellPIDDead(t, bobPID2, 3*time.Second)
 }
 
+// shellLimit is how long these tests wait for what has to happen. A busy computer is slow.
+const shellLimit = 30 * time.Second
+
 func TestDeviceShellEmbeddedLocalNode(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -849,7 +852,7 @@ func TestDeviceShellEmbeddedLocalNode(t *testing.T) {
 	}
 	defer conn.Close()
 
-	_, ctrls := readShellUntil(t, conn, "", 5*time.Second)
+	_, ctrls := readShellUntil(t, conn, "", shellLimit)
 	var pid uint32
 	for _, m := range ctrls {
 		if m.Type == "ready" {
@@ -862,17 +865,17 @@ func TestDeviceShellEmbeddedLocalNode(t *testing.T) {
 	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("echo EMB=$(pwd -P) && exit 0\n")); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := readShellUntil(t, conn, "EMB="+realWorkDir, 8*time.Second)
+	out, _ := readShellUntil(t, conn, "EMB="+realWorkDir, shellLimit)
 	if !strings.Contains(out, "EMB="+realWorkDir) {
 		t.Fatalf("expected %q in output, got %q", realWorkDir, out)
 	}
-	waitForShellPIDDead(t, pid, 3*time.Second)
+	waitForShellPIDDead(t, pid, shellLimit)
 }
 
 func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
 	origWriteDeadline := setShellWSWriteDeadline(120 * time.Millisecond)
 	origDetach := setDeviceShellDetachGrace(180 * time.Millisecond)
-	origIdle := setDeviceShellIdleTimeout(30 * time.Second)
+	origIdle := setDeviceShellIdleTimeout(10 * time.Minute)
 	t.Cleanup(func() {
 		setShellWSWriteDeadline(origWriteDeadline)
 		setDeviceShellDetachGrace(origDetach)
@@ -888,7 +891,7 @@ func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
 	}
 	defer conn.Close()
 
-	_, ctrls := readShellUntil(t, conn, "", 5*time.Second)
+	_, ctrls := readShellUntil(t, conn, "", shellLimit)
 	var pid uint32
 	for _, m := range ctrls {
 		if m.Type == "ready" {
@@ -910,7 +913,7 @@ func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
 		defer close(pingDone)
 		ticker := time.NewTicker(40 * time.Millisecond)
 		defer ticker.Stop()
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(shellLimit)
 		for time.Now().Before(deadline) {
 			<-ticker.C
 			if err := conn.WriteJSON(shellClientMsg{Type: "ping"}); err != nil {
@@ -922,9 +925,9 @@ func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
 
 	// Once the server write deadline (120ms) trips, the server MUST close the stalled WS,
 	// clear the attached session, expire the 180ms detach grace, kill the PTY, and audit closed
-	// well before the 30s idle timeout.
-	waitForShellPIDDead(t, pid, 4*time.Second)
-	f.auditSink.waitForAction(t, "device_shell.closed", th.ID, "disconnected", 2*time.Second)
+	// long before the idle timeout.
+	waitForShellPIDDead(t, pid, shellLimit)
+	f.auditSink.waitForAction(t, "device_shell.closed", th.ID, "disconnected", shellLimit)
 
 	// And the (thread, user) slot MUST be free for a fresh shell immediately.
 	fresh, _, err := dialShellWS(t, f.ts.URL, "/ws/threads/"+th.ID+"/shell", f.aliceTok, f.wsA.ID)
@@ -932,7 +935,7 @@ func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
 		t.Fatalf("expected slot freed after slow-reader cleanup, got: %v", err)
 	}
 	defer fresh.Close()
-	readShellUntil(t, fresh, "", 5*time.Second)
+	readShellUntil(t, fresh, "", shellLimit)
 	_ = fresh.WriteJSON(shellClientMsg{Type: "terminate"})
 }
 

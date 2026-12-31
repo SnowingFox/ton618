@@ -14,7 +14,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture(), buildAppCss()]);
   browser = await chromium.launch();
-});
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });

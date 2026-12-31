@@ -9,6 +9,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-350 review v3 (TH-2784).
@@ -111,30 +112,25 @@ func TestCommittedWriteSkipsLockedStepRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(fx.botCx, 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(fx.botCx, 30*time.Second)
 	defer cancel()
-	start := time.Now()
 	done := protocol.IssueStatusDone
-	got, err := fx.store.UpdateIssueFields(ctx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{Status: &done})
+	var got protocol.Issue
+	testdb.NeverWaitsFor(t, fx.store.Pool(), tx, func() {
+		got, err = fx.store.UpdateIssueFields(ctx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{Status: &done})
+	})
 	if err != nil {
 		t.Fatalf("a committed write returned an error while step rows were locked: %v", err)
 	}
 	if got.Status != protocol.IssueStatusDone {
 		t.Fatalf("returned status = %s", got.Status)
 	}
-	if took := time.Since(start); took > 200*time.Millisecond {
-		t.Fatalf("the write waited %v on locked step rows", took)
-	}
 	// A step write on the same flow: its follow-up settle skips the locked row too.
-	start = time.Now()
-	sctx, scancel := context.WithTimeout(fx.botCx, 200*time.Millisecond)
-	defer scancel()
-	if err := fx.store.UpdateFlowStep(sctx, flows[0], "b", db.StepPatch{Note: strp("still going")}, nil, nil); err != nil {
-		t.Fatalf("step write: %v", err)
-	}
-	if took := time.Since(start); took > 200*time.Millisecond {
-		t.Fatalf("the step write waited %v on a locked step row", took)
-	}
+	testdb.NeverWaitsFor(t, fx.store.Pool(), tx, func() {
+		if err := fx.store.UpdateFlowStep(ctx, flows[0], "b", db.StepPatch{Note: strp("still going")}, nil, nil); err != nil {
+			t.Errorf("step write: %v", err)
+		}
+	})
 	release()
 	for _, id := range flows {
 		if !fx.candidate(id) {

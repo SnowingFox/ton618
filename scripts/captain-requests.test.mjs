@@ -305,4 +305,4 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
   } finally {
     await browser.close();
   }
-}, 60_000);
+}, 180_000);

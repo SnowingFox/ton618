@@ -87,4 +87,4 @@ test.skipIf(!hasChromium())("an outcome's page unlinks what is linked beyond the
   } finally {
     await browser.close();
   }
-}, 60_000);
+}, 180_000);

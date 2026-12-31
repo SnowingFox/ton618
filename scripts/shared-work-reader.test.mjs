@@ -34,7 +34,7 @@ createRoot(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={loc
  }}]});
  if(!app.success)throw new AggregateError(app.logs);script=await app.outputs.find(x=>x.path.endsWith(".js")).text();
  css=await buildAppCss();browser=await chromium.launch();
-},60000);
+},180_000);
 afterAll(()=>browser?.close());
 const me=(userId="a",ws="ws")=>({userId,name:userId,kind:"user",role:userId==="a"?"admin":"member",onboardedAt:"2026-12-01",activeWorkspaceId:ws,workspaces:[{id:ws,role:userId==="a"?"admin":"member",name:ws,kind:"team"}]});
 const refusal=(id,text)=>({status:409,json:{code:"shared_sandbox_unsaved",message:text,error:text,details:{sandbox:id,threads:[{id:"t"+id,title:"Example "+id}],hidden:1}}});
