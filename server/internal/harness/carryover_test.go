@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 	if err := os.WriteFile(srcFile, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := ReadSessionFile(ctx, local, protocol.HarnessClaudeCode, claudeID, src)
+	f, err := ReadSessionFile(ctx, local, protocol.SessionOrigin{Harness: protocol.HarnessClaudeCode, SessionID: claudeID, ConfigDir: src}, MaxSessionFileBytes)
 	if err != nil {
 		t.Fatalf("ReadSessionFile: %v", err)
 	}
@@ -44,9 +45,9 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 	if string(moved) != string(payload) {
 		t.Fatal("moved claude session differs")
 	}
-	// Writing again never overwrites a session the destination already has.
+	// Another session with that name stays, and the caller knows that the new one isn't there.
 	f.Data = []byte("other")
-	if err := WriteSessionFile(ctx, local, f, "/home/u/work/repo (2)", dst); err != nil {
+	if err := WriteSessionFile(ctx, local, f, "/home/u/work/repo (2)", dst); !errors.Is(err, ErrOtherSessionFile) {
 		t.Fatalf("second write: %v", err)
 	}
 	if again, _ := os.ReadFile(filepath.Join(dst, "projects", "-home-u-work-repo--2-", claudeID+".jsonl")); string(again) != string(payload) {
@@ -62,7 +63,7 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, rel), payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cf, err := ReadSessionFile(ctx, local, protocol.HarnessCodex, codexID, src)
+	cf, err := ReadSessionFile(ctx, local, protocol.SessionOrigin{Harness: protocol.HarnessCodex, SessionID: codexID, ConfigDir: src}, MaxSessionFileBytes)
 	if err != nil {
 		t.Fatalf("ReadSessionFile codex: %v", err)
 	}
@@ -77,11 +78,11 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 	}
 
 	// Missing session and unsafe ids.
-	if _, err := ReadSessionFile(ctx, local, protocol.HarnessClaudeCode, "00000000-0000-0000-0000-000000000000", src); err != ErrSessionFileNotFound {
+	if _, err := ReadSessionFile(ctx, local, protocol.SessionOrigin{Harness: protocol.HarnessClaudeCode, SessionID: "00000000-0000-0000-0000-000000000000", ConfigDir: src}, MaxSessionFileBytes); err != ErrSessionFileNotFound {
 		t.Fatalf("missing session err = %v", err)
 	}
 	for _, bad := range []string{"../../etc/passwd", "x; rm -rf /", "short", "a b c d e f g h"} {
-		if _, err := ReadSessionFile(ctx, local, protocol.HarnessClaudeCode, bad, src); err == nil {
+		if _, err := ReadSessionFile(ctx, local, protocol.SessionOrigin{Harness: protocol.HarnessClaudeCode, SessionID: bad, ConfigDir: src}, MaxSessionFileBytes); err == nil {
 			t.Fatalf("unsafe session id %q accepted", bad)
 		}
 	}

@@ -44,6 +44,7 @@ import { Pressable,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Notice,
   Popover,
   PopoverContent,
   Skeleton,
@@ -51,7 +52,7 @@ import { Pressable,
   cn,
   toast,
 } from "@ton618/ui";
-import { carriedWorkLine, moveToDeviceText, returnsAsFolder } from "../cloud/carried-work-model";
+import { moveToDeviceText, returnsAsFolder } from "../cloud/carried-work-model";
 import { MoveUnknown } from "../cloud/move-unknown";
 import { useLeavingCloud } from "../cloud/use-leaving-cloud";
 import { CLOUD_STATES, SANDBOX_HISTORY, cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, sandboxesPath, type CloudStateMeta } from "../cloud/cloud-model";
@@ -59,11 +60,11 @@ import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-
 import { CloudStateMark } from "../cloud/cloud-state";
 import { CloudMemoryLink } from "../cloud/cloud-memory-link";
 import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
-import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
-import { CloudFooterChip, CloudFooterSkeleton, keptAtLeast } from "./cloud-footer-chip";
-import { SandboxNotPushedLine, SandboxWaitsLine, unsavedWork } from "./sandbox-not-pushed-line";
+import { CloudFooterChip, CloudFooterSkeleton } from "./cloud-footer-chip";
+import { SandboxWorkLine } from "./sandbox-work-line";
+import { workLine } from "./sandbox-work-line-model";
 import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -91,6 +92,7 @@ export function CloudTargetFooter({
   const state = isStreaming && waitsForPlace(thread.checkoutStatus) ? CLOUD_STATES.waiting : cloudStateMeta(sandbox, sandboxStatus?.stage);
   // Only need the last record for the history link after the live sandbox has gone away.
   const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open && !sandbox });
+  useThreadCloudChanges(thread.id); // read before the popover opens, so that nothing it says comes later
   const { refetch: refetchSandbox } = sandboxQuery;
   // A sandbox that started or ended while the popover was closed: refresh on open.
   React.useEffect(() => {
@@ -107,7 +109,7 @@ export function CloudTargetFooter({
         if (!next) setView("summary");
       }}
     >
-      <CloudFooterChip state={state} kept={keptAtLeast(sandbox)} open={open} />
+      <CloudFooterChip state={state} open={open} />
       <PopoverContent
         side="top"
         align="start"
@@ -190,10 +192,11 @@ export function CloudFooterSummary({
   const showMetrics = awake && canViewMetrics && Boolean(config) && config?.provider?.metrics !== false;
   const changesQuery = useThreadCloudChanges(thread.id);
   const canDownload = Boolean(changesQuery.data?.downloadable);
-  const carried = carriedWorkLine(changesQuery.data, formatRelativeTimeAgo);
   const showMenu = Boolean((live && !readOnly) || canDownload);
-  const kept = keptAtLeast(sandbox);
-  const unsaved = open ? unsavedWork(sandbox) : null;
+  const work = open && sandbox && workLine(sandbox) ? sandbox : null;
+  const notCopied = open && !work ? changesQuery.data?.notSaved : undefined; // the copy that goes back to a device
+  // A line that comes while the popover is open would move everything below it. It waits for the next time.
+  const [saysSomething] = React.useState(Boolean(work || notCopied));
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -236,12 +239,10 @@ export function CloudFooterSummary({
             <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
-        {kept && <span data-slot="footer-kept-until" className="text-micro text-muted-foreground-2">{kept}</span>}
-        {carried && <span data-slot="footer-carried-work" className="break-words text-micro text-muted-foreground-2">{carried}</span>}
       </div>
-      {open && sandbox && (unsaved === "warn" || unsaved === "waits") && (
+      {saysSomething && (work || notCopied) && (
         <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-3.5 py-2.5">
-          {unsaved === "warn" ? <SandboxNotPushedLine sandbox={sandbox} /> : <SandboxWaitsLine sandbox={sandbox} />}
+          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={`${notCopied} A message in this thread saves it again.`}>The newest work isn't saved.</Notice>}
         </div>
       )}
       {showMetrics && live && (

@@ -91,6 +91,9 @@ func (s *Server) templateAlias(w http.ResponseWriter, alias string) {
 		if meta.OS != "" {
 			out["os"] = meta.OS
 		}
+		if meta.DiskSizeMB > 0 {
+			out["diskSizeMB"] = meta.DiskSizeMB
+		}
 		if meta.Capabilities != nil {
 			out["capabilities"] = meta.Capabilities
 		}

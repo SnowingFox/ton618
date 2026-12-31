@@ -57,6 +57,16 @@ func notSavedText(why error) string {
 	return notSavedPrefix + why.Error()
 }
 
+// saveState is what the page puts into words about work that isn't saved. Without more, all that is known is why.
+func saveState(why error) db.CloudSaveState {
+	var waits waitsForPerson
+	if errors.As(why, &waits) && why.Error() == waits.text {
+		return waits.state
+	}
+	reason := strings.TrimPrefix(why.Error(), ErrNotPushed.Error())
+	return db.CloudSaveState{Pushed: db.CloudPushedNot, Reason: strings.TrimSpace(strings.TrimPrefix(reason, ":"))}
+}
+
 // savedText is the reason a row carries, as an error text that notSavedText turns back into the same.
 func savedText(r db.CloudSandboxRow) string {
 	if rest, ok := strings.CutPrefix(r.Error, notPushedPrefix); ok {
@@ -89,7 +99,7 @@ func (s *Service) NotePush(ctx context.Context, id string, use int64, branch str
 	defer cancel()
 	res := db.CloudSaveResult{Use: use, Outcome: db.CloudSavePushed, Complete: complete}
 	if err != nil {
-		res = db.CloudSaveResult{Use: use, Outcome: db.CloudSaveNoResult, Why: notSavedText(err), Waits: errors.Is(err, ErrWaitsForPerson)}
+		res = db.CloudSaveResult{Use: use, Outcome: db.CloudSaveNoResult, Why: notSavedText(err), State: saveState(err), Waits: errors.Is(err, ErrWaitsForPerson)}
 	}
 	r, ferr := s.db.FinishCloudSave(ctx, id, res)
 	if ferr != nil {

@@ -469,9 +469,16 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	m.rememberSteerIntent(steerID, intent)
 	m.rememberSteerReplyTo(steerID, replyTo, replyPrefix)
 	m.rememberSteerPerson(steerID, person)
+	held, err := c.holdForTurn(ctx, m, steerID, sender, text, attachments, source, auth.CauseOf(ctx))
+	if err != nil {
+		return protocol.SteerReceipt{}, err
+	}
 	steerAccepted := false
 	defer func() {
 		if !steerAccepted {
+			if held {
+				c.letGo(ctx, m, steerID)
+			}
 			m.forgetSteerSource(steerID, source)
 			m.forgetSteerPerson(steerID)
 		}
@@ -520,6 +527,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		steerAccepted = true
 		if unknown {
+			if held {
+				c.letGo(ctx, m, steerID) // its sender is told, and decides
+			}
 			return protocol.SteerReceipt{}, err
 		}
 		status := receipt.Status
@@ -550,6 +560,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		return protocol.SteerReceipt{}, err
 	}
 	steerAccepted = true
+	c.steersRead(m, steerID)
 	if m.normalizer != nil {
 		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
 			Type:        "turn_steered",
@@ -588,6 +599,7 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 	launching := c.active[threadID]
 	c.mu.RUnlock()
 	if launching.cancelPending(steerID) {
+		c.letGo(ctx, launching, steerID)
 		return nil
 	}
 	m, active := c.liveTurn(ctx, threadID)
@@ -604,6 +616,7 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 	if err := steerable.CancelSteer(ctx, steerID); err != nil {
 		return err
 	}
+	c.letGo(ctx, m, steerID)
 	if m.normalizer != nil {
 		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
 			Type:    "steer_cancelled",

@@ -318,13 +318,12 @@ export function useThreadDerived({
     (!turnIsStale &&
       (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
 
-  const { onCloud, idleSandbox, cloudConfig } = useThreadCloudSandbox({
+  const { onCloud, cloudConfig } = useThreadCloudSandbox({
     thread,
     target,
     canEdit: access.canEdit,
     isStreaming,
     sandboxStatus: activeTurnId ? stream?.turnsById[activeTurnId]?.sandboxStatus : undefined,
-    usedCloud: detail?.turns?.some((t) => Boolean(t.sandboxRequestId)),
   });
   const statusMeta = getThreadStatusMeta(effectiveStatus);
 
@@ -435,7 +434,6 @@ export function useThreadDerived({
     activitySummary,
     isStreaming,
     onCloud,
-    idleSandbox,
     cloudConfig,
     statusMeta,
     ownUsageTotals,

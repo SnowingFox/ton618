@@ -480,6 +480,15 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       return { threads: { ...store.threads, [threadId]: withoutTurns(prev, removed) } };
     }),
 
+  markWithdrawn: (threadId, turnId) =>
+    set((store) => {
+      const prev = store.threads[threadId];
+      const turn = prev?.turnsById[turnId];
+      if (!prev || !turn) return store;
+      const turnsById = { ...prev.turnsById, [turnId]: { ...turn, delivery: "withdrawn" as const } };
+      return { threads: { ...store.threads, [threadId]: { ...prev, turnsById } } };
+    }),
+
   forgetThread: (threadId) => {
     useThreadStreamStore.getState().clearThread(threadId);
     set(({ forgotten }) => ({ forgotten: { ...forgotten, [threadId]: (forgotten[threadId] ?? 0) + 1 } }));

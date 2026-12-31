@@ -108,6 +108,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 
 	switch thread.Harness {
 	case protocol.HarnessClaudeCode:
+		turnReq.ProviderSessionID = firstNonEmptyStr(targetTurn.HarnessSessionID, turnReq.ProviderSessionID) // the file that holds the turn
 		if restoreFiles && execTarget != nil && thread.HarnessSessionID != "" && targetTurn.HarnessUserMessageID != "" {
 			if ok, rwErr := harness.RewindClaudeFiles(rewindCtx, execTarget, turnReq, targetTurn.HarnessUserMessageID); rwErr == nil && ok {
 				filesRestored = true
@@ -120,10 +121,10 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		} else if prevTurn.HarnessAssistantMessageID != "" {
 			// Next turn will pass `--resume <sid> --resume-session-at <asstUUID> --fork-session`
 			// and persist the newly forked session ID.
-			nextSessionID = thread.HarnessSessionID
+			nextSessionID = firstNonEmptyStr(prevTurn.HarnessSessionID, thread.HarnessSessionID)
 			nextResumeAt = prevTurn.HarnessAssistantMessageID
 		} else if prevTurn.HarnessUserMessageID != "" {
-			nextSessionID = thread.HarnessSessionID
+			nextSessionID = firstNonEmptyStr(prevTurn.HarnessSessionID, thread.HarnessSessionID)
 			nextResumeAt = prevTurn.HarnessUserMessageID
 		} else {
 			// Legacy turn without recorded message UUID: reset session so stale future context cannot leak.
@@ -360,6 +361,7 @@ func (c *Coordinator) EditTurn(
 
 	// 2. Cancel any currently running turn and wait for it to settle cleanly.
 	if c.IsTurnActive(threadID) {
+		c.replacedByEdit(ctx, threadID)
 		_ = c.CancelTurn(ctx, threadID)
 		if err := c.WaitThreadIdle(ctx, threadID); err != nil {
 			return protocol.TurnRecord{}, fmt.Errorf("wait for active turn cancel: %w", err)

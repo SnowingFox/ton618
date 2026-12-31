@@ -277,6 +277,7 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 type wireTemplateAlias struct {
 	TemplateID   string `json:"templateID"`
 	OS           string `json:"os,omitempty"`
+	DiskSizeMB   int    `json:"diskSizeMB,omitempty"`
 	Capabilities *struct {
 		PTY         *bool `json:"pty,omitempty"`
 		Desktop     *bool `json:"desktop,omitempty"`
@@ -295,7 +296,7 @@ func (d *Driver) fetchTemplateAlias(ctx context.Context, meta sandbox.CallMeta, 
 		return templateProbe{}, false, err
 	}
 	probe := templateProbe{
-		os: strings.TrimSpace(out.OS),
+		os: strings.TrimSpace(out.OS), diskMB: max(0, out.DiskSizeMB),
 	}
 	if out.Capabilities != nil {
 		probe.pty = out.Capabilities.PTY
@@ -319,7 +320,7 @@ func (d *Driver) probeTemplate(ctx context.Context, meta sandbox.CallMeta, tpl s
 	}
 	d.mu.Lock()
 	if notFound {
-		d.detectedOS = ""
+		d.detectedOS, d.detectedDiskMB = "", 0
 		d.detectedPTY = nil
 		d.detectedDesktop = nil
 		d.detectedPorts = nil
@@ -327,7 +328,7 @@ func (d *Driver) probeTemplate(ctx context.Context, meta sandbox.CallMeta, tpl s
 		d.mu.Unlock()
 		return
 	}
-	d.detectedOS = probe.os
+	d.detectedOS, d.detectedDiskMB = probe.os, probe.diskMB
 	d.detectedPTY = probe.pty
 	d.detectedDesktop = probe.desktop
 	d.detectedPorts = probe.ports

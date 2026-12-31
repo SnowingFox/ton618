@@ -386,6 +386,9 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: s.savesFirst(r),
 		SavedAt: rfcPtr(r.SavedAt), SavedPulls: r.SavedPulls, PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
 	}
+	if r.SaveFailure > 0 {
+		v.Pushed, v.Files, v.SaveReason = r.SaveState.Pushed, r.SaveState.Files, r.SaveState.Reason
+	}
 	if r.State == protocol.CloudSandboxRunning && (r.MeteredAt == nil || r.CopyOp != 0) { // nobody knows since when it runs, or nobody pays for it: the clock stands still
 		v.MeteredAt = rfc(s.now())
 	}

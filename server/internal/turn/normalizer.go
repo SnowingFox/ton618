@@ -38,6 +38,11 @@ type Normalizer struct {
 	turnEnded bool // the turn's last event is in the blocks
 	held      heldEvents
 	open      []*openText // ends of streaming text that can become a token
+	// The input and output of a tool call are stored in steps (gathered_pieces.go).
+	waits       *gathered
+	lastPiece   protocol.StreamEvent
+	lastPieceAt time.Time
+	everyPiece  bool
 
 	mu             sync.Mutex
 	blocks         *turnblocks.State
@@ -156,6 +161,9 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
 	n.waitForRoom()
+	if n.waits != nil && !(onlyPieces(ev) && samePlace(n.waits.ev, ev)) {
+		n.sendGathered(ctx)
+	}
 	n.endOpen(ctx, ev)
 	n.mu.Lock()
 	n.wrote = n.wrote || ((ev.Type == "text_delta" || ev.Type == "thinking_delta") && ev.Delta != "")
@@ -192,7 +200,7 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	n.mu.Unlock()
 
 	ev, send := n.passPieces(ev)
-	if !send {
+	if !send || n.gather(ev) {
 		return protocol.ThreadEventRecord{}, nil
 	}
 	e.ev = ev
@@ -256,6 +264,7 @@ func (n *Normalizer) storeEvent(ctx context.Context, e *emitted) (protocol.Threa
 func (n *Normalizer) FlushDirty(ctx context.Context) {
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
+	n.sendGathered(ctx)
 	n.endOpenIf(ctx, func(*openText) bool { return true })
 	n.mu.Lock()
 	n.blocks.EndStreaming(time.Now().UTC().Format(time.RFC3339Nano))

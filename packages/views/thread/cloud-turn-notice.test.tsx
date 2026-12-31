@@ -6,7 +6,6 @@ import { NavigationProvider } from "../navigation";
 import { ButtonSendContext } from "./button-send";
 import { CloudPlaceNotice, placeHint } from "./cloud-place-notice";
 import { cloudProblem, isCloudProblem } from "./cloud-problem";
-import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { failedToStart, resolveSetupAnchor, setupEnvironmentView, waitsForPlace } from "./setup-environment-model";
 import { ThreadReadOnlyContext } from "./thread-read-only";
 import { TurnView } from "./turn-view";
@@ -93,19 +92,6 @@ describe("one event is one line (TON-425)", () => {
       expect(resolveSetupAnchor(view, [one])).toEqual({ kind: "turn", turnId: one.id });
     }
   });
-
-  test("the paused line says nothing beside a turn that never started", () => {
-    const sandbox = { state: "paused", display: "paused", used: true } as CloudSandbox;
-    expect(failedToStart(t)).toBe(true);
-    expect(html(<SandboxIdleLine sandbox={{ ...sandbox, keepUntil: "2020-01-01T00:00:00Z" }} startFailed />)).toBe("");
-    expect(plain(html(<SandboxIdleLine sandbox={{ ...sandbox, keepUntil: "2020-01-01T00:00:00Z" }} />))).toContain("can be deleted soon");
-  });
-});
-
-test("a failed start never hides that work is only in the sandbox", () => {
-  const kept = { state: "paused", display: "paused", used: true, stateReason: "not_pushed", error: "Not pushed: .env", keepUntil: "2096-12-29T14:02:00Z" } as CloudSandbox;
-  expect(plain(html(<SandboxIdleLine sandbox={kept} startFailed />))).toStartWith("Work in the sandbox isn't pushed.");
-  expect(plain(html(<SandboxIdleLine sandbox={{ state: "killed", display: "ended", workLost: true } as CloudSandbox} startFailed />))).toStartWith("The sandbox was lost.");
 });
 
 describe("cloud codes", () => {

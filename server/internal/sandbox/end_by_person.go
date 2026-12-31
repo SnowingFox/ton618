@@ -137,7 +137,7 @@ func (s *Service) toldWhy(ctx context.Context, r db.CloudSandboxRow, why error) 
 	if !s.savesFirst(r) {
 		return r
 	}
-	out, err := s.db.FinishCloudSave(ctx, r.ID, db.CloudSaveResult{Use: r.UseCount, Outcome: db.CloudSaveNoResult, Why: notSavedText(why), Tried: true})
+	out, err := s.db.FinishCloudSave(ctx, r.ID, db.CloudSaveResult{Use: r.UseCount, Outcome: db.CloudSaveNoResult, Why: notSavedText(why), State: saveState(why), Tried: true})
 	if err != nil {
 		s.logSandbox(r, "record why its End could not save: %v", err)
 		return r
