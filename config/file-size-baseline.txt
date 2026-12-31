@@ -22,7 +22,6 @@ packages/core/stores/thread-stream-store.test.ts 1495
 packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
 packages/ui/markdown/ChartBlock.tsx 624
-packages/ui/markdown/svg-sanitizer.ts 675
 packages/ui/styles/motion.css 648
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979

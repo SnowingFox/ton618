@@ -6,6 +6,7 @@ import { Check, Copy, Download, Maximize2 } from "lucide-react"
 import { copyText } from "../lib/clipboard"
 import { cn } from "../lib/utils"
 import { CodeBlock } from "./CodeBlock"
+import { DrawingFrame } from "./DrawingFrame"
 import { getSvgTitle, sanitizeSvg } from "./svg-sanitizer"
 import { ZoomPanLightbox } from "./ZoomPanLightbox"
 
@@ -179,11 +180,10 @@ export function SvgBlock({
           <CodeBlock code={code} language="xml" mode="minimal" className="text-[13px]" />
         </div>
       ) : (
-        <div
-          role="img"
-          aria-label={label}
-          className="flex justify-center overflow-x-auto p-4 [&>svg]:h-auto [&>svg]:max-h-[480px] [&>svg]:max-w-full"
-          dangerouslySetInnerHTML={{ __html: sanitized.svg }}
+        <DrawingFrame
+          svg={sanitized.svg}
+          label={label}
+          className="flex justify-center p-4 [&>svg]:h-auto [&>svg]:max-h-[480px] [&>svg]:max-w-full"
         />
       )}
 
@@ -215,11 +215,10 @@ export function SvgBlock({
         }
       >
         {zoomedSanitized && "svg" in zoomedSanitized && (
-          <div
-            role="img"
-            aria-label={label}
+          <DrawingFrame
+            svg={zoomedSanitized.svg}
+            label={label}
             className="flex items-center justify-center [&>svg]:h-auto [&>svg]:max-h-[75dvh] [&>svg]:max-w-[82vw]"
-            dangerouslySetInnerHTML={{ __html: zoomedSanitized.svg }}
           />
         )}
       </ZoomPanLightbox>
