@@ -4,7 +4,7 @@ import {
   useNavigate,
   useNavigationType,
 } from "react-router-dom";
-import { NavigationProvider, type NavigationAdapter } from "@ton618/views";
+import { NavigationProvider, usePathnameNow, type NavigationAdapter } from "@ton618/views";
 import { useTabStore } from "./tab-store";
 
 export interface DesktopNavigationProviderProps {
@@ -25,6 +25,7 @@ export function DesktopNavigationProvider({
 }: DesktopNavigationProviderProps): React.JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
+  const pathnameNow = usePathnameNow(location.pathname);
   const navigationType = useNavigationType();
 
   const pendingPopDeltaRef = React.useRef<number | undefined>(undefined);
@@ -73,6 +74,7 @@ export function DesktopNavigationProvider({
   const adapter = React.useMemo<NavigationAdapter>(
     () => ({
       pathname: location.pathname,
+      pathnameNow,
       searchParams,
       hash: location.hash,
       push: (to: string) => {
@@ -96,7 +98,7 @@ export function DesktopNavigationProvider({
           .openTab(to, undefined, { dedupe: true, activate: true });
       },
     }),
-    [canGoBack, location.hash, location.pathname, navigate, searchParams],
+    [canGoBack, location.hash, location.pathname, pathnameNow, navigate, searchParams],
   );
 
   return <NavigationProvider adapter={adapter}>{children}</NavigationProvider>;

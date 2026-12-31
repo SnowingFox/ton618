@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavigationProvider, type NavigationAdapter } from "./index";
+import { usePathnameNow } from "./router-address";
 
 /** NavigationAdapter over react-router (BrowserRouter), for the web hosts of the app. */
 export function WebNavigationProvider({
@@ -10,6 +11,7 @@ export function WebNavigationProvider({
 }): React.JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
+  const pathnameNow = usePathnameNow(location.pathname);
 
   const searchParams = React.useMemo(
     () => new URLSearchParams(location.search),
@@ -19,6 +21,7 @@ export function WebNavigationProvider({
   const adapter = React.useMemo<NavigationAdapter>(
     () => ({
       pathname: location.pathname,
+      pathnameNow,
       searchParams,
       hash: location.hash,
       push: (to: string) => {
@@ -41,7 +44,7 @@ export function WebNavigationProvider({
         }
       },
     }),
-    [location.pathname, location.hash, searchParams, navigate],
+    [location.pathname, pathnameNow, location.hash, searchParams, navigate],
   );
 
   return <NavigationProvider adapter={adapter}>{children}</NavigationProvider>;

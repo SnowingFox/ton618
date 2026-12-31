@@ -14,6 +14,7 @@ export {
   type AppLinkProps,
   type ThreadRouteTarget,
 } from "./navigation";
+export { usePathnameNow } from "./navigation/router-address";
 export { WebNavigationProvider } from "./navigation/web";
 export { Ton618WebApp, type Ton618WebAppProps } from "./web-app";
 
