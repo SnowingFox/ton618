@@ -36,7 +36,7 @@ export function workLine(sandbox: Saved | null | undefined, now = Date.now()): W
     if (waits && files.length === 0) return past ? line("Can't tell if everything is still pushed.", sandbox.saveReason ?? "", "Save") : null;
     if (!near) return null;
     // A sandbox from before the update has the names in its error. Readers other than its person have none.
-    const names = files.length > 0 ? fileNames(files, sandbox.filesCount) : stateReason === "left_out" ? sandbox.error : "";
+    const names = files.length > 0 ? fileNames(files, sandbox.filesCount) : stateReason === "left_out" ? namesIn(sandbox.error) : "";
     return line(names ? `Only here: ${names}.` : "Some files are only here.", "ton618 never pushes files like these.");
   }
   if (!waits) return line("Couldn't push the work in this sandbox.", sandbox.saveReason || sandbox.error || "", "Try again"); // a push from before the update has only the error
@@ -47,13 +47,18 @@ export function workLine(sandbox: Saved | null | undefined, now = Date.now()): W
 export function endedWorkLine(sandbox: Pick<CloudSandbox, "stateReason" | "pushed" | "files" | "filesCount" | "saveReason" | "error">): Omit<WorkLine, "action"> | null {
   const { stateReason, pushed, files = [], filesCount, error, saveReason } = sandbox;
   if (stateReason === "left_out" || (stateReason === "waits_for_person" && pushed === "all")) {
-    const names = files.length > 0 ? fileNames(files, filesCount) : stateReason === "left_out" ? error : "";
+    const names = files.length > 0 ? fileNames(files, filesCount) : stateReason === "left_out" ? namesIn(error) : "";
     if (!names && stateReason !== "left_out") return null;
     return { text: names ? `It ended with files that are never pushed: ${names}.` : "It ended with files that are never pushed.", hint: "" };
   }
   if (stateReason !== "not_pushed" && stateReason !== "waits_for_person") return null;
   const why = saveReason || error || "";
   return { text: stateReason === "waits_for_person" && pushed !== "not" ? "It ended, and nobody could tell if everything was pushed." : "It ended with work that wasn't pushed.", hint: why && sentence(why) };
+}
+
+/** The names in the error of a sandbox from before the update: "Not saved: .env and 2 more". */
+function namesIn(error = ""): string {
+  return error.replace(/^Not saved: /, "");
 }
 
 function fileNames(files: readonly string[], count = files.length): string {

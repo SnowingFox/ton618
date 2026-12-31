@@ -53,7 +53,7 @@ describe("work that is only in a sandbox (TON-639)", () => {
     expect(line({ stateReason: "left_out", files, filesCount: 5000, keepUntil: inDays(2) })!.text).toStartWith("Only here: f0, f1, f2 and 4997 more.");
   });
   test("a sandbox from before the update names its files, and other readers get no names", () => {
-    expect(line({ stateReason: "left_out", files: undefined, error: ".env and 2 more", keepUntil: inDays(2) })!.text).toStartWith("Only here: .env and 2 more.");
+    expect(line({ stateReason: "left_out", files: undefined, error: "Not saved: .env and 2 more", keepUntil: inDays(2) })!.text).toStartWith("Only here: .env and 2 more.");
     expect(line({ stateReason: "left_out", files: undefined, error: undefined, keepUntil: inDays(2) })!.text).toStartWith("Some files are only here.");
   });
   test("nothing can be pressed while the service is away", () => {
@@ -70,6 +70,7 @@ describe("work that is only in a sandbox (TON-639)", () => {
     expect(ended({ stateReason: "waits_for_person", pushed: "unknown" })!.text).toBe("It ended, and nobody could tell if everything was pushed.");
     expect(ended({ stateReason: "waits_for_person", pushed: "all" })).toBeNull();
     expect(ended({ stateReason: "left_out", files: [".env"] })!.text).toBe("It ended with files that are never pushed: .env.");
+    expect(ended({ stateReason: "left_out", files: undefined, error: "Not saved: .env" })!.text).toBe("It ended with files that are never pushed: .env.");
     expect(ended({ saveReason: undefined, error: undefined })!.hint).toBe(""); // other readers
     expect(ended({ stateReason: undefined })).toBeNull();
   });
