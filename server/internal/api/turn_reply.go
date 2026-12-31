@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
@@ -48,12 +49,26 @@ func (s *Server) resolveTurnReplyTo(
 		preview = s.fallbackReplyPreview(ctx, thread, refTurn, msgKey)
 	}
 
-	return &protocol.TurnReplyRef{
+	ref := &protocol.TurnReplyRef{
 		TurnID:     refTurn.ID,
 		MessageKey: msgKey,
 		SenderName: senderName,
 		Preview:    preview,
-	}, 0, "", ""
+	}
+	if msgKey == "user" {
+		ref.Chars = utf8.RuneCountInString(strings.TrimSpace(refTurn.UserMessage))
+		for _, a := range refTurn.Attachments {
+			switch strings.ToLower(a.Kind) {
+			case "image":
+				ref.Images++
+			case "file":
+				ref.Files++
+			}
+		}
+	} else {
+		ref.Chars = utf8.RuneCountInString(s.quotedAnswer(ctx, thread, refTurn, msgKey))
+	}
+	return ref, 0, "", ""
 }
 
 func (s *Server) deriveReplySenderName(
@@ -118,6 +133,11 @@ func (s *Server) fallbackReplyPreview(
 		}
 		return ""
 	}
+	return sanitizeReplyText(s.quotedAnswer(ctx, thread, refTurn, msgKey), maxReplyPreviewRunes)
+}
+
+// quotedAnswer is the whole text of the answer that a quote points to.
+func (s *Server) quotedAnswer(ctx context.Context, thread protocol.Thread, refTurn protocol.TurnRecord, msgKey string) string {
 	blocks, err := s.db.ListBlocksForTurn(ctx, thread.ID, refTurn.ID)
 	if err != nil || len(blocks) == 0 {
 		return ""
@@ -126,13 +146,13 @@ func (s *Server) fallbackReplyPreview(
 		blockID := strings.TrimPrefix(msgKey, "assistant:")
 		for _, blk := range blocks {
 			if blk.ID == blockID && blk.Kind == protocol.BlockKindText {
-				return sanitizeReplyText(withoutMarker(blk.Content), maxReplyPreviewRunes)
+				return withoutMarker(blk.Content)
 			}
 		}
 	}
 	ends, asked, _ := turnblocks.Load(thread.ID, blocks).Said(!thread.IsCaptain || refTurn.Source.FromPerson())
 	answer, _ := protocol.AnswerOf(ends, asked)
-	return sanitizeReplyText(answer.Text, maxReplyPreviewRunes)
+	return answer.Text
 }
 
 // withoutMarker is a captain's text as the chat shows it, never with [no-reply] under it.

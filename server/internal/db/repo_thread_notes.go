@@ -255,18 +255,59 @@ func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string,
 	return out, nil
 }
 
-// NotesRead: the notes that turnID claimed are in its agent's prompt.
-func (d *DB) NotesRead(ctx context.Context, threadID, turnID string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET read_at = clock_timestamp() WHERE thread_id = $1 AND turn_id = $2 AND read_at IS NULL`, threadID, turnID); err != nil {
+// NotesRead: turnID claimed these notes, and its agent has them.
+func (d *DB) NotesRead(ctx context.Context, threadID, turnID string, ids []string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET read_at = clock_timestamp() WHERE thread_id = $1 AND turn_id = $2 AND id = ANY($3) AND read_at IS NULL`, threadID, turnID, ids); err != nil {
 		return fmt.Errorf("mark notes as read: %w", err)
 	}
 	return nil
 }
 
 // GiveNotesBack: turnID ended before its agent read them. They wait for a turn that starts anyway: one that
-// they start would only fail again, or follow right after a Stop.
-func (d *DB) GiveNotesBack(ctx context.Context, threadID, turnID string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET turn_id = '', due_at = NULL WHERE thread_id = $1 AND turn_id = $2 AND read_at IS NULL`, threadID, turnID); err != nil {
+// they start would only fail again, or follow right after a Stop. wake: the turn ended well, so what asks to be read starts one.
+func (d *DB) GiveNotesBack(ctx context.Context, threadID, turnID string, wake bool) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET turn_id = '', due_at = CASE WHEN $3 AND COALESCE(source->>'noReply', '') <> 'true' THEN clock_timestamp() END
+		WHERE thread_id = $1 AND turn_id = $2 AND read_at IS NULL`, threadID, turnID, wake); err != nil {
+		return fmt.Errorf("give notes back: %w", err)
+	}
+	return nil
+}
+
+// PutNoteOfTurn stores a message that is on its way into the running turn turnID, as claimed by it. When the turn ends without
+// having read it, it waits for a turn that starts anyway (TON-635).
+func (d *DB) PutNoteOfTurn(ctx context.Context, id, turnID string, n Note) error {
+	atts := n.Attachments
+	if atts == nil {
+		atts = []protocol.TurnAttachment{}
+	}
+	attJSON, err := json.Marshal(atts)
+	if err != nil {
+		return fmt.Errorf("marshal attachments: %w", err)
+	}
+	sourceJSON, err := json.Marshal(n.Source)
+	if err != nil {
+		return fmt.Errorf("marshal source: %w", err)
+	}
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, caused_via, caused_directly, turn_id, sent_to)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+		id, n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, strings.TrimSpace(n.CausedBy), string(n.CausedVia), n.CausedDirectly, turnID); err != nil {
+		return fmt.Errorf("store a message for a running turn: %w", err)
+	}
+	return nil
+}
+
+// DropNote removes a note that nobody has read.
+func (d *DB) DropNote(ctx context.Context, threadID, id string) error {
+	if _, err := d.pool.Exec(ctx, `DELETE FROM thread_notes WHERE thread_id = $1 AND id = $2 AND read_at IS NULL`, threadID, id); err != nil {
+		return fmt.Errorf("remove a note: %w", err)
+	}
+	return nil
+}
+
+// GiveSomeBack is GiveNotesBack for these notes only.
+func (d *DB) GiveSomeBack(ctx context.Context, threadID, turnID string, ids []string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET turn_id = '', due_at = NULL WHERE thread_id = $1 AND turn_id = $2 AND id = ANY($3) AND read_at IS NULL`, threadID, turnID, ids); err != nil {
 		return fmt.Errorf("give notes back: %w", err)
 	}
 	return nil

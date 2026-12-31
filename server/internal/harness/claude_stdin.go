@@ -194,6 +194,7 @@ func (t *claudeActiveTurn) handleSystemStatus(status, permissionMode string, use
 	if permissionMode != "" {
 		t.notePermissionMode(permissionMode)
 	}
+	t.notePromptRequested(status, userMsgUUIDs)
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "requesting", "compacting":
 		t.markTurnActiveFromCLI(userMsgUUIDs)

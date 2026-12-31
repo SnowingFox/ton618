@@ -857,6 +857,9 @@ export interface TurnRecord {
   planMode?: boolean;
   permissionMode?: PermissionMode;
   status: TurnStatus;
+  /** Whether the agent has the message (TON-635). After the end of the turn "pending" means that it never read it, and
+   * "withdrawn" that it went back to whoever wrote it. Absent on turns of an older server. */
+  delivery?: "pending" | "delivered" | "withdrawn";
   usage?: TurnUsage;
   steers?: string[];
   /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable | project_device_only | harness_missing. */

@@ -21,6 +21,26 @@ export function reduceTurnLifecycleEvent(
   ts: string,
   event: TurnLifecycleStreamEvent,
 ): ThreadStreamState {
+  const read = "readTurnIds" in event ? event.readTurnIds : undefined;
+  return reduceLifecycle(read?.length ? withRead(prev, read) : prev, seq, ts, event);
+}
+
+/** The messages of these stopped turns came with a later one, and its agent has read them (TON-635). */
+function withRead(prev: ThreadStreamState, turnIds: readonly string[]): ThreadStreamState {
+  const turnsById = { ...prev.turnsById };
+  for (const id of turnIds) {
+    const turn = turnsById[id];
+    if (turn) turnsById[id] = { ...turn, delivery: "delivered" };
+  }
+  return { ...prev, turnsById };
+}
+
+function reduceLifecycle(
+  prev: ThreadStreamState,
+  seq: number,
+  ts: string,
+  event: TurnLifecycleStreamEvent,
+): ThreadStreamState {
   switch (event.type) {
     case "machine_status": {
       const existingTurn = prev.turnsById[event.turnId];
@@ -538,6 +558,7 @@ export function reduceTurnLifecycleEvent(
             [event.turnId]: {
               ...existingTurn,
               status: "cancelled" as const,
+              delivery: event.unread ? ("pending" as const) : ("delivered" as const),
               ...(event.code
                 ? { errorCode: event.code, errorMessage: event.message }
                 : {}),

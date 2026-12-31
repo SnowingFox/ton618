@@ -166,6 +166,7 @@ func TestOrdinaryTextIsNotHeldBack(t *testing.T) {
 		r := &recorder{}
 		store := newMemStore()
 		n := turn.NewNormalizer(store, r, protocol.Thread{ID: "th"}, "tu", "", "")
+		n.StoreEveryPiece() // else a tool's input waits a tenth of a second for more (TON-635)
 		emitAll(t, n, s.before...)
 		before, whole := len(r.all()), ""
 		for _, piece := range []string{"The agent", " is still g", "oing on, keys start with ton_sk_", " like ton_sk_ab12cd", "."} {

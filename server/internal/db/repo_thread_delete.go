@@ -194,6 +194,7 @@ func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, 
 	for _, q := range []string{
 		`SELECT blob_key FROM drive_entry_versions WHERE captain_id = ANY($1) UNION SELECT blob_key FROM drive_entries WHERE captain_id = ANY($1)`,
 		`DELETE FROM uploaded_attachments WHERE thread_id = ANY($1) RETURNING blob_key`,
+		`SELECT copy_key FROM agent_sessions WHERE thread_id = ANY($1) AND copy_key <> ''`,
 	} {
 		rows, err := tx.Query(ctx, q, tree)
 		if err != nil {

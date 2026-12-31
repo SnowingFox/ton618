@@ -59,6 +59,7 @@ import {
   discardThreadSnapshot,
   scheduleThreadSnapshot,
 } from "./thread-snapshots";
+import { takeBackAfterStop } from "./message-take-back";
 import {
   applyRewindResult,
 } from "./rewind";
@@ -169,7 +170,10 @@ export function useRetryLastTurn() {
 export function useCancelTurn() {
   const api = useApi();
   return useMutation<void, Error, string>({
-    mutationFn: (threadId) => api.cancelTurn(threadId),
+    mutationFn: async (threadId) => {
+      await api.cancelTurn(threadId);
+      takeBackAfterStop(api, threadId);
+    },
   });
 }
 

@@ -74,7 +74,9 @@ func (d *DB) PutThreadSessionOrigin(ctx context.Context, threadID string, o prot
 	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(o.SessionID) == "" || strings.TrimSpace(o.TargetID) == "" {
 		return errors.New("session origin needs a thread, a session and a target")
 	}
-	if _, err := d.pool.Exec(ctx, `
+	args := []any{threadID, string(o.Harness), o.SessionID, o.TargetID, o.Cwd, o.ConfigDir, o.LastTurnID}
+	batch := &pgx.Batch{} // one transaction
+	batch.Queue(`
 		INSERT INTO thread_session_origins (thread_id, harness, session_id, target_id, cwd, config_dir, last_turn_id, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 		ON CONFLICT (thread_id) DO UPDATE
@@ -85,7 +87,9 @@ func (d *DB) PutThreadSessionOrigin(ctx context.Context, threadID string, o prot
 			config_dir = EXCLUDED.config_dir,
 			last_turn_id = EXCLUDED.last_turn_id,
 			updated_at = NOW()
-	`, threadID, string(o.Harness), o.SessionID, o.TargetID, o.Cwd, o.ConfigDir, o.LastTurnID); err != nil {
+	`, args...)
+	batch.Queue(putAgentSession, args...)
+	if err := d.pool.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("put thread session origin: %w", err)
 	}
 	return nil

@@ -190,24 +190,23 @@ func TestDescribeCheckoutError(t *testing.T) {
 
 func TestPendingSendsQueueOnlyWhilePreparing(t *testing.T) {
 	m := &managedTurn{turnID: "t1"}
-	if _, ok := m.queuePending("hi", nil, nil, false, "", nil); ok {
+	if m.queuePending("0", false, "hi", nil, nil, false, "", nil) {
 		t.Fatal("a turn that isn't preparing must not queue")
 	}
 	m.openPending()
-	a, ok := m.queuePending("first", nil, nil, false, "", nil)
-	b, _ := m.queuePending("second", nil, nil, false, "", nil)
-	c, _ := m.queuePending("dropped", nil, nil, false, "", nil)
-	if !ok || a == "" || a == b {
-		t.Fatalf("queue ids = %q %q", a, b)
+	for id, text := range []string{"first", "second", "dropped"} {
+		if !m.queuePending(string(rune('a'+id)), false, text, nil, nil, false, "", nil) {
+			t.Fatalf("%q was not queued", text)
+		}
 	}
-	if !m.cancelPending(c) || m.cancelPending("nope") {
+	if !m.cancelPending("c") || m.cancelPending("nope") {
 		t.Fatal("cancelPending")
 	}
 	got := m.drainPending()
 	if len(got) != 2 || got[0].text != "first" || got[1].text != "second" {
 		t.Fatalf("drained = %+v", got)
 	}
-	if _, ok := m.queuePending("late", nil, nil, false, "", nil); ok || m.preparing() {
+	if m.queuePending("d", false, "late", nil, nil, false, "", nil) || m.preparing() {
 		t.Fatal("queue must close once drained")
 	}
 	in := StartTurnInput{Message: "start"}

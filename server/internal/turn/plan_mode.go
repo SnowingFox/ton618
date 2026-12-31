@@ -230,7 +230,7 @@ func (c *Coordinator) DecidePlan(
 
 // findPlanBlock returns the newest plan block with planID on threadID.
 func (c *Coordinator) findPlanBlock(ctx context.Context, threadID, planID string) (*protocol.ChatBlock, error) {
-	blocks, err := c.store.ListBlocks(ctx, threadID)
+	blocks, err := c.blocksOfKind(ctx, threadID, protocol.BlockKindPlan)
 	if err != nil {
 		return nil, err
 	}

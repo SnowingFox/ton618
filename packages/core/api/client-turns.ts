@@ -304,6 +304,14 @@ export const turnClientMethods = {
     );
   },
 
+  /** Take back a message that was stopped before the agent read it. It works once; 409 when an agent has it. */
+  takeBackMessage(this: Ton618ApiTransport, threadId: string, turnId: string): Promise<RewindTurnResult> {
+    return this.request<RewindTurnResult>(
+      `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/take-back`,
+      { method: "POST" },
+    );
+  },
+
   /** Ask a side-chat question without affecting the main conversation (server `/btw` endpoint). */
   askBtw(this: Ton618ApiTransport, threadId: string, input: BtwQuestionInput): Promise<BtwAnswer> {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
