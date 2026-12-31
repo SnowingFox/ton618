@@ -74,6 +74,7 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		"`ton bot memory add '<fact>'`",
 		"`ton bots list|create|update|show`",
 		"`ton threads tell <id> '...'`",
+		"own turn: `--issue <code>`",
 		"`ton threads react <emoji>`",
 		"`ton threads react 👍`",
 		"`[no-reply]`",

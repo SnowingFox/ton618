@@ -72,7 +72,7 @@ export const runThreadsSendCommand = async (
 
 /**
  * `ton threads tell <id> <message>`: message another thread as the calling agent thread. The
- * recipient sees it as from this thread (not the owner). Steers a running turn, starts one when idle.
+ * recipient sees it as from this thread (not the owner). An issue dispatch gets its own turn.
  */
 export const runThreadsTellCommand = async (
   rawId: string | undefined,
@@ -82,9 +82,13 @@ export const runThreadsTellCommand = async (
 ): Promise<number> => {
   const message = options.message?.trim() || messageParts.join(' ').trim();
   if (!rawId || (!message && !hasShares(options))) {
-    throw new SilentError('Usage: ton threads tell <threadId> <message> [--attach <file>] [--drive <path>] [--quote <ref>]');
+    throw new SilentError('Usage: ton threads tell <threadId> <message> [--issue <code|id>] [--attach <file>] [--drive <path>] [--quote <ref>]');
   }
   const noReply = options.reply === false;
+  const issue = String(options.issue ?? '').trim();
+  if (options.issue !== undefined && (!issue || Array.isArray(options.issue) || noReply || options.done)) {
+    throw new SilentError('Pass one assigned --issue <code|id> without --no-reply or --done.');
+  }
   if (noReply && (options.done || options.now)) {
     throw new SilentError('--no-reply is for messages that need no action, so it goes with neither --done nor --now.');
   }
@@ -104,12 +108,17 @@ export const runThreadsTellCommand = async (
   if (threadId === canonicalSelfId) {
     throw new SilentError('Cannot tell your own thread; pass another thread id.');
   }
+  const shares = await readShares(client, options, runtime);
+  if (issue) {
+    // This reference names the job. Ordinary issue mentions are just context.
+    (shares.attachments ??= []).push({ id: 'dispatch-issue', kind: 'issue', name: issue, ref: issue });
+  }
   const res = await client.tellThread(threadId, {
     message,
     ...(options.done ? { done: true } : {}),
     ...(noReply ? { noReply: true } : {}),
     ...(options.now ? { now: true } : {}),
-    ...(await readShares(client, options, runtime)),
+    ...shares,
   });
 
   if (isJsonMode(options)) {

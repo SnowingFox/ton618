@@ -111,7 +111,12 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_queued_messages WHERE thread_id = $1 AND after_cut = ''`, q.ThreadID).Scan(&n); err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("count queued messages: %w", err)
 	}
+	var retryIssue *string
 	if q.Replaces != "" {
+		// Read before the failed turn goes: a retry must not pick up a new job while it waits.
+		if retryIssue, err = priorTurnIssue(ctx, tx, q.ThreadID, q.Replaces); err != nil {
+			return protocol.QueuedMessage{}, err
+		}
 		added, err := takeBackLastTurn(ctx, tx, protocol.TurnRecord{ThreadID: q.ThreadID, Replaces: q.Replaces, ReplacesWork: true})
 		if err != nil {
 			return protocol.QueuedMessage{}, err
@@ -131,10 +136,10 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, err
 	}
 	out, err := scanQueuedMessage(tx.QueryRow(ctx, `
-		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, caused_by, caused_via, caused_directly)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11, $12, $13, $14)
+		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, caused_by, caused_via, caused_directly, retry_crew_issue_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11, $12, $13, $14, $15)
 		RETURNING `+queuedMessageCols,
-		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, q.Held, optionsJSON, strings.TrimSpace(q.CausedBy), string(q.CausedVia), q.CausedDirectly))
+		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, q.Held, optionsJSON, strings.TrimSpace(q.CausedBy), string(q.CausedVia), q.CausedDirectly, retryIssue))
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}
@@ -225,7 +230,7 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		return out
 	}
 	for _, q := range queue[1:] {
-		if command(q) || key(q) != key(head) {
+		if command(q) || !mergeableSource(q.Source) || key(q) != key(head) {
 			break
 		}
 		out = append(out, q)
@@ -233,10 +238,10 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	return out
 }
 
-// mergeableSource: messages people or agent threads wrote may become one turn. A crew update, an
-// automation run or a timer stays a turn of its own: its source carries what the turn is for.
+// mergeableSource: ordinary messages people or agent threads wrote may become one turn.
+// A dispatch, like a crew update or a timer, names the job for a turn of its own.
 func mergeableSource(src *protocol.MessageSource) bool {
-	return src == nil || src.Kind == protocol.MessageSourceConnector || src.Kind == protocol.MessageSourceThread
+	return src == nil || src.Kind == protocol.MessageSourceConnector || (src.Kind == protocol.MessageSourceThread && src.IssueCode == "")
 }
 
 func queuedOptionsJSON(opt *protocol.QueuedTurnOptions) ([]byte, error) {

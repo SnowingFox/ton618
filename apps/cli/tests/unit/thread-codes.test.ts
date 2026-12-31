@@ -32,6 +32,30 @@ const run = (args: string[], handler: MockRouteHandler, env: Record<string, stri
 };
 
 describe('thread codes in every thread verb', () => {
+  test('tell --issue names the assignment separately from the words of the brief', async () => {
+    const { ctx, exit } = run(
+      ['threads', 'tell', 'TH-2660', 'Recheck', '--issue', 'EX-1'],
+      (req) => req.method === 'POST' && req.path === `/api/threads/${CREW_ID}/messages`
+        ? { status: 202, body: { queued: { id: 'next' } } }
+        : fixture(req),
+      { TON618_THREAD_ID: CAPTAIN_ID }
+    );
+    expect(await exit).toBe(0);
+    expect(ctx.requests.at(-1)?.body).toEqual({
+      message: 'Recheck',
+      attachments: [{ id: 'dispatch-issue', kind: 'issue', name: 'EX-1', ref: 'EX-1' }],
+    });
+  });
+
+  test('tell refuses conflicting assignments and one-way dispatches before sending', async () => {
+    for (const flags of [['--issue', 'EX-2'], ['--no-reply'], ['--done']]) {
+      const { ctx, exit } = run(['threads', 'tell', 'TH-2660', 'Recheck', '--issue', 'EX-1', ...flags], fixture);
+      expect(await exit).toBe(1);
+      expect(ctx.output.stderr).toContain('one assigned --issue');
+      expect(ctx.requests).toHaveLength(0);
+    }
+  });
+
   test('tell TH-74 (the captain) posts to the captain id; lower case works too', async () => {
     for (const ref of ['TH-74', 'th-74']) {
       const { ctx, exit } = run(['threads', 'tell', ref, 'ready', 'for', 'review'], (req) =>

@@ -205,8 +205,8 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			return drainIdle // still queued; ErrThreadBusy: another server runs a turn of this thread
 		case errors.Is(err, db.ErrQueuedMessageGone):
 			continue // withdrawn, or another server started it
-		case errors.Is(err, ErrNeedsPerson) && canWaitUnread(input):
-			if err := c.putAsideForPerson(ctx, thread, run); err != nil {
+		case errors.Is(err, ErrNeedsPerson) && (canWaitUnread(input) || isCaptainDispatch(input.Source)): // it was accepted
+			if err := c.putAside(ctx, thread, run, UnconfirmedNote); err != nil {
 				return drainIdle
 			}
 			queuedRetries.Delete(ids[0])
@@ -252,6 +252,14 @@ func (c *Coordinator) settleUnsent(ctx context.Context, qs WorkstreamQueueStore,
 		if err != nil {
 			return false
 		}
+	}
+	if isCaptainDispatch(head.Source) { // its captain was told that it is accepted, so it is kept (TON-638)
+		if err := c.putAside(ctx, thread, run, NotStartedNote); err != nil {
+			return false
+		}
+		log.Printf("thread %s: a dispatch did not start and waits as a note: %s", thread.ID, errkind.Of(why))
+		c.broadcastQueue(ctx, thread)
+		return true
 	}
 	if (head.Held || !protocol.IsWorkstream(thread)) && (head.Source == nil || head.Source.Kind == protocol.MessageSourceConnector) {
 		err = qs.SetQueuedStartError(ctx, thread.ID, ids, why.Error())
