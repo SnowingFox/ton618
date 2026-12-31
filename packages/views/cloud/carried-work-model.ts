@@ -2,13 +2,6 @@ import type { Project, ThreadCloudChanges } from "@ton618/core";
 
 // What a thread says about local work that it brought into the cloud (TON-372).
 
-/** One line under the sandbox: saved, or why not. Null for a thread that brought nothing. */
-export function carriedWorkLine(changes: ThreadCloudChanges | undefined, ago: (iso: string) => string): string | null {
-  if (changes?.notSaved) return `Newest work not saved: ${changes.notSaved}`;
-  if (!changes?.carried) return null;
-  return changes.savedAt ? `Work saved ${ago(changes.savedAt)}` : null;
-}
-
 /** What "Continue on a device" does with the work, said before the person picks one. */
 export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFolderProject: boolean): string {
   if (changes?.mode === "empty") {

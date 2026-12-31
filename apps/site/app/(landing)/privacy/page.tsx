@@ -152,8 +152,8 @@ export default async function PrivacyPage() {
     <>
       <SiteHeader />
       <main id="main">
-        <Container className="pt-20 sm:pt-28">
-          <h1 className="text-[40px] leading-[1.05] font-[550] tracking-[-0.045em] sm:text-[52px]">
+        <Container className="pt-16 sm:pt-[72px]">
+          <h1 className="text-[40px] leading-[1.04] font-[500] tracking-[-0.045em] sm:text-[56px]">
             Privacy: ads and Cloud
           </h1>
           <p className="mt-4 text-[15px] text-muted-foreground">

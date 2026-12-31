@@ -218,7 +218,7 @@ func TestWhatADeletedThreadTakesAlong(t *testing.T) {
 		"pull_requests.thread_id": "only a link", "pull_request_facts.thread_id": "read from the Git host again", "turn_usage.thread_id": "kept_turns has a copy",
 		"turns.thread_id": "the conversation", "thread_blocks.thread_id": "the conversation", "thread_events.thread_id": "the conversation",
 		"thread_btw.thread_id": "the conversation", "turn_reactions.thread_id": "the conversation", "turn_reactions.bot_id": "the conversation",
-		"thread_context_summaries.thread_id": "made from the conversation", "thread_session_origins.thread_id": "of the agent's session",
+		"thread_context_summaries.thread_id": "made from the conversation", "thread_session_origins.thread_id": "of the agent's session", "agent_sessions.thread_id": "of the agent's session",
 		"harness_usage_baselines.thread_id": "of the agent's session",
 	}
 	rows, err := d.Pool().Query(context.Background(), `SELECT c.conrelid::regclass::text || '.' || a.attname FROM pg_constraint c

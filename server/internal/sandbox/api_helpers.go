@@ -186,7 +186,12 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 			IdleAfterSeconds: int64(cfg.IdleAfter / time.Second), PausedRetentionSeconds: int64(cfg.PausedRetention / time.Second),
 			MaxRunSeconds: int64(s.longestRun(ctx, db.CloudSandboxRow{WorkspaceID: workspaceID, Kind: string(protocol.CloudSandboxKindThread)}).Max / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
 	out.RatesSet = cfg.RatesSet
+	var first *svcEntry
+	if es := s.orderedHealthyServices(workspaceID, "", nil); len(es) > 0 {
+		first = es[0]
+	}
 	for _, sz := range cfg.Sizes {
+		sz = withRealDisk(first, sz)
 		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
 		if cfg.RatesSet {
 			v.RatePerHourMicros = cfg.RatePerHourMicros(sz)

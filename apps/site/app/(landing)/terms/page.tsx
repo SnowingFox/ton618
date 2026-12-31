@@ -27,8 +27,8 @@ export default function TermsPage() {
     <>
       <SiteHeader />
       <main id="main">
-        <Container className="pt-20 sm:pt-28">
-          <h1 className="text-[40px] leading-[1.05] font-[550] tracking-[-0.045em] sm:text-[52px]">Terms: Cloud</h1>
+        <Container className="pt-16 sm:pt-[72px]">
+          <h1 className="text-[40px] leading-[1.04] font-[500] tracking-[-0.045em] sm:text-[56px]">Terms: Cloud</h1>
           <p className="mt-4 text-[15px] text-muted-foreground">For Cloud on ton618.ai-skills.sh, since 23 December 2026.</p>
           <div className="mt-14 flex flex-col gap-16">
             {TEXT.map((part) => (

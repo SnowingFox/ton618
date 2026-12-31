@@ -253,6 +253,11 @@ type TurnReplyRef struct {
 	MessageKey string `json:"messageKey,omitempty"`
 	SenderName string `json:"senderName"`
 	Preview    string `json:"preview"`
+	// Chars, Images and Files are the size of the whole message, which its preview is only the start of. The server counts
+	// them (TON-635).
+	Chars  int `json:"chars,omitempty"`
+	Images int `json:"images,omitempty"`
+	Files  int `json:"files,omitempty"`
 }
 
 // TurnRetry is a turn_retrying as the turn keeps it: a model call failed, and the agent asks again at RetryAt.
@@ -310,6 +315,10 @@ type TurnRecord struct {
 	Retrying                  *TurnRetry `json:"retrying,omitempty"`
 	HarnessUserMessageID      string     `json:"-"`
 	HarnessAssistantMessageID string     `json:"-"`
+	// HarnessSessionID is the agent's session that holds the turn, "" = not known.
+	HarnessSessionID string `json:"-"`
+	// Delivery says whether the agent has the turn's message.
+	Delivery MessageDelivery `json:"delivery,omitempty"`
 	// BlocksThroughSeq is the last event the turn's stored blocks contain, set only by reads that
 	// list turns. -1: the turn ended and its blocks are complete. nil: an older server ran it (TON-357).
 	BlocksThroughSeq *int64 `json:"-"`

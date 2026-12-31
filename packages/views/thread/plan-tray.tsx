@@ -439,7 +439,7 @@ export function ResolvedPlanPill({
       collapsible={Boolean(block.markdown.trim())}
     >
       <div className="max-h-72 overflow-y-auto rounded-lg border border-border-1 bg-section/40 px-3.5 py-2.5 text-[13px]">
-        <Markdown mode="minimal">{block.markdown}</Markdown>
+        <Markdown mode="minimal" className="conversation-text">{block.markdown}</Markdown>
         {block.feedback && (
           <p className="mt-2 border-t border-border-1 pt-2 text-caption text-muted-foreground-2">
             Feedback: {block.feedback}

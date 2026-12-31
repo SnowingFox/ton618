@@ -12,10 +12,10 @@ const SIZES = ["1-10", "11-50", "51-200", "201-1000", "1000+"] as const;
 export function EnterpriseCard(): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   return (
-    <div className={cn(CARD_CLASS, "flex min-h-16 items-center justify-between gap-6 px-4 py-3 text-label max-md:-mx-4")}>
+    <div className={cn(CARD_CLASS, "flex items-center justify-between gap-4 p-4")}>
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-body font-medium text-foreground">Enterprise</span>
-        <span className="text-muted-foreground-2">Limits and a price for your company</span>
+        <span className="text-label font-semibold text-foreground">Enterprise</span>
+        <span className="text-caption text-muted-foreground-2">Limits and a price for your company</span>
       </div>
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Contact us</Button>
       <ContactDialog open={open} onOpenChange={setOpen} />

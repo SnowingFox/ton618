@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -51,12 +52,13 @@ func (d *DB) BeginCloudSave(ctx context.Context, id string, version, use int64, 
 type CloudSaveResult struct {
 	Use      int64
 	Outcome  CloudSaveOutcome
-	Why      string        // for the person, when something is not saved or nothing proves that it is
-	Waits    bool          // Why is that only the person can push it: no alarm. Always so for CloudSaveWaits
-	LeftOut  bool          // the save itself worked, and Why is what it left out: no reason for an alarm
-	Complete bool          // nothing is left that exists only in the sandbox
-	Pulls    []int         // of a full save: CloudSandboxRow.SavedPulls
-	Wait     time.Duration // before the next try
+	Why      string         // for the person, when something is not saved or nothing proves that it is
+	State    CloudSaveState // what is known about the work, with a Why
+	Waits    bool           // Why is that only the person can push it: no alarm. Always so for CloudSaveWaits
+	LeftOut  bool           // the save itself worked, and Why is what it left out: no reason for an alarm
+	Complete bool           // nothing is left that exists only in the sandbox
+	Pulls    []int          // of a full save: CloudSandboxRow.SavedPulls
+	Wait     time.Duration  // before the next try
 	// Of a full save. Until is CloudSandboxRow.SaveUntil of its BeginCloudSave. When that has moved, the work may have
 	// changed during the save: it counts as a try without a result, and Again is the wait before the next one.
 	Until *time.Time
@@ -64,6 +66,24 @@ type CloudSaveResult struct {
 	Last  bool // a last save: it stays counted also when it worked, because it may have woken the sandbox
 	Tried bool // no save began, but a person was told why: it counts as a try, and the wait for the next last save stays
 }
+
+// What CloudSaveState.Pushed says. "" = nothing is known, as after a server that didn't note it.
+const (
+	CloudPushedAll     = "all" // everything, as far as the checkout knows, except Files
+	CloudPushedNot     = "not"
+	CloudPushedUnknown = "unknown"
+)
+
+// CloudSaveState is what a save knows about work that it could not save, for the page to put into words (cloud_sandboxes.save_state).
+type CloudSaveState struct {
+	Error  string   `json:"error"` // the row's error that it belongs to
+	Pushed string   `json:"pushed,omitempty"`
+	Files  []string `json:"files,omitempty"`  // files that are never saved
+	Reason string   `json:"reason,omitempty"` // why the work can't be saved
+}
+
+// cloudSaveState is the state that belongs to the row's error, and {} without one.
+const cloudSaveState = `CASE WHEN s.error <> '' AND s.save_state->>'error' = s.error THEN s.save_state ELSE '{}'::jsonb END`
 
 // FinishCloudSave records r. It is the only place that writes how a save ended, and only a full save, which looked at
 // everything, may bring a result other than "no result" (sandbox.saveOnce). A failure counts whatever happened since. Everything else counts only while nobody has used the
@@ -82,8 +102,14 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 	if r.Outcome == CloudSaveUnproven {
 		note = protocol.CloudStateUnproven
 	}
+	r.State.Error = r.Why
+	state, err := json.Marshal(r.State)
+	if err != nil {
+		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
+	}
 	const late = `(use_count = $2 AND $9::timestamptz IS NOT NULL AND save_until IS DISTINCT FROM $9)`
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET
+	_, err = d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET
+			save_state     = CASE WHEN $4 <> '' THEN $14::jsonb ELSE save_state END,
 			save_failed_at = CASE WHEN $4 <> '' THEN COALESCE(save_failed_at, clock_timestamp()) WHEN $5::boolean AND use_count = $2 AND NOT `+late+` THEN NULL ELSE save_failed_at END,
 			state_reason   = CASE WHEN $4 <> '' THEN $4 WHEN $5::boolean AND use_count = $2 AND NOT `+late+` THEN $8 ELSE state_reason END,
 			error          = CASE WHEN $4 <> '' OR ($5::boolean AND use_count = $2 AND NOT `+late+`) THEN $6 ELSE error END,
@@ -95,7 +121,7 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 			save_use       = CASE WHEN use_count = $2 THEN $2 ELSE save_use END,
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed') AND (use_count = $2 OR NOT $12::boolean)`,
-		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried, r.Pulls)
+		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried, r.Pulls, string(state))
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
 	}

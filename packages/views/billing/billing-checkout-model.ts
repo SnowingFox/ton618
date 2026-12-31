@@ -17,6 +17,16 @@ export function hasIncludedPlan(
 }
 
 /**
+ * No limit holds on this server and nothing can be bought (TON-633): Billing shows every plan as included, without prices and
+ * without a word about payments, also where nobody has a default plan.
+ */
+export function everythingIncluded(
+  account: Pick<BillingAccount, "billingEnforced" | "checkout" | "stripeConfigured"> | undefined,
+): boolean {
+  return account?.billingEnforced === false && !billingCheckoutAvailable(account);
+}
+
+/**
  * Whether self-serve checkout can take a payment on this server (TON-106). Servers without a
  * payment provider report "unavailable": checkout is 503 and nothing is granted, so the UI
  * shows a calm notice instead of buy buttons. Older servers that don't send the field fall

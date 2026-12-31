@@ -35,6 +35,7 @@ type templateProbe struct {
 	desktop     *bool
 	ports       *bool
 	desktopPort int
+	diskMB      int
 	fetchedAt   time.Time
 }
 
@@ -87,6 +88,7 @@ type Driver struct {
 	detectedPorts       *bool
 	detectedDesktopPort int
 	detectedOS          string
+	detectedDiskMB      int
 	// unsupported marks optional routes the endpoint answered 404/501 on.
 	unsupported map[string]bool
 	// templateCache caches per-template alias probes for non-default templates (e.g. per-size
@@ -257,6 +259,7 @@ func (d *Driver) capabilitiesForLocked(template string, probe templateProbe) san
 	if probe.os != "" {
 		c.OS = probe.os
 	}
+	c.DiskMB = probe.diskMB
 	if probe.pty != nil {
 		c.PTY = *probe.pty
 	}
@@ -294,6 +297,7 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 		desktop:     d.detectedDesktop,
 		ports:       d.detectedPorts,
 		desktopPort: d.detectedDesktopPort,
+		diskMB:      d.detectedDiskMB,
 	})
 }
 

@@ -6,7 +6,7 @@ icon: KeyRound
 
 ## API keys
 
-A workspace **API key** (`ton_sk_…`) lets a script, a CI job or another tool use the ton618 API or the model gateway. Create them in **Settings → API keys** or with the CLI:
+A workspace **API key** (`ton_sk_…`) lets a script, a CI job or another tool use the ton618 API or the model gateway. Create them in **Settings → API** or with the CLI:
 
 ```bash
 ton api-keys create ci --scope gateway,threads,read --expires-days 30
@@ -39,7 +39,7 @@ Only admins can create `admin` or `*` keys. A key belongs to the user who create
 
 A personal key acts with its creator's **current role in the key's workspace**, checked on every request, and never with more than its scopes. If the creator is demoted, the key loses those rights at once. If they leave or are removed from the workspace, their keys there are revoked and stop working (`401`). A revoked key's open live connections (`/ws/events`, `/ws/threads/{id}`) close at once. A service key acts as a member, or as an admin when it has the `admin` or `*` scope. Changing a workspace's settings, members or invitations with a key needs the `admin` scope as well as an admin role.
 
-**Settings → API keys → Official API** shows how to call the gateway with a key in Anthropic- and OpenAI-compatible form.
+**Settings → API** also shows under **Models API** how to call the gateway with a key, in Anthropic- and OpenAI-compatible form. Owners and admins find every model call with a key under **Requests** there.
 
 ## Token types
 

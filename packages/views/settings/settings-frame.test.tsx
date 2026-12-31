@@ -106,10 +106,10 @@ describe("Search across Settings", () => {
       expect(found(query, "limits")).toEqual(found(query));
       expect(found(query, "limits").length).toBeGreaterThan(found(query, "use").length);
     }
-    expect(found("ledger", "use")).toEqual(["History"]);
-    expect(found("ledger", "none")).toEqual([]);
+    expect(found("ledger", "use")).toEqual(["Ledger"]);
+    expect(found("ledger", "none")).toEqual(["Ledger"]);
     const slugs = (billing?: "limits" | "use" | "none") => settingsNavigation("", { billing }).groups.flatMap((g) => g.pages).map((p) => p.slug);
-    expect([slugs().includes("billing"), slugs("use").includes("billing"), slugs("none").includes("billing")]).toEqual([true, true, false]);
+    expect([slugs().includes("billing"), slugs("use").includes("billing"), slugs("none").includes("billing")]).toEqual([true, true, true]);
   });
 
   test("what only owners and admins can open is found only by them", () => {

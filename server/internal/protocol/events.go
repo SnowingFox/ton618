@@ -76,6 +76,11 @@ type StreamEvent struct {
 	// approval_*
 	ApprovalID string           `json:"approvalId,omitempty"`
 	Reason     string           `json:"reason,omitempty"`
+	// Unread: the turn ended before its agent read the message (turn_cancelled, TON-635).
+	Unread bool `json:"unread,omitempty"`
+	// ReadTurnIDs are earlier turns whose messages this turn's agent has read with its own (turn_completed, turn_failed,
+	// turn_cancelled).
+	ReadTurnIDs []string `json:"readTurnIds,omitempty"`
 	Decision   ApprovalDecision `json:"decision,omitempty"`
 
 	// question_*

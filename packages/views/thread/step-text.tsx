@@ -12,7 +12,7 @@ export function StepText({ block, live, onUrlClick, onFileClick }: {
 }): React.JSX.Element {
   const chat = useChatRoom() !== null;
   return (
-    <div data-slot="step-text" className={chat ? "py-0.5" : "py-0.5 text-[13.5px] leading-[1.62] text-foreground"}>
+    <div data-slot="step-text" className={chat ? "py-0.5" : "conversation-text py-0.5 text-[13.5px] leading-[1.62] text-foreground"}>
       <StreamingMarkdown
         content={block.content}
         isStreaming={live && Boolean(block.streaming)}

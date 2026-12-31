@@ -44,7 +44,12 @@ export function docs(path = ""): string {
 /** The product's start page, on this same domain. */
 export const APP_URL = "/new"
 /** The app's own sign-in page (same origin, same session cookie). */
-export const SIGNIN_URL = "/signin?return=%2Fnew"
+export const SIGNIN_URL = signInTo("/new")
+
+/** Sign-in, and then `path` of the app. */
+export function signInTo(path: string): string {
+  return `/signin?return=${encodeURIComponent(path)}`
+}
 
 export type FeatureLink = {
   id: string
@@ -76,9 +81,3 @@ export const FEATURE_PAGES = [
 ] as const
 
 export type FeaturePageSlug = (typeof FEATURE_PAGES)[number]["slug"]
-
-export const NAV_LINKS = [
-  { href: "/features", label: "Features" },
-  { href: "/#how-it-works", label: "How it works" },
-  { href: "/#open-source", label: "Self-host" },
-] as const

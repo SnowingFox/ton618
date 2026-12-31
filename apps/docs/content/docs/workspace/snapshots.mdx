@@ -1,0 +1,74 @@
+---
+title: Cloud snapshots
+description: A prepared copy of your project, so that new Cloud sandboxes start with the repository and its packages in place.
+icon: Camera
+---
+
+A **Cloud snapshot** is a copy of a sandbox in which your repository is cloned and its setup has run. New Cloud threads start from it, so they don't set up the project from scratch each time.
+
+A project has one snapshot, and everybody in the workspace shares it. It is on for a new project, and ton618 makes and renews it by itself.
+
+<Screenshot src="project-snapshot.webp" alt="The Cloud snapshot section of a project: main at a commit, its size, when it was updated and used, View log and Rebuild, and the switch Use a cloud snapshot" />
+
+## See it or switch it off
+
+1. Open **Projects** and select your project.
+2. Open its **Dev environment** tab and go to **Cloud snapshot**.
+
+The row shows the commit, the size, when the snapshot was last used and when it expires. **View log** shows the steps and the output of the last build. You need access to the repository for that.
+
+Workspace admins can also do this there:
+
+- choose **Build now** or **Rebuild**. With the [CLI](#from-the-cli), everybody who can open the project can rebuild it
+- turn **Use a cloud snapshot** off and save. Every sandbox then sets up from scratch
+
+## When it is built
+
+It is always built from the default branch, as it is on the Git host. The branch of a thread never gets into it.
+
+| When | What happens |
+| --- | --- |
+| The first Cloud thread of a project | The thread starts from scratch. The snapshot is built in the background |
+| The setup, the size, the base image or a lockfile has changed on the default branch | It is built again when a Cloud thread starts, at most once an hour |
+| There are only new commits | It is built again once it is a day old |
+| Somebody chooses **Rebuild** | It is built now |
+
+When a build fails, the earlier snapshot stays in use, and the row says so.
+
+## What a new sandbox does
+
+1. It starts from the snapshot.
+2. It fetches the newest commits and switches to the thread's branch. A new branch begins at the newest commit of the default branch.
+3. It gets the project's variables.
+4. It runs `refresh`, but only when the setup or a lockfile differs from the snapshot's.
+
+The setup scripts are explained in [Environments](/docs/workspace/environments#setupjson).
+
+## Who can start from it
+
+The person a thread works for needs access to the repository with their own GitHub account. Without it, their sandbox doesn't start from the snapshot.
+
+## What isn't in it
+
+- Project variables, sign-ins and shell histories are removed before the snapshot is taken.
+- If something that looks like a token is left in the home folder, no snapshot is made.
+- `initialize` runs without project variables and without a Git sign-in. Submodules and private packages that need one can't be part of it.
+
+## How long it stays
+
+A new build replaces it, and the old one is deleted after that. A snapshot that no sandbox used for 7 days is deleted. Two projects of the same repository have one each, because their setups can differ.
+
+The paid [plans](/docs/account/billing#plans) include some storage for snapshots, and **Settings → Billing** shows there how much is used, when the provider says how large a snapshot is. For now nothing is refused or charged above it.
+
+## When there is none
+
+Not every provider can make snapshots, and a Git host can forbid them for its code. The tab says so then, and each sandbox sets up from scratch. In a thread, the **Snapshot** step says why it started without one.
+
+## From the CLI
+
+```bash
+ton cloud snapshot my-app            # status, commit, last used, build log
+ton cloud snapshot rebuild my-app    # build it again now; not for agents
+```
+
+Full reference: [`ton cloud`](/docs/cli/cloud).

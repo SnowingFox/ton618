@@ -50,7 +50,8 @@ func (d *DB) PutUsageBaseline(ctx context.Context, threadID, harness, sessionID 
 	if err != nil {
 		return fmt.Errorf("encode usage baseline: %w", err)
 	}
-	if _, err := d.pool.Exec(ctx, `
+	batch := &pgx.Batch{} // one transaction
+	batch.Queue(`
 		INSERT INTO harness_usage_baselines (thread_id, harness, session_id, snapshot, updated_at)
 		VALUES ($1, $2, $3, $4, NOW())
 		ON CONFLICT (thread_id) DO UPDATE
@@ -58,7 +59,9 @@ func (d *DB) PutUsageBaseline(ctx context.Context, threadID, harness, sessionID 
 			session_id = EXCLUDED.session_id,
 			snapshot = EXCLUDED.snapshot,
 			updated_at = NOW()
-	`, threadID, harness, sessionID, raw); err != nil {
+	`, threadID, harness, sessionID, raw)
+	batch.Queue(`INSERT INTO agent_sessions (thread_id, harness, usage) VALUES ($1, $2, $3) ON CONFLICT (thread_id, harness) DO UPDATE SET usage = EXCLUDED.usage`, threadID, harness, raw)
+	if err := d.pool.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("put usage baseline: %w", err)
 	}
 	return nil

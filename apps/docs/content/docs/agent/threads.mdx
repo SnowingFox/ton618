@@ -35,7 +35,7 @@ Sending while the agent works never cancels the turn. The message is a **steer**
 
 | Key | What happens |
 | --- | --- |
-| **Enter** | Send (or steer, while a turn runs). Turn off *Send message with Enter* in **Settings → General** to make Enter a newline. |
+| **Enter** | Send (or steer, while a turn runs). Turn off **Send with Enter** in **Settings → General** to make Enter a newline. |
 | **Cmd/Ctrl+Enter** | Always sends. |
 | **Shift+Enter** | New line. |
 
@@ -48,6 +48,8 @@ When the server crashes, or stops without knowing that the agent has ended, some
 When a turn failed, the thread says why in one line. **Retry** runs it again in its place, with its files, with every message you added while it ran, and with the model that is chosen now.
 
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
+
+A message counts as read once the agent has it. When you stop a turn before that, your message goes back into the composer with its files, so you can change it, send it or drop it. If something is written there already, the message stays in the thread and goes to the agent together with your next one. The same happens to what another agent or a chat sent, and the line under a stopped message says so.
 
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
@@ -102,9 +104,9 @@ A thread in one of the three `awaiting_*` states needs you. The [Fleet](/docs/ag
 
 ## Ask on the side
 
-A **side thread** lets you ask about a thread, or have the agent look into something, without interrupting the running turn or adding to the main conversation. Type `/side <question>` (or `/btw <question>`) in the composer, or open **+** in the workspace panel and choose **Thread**. The side thread opens as its own tab in the workspace panel, and your question is its first message.
+A **side thread** lets you ask about a thread, or have the agent look into something, without interrupting the running turn or adding to the main conversation. Type `/side <question>` (or `/btw <question>`) in the composer, or open **+** in the right panel and choose **Thread**. The side thread opens as its own tab in the right panel, and your question is its first message.
 
-<Screenshot src="side-thread.webp" alt="A crew thread with a side thread open in the workspace panel: its own transcript and a composer whose harness reads Read-only" />
+<Screenshot src="side-thread.webp" alt="A crew thread with a side thread open in the right panel: its own transcript and a composer whose harness reads Read-only" />
 
 - **Read-only.** A side thread can read and search the code, but it can't edit files, commit or push. ton618 enforces this on the server for every harness, and turns down any approval it would need. The main thread's files stay as they are.
 - **Same context.** Its first turn starts with the main thread's conversation, and every turn runs on the main thread's device, folder and worktree, with the main thread's harness. The harness is locked and the composer shows a *Read-only* hint in its place.
@@ -114,7 +116,7 @@ A **side thread** lets you ask about a thread, or have the agent look into somet
 
 ## Open a thread beside another
 
-On a thread, captain or Workstream page, click a link to another thread: it opens as a tab in the workspace panel, and the page stays where it is. This works for links in messages and for threads in **Overview**, **Flows**, **Issues** and **Outcomes**.
+On a thread, captain or Workstream page, click a link to another thread: it opens as a tab in the right panel, and the page stays where it is. This works for links in messages and for threads in **Overview**, **Flows**, **Issues** and **Outcomes**.
 
 - **It is the whole thread.** Read it, send and steer, stop it, and answer its questions, approvals and plans. The line at the top names the thread, and everything you do in the tab goes to that thread only.
 - **Several at once.** Each thread has one tab, and clicking an open one brings it to the front. The tab shows whether the thread is working or needs you. Point at it to close it. Your newest thread tabs are still there after a reload.
@@ -122,15 +124,17 @@ On a thread, captain or Workstream page, click a link to another thread: it open
 
 <Screenshot src="thread-tab.webp" alt="A crew thread open as a tab beside the captain's chat, with its own message box" />
 
-## The workspace panel
+## The panel beside a thread
 
-The panel beside a thread always has **Overview**: its captain and issue, its pull requests and its subagents. **+** opens a **New tab** page. Search there for a thread, a pull request or a tab, or choose **Browser**, **Terminal**, **Files** or **Thread**. **More** lists the other pages, and **Everything else** at its end lists every tab this thread can have. **Files** shows the files of the thread's checkout, and for a captain and its crew also the captain's [Drive](/docs/workspace/drive).
+The panel on the right has **Overview**, with the thread's captain and issue, its pull requests and its subagents. **+** opens files, a terminal, the browser, a side thread and more. Every file and page is a tab of its own. See [The right panel](/docs/agent/panel).
 
 ## Watch the context window
 
 The ring next to the model in the composer shows how full the context window is. Open it for a breakdown by category. On Claude Code the numbers come from the harness itself; on Codex and OpenCode they are an estimate from the last turn's usage, marked *Estimated*.
 
-**Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle.
+**Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle. Compacting changes only what the agent has in mind: the thread keeps every message, and the agent can read the originals with `ton threads chat me`.
+
+When you change the agent of a thread and later change back, the first agent goes on in its own session and is told what happened in between. On a cloud sandbox ton618 keeps an encrypted copy of the agent's session after each turn, so the conversation goes on in the next sandbox too.
 
 ```bash
 ton threads compact abe88bb5

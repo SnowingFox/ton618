@@ -107,6 +107,7 @@ async function openOnboarding(urlPath, { width = 1440, dark = false } = {}) {
       });
     }
     asked.push(`${req.method()} ${url.pathname}`);
+    if (url.pathname === "/api/auth/onboarding/complete") data["/api/auth/me"].onboardedAt = "2026-12-30T10:00:00Z";
     if (url.pathname in data) return route.fulfill({ json: data[url.pathname] });
     return route.fulfill({ json: [] });
   });
@@ -147,6 +148,25 @@ describe.skipIf(!hasChromium())("Onboarding 6-step wizard & Models extension poi
         expect(t.asked.filter((r) => r.includes("discover-local"))).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(t.errors).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    }, 30_000);
+  }
+
+  // The website's Contact us leads to the form in Billing, also for somebody who is new (TON-629).
+  for (const [from, to] of [["/settings/billing", "/settings/billing"], ["/issues", "/new"]]) {
+    test(`who came for ${from} ends at ${to}`, async () => {
+      const t = await openOnboarding(from);
+      try {
+        const { page } = t;
+        await page.getByText("Step 1 of 6").waitFor();
+        await page.goto("https://fixture.invalid/onboarding?step=6"); // a reload on the way loses nothing
+        await page.getByText("Step 6 of 6").waitFor();
+        await page.getByRole("button", { name: /^Skip for now/ }).click();
+        await page.waitForURL((url) => url.pathname === to);
+        expect(t.asked).toContain("POST /api/auth/onboarding/complete");
+        expect(await page.evaluate(() => sessionStorage.getItem("ton618.afterOnboarding"))).toBeNull();
       } finally {
         await t.close();
       }

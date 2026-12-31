@@ -28,6 +28,7 @@ import { useDeviceSessionKey } from "../machines/device-pairing";
 import { toast } from "@ton618/ui";
 import { resolveOnboardingSources } from "./onboarding-sources-model";
 import { useSetupState } from "../setup/use-setup-state";
+import { takeAfterOnboarding } from "./after-onboarding";
 import {
   BYOK_OPTIONS,
   ONBOARDING_STEPS,
@@ -357,7 +358,7 @@ export function useOnboardingWizard(reader: OnboardingReader) {
       closedRef.current = true;
       clearOnboardingDraft();
       toast.success("Workspace ready");
-      navigate("/new", { replace: true });
+      navigate(takeAfterOnboarding(reader.userId), { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not complete onboarding");
     } finally {
