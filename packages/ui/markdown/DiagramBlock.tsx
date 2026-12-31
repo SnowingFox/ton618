@@ -70,6 +70,9 @@ function remember<V>(cache: Map<string, V>, key: string, value: V): void {
   cache.set(key, value)
 }
 
+/** Settings that the source of a diagram can't change: Mermaid's own list, which this one replaces, and the style sheet. */
+const LOCKED_SETTINGS = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "themeCSS"]
+
 // `mermaid.initialize` is global, so renders with different themes must not
 // interleave. Chain them.
 let renderQueue: Promise<unknown> = Promise.resolve()
@@ -94,6 +97,7 @@ function renderDiagram(
       theme: theme === "dark" ? "dark" : "neutral",
       fontFamily,
       suppressErrorRendering: true,
+      secure: LOCKED_SETTINGS,
     })
     const id = nextRenderId()
     // Mermaid measures the picture in the page before its styles are cleaned: out of sight, in a frame of its own.

@@ -32,7 +32,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open() {
+async function open({ slow = "" } = {}) {
   const page = await browser.newPage({ viewport: { width: 900, height: 900 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(8000);
   const asked = [];
@@ -40,6 +40,7 @@ async function open() {
     const { pathname, host } = new URL(route.request().url());
     if (host !== "fixture.invalid") {
       asked.push(route.request().url());
+      if (host === slow) return; // it never answers
       return route.abort();
     }
     if (pathname === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
@@ -135,6 +136,33 @@ describe.skipIf(!hasChromium())("a drawing keeps to its own frame, in Chromium (
       expect(await page.locator("body > div[style*=fixed]").count()).toBe(0); // where Mermaid measures is gone again
     } finally {
       await page.close();
+    }
+  }, 60_000);
+
+  test("the page stays as it is while a diagram is still being drawn", async () => {
+    const rules = "@keyframes page-card { from, to { opacity: 0; transform: translateY(-400px) } } #card { opacity: 0 }";
+    const sources = {
+      "a line at the top": `%%{init: {"themeCSS": "${rules}"}}%%\nflowchart TD\n A["<img src='https://slow.test/a.png'>"]-->B`,
+      "the head": `---\nconfig:\n  themeCSS: "${rules}"\n---\nflowchart TD\n A@{ img: "https://slow.test/b.png", w: 60, h: 60 }\n A-->B`,
+      "deeper in the settings": `%%{init: {"flowchart": {"themeCSS": "${rules}"}, "themeVariables": {"themeCSS": "${rules}", "fontFamily": "x;} ${rules}"}}}%%\nflowchart TD\n A["<img src='https://slow.test/c.png'>"]-->B`,
+    };
+    for (const [name, source] of Object.entries(sources)) {
+      const { page, asked } = await open({ slow: "slow.test" }); // one page each: a picture that never comes holds up the next diagram
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.waitForTimeout(400); // the card has come in
+        const card = () => page.locator("#card").evaluate((el) => [getComputedStyle(el).opacity, getComputedStyle(el).transform, Math.round(el.getBoundingClientRect().y)]);
+        const alone = await card();
+        await page.evaluate((shown) => window.show([shown]), { kind: "mermaid", source });
+        for (let i = 0; i < 80 && asked.length === 0; i++) await page.waitForTimeout(50);
+        expect([name, asked.length > 0]).toEqual([name, true]); // it waits for the picture now
+        for (let i = 0; i < 8; i++) {
+          expect([name, await card()]).toEqual([name, alone]);
+          await page.waitForTimeout(50);
+        }
+      } finally {
+        await page.close();
+      }
     }
   }, 60_000);
 

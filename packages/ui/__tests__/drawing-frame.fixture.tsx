@@ -18,6 +18,8 @@ function Page() {
   return (
     <div className="mx-auto w-[720px] p-6">
       <button type="button" id="before" className="node hot" onClick={() => setClicks((n) => n + 1)}>First</button>
+      <style>{"@keyframes page-card { from { opacity: 0 } to { opacity: 1 } }"}</style>
+      <p id="card" style={{ animation: "page-card 100ms both" }}>A card of the page</p>
       {shown.map(({ kind, source }, i) => (
         <div key={`${i}-${source}`} data-drawing-case={i}>
           {kind === "svg" ? <SvgBlock code={source} /> : kind === "mermaid" ? <DiagramBlock code={source} /> : kind === "raw" ? <DrawingFrame svg={source} /> : <File source={source} />}
