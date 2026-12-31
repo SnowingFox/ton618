@@ -100,6 +100,16 @@ describe("Search across Settings", () => {
     expect(settingsNavigation("dark").destination).toBe("/settings/appearance");
     expect(settingsNavigation("no such setting").groups).toEqual([]);
     expect(settingsNavigation("").rows).toEqual([]);
+    // A server without limits (TON-630): nothing about plans is found, and without any use there is no Billing at all.
+    const found = (query: string, billing?: "limits" | "use" | "none") => settingsNavigation(query, { billing, admin: true }).rows.map((row) => row.title);
+    for (const query of ["enterprise", "add credits", "per person"]) {
+      expect(found(query, "limits")).toEqual(found(query));
+      expect(found(query, "limits").length).toBeGreaterThan(found(query, "use").length);
+    }
+    expect(found("ledger", "use")).toEqual(["Ledger"]);
+    expect(found("ledger", "none")).toEqual(["Ledger"]);
+    const slugs = (billing?: "limits" | "use" | "none") => settingsNavigation("", { billing }).groups.flatMap((g) => g.pages).map((p) => p.slug);
+    expect([slugs().includes("billing"), slugs("use").includes("billing"), slugs("none").includes("billing")]).toEqual([true, true, true]);
   });
 
   test("what only owners and admins can open is found only by them", () => {

@@ -115,6 +115,10 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	if len(got) > 8950 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
+	// A crew's pull request is read before the owner hears that it is ready (TON-629).
+	if !strings.Contains(got[strings.Index(got, "## Rules"):], "\n"+botReviewRule+"\n") {
+		t.Error("preamble has to tell a captain to review a crew's pull request before it reports it")
+	}
 	// Captains only read what people opened, and don't recruit it (TON-620).
 	if !strings.Contains(got, "Threads people opened are read-only: start crew of your own.") || strings.Contains(got, "recruit") {
 		t.Error("preamble has to say that people's threads are read-only, and nothing about recruiting")
@@ -301,7 +305,7 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 
 	for _, want := range []string{
 		"`ton issues list",
-		"`ton prs list|create|stack|restack|land|track`",
+		"`ton prs list|diff|create|stack|restack|land|track`",
 		"`ton help prs`",
 		"`ton bot soul|memory|crew-rules|notes|files`",
 		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
@@ -578,7 +582,7 @@ func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 		"`ton prs restack`",
 		"`ton prs land`",
 		"when in doubt on overlap, stack",
-		"`ton prs list|create|stack|restack|land|track`",
+		"`ton prs list|diff|create|stack|restack|land|track`",
 		"`ton help prs`",
 		"Never merge pull requests unless your owner explicitly said so.",
 		"maxConcurrentCrew: 3",

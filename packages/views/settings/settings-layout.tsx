@@ -58,7 +58,7 @@ export function SettingsLayout(): React.JSX.Element {
   const paneKey = path === "/settings/github-app/callback" ? scope : `${reader}:${scope === "workspace" ? workspace.id : scope}`;
   const { search, hash } = location;
   const report = isOrganizationReport(path);
-  const usage = page?.slug === "usage" && !report;
+  const ownCards = (page?.slug === "usage" || page?.slug === "billing") && !report;
 
   return (
     <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -85,8 +85,8 @@ export function SettingsLayout(): React.JSX.Element {
           className={cn(
             "@container ton-pane-in mx-auto w-full min-w-0 px-4 pt-2 pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-6",
             platform.isDesktop ? "md:pt-10" : "md:pt-16",
-            // The cards of Usage keep the width they were made for, and tables need it.
-            usage || report ? "max-w-[944px]" : "max-w-3xl",
+            // The cards of Usage and Billing keep the width they were made for, and tables need it.
+            ownCards || report ? "max-w-[944px]" : "max-w-3xl",
           )}
         >
           {!compact && nested && (
@@ -97,7 +97,7 @@ export function SettingsLayout(): React.JSX.Element {
               <ChevronLeft className="size-3.5" strokeWidth={1.75} /> {settingsHeading(page)}
             </AppLink>
           )}
-          <SettingsLookProvider value={usage ? "compact" : "page"}>
+          <SettingsLookProvider value={ownCards ? "compact" : "page"}>
             <SettingsErrorBoundary key={paneKey} resetKey={nav.pathname}>
               <Routes>
                 <Route index element={<Navigate to={{ pathname: "/settings/general", search, hash }} replace />} />

@@ -126,6 +126,8 @@ export interface ThreadStreamStore {
   ) => void;
   /** Drop turns the server removed (a rewind) while keeping the rest of the stream as is. */
   removeTurns: (threadId: string, turnIds: readonly string[]) => void;
+  /** The message of a stopped turn is back with whoever wrote it (TON-635). */
+  markWithdrawn: (threadId: string, turnId: string) => void;
   clearThread: (threadId: string) => void;
   /**
    * How often each thread was taken off the screen for good (access lost, deleted, refused). An

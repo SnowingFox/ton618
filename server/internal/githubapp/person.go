@@ -32,8 +32,8 @@ type Person struct {
 
 	left *atomic.Int32 // how many new repository tokens it may still make (nil = no limit)
 
-	anonymous bool   // nobody: a public repository
-	signingIn string // the token of a sign-in that isn't stored yet
+	public    *publicReader // set: only what everybody may read of repo
+	signingIn string        // the token of a sign-in that isn't stored yet
 }
 
 // Person starts work as the GitHub account userID connected. ErrNoUserToken when they have none.
@@ -47,11 +47,6 @@ func (p *Platform) Person(ctx context.Context, workspaceID, userID string) (*Per
 
 // SignedIn is the account that just signed in with t.
 func (p *Platform) SignedIn(t UserToken) *Person { return &Person{p: p, signingIn: t.AccessToken} }
-
-// Public reads a public repository as nobody.
-func (p *Platform) Public(ownerRepo string) *Person {
-	return &Person{p: p, repo: ownerRepo, anonymous: true}
-}
 
 // Only is the person limited to one repository: to read it, or with write to push and open pull
 // requests too. Nothing else, whatever else their account may do.
@@ -76,7 +71,7 @@ func (x *Person) Account() GitHubUser { return x.account }
 // token is the one to send now, other than dead: a token GitHub refused ("" = none).
 func (x *Person) token(ctx context.Context, dead string) (Token, error) {
 	switch {
-	case x.anonymous:
+	case x.public != nil: // never handed out
 		return Token{}, nil
 	case x.signingIn != "" && dead == "":
 		return Token{Value: x.signingIn}, nil
@@ -106,12 +101,15 @@ func (x *Person) send(ctx context.Context, method, path string, body, out any) e
 
 // sendWith is send, and returns the token GitHub was asked with last (none when it refused two).
 func (x *Person) sendWith(ctx context.Context, method, path string, body, out any) (Token, error) {
+	if x.public != nil {
+		return Token{}, x.sendPublic(ctx, method, path, body, out)
+	}
 	t, err := x.token(ctx, "")
 	if err != nil {
 		return Token{}, err
 	}
 	err = x.ask(ctx, t, method, path, body, out)
-	if x.anonymous || !IsStatus(err, http.StatusUnauthorized) {
+	if !IsStatus(err, http.StatusUnauthorized) {
 		return t, err
 	}
 	if t, err = x.token(ctx, t.Value); err != nil {

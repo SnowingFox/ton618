@@ -28,8 +28,8 @@ The line below the message box shows where a thread runs. For a Cloud thread, op
 
 - After each turn, the thread's branch is pushed.
 - About 5 minutes after the last turn, the sandbox saves its work and goes to sleep. Changes that aren't committed go to the thread's own branch as a commit that starts with `WIP`. The next message wakes the sandbox with its files. With some providers, opening the thread does too.
-- A sandbox is kept at least until the date that its line shows, usually 7 days after its last use. A message moves the date.
-- Files that look like secrets, such as `.env`, are never saved, and a branch whose new commits contain one isn't pushed. The popover says when work is only in the sandbox, and why.
+- A sandbox is kept for at least 7 days after its last use, unless your server says otherwise. A message starts that time again.
+- Files that look like secrets, such as `.env`, are never saved, and a branch whose new commits contain one isn't pushed. The Cloud popover has one line when a push didn't work and work is only in the sandbox. Point at it to read why. ton618 never deletes such work before you have seen that line and 3 days have passed.
 - When nobody can tell whether everything is saved, the sandbox isn't deleted by itself. You end it.
 
 The operator of a server can change these times.
@@ -44,7 +44,9 @@ For a thread that already runs on a computer, open the line below the message bo
 
 ### When every place is taken
 
-A server can limit how many sandboxes one person, one workspace or the whole service runs at once. Where the operator uses Agent37, the limit is 16 for each person unless they change it. At the limit, ton618 puts your longest idle sandbox to sleep. When all of them work, the thread shows **Waits for a free sandbox** and starts by itself, in the order of arrival. **Stop** ends the wait, and after 30 minutes the turn gives up and offers **Retry**.
+A server can limit how many sandboxes one person, one workspace or the whole service runs at once. Where the operator uses Agent37, the limit is 16 for each person unless they change it. Where billing is on, the [plan](/docs/account/billing#memory-at-once) of the workspace says how much memory its sandboxes can use at once. At a limit, ton618 puts your longest idle sandbox to sleep.
+
+When all of them work, the thread waits in line: **Waiting for a machine · 2 ahead of you**. It starts by itself, in the order of arrival. **Cancel** ends the wait. With plans the thread waits as long as it takes, also over a restart of the server. On a server without plans the turn gives up after 30 minutes and offers **Retry**.
 
 You may also keep only so many sandboxes, sleeping ones included. When a thread says that you keep too many, end one in **Settings → Usage → Sandboxes**.
 
@@ -54,7 +56,7 @@ The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with 
 
 | Capability | What it provides | How it starts |
 | --- | --- | --- |
-| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Terminal** in the thread panel. A sleeping sandbox wakes first. |
+| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Terminal** in the [right panel](/docs/agent/panel). A sleeping sandbox wakes first. |
 | **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Everything else → Desktop**. The tab shows **Connecting** and then **Live**. |
 | **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
 
@@ -77,7 +79,7 @@ The sandbox checks out a [Cloud project](/docs/workspace/projects#adding-a-proje
 
 ## Sandbox Preview
 
-Ask an agent to expose a running app or an HTML report. Only an agent in an active turn can create a preview. Open the resulting card in chat, or **+ → Everything else** in the thread panel.
+Ask an agent to expose a running app or an HTML report. Only an agent in an active turn can create a preview. Open the resulting card in chat, or **+ → Everything else** in the right panel.
 
 ```bash
 # Live HTTP service running inside a Cloud sandbox
@@ -91,7 +93,7 @@ A live preview needs the sandbox running. Only its owner can wake it from the pr
 
 **Who can open it**
 
-- **A live preview** opens for signed-in people who can open its thread. To share it further, open the preview in the thread panel and choose **⋯ → Anyone with the link**. Its owner and people who can edit the thread can do that and take it back there. An agent can't. If several threads share the sandbox, it stays with the people who can open all of them.
+- **A live preview** opens for signed-in people who can open its thread. To share it further, open the preview in the right panel and choose **⋯ → Anyone with the link**. Its owner and people who can edit the thread can do that and take it back there. An agent can't. If several threads share the sandbox, it stays with the people who can open all of them.
 - **An HTML file** opens for anyone with the link, unless the agent sets `--visibility workspace` or `private`.
 
 ## Cloud machines
@@ -220,6 +222,6 @@ On a self-hosted server, the operator can run Cloud sandboxes on any infrastruct
 2. Open `/admin/cloud` in the app, press **Add service**, choose **Custom provider**, and enter its address and API key.
 3. Press **Test connection**.
 
-<Screenshot src="cloud-providers.webp" alt="Admin, Cloud providers: a custom provider with its health, address and base image, and the sizes of sandboxes below" />
+<Screenshot src="cloud-providers.webp" alt="The operator's page for Cloud providers: a custom provider with its health, address and base image, and the sizes of sandboxes below" />
 
 If the provider can start other images, each project can set its own **Base image** in its [environment](/docs/workspace/environments). The first start with a new image can take some minutes, because the provider has to download it.

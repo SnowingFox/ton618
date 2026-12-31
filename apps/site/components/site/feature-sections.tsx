@@ -1,3 +1,4 @@
+import type { WindowName } from "@/components/site/product-windows"
 import type { FeaturePageSlug } from "@/lib/site"
 
 export type FeatureSection = {
@@ -6,16 +7,18 @@ export type FeatureSection = {
   body: string
   /** The feature's own page under /features/<slug>, when it has one. */
   page?: FeaturePageSlug
+  /** A real window of the app. Without one the section shows a small drawn UI (feature-mocks.tsx). */
+  window?: WindowName
   points: { title: string; body: string }[]
   /** Docs path under DOCS_URL. */
   docs: string
-  useCases: string[]
 }
 
 /** One entry per section on /features. Ids match FEATURES in lib/site.ts. */
 export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "threads",
+    window: "plan",
     page: "threads",
     title: "Plan first. Steer while it runs.",
     body: "A thread is one agent working on one task. Ask for a plan with /plan and approve it before a file changes. Send a message mid-turn and it steers the running turn instead of stopping it.",
@@ -34,7 +37,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/plan-mode",
-    useCases: ["Risky refactors", "Unfamiliar codebases", "Long migrations"],
   },
   {
     id: "subagents",
@@ -55,10 +57,10 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/subagents",
-    useCases: ["Codebase research", "Parallel audits"],
   },
   {
     id: "captains",
+    window: "captain",
     page: "captains",
     title: "A captain runs the crew.",
     body: "A captain is a long-lived agent with its own instructions, memory and crew rules. Give it a goal and it starts crew threads, steers them, tracks the work as issues, and asks you when a decision is yours.",
@@ -77,10 +79,10 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/bots",
-    useCases: ["Release trains", "Bug bashes", "Multi-repo changes"],
   },
   {
     id: "fleet",
+    window: "fleet",
     title: "The whole fleet on one board.",
     body: "Every thread in the workspace, grouped by state: working, waiting and idle. Captains with their crew and the active background tasks are on the same page.",
     points: [
@@ -98,10 +100,10 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/fleet",
-    useCases: ["Morning check-ins", "Running many repos"],
   },
   {
     id: "issues",
+    window: "issues",
     title: "Issues your agents can update.",
     body: "A native tracker built for people and agents together. Issues have codes like TON-12, sub-issues, priorities, labels, due dates, comments and an activity timeline, and link to the threads and PRs doing the work.",
     points: [
@@ -119,7 +121,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/issues",
-    useCases: ["Sprint planning", "Tracking crew work"],
   },
   {
     id: "pull-requests",
@@ -140,10 +141,10 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "agent/pull-requests",
-    useCases: ["Large features in small PRs", "Code review"],
   },
   {
     id: "machines",
+    window: "snapshot",
     page: "machines",
     title: "Run it where you want.",
     body: "Your own computer, an SSH host or a Cloud sandbox: you pick one per thread. A sandbox pauses when it is idle and wakes with the next message.",
@@ -162,7 +163,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "workspace/machines",
-    useCases: ["Heavy builds", "Parallel work", "Work away from your computer"],
   },
   {
     id: "browser",
@@ -183,7 +183,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "workspace/browser",
-    useCases: ["UI verification", "End-to-end checks", "Screenshots for PRs"],
   },
   {
     id: "models",
@@ -204,10 +203,10 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "get-started/models",
-    useCases: ["Mixing providers", "Cost control"],
   },
   {
     id: "connectors",
+    window: "connectors",
     title: "Work comes in from Lark and GitHub.",
     body: "A connector brings outside conversations to an agent and sends its answers back. Add a Lark or Feishu bot under Captains → Connectors by scanning a QR code.",
     points: [
@@ -225,7 +224,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "integrations/lark",
-    useCases: ["Triage from chat", "Issue bots"],
   },
   {
     id: "cli",
@@ -246,7 +244,6 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "cli",
-    useCases: ["Automation", "Agent-to-agent coordination"],
   },
   {
     id: "apps",
@@ -267,6 +264,5 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
     ],
     docs: "get-started/install",
-    useCases: ["Approvals on the go", "Shared team servers"],
   },
 ]

@@ -72,6 +72,7 @@ export interface BillingAccount {
 
 export type LedgerEntryType =
   | "machine_time"
+  | "sandbox_time"
   | "model_usage"
   | "topup"
   | "plan_change"
@@ -83,7 +84,7 @@ export interface LedgerEntry {
   id: number;
   workspaceId: string;
   entryType: LedgerEntryType;
-  source: "included_minutes" | "included_model" | "balance" | "external" | "free" | "";
+  source: "included_minutes" | "included_model" | "balance" | "external" | "free" | "unbilled" | "";
   amountMicros: number;
   machineMinutes: number;
   quantity?: Record<string, unknown>;

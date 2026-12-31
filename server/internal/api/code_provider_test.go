@@ -126,7 +126,7 @@ func TestAServerWithoutGitHubNeverAsksIt(t *testing.T) {
 				{http.MethodGet, "/api/integrations/github/repos", "", http.StatusNotFound},
 				{http.MethodPost, "/api/integrations/github/connect", "{}", http.StatusNotFound},
 				{http.MethodPost, "/api/connectors", `{"kind":"github","botId":"b","github":{"repos":["acme/api"]}}`, http.StatusNotFound},
-				{http.MethodGet, "/api/projects/" + proj + "/github-issues", "", http.StatusBadGateway},
+				{http.MethodGet, "/api/projects/" + proj + "/github-issues", "", http.StatusFailedDependency},
 			} {
 				if rec := f.call(c.method, c.path, ada, c.body); rec.Code != c.code {
 					t.Errorf("%s %s: %d, want %d: %s", c.method, c.path, rec.Code, c.code, rec.Body)

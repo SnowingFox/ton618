@@ -146,9 +146,9 @@ func TestARefusedPullRequestSaysWhatToDo(t *testing.T) {
 		answer     int
 	}{
 		"not permitted": {http.StatusForbidden, `{"message":"Resource not accessible by integration"}`, "Ada's GitHub account (@ada-gh) can't change acme/api: it needs write access there, and the ton618 GitHub App has to be allowed to write", http.StatusConflict},
-		"limited":       {http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`, "GitHub is limiting requests right now. Try again in a few minutes", http.StatusBadGateway},
+		"limited":       {http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`, "GitHub is limiting requests right now. Try again in a few minutes", http.StatusTooManyRequests},
 		"refused twice": {http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Reconnect it to use acme/api: Settings → Integrations → GitHub", http.StatusConflict},
-		"GitHub failed": {http.StatusBadGateway, `{"message":"Server Error"}`, "Look at the pull request on GitHub before you try again", http.StatusBadGateway},
+		"GitHub failed": {http.StatusBadGateway, `{"message":"Server Error"}`, "Look at the pull request on GitHub before you try again", http.StatusFailedDependency},
 	} {
 		f.gh.Answer("POST /repos/acme/api/pulls", c.status, c.body)
 		before := len(f.gh.Calls())
@@ -174,7 +174,7 @@ func TestAGitHubLimitSaysToWait(t *testing.T) {
 	f := newGitPeople(t)
 	turn := f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil)
 	f.gh.Answer("POST /applications/"+f.gh.ClientID+"/token/scoped", http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`)
-	if tok, status, code := f.credential(turn.token, "acme/api", ""); tok != "" || status != http.StatusBadGateway || code != "git_host_limited" {
+	if tok, status, code := f.credential(turn.token, "acme/api", ""); tok != "" || status != http.StatusTooManyRequests || code != "git_host_limited" {
 		t.Errorf("credential: %d %s", status, code)
 	}
 	shared, err := f.store.GetTarget(f.ctx, f.target)

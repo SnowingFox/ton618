@@ -136,6 +136,7 @@ type APIError struct {
 	Host       string
 	StatusCode int
 	Message    string
+	Until      time.Time // when a request limit (429) ends, zero: not known
 }
 
 func (e *APIError) Error() string {

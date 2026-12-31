@@ -12,6 +12,7 @@ import (
 // with. /api/github/pulls* are the same handlers.
 func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Post("/git-hosts/pulls", s.handleCreateChangeRequest)
+	api.Get("/git-hosts/pulls/{number}", s.handleReadChangeRequest) // only under this name: no older client asks
 	api.Post("/git-hosts/pulls/{number}/merge", s.handleMergeChangeRequest)
 	api.Patch("/git-hosts/pulls/{number}", s.handleUpdateChangeRequest)
 }

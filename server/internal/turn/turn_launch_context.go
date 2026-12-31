@@ -414,6 +414,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + strings.TrimSpace(extra)
 		}
 	}
+	if l.turnRecord.TurnIndex > 1 {
+		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + readOriginalNote)
+	}
 	if readOnly {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + harness.ReadOnlySideThreadNote)
 		if cloud != nil {

@@ -141,7 +141,7 @@ func (s *Server) askPullRequests(ctx context.Context, b *pullBatch) (map[int]git
 		numbers[i] = pr.Number
 	}
 	who, err := s.repoReader(ctx, b.workspaceID, b.personID, b.repo)
-	if err == nil && who.Account().ID != 0 { // GraphQL answers nobody without an account
+	if err == nil && who.Account().ID != 0 && !who.OnlyPublic() { // GraphQL answers nobody without an account
 		return who.WatchedPulls(ctx, numbers)
 	}
 	if err != nil && !errors.Is(err, errNoRepoAccess) {

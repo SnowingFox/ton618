@@ -41,6 +41,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   return <SessionContext.Provider value={state}>{children}</SessionContext.Provider>
 }
 
+/** The answer of the check that runs, for a click that comes before it. After `ms` it counts as signed out. */
+export function sessionWithin(ms: number): Promise<SessionState> {
+  return Promise.race([fetchSession(), new Promise<SessionState>((done) => setTimeout(() => done("signed-out"), ms))])
+}
+
 export function useSession(): SessionState {
   return React.useContext(SessionContext)
 }

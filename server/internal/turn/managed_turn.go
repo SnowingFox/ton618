@@ -38,8 +38,12 @@ type managedTurn struct {
 	// agents are the processes of this turn's agent. When the server ends the turn, it writes down whether
 	// the agent has ended.
 	agents harness.AgentProcesses
-	// tookNotes: messages that waited for a turn are in its prompt (notes.go).
-	tookNotes atomic.Bool
+	// reading: how far the agent has read, and what is in its prompt besides the turn's message (message_delivery.go).
+	reading reading
+	// newDisk: its sandbox started with an empty disk, so no agent's session is there.
+	newDisk bool
+	// noSession: the agent's session from before can't be reached.
+	noSession bool
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
 	// storesMessages: what is sent to the turn is stored and becomes the next turn. A Cloud turn does that until it
@@ -415,7 +419,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	// Messages queued during setup were never run: the composer takes them back, and chat
 	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
 	pendingDropped := l.m.drainPending()
-	c.notesUnread(l)
+	c.notesUnread(l.m, false)
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {
@@ -437,7 +441,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		}
 		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
-			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
+			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt, Unread: true,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
 	} else {

@@ -29,6 +29,7 @@ import { useChatTurn, useCrewTurnView } from "./use-chat-turn";
 import { EarlierUpdates } from "./earlier-updates";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./turn-error-model";
+import { cancelledLabel } from "./cancelled-label";
 import { TurnRetryLine } from "./machine-turn-status";
 import { TEXT_SETTLED_WORKING_MS, useMainAgentBusy, useQuietFor } from "./main-agent-activity";
 import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
@@ -411,7 +412,7 @@ export const TurnView = React.memo(function TurnView({
     isSettled && turn.status === "cancelled" && !canRetry
       ? interruptedByServer
         ? SERVER_RESTARTED_LABEL
-        : "Cancelled"
+        : cancelledLabel(turn)
       : undefined;
   const hasTurnLevelFailure = turn.status === "failed" && !hasAnyErrorBlock;
 
@@ -464,6 +465,7 @@ export const TurnView = React.memo(function TurnView({
     <TurnFooter
       room={room}
       turnStatus={turn.status}
+      cancelledNote={cancelledNote}
       isSettled={isSettled}
       canRetry={canRetry && !notices.hasRetry}
       retryingPending={retryPending}

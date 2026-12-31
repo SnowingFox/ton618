@@ -163,7 +163,7 @@ func (r *Registry) Ask(ctx context.Context, ref RepoRef, username, secret string
 	}
 	refused := &APIError{Host: ref.Host, StatusCode: a.Status, Message: "unexpected response"}
 	if a.Limited {
-		refused.StatusCode, refused.Message = http.StatusTooManyRequests, "limiting requests"
+		refused.StatusCode, refused.Message, refused.Until = http.StatusTooManyRequests, "limiting requests", a.Until
 	}
 	switch refused.StatusCode {
 	case http.StatusOK:

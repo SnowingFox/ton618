@@ -255,7 +255,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 			// As the person who asks: their account, and on their own computer its git login.
 			clonedPath, err := s.cloneAsPerson(auth.WithCauseOf(ctx, s.cause(r)), execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
 			if err != nil {
-				writeError(w, http.StatusBadGateway, "clone_failed", err.Error())
+				writeGitHostFailure(w, "clone_failed", err.Error(), err)
 				return
 			}
 			cwd = clonedPath

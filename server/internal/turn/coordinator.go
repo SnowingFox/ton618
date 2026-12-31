@@ -87,6 +87,7 @@ type Coordinator struct {
 	senderDeviceCheck     SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore           SkillsStore
 	blobs                 blobstore.Store
+	sessionSealer         SessionSealer
 	driveSync             DriveSyncer       // SetDriveSyncer: Captain Drive bidirectional sandbox sync (TON-222)
 	contextSummarizer     ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 

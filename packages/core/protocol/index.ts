@@ -18,6 +18,7 @@ export * from "./thread-detail";
 export * from "./machines";
 export * from "./cloud";
 export * from "./cloud-shared-threads";
+export * from "./cloud-disk-copy";
 export * from "./cloud-memory";
 export * from "./saved-pulls";
 export * from "./billing";

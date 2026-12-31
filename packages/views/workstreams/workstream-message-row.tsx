@@ -294,7 +294,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className={CHAT_TEXT_CLASS}
+        className={`conversation-text ${CHAT_TEXT_CLASS}`}
       />
     </MaybeAnswerBubble>
   );

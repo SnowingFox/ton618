@@ -115,7 +115,7 @@ func (s *Server) readsRepository(w http.ResponseWriter, r *http.Request, proj pr
 	a, err := s.gitAccessFor(s.causeOf(r), gitAccessRequest{WorkspaceID: proj.WorkspaceID, PersonID: s.requestGitPerson(r), RepoURL: proj.RepoURL, API: true})
 	switch {
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "git_host_failed", gitHostProblem(a.Ref.Host, err))
+		writeGitHostFailure(w, "git_host_failed", gitHostProblem(a.Ref.Host, err), err)
 		return false
 	case !a.Usable():
 		msg, _ := s.gitAccessHelp(r.Context(), a)
@@ -142,7 +142,7 @@ func gitHostProblem(host string, err error) string {
 	case errors.Is(err, githubapp.ErrAccountChanged):
 		return err.Error()
 	case gitHostLimits(err):
-		return host + " is limiting requests right now. Try again in a few minutes"
+		return limitMessage(host, err, time.Now())
 	case errors.Is(err, errNoGitHubToken):
 		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Integrations → GitHub"
 	}
@@ -151,8 +151,8 @@ func gitHostProblem(host string, err error) string {
 
 // gitHostLimits: the host was asked too often, which says nothing about access.
 func gitHostLimits(err error) bool {
-	var answer *githost.APIError
-	return githubapp.IsLimited(err) || errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests
+	_, _, limited := hostLimit(err)
+	return limited
 }
 
 // gitHostAway: the host gave no answer, or one that says "later" (TON-417). Every other error is the same one

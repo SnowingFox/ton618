@@ -19,7 +19,7 @@ A server works with one Git host. A repository on another host, such as GitLab, 
 
 GitHub gives ton618 access through a GitHub App. A repository can be used when **both** you and the App reach it: you connect your account, and the App is installed on the account that owns the repository.
 
-<Screenshot src="github.webp" alt="Settings, Account, Integrations, GitHub: your connected account, the accounts where the App is installed and the repositories agents can use for you" />
+<Screenshot src="github.webp" alt="Settings, Integrations, GitHub: your connected account, the accounts where the App is installed and the repositories agents can use for you" />
 
 ### Registering the app (self-hosting)
 
@@ -62,6 +62,10 @@ ton618 is cloud-first: nobody needs the GitHub CLI.
 - **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with your own access. They work while a machine sleeps and with no device online. Someone without access to the repository sees none of it.
 - **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) act on the server with your account. An agent can only open PRs for its own thread's repository.
 - **`gh`**: while you haven't connected an account, `ton prs create` and the lists use `gh` on your own computer. It never answers for anybody else, also when you share that computer.
+
+### GitHub's request limits
+
+GitHub allows an account 5,000 requests an hour. For a public repository without a connected account, ton618 asks through the GitHub App if the workspace has it installed, and otherwise as nobody: that is 60 requests an hour for everybody on the server together. When a limit is used up, the app and `ton` say until when. Connecting your account gives you a limit of your own.
 
 ### News about a pull request
 

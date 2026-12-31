@@ -4,9 +4,10 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   name: 'prs',
   description:
     'Inspect pull requests, view stacked diffs (PR stacks and branch layers), create PRs, restack and land layers',
-  usageText: 'ton prs <list|stack|create|restack|land|track> [...args] [options]',
+  usageText: 'ton prs <list|diff|stack|create|restack|land|track> [...args] [options]',
   subcommands: [
     ['prs list [options]', 'List pull requests with state, stack position, checks, branches, and diff'],
+    ['prs diff <number|url> [options]', 'Read a pull request without a checkout: its files with +/-, its checks, and the diff'],
     ['prs stack [options]', 'Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew\'s layers'],
     ['prs create --title "..." [options]', 'Push HEAD and open a PR with your connected GitHub account (no gh login), optionally stack on another PR and link an issue'],
     ['prs restack [options]', 'Rebase stacked layers bottom-up onto their parents, branch chains first, else PR stacks (--dry-run, --push)'],
@@ -21,6 +22,13 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
         ['--bot <id|me>', 'Bot ID, prefix, name, or "me" ($TON618_BOT_ID): PRs of the bot\'s crew threads and issues'],
         ['--thread <id|me>', 'Thread ID, prefix, or "me"'],
         ['--refresh', 'Bypass cached PR metadata and refresh from GitHub'],
+      ],
+    },
+    {
+      title: 'Reading a pull request (diff)',
+      options: [
+        ['--stat', 'Only the files and the checks, no diff'],
+        ['--file <path>', 'The whole diff of one file'],
       ],
     },
     {
@@ -65,6 +73,14 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
+      title: 'Reviewing a pull request',
+      examples: [
+        ['ton prs diff 42', 'The files, the checks and the diff of PR #42.'],
+        ['ton prs diff acme/api#42 --stat', 'Only files and checks, of a repository you name (the address of the PR works too).'],
+        ['ton prs diff 42 --file src/server.ts', 'One file in full, when the diff was cut.'],
+      ],
+    },
+    {
       title: 'Creating & restacking stacked PRs',
       examples: [
         ['ton prs create --title "Part 2: API handlers" --stack-on 42 --draft --issue TON-12', 'Open a draft PR stacked on PR #42 and link TON-12 (moving it to in_review).'],
@@ -87,6 +103,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Alias: "pr" (e.g. `ton pr ls`, `ton pr stack`, `ton pr restack --dry-run`).',
+    '`prs diff` reads the pull request on the server, with the access of the person the turn works for: no checkout and no gh. An agent can read the repositories of its own project and of its captain\'s and fellow crew\'s projects. A check that is "running" or "queued" has no result yet.',
     '`prs create` runs `git push -u origin HEAD` when needed, then the server opens the PR with the connected account of the person the turn works for. On a shared computer or in the cloud the push uses the same access, for this repository only (`ton git-credential`), and gh there is never used. On their own computer git keeps its own login, and gh steps in when no account is connected. Never ask for `gh auth login`.',
     '`gh pr create` is only a fallback for a repository the App doesn\'t cover, and only on the owner\'s own computer (never in cloud sandboxes, on shared devices, for another member\'s turn or in unattended runs).',
     'When `--issue <code|id>` or $TON618_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.',
@@ -97,6 +114,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
 
 export const PRS_COMMANDS: HelpCommand[] = [
   { name: 'prs list', description: 'List pull requests with stack position, checks, and diff', options: [] },
+  { name: 'prs diff', description: 'Read a pull request: files, checks and diff', options: [] },
   { name: 'prs stack', description: 'Show stacked PR chains ordered bottom-up', options: [] },
   { name: 'prs create', description: 'Push and open a PR (with optional --stack-on and --issue)', options: [] },
   { name: 'prs restack', description: 'Rebase stacked layers bottom-up onto their parents', options: [] },

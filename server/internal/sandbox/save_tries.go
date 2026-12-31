@@ -59,16 +59,16 @@ func judgeSave(saved SavedWork, err error, fullDays int) (res db.CloudSaveResult
 		if res.Outcome = shared.outcome(fullDays); res.Outcome == db.CloudSaveUnproven {
 			err = unproven{err}
 		}
-		res.Why = notSavedText(err)
+		res.Why, res.State = notSavedText(err), saveState(err)
 		return res, err
 	case err != nil:
-		return db.CloudSaveResult{Outcome: saveOutcome(err, fullDays), Why: notSavedText(err)}, err
+		return db.CloudSaveResult{Outcome: saveOutcome(err, fullDays), Why: notSavedText(err), State: saveState(err)}, err
 	case !saved.Complete:
 		why = unproven{errors.New(firstNonEmpty(saved.Doubt, "nothing shows that this was everything"))}
 		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(why)}, why
 	case len(saved.NotSaved) > 0:
 		why = errors.New(FileNames(saved.NotSaved))
-		return db.CloudSaveResult{Outcome: db.CloudSaveRefused, LeftOut: true, Why: notSavedText(why), Pulls: saved.Pulls}, why
+		return db.CloudSaveResult{Outcome: db.CloudSaveRefused, LeftOut: true, Why: notSavedText(why), State: db.CloudSaveState{Pushed: db.CloudPushedAll, Files: saved.NotSaved}, Pulls: saved.Pulls}, why
 	}
 	return db.CloudSaveResult{Outcome: db.CloudSaveSaved, Complete: true, Pulls: saved.Pulls}, nil
 }
@@ -139,7 +139,7 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 			case out.SaveRuns:
 				return out, errSaving
 			case why == nil && out.SaveOutcome == db.CloudSaveWaits:
-				why = waitsForPerson{out.Error}
+				why = waitsForPerson{out.Error, out.SaveState}
 			case why == nil && out.SaveFailedAt != nil:
 				why = errors.New(savedText(out)) // no try is left: the row says why
 			case why == nil:

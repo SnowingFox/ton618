@@ -62,6 +62,7 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
   return (
     a.id === b.id &&
     a.status === b.status &&
+    a.delivery === b.delivery &&
     a.userMessage === b.userMessage &&
     a.completedAt === b.completedAt &&
     a.durationMs === b.durationMs &&

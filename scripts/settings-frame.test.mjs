@@ -20,7 +20,7 @@ const PLAN = { id: "lite", name: "Lite", monthlyPriceMicros: 20e6, includedMachi
 const BILLING = {
   "/api/billing/plans": [PLAN],
   "/api/billing/account": { workspaceId: "ws", planId: "lite", plan: PLAN, periodStart: NOW, periodEnd: NOW, machineMinutesUsed: 100, machineMinutesIncluded: 12000, modelMicrosUsed: 0, modelMicrosIncluded: 10e6, balanceMicros: 5e6, checkout: "unavailable", awakeMemoryGb: 0, billingEnforced: true, defaultPlan: "", officialRoutes: true, outOfCredits: false, updatedAt: NOW },
-  "/api/billing/limits": { enforced: false },
+  "/api/billing/limits": { enforced: true, planId: "lite", memoryMb: { used: 0, limit: 16384 }, largestSize: { vcpu: 4, memoryGb: 16 }, driveBytes: { used: 0, limit: 10 * 2 ** 30 }, snapshotBytes: { used: 0, limit: 5 * 2 ** 30 }, waiting: 0, automationMinutes: 5 },
   "/api/billing/caps": { enforced: true, canEdit: true, month: NOW, resetsAt: NOW, organization: { capMicros: 200e6, spentMicros: 0 }, memberDefaultMicros: null, members: [] },
   "/api/usage": { range: "30d", totals: { totalTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalCostUsd: 0, turnCount: 0, threadCount: 0 }, byHarness: [], byModel: [], daily: [], turns: [] },
   "/api/usage/summary": {
@@ -31,17 +31,29 @@ const BILLING = {
 const PAGES = ["general", "appearance", "profile", "shortcuts", "models", "harnesses", "instructions", "mcp", "account/integrations", "api", "devices", "git",
   "organization", "members", "integrations", "billing", "usage", "diagnostics", "updates"];
 
-async function open(path, { workspaces = [ACME, SIDE], ...options } = {}) {
+/** The answers of a server without limits (TON-630). */
+const UNLIMITED = (billing, used = {}) => ({
+  "/api/bootstrap": { workspace: ACME, user: { id: "u" }, billing },
+  "/api/billing/plans": [], // the page's own four
+  "/api/billing/account": { ...BILLING["/api/billing/account"], billingEnforced: false, defaultPlan: "lite", machineMinutesUsed: 21350, machineMinutesIncluded: 0, modelMicrosUsed: 4.2e6, modelMicrosIncluded: 0 },
+  "/api/billing/limits": { enforced: false, planId: "lite", memoryMb: { used: 0, limit: 0 }, largestSize: { vcpu: 0, memoryGb: 0 }, driveBytes: { used: 3 * 2 ** 30, limit: 0 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5, nothing: billing === "none", ...used },
+  "/api/billing/caps": { ...BILLING["/api/billing/caps"], enforced: false, canEdit: false },
+});
+
+async function open(path, { workspaces = [ACME, SIDE], more = {}, slow, fails, ...options } = {}) {
   const data = {
     ...answers({ role: "owner" }),
     ...BILLING,
     "/api/auth/me": { userId: "u", name: "Lee Park", email: "lee@example.com", kind: "user", role: "owner", signedIn: true, activeWorkspaceId: "ws", workspaces, identities: ["email"] },
     "/api/workspaces": workspaces,
+    ...more,
   };
   const saved = [];
   const t = await openPage(browser, {
     script, css, path, data, ...options,
-    onRequest: ({ path: to, method, body }) => {
+    onRequest: async ({ path: to, method, body }) => {
+      if (to === slow) await new Promise((done) => setTimeout(done, 700));
+      if (to === fails) return { status: 500, json: { code: "internal_error", error: "Down" } };
       if (method === "GET") return undefined;
       saved.push({ to, method, body });
       if (to === "/api/workspaces/ws/logo") return { json: { ...ACME, logoUrl: "" } };
@@ -50,7 +62,7 @@ async function open(path, { workspaces = [ACME, SIDE], ...options } = {}) {
       return undefined;
     },
   });
-  await t.page.getByRole("navigation", { name: "Settings" }).or(t.page.locator("[data-slot=settings-page]")).first().waitFor();
+  await t.page.getByRole("navigation", { name: "Settings" }).or(t.page.locator("[data-slot=settings-page-header]")).first().waitFor();
   return { ...t, saved, data };
 }
 const box = (locator) => locator.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; });
@@ -109,6 +121,94 @@ describe.skipIf(!hasChromium())("the frame of Settings", () => {
     await t.page.keyboard.press("Enter");
     await t.page.getByRole("heading", { level: 1, name: "Organization" }).waitFor();
     expect(await list(t).getByRole("searchbox").inputValue()).toBe("");
+    await t.close();
+  }, 30_000);
+});
+
+describe.skipIf(!hasChromium())("a server without limits", () => {
+  const LIMITS = /\bof [\d$]|\bleft\b|Enterprise|Contact us|Monthly limits|Resets|reset every|Plan cap/;
+  for (const width of [1440, 390]) {
+    test(`Billing has its plans and names no limit (${width}px)`, async () => {
+      const t = await open("/settings/billing", { more: UNLIMITED("use"), width, slow: "/api/bootstrap" });
+      await t.page.getByText("21,350").waitFor();
+      const text = await t.page.locator("[data-slot=settings-scroll]").innerText();
+      expect(text).toContain("3 GB");
+      expect(text).not.toMatch(LIMITS);
+      expect(text).toContain("No limits on this server.");
+      const cards = await t.page.locator("[data-slot=settings-page-header] ~ section dl").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().y)));
+      expect([cards.length, new Set(cards).size]).toEqual([4, width === 390 ? 4 : 1]); // one row on a computer
+      expect(await t.page.getByRole("meter").count()).toBe(0);
+      expect(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      // No plans for a moment either, while the server is slow: on the first visit, and on the next one.
+      const seen = [];
+      await t.page.exposeFunction("seen", (words) => seen.push(words));
+      await t.page.addInitScript(() => new MutationObserver(() => window.seen(document.body?.innerText ?? "")).observe(document, { childList: true, subtree: true }));
+      for (const visit of ["first", "next"]) {
+        if (visit === "first") await t.page.evaluate(() => localStorage.clear());
+        await t.page.reload();
+        await t.page.getByText("21,350").waitFor();
+      }
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((words) => LIMITS.test(words))).toEqual([]);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
+
+  test("a server from before the field keeps its page", async () => {
+    const more = UNLIMITED("use");
+    delete more["/api/bootstrap"].billing;
+    const t = await open("/settings/billing", { more });
+    await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+    await t.page.waitForTimeout(400);
+    expect(await t.page.getByRole("heading", { name: "Plans" }).count()).toBe(1);
+    // Also when the browser remembers another server.
+    for (const other of ["use", "none"]) {
+      await t.page.evaluate((mode) => localStorage.setItem("ton618.billingMode", mode), other);
+      await t.page.reload();
+      await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+      await list(t).locator('a[href="/settings/billing"][aria-current=page]').waitFor();
+    }
+    await t.close();
+  }, 30_000);
+
+  test("Billing comes also while the start answer keeps failing", async () => {
+    const t = await open("/settings/billing", { fails: "/api/bootstrap" });
+    await t.page.getByRole("heading", { name: "Plans" }).waitFor();
+    await t.page.waitForTimeout(1500);
+    expect(await t.page.getByRole("heading", { name: "Plans" }).count()).toBe(1);
+    await t.close();
+  }, 30_000);
+
+  test("Usage names nothing that is left, also on a first visit to a slow server", async () => {
+    const summary = { ...BILLING["/api/usage/summary"], allowances: [{ key: "credits", unit: "micros", label: "Workspace credits", remaining: 9e6, total: 10e6, fractionLeft: 0.9, resetsAt: NOW, runsOutFirst: false }] };
+    const t = await open("/settings/usage", { more: { ...UNLIMITED("use"), "/api/usage/summary": summary }, slow: "/api/bootstrap" });
+    const seen = [];
+    await t.page.exposeFunction("seen", (words) => seen.push(words));
+    await t.page.addInitScript(() => new MutationObserver(() => window.seen(document.body?.innerText ?? "")).observe(document, { childList: true, subtree: true }));
+    await t.page.evaluate(() => localStorage.clear());
+    await t.page.reload();
+    await t.page.getByText("Spend and tokens").waitFor();
+    await t.page.getByText("What's left").waitFor({ state: "detached" });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((words) => /Workspace credits|\$9 left|of \$10/.test(words))).toEqual([]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("Usage says that Cloud is off instead of nothing", async () => {
+    const t = await open("/settings/usage#sandboxes", { more: { ...UNLIMITED("use"), "/api/cloud": { enabled: false, sizes: [], limits: {} } } });
+    await t.page.getByText("Cloud is off on this server.").waitFor();
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("Billing is there also without any use", async () => {
+    const t = await open("/settings/billing", { more: UNLIMITED("none", { driveBytes: { used: 0, limit: 0 } }) });
+    await t.page.getByText("No limits on this server.").waitFor();
+    await list(t).locator('a[href="/settings/billing"][aria-current=page]').waitFor();
+    expect(new URL(t.page.url()).pathname).toBe("/settings/billing");
+    expect(t.errors).toEqual([]);
     await t.close();
   }, 30_000);
 });

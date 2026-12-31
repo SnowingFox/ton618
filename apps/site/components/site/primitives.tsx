@@ -8,20 +8,19 @@ export function Container({
 }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("mx-auto w-full max-w-[1200px] px-6 sm:px-8", className)}
+      className={cn("mx-auto w-full max-w-[1200px] px-5 sm:px-8", className)}
       {...props}
     />
   )
 }
 
 /**
- * A full-width hairline with a short ink pixel at its left end. It opens every
- * section, so the page reads as one calm ruled sheet.
+ * A hairline with a short tick at its left end. It opens every section.
  */
 export function Rule({ className }: { className?: string }) {
   return (
     <div aria-hidden className={cn("relative h-px w-full bg-border", className)}>
-      <span className="absolute top-[-1px] left-0 h-[3px] w-[9px] bg-foreground" />
+      <span className="absolute top-0 left-0 h-px w-2 bg-foreground" />
     </div>
   )
 }
@@ -50,7 +49,7 @@ export function Section({
       id={id}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
-      className={cn("mt-24 scroll-mt-20 sm:mt-32", className)}
+      className={cn("mt-24 scroll-mt-16 sm:mt-32", className)}
     >
       <Container>
         {bare ? null : <Rule className="mb-6" />}
@@ -66,7 +65,7 @@ export function Eyebrow({
 }: React.ComponentProps<"p">) {
   return (
     <p
-      className={cn("text-[13px] leading-5 font-medium text-muted-foreground", className)}
+      className={cn("text-[13px] leading-5 text-muted-foreground", className)}
       {...props}
     />
   )
@@ -109,8 +108,8 @@ export function TextLink({
 }
 
 /**
- * Section heading: a small label, a calm 34px title with an optional link on
- * the right, and an optional lede under it.
+ * Section heading: a small grey label, a 34px title with an optional link on the right, and two
+ * grey lines under it.
  */
 export function SectionHeader({
   id,
@@ -134,7 +133,7 @@ export function SectionHeader({
       {eyebrow ? <Eyebrow className="col-span-2 mb-4">{eyebrow}</Eyebrow> : null}
       <h2
         id={id}
-        className="col-start-1 max-w-[760px] text-[28px] leading-[1.15] font-[550] tracking-[-0.025em] text-balance sm:text-[34px]"
+        className="col-start-1 max-w-[760px] text-[29px] leading-[1.15] font-[500] tracking-[-0.03em] text-balance sm:text-[34px]"
       >
         {title}
         {muted ? (
@@ -150,7 +149,7 @@ export function SectionHeader({
         </TextLink>
       ) : null}
       {lead ? (
-        <p className="col-span-2 mt-4 max-w-[60ch] text-[15.5px] leading-7 text-pretty text-muted-foreground">
+        <p className="col-span-2 mt-3 max-w-[64ch] text-[15px] leading-7 text-pretty text-muted-foreground">
           {lead}
         </p>
       ) : null}
@@ -160,18 +159,5 @@ export function SectionHeader({
         </TextLink>
       ) : null}
     </div>
-  )
-}
-
-/** A raised inner surface for code blocks and small mock UI. */
-export function Inset({
-  className,
-  ...props
-}: React.ComponentProps<"div">) {
-  return (
-    <div
-      className={cn("rounded-xl border border-border bg-surface", className)}
-      {...props}
-    />
   )
 }

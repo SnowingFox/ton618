@@ -1,121 +1,72 @@
-"use client"
-
-import { Check } from "lucide-react"
+import { BILLING_PLANS } from "@ton618/core/protocol"
 
 import { Button } from "@/components/ui/button"
-import { Section, SectionHeader } from "@/components/site/primitives"
-import { useWebHref } from "@/components/site/session-cta"
-import { REPO_URL, docs } from "@/lib/site"
+import { planPrice, planRows } from "@/lib/plan-rows"
+import { docs } from "@/lib/site"
+import { Section, SectionHeader } from "./primitives"
+import { AppLink } from "./session-cta"
 
-/**
- * Two ways to run it, with no invented prices: the MIT server on your own
- * hardware, or the hosted server on this domain with Cloud sandboxes and your own devices.
- */
+const CARD = "flex rounded-[20px] border border-border bg-card"
+const OUTLINE = "border-border-2 bg-transparent dark:bg-transparent"
+
+/** The plans of Settings → Billing. Payments aren't open, so only Free has a button that does something. */
 export function Plans() {
-  const webHref = useWebHref()
-  const plans = [
-    {
-      name: "Self-host",
-      price: "Free",
-      unit: "MIT licensed",
-      lede: "The whole stack on your hardware.",
-      cta: { label: "Self-hosting guide", href: docs("get-started/self-host"), primary: false },
-      groups: [
-        {
-          label: "Included",
-          items: [
-            "Go server, daemon, desktop and web apps, CLI",
-            "Your PostgreSQL, your credentials",
-            "Cloud sandboxes on a provider you choose",
-            "One owner with no sign-in, or accounts for a team",
-          ],
-        },
-      ],
-    },
-    {
-      name: "Hosted",
-      price: "Free",
-      unit: "Free plan, in the browser",
-      lede: "Our server, with Cloud sandboxes or your computers.",
-      cta: { label: "Continue in web", href: webHref, primary: true },
-      groups: [
-        {
-          label: "Included",
-          items: [
-            "Threads, captains, issues and PRs in any browser",
-            "Cloud sandboxes, your own computers and SSH hosts",
-            "Your subscriptions and API keys, and some Official models free each month",
-            "Lark and Feishu connectors",
-          ],
-        },
-      ],
-    },
-  ] as const
-
   return (
     <Section id="plans" aria-labelledby="plans-title">
       <SectionHeader
         id="plans-title"
-        eyebrow="Ways to run it"
-        title="Free to self-host. Or start in the browser."
-        link={{ href: docs("account/billing"), label: "About billing" }}
+        eyebrow="Plans"
+        title="Start free."
+        lead="Payments aren't open yet, so the paid plans can't be bought today. Your own computers, subscriptions and API keys cost nothing here."
+        link={{ href: docs("account/billing"), label: "How billing works" }}
       />
-      <div className="mt-10 flex flex-col gap-2 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
-        <p className="text-[15px] leading-6 font-medium">Same app, same CLI, either way</p>
-        <p className="text-[13px] leading-5 text-muted-foreground">
-          Your own subscriptions and API keys are billed by their providers.
-        </p>
-      </div>
-      <div className="grid gap-3 pt-4 md:grid-cols-2 xl:gap-5">
-        {plans.map((p) => (
-          <article
-            key={p.name}
-            aria-label={`${p.name} plan`}
-            className="flex flex-col rounded-[24px] border border-border p-6 sm:p-7"
-          >
-            <header className="border-b border-border pb-6">
-              <h3 className="text-[18px] font-medium">{p.name}</h3>
-              <p className="mt-3 flex items-baseline gap-2">
-                <span className="text-[34px] leading-none font-[550] tracking-[-0.03em]">{p.price}</span>
-                <span className="text-[13px] text-muted-foreground">{p.unit}</span>
-              </p>
-              <p className="mt-3 text-[14.5px] text-muted-foreground">{p.lede}</p>
-              <Button
-                size="pill"
-                variant={p.cta.primary ? "default" : "outline"}
-                nativeButton={false}
-                render={<a href={p.cta.href} />}
-                className={
-                  "mt-6 h-10 w-full text-[14px] " +
-                  (p.cta.primary ? "" : "border-border-2 bg-transparent dark:bg-transparent")
-                }
-              >
-                {p.cta.label}
-              </Button>
-            </header>
-            {p.groups.map((g) => (
-              <div key={g.label} className="pt-5">
-                <p className="border-b border-border pb-2 text-[12px] text-muted-foreground">{g.label}</p>
-                <ul className="mt-3 flex flex-col gap-2.5">
-                  {g.items.map((item) => (
-                    <li key={item} className="flex items-start gap-2 text-[14px] leading-5">
-                      <Check aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </article>
+      <ul className="mt-10 grid gap-3 sm:mt-12 sm:grid-cols-2 lg:grid-cols-4">
+        {BILLING_PLANS.map((plan) => (
+          <li key={plan.id} className={`${CARD} flex-col p-5`}>
+            <h3 className="text-[15px] leading-6 font-medium">{plan.name}</h3>
+            <p className="mt-3 flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-[32px] leading-none font-[500] tracking-[-0.035em]">{planPrice(plan)}</span>
+              <span className="text-[13px] text-muted-foreground">/ month</span>
+            </p>
+            {plan.monthlyPriceMicros === 0 ? (
+              <Button size="pill" nativeButton={false} render={<AppLink to="/new" />} className="mt-5 h-9 w-full text-[14px]">Start free</Button>
+            ) : (
+              <p className="mt-5 flex h-9 items-center justify-center rounded-full bg-secondary text-[14px] text-muted-foreground">Not available yet</p>
+            )}
+            <dl className="mt-5 flex flex-col gap-2.5 border-t border-border pt-5 text-[13px] leading-5">
+              {planRows(plan).map((row) => (
+                <div key={row.label} className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{row.label}</dt>
+                  <dd className="text-right tabular-nums">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
         ))}
+      </ul>
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">
+        <WideCard title="Enterprise" body="Limits and a price for your company.">
+          <Button size="pill" variant="outline" nativeButton={false} render={<AppLink to="/settings/billing" />} className={`h-9 text-[14px] ${OUTLINE}`}>Contact us</Button>
+        </WideCard>
+        <WideCard title="Self-host" body="The whole stack on your hardware, free, MIT licensed.">
+          <Button size="pill" variant="outline" nativeButton={false} render={<a href={docs("get-started/self-host")} />} className={`h-9 text-[14px] ${OUTLINE}`}>Read the guide</Button>
+        </WideCard>
       </div>
-      <p className="mt-4 text-[13px] text-faint">
-        Source on{" "}
-        <a href={REPO_URL} className="underline underline-offset-4 hover:text-foreground">
-          GitHub
-        </a>
-        .
+      <p className="mt-4 max-w-[110ch] text-[13px] leading-5 text-pretty text-muted-foreground">
+        “Largest sandbox” is the limit of a plan; not every size is on offer yet. The contact form is in Settings → Billing, after you sign in.
       </p>
     </Section>
+  )
+}
+
+function WideCard({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
+  return (
+    <div className={`${CARD} flex-wrap items-center justify-between gap-x-6 gap-y-4 p-5`}>
+      <div className="min-w-0">
+        <h3 className="text-[15px] leading-6 font-medium">{title}</h3>
+        <p className="text-[13.5px] leading-5 text-muted-foreground">{body}</p>
+      </div>
+      {children}
+    </div>
   )
 }

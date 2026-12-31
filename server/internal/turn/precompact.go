@@ -8,10 +8,12 @@ package turn
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -25,6 +27,8 @@ const preTurnCompactProbeTimeout = 30 * time.Second
 type PreTurnCompactor struct {
 	Usage   func(ctx context.Context, execTarget target.ExecutionTarget, req harness.TurnRequest) (*protocol.ThreadContextUsage, error)
 	Compact func(ctx context.Context, execTarget target.ExecutionTarget, req harness.TurnRequest) (*harness.ClaudeCompactResult, error)
+	// NewFile gives a long session another file to go on in, "" = none.
+	NewFile func(ctx context.Context, execTarget target.ExecutionTarget, req harness.TurnRequest) (string, error)
 }
 
 var (
@@ -32,6 +36,7 @@ var (
 	preTurnCompactor   = PreTurnCompactor{
 		Usage:   harness.QueryClaudeContextUsage,
 		Compact: harness.CompactClaudeSession,
+		NewFile: harness.GoOnInNewFile,
 	}
 )
 
@@ -45,6 +50,29 @@ func SetPreTurnCompactorForTest(p PreTurnCompactor) func() {
 		preTurnCompactorMu.Lock()
 		preTurnCompactor = old
 		preTurnCompactorMu.Unlock()
+	}
+}
+
+// shortenSession lets a long session that was compacted go on in a new file, with what still counts. When that can't be, the turn
+// goes on in the old one.
+func (c *Coordinator) shortenSession(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req *harness.TurnRequest) {
+	look := currentPreTurnCompactor().NewFile
+	if look == nil || thread.Harness != protocol.HarnessClaudeCode || req.ReadOnly {
+		return
+	}
+	next, err := look(ctx, execTarget, *req)
+	if err != nil {
+		log.Printf("thread %s: its session goes on in the old file: %s", thread.ID, errkind.Of(err))
+	} else if next != "" {
+		req.ForkSession, req.ForkInto = true, next
+		log.Printf("thread %s: its session %s goes on in a new file as %s", thread.ID, req.ProviderSessionID, next)
+	}
+}
+
+// nameOldSession: the turns up to now are in the old file. A rewind to one of them needs that.
+func (c *Coordinator) nameOldSession(m *managedTurn, h protocol.HarnessID, sessionID string) {
+	if s, ok := c.store.(longThreadStore); ok {
+		c.keepTrying(m, "which file holds the turns before it", func(ctx context.Context) error { return s.NameSession(ctx, m.threadID, h, sessionID) })
 	}
 }
 

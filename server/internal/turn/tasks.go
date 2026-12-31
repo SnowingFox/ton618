@@ -31,7 +31,7 @@ func (c *Coordinator) lookupThreadTask(ctx context.Context, threadID, id, title 
 }
 
 func (c *Coordinator) findTaskBlock(ctx context.Context, threadID, id, title string) *protocol.ChatBlock {
-	blocks, err := c.store.ListBlocks(ctx, threadID)
+	blocks, err := c.blocksOfKind(ctx, threadID, protocol.BlockKindTask)
 	if err != nil {
 		return nil
 	}

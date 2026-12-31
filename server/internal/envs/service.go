@@ -441,6 +441,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 	res := SyncResult{Repos: []RepoSyncResult{}}
 	var shas []string
 	var invalid []string
+	var last error // why a repository couldn't be read
 	for _, r := range cur.Spec.Repositories {
 		rr := RepoSyncResult{URL: r.URL, Branch: r.Branch}
 		if _, ok := GitHubRepo(r.URL); !ok {
@@ -455,6 +456,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 		}
 		branch, commit, err := repos.ResolveBranch(ctx, r.URL, r.Branch)
 		if err != nil {
+			last = err
 			rr.Status, rr.Detail = "error", err.Error()
 			res.Repos = append(res.Repos, rr)
 			continue
@@ -463,6 +465,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 		data, found, err := repos.FetchSetupFile(ctx, r.URL, commit)
 		switch {
 		case err != nil:
+			last = err
 			rr.Status, rr.Detail = "error", err.Error()
 		case !found:
 			if r.Source == machines.EnvironmentSourceRepo {
@@ -502,7 +505,7 @@ func (s *Service) syncRepo(ctx context.Context, envID string, repos RepoInspecto
 			return res, &ValidationError{Problems: invalid}
 		}
 		if errs := res.errors(); len(errs) > 0 && len(errs) == len(res.Repos) {
-			return res, fmt.Errorf("%w: %s", ErrRepoUnreadable, strings.Join(errs, "; "))
+			return res, &unreadableError{text: ErrRepoUnreadable.Error() + ": " + strings.Join(errs, "; "), last: last}
 		}
 		return res, nil
 	}
@@ -531,6 +534,15 @@ func sameButCommit(a, b machines.EnvironmentSpec) bool {
 
 // ErrRepoUnreadable means no repository's setup file could be read (network, access).
 var ErrRepoUnreadable = errors.New("could not read " + SetupFilePath)
+
+// unreadableError is ErrRepoUnreadable with what the Git host said last, so that a request limit is known as one.
+type unreadableError struct {
+	text string
+	last error
+}
+
+func (e *unreadableError) Error() string   { return e.text }
+func (e *unreadableError) Unwrap() []error { return []error{ErrRepoUnreadable, e.last} }
 
 func (r SyncResult) errors() []string {
 	var out []string

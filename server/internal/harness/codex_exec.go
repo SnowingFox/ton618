@@ -170,6 +170,7 @@ func (t *codexExecTurn) run() {
 		if line == "" {
 			continue
 		}
+		t.cb.promptTaken()
 		t.parseLine(line)
 	}
 	if t.proc.Stdout != nil {

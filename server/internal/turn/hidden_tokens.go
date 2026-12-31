@@ -242,6 +242,7 @@ func (n *Normalizer) endOpenIf(ctx context.Context, over func(*openText) bool) {
 		if !over(o) {
 			left = append(left, o)
 		} else if text := hiddentoken.HideAfter(o.raw, o.sent); text != "" || o.like.Title != "" {
+			n.sendGathered(ctx) // it comes before their ends
 			_, _ = n.put(ctx, &emitted{ev: o.event(text), at: time.Now()})
 		}
 	}
@@ -252,6 +253,7 @@ func (n *Normalizer) endOpenIf(ctx context.Context, over func(*openText) bool) {
 func (n *Normalizer) EndTexts(ctx context.Context) {
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
+	n.sendGathered(ctx)
 	n.endOpenIf(ctx, func(*openText) bool { return true })
 }
 

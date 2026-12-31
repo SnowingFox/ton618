@@ -49,24 +49,35 @@ The **+** in the top bar creates a captain, a connector, an outcome or an automa
 
 ## Connectors
 
-<Screenshot src="captains-connectors.webp" alt="The Connectors tab on the Captains page: two connected Lark bots, each with its agent, its model and the computer it runs on" />
-
 A **connector** brings a Feishu or Lark bot to ton618. It doesn't belong to one of your captains. Each connector has a managed agent of its own that answers in the chat. The agent works like a captain, with its own memory and crew, but it stays out of the sidebar.
 
-1. Open **Captains → Connectors** and select **+**.
-2. Choose **Create new** and give the agent a name, a runtime (Cloud or one of your devices), a harness and a model. A project is optional. **Bind existing** takes an agent that is already there.
-3. Choose Feishu or Lark, select **Continue with QR** and scan the code with the app on your phone. With **Use an existing app** you enter the App ID and App Secret of an app you already have.
-4. Send the bot its first message.
+<Screenshot src="captains-connectors.webp" alt="The Connectors tab on the Captains page: two connected Lark bots, each with its agent, its model and the computer it runs on" />
 
-Select a connector to change its agent, runtime, project, harness and model, to pause it, to test the connection, and to choose who can use the bot. **Disconnect** stops new messages and keeps the threads of earlier conversations. The agent then stands under **Unbound agents**, where you can bind it again or delete it. Only workspace owners and admins, and the person who created the agent, can change a connector.
+### Add a connector
+
+1. Open **Captains → Connectors** and select **+**.
+2. Choose **Create new** and give the agent a name. Choose where it runs (**Runtime**: Cloud or one of your devices), a harness and a model. A project is optional. **Bind existing** takes an agent that is already there.
+3. Choose **Feishu 飞书** or **Lark**, select **Continue with QR** and scan the code with the app on your phone. With **Use an existing app** you enter the App ID and App Secret of an app you already have.
+4. Send the bot its first message. The connector shows **Waiting** until it arrives, then **Connected**.
+
+<Screenshot src="connector-add.webp" alt="The Add connector dialog: a new managed agent with its name, runtime, project, harness, model and platform, and the button Continue with QR" />
+
+### Change, pause or remove it
+
+Select a connector to open its settings. You can change its agent, runtime, project, harness and model, test the connection, and choose who can use the bot.
+
+- **Pause**, in its **⋯** menu, stops the bot until you choose **Resume**. The filter **Paused** lists these.
+- **Disconnect** stops new messages and keeps the threads of earlier conversations. The agent then stands under **Unbound agents**, where you can bind it again or delete it.
+
+Only workspace owners and admins, and the person who created the agent, can change a connector.
 
 Mentions of `@ton618` on [GitHub issues and pull requests](/docs/integrations/github#issue-and-pr-mentions) go to such an agent too.
 
-Captains can't be connected to Feishu, Lark or GitHub mentions themselves any more, and connections that a captain had before were removed. Add them again with an agent of their own. See [Lark / Feishu](/docs/integrations/lark) for accounts, access and groups. A [Workstream](/docs/agent/workstreams#connect-one-lark-group) binds a group in its own way.
+A captain in the sidebar can't be connected to Feishu, Lark or GitHub mentions itself. [Lark / Feishu](/docs/integrations/lark) explains accounts, access and groups. A [Workstream](/docs/agent/workstreams#connect-one-lark-group) binds a group in its own way.
 
 ## The captain panel
 
-Opening a captain switches the workspace panel to captain mode:
+The [right panel](/docs/agent/panel) of a captain has these tabs:
 
 | Tab | What it holds |
 | --- | --- |
@@ -77,16 +88,7 @@ Opening a captain switches the workspace panel to captain mode:
 | **Drive** | [Files](/docs/workspace/drive) you share with the captain and crew, including screenshots and reports |
 | **Memory** | [Decisions and preferences](/docs/cli/memory) that carry over between turns |
 
-**Overview** always stays. You can close every other tab. The agent of a [connector](#connectors) also has **Integrations**, with its conversations.
-
-**+** opens a **New tab** page. Type in its search field to find a thread, a pull request or a tab. Below it are:
-
-<Screenshot src="new-tab.webp" alt="A captain's chat with the New tab page beside it: a search field, Terminal, Files and Thread, the open outcome, and the list under More" />
-
-- **Browser**, **Terminal**, **Files** and **Thread**, which starts a [side thread](/docs/agent/threads#ask-on-the-side). Browser and Terminal show only where they work.
-- **Outcomes**, when the captain has an open one.
-- **More**, with Threads, Devices, Pull requests, Issues, Setup, Automations, Drive, Memory and Overview.
-- **Everything else** at the end of **More**, with every tab this captain can have, such as Flows, Changes, Subagents, [Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Preview](/docs/workspace/machines#sandbox-preview).
+**Overview** always stays. You can close every other tab, and open it again on the page behind [**+**](/docs/agent/panel#the-new-tab-page). The agent of a [connector](#connectors) also has **Integrations**, with its conversations.
 
 ## Captain settings
 
@@ -198,6 +200,7 @@ Its owner and workspace admins can delete a captain, in the web or the desktop a
 - Use one captain per area or feature. A captain with a clear soul and crew rules needs far fewer questions answered.
 - A captain runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another. It puts small or related tasks into one crew thread instead of starting one for each.
 - A captain can run dependent pieces in parallel as [stacked layers](/docs/agent/pull-requests#stacked-diffs), shipped as separate stacked PRs or landed into one batch PR. It decides when stacking is worth it.
+- Captains only read the threads that people opened. They can't write in them or change them, and [start crew of their own](/docs/agent/crew) to follow something up.
 - Captains don't merge pull requests unless you tell them to.
 - Approvals, plans and questions on crew threads always come to you, and so do outcome budgets and automation drafts; a captain cannot decide them.
 - To get fewer interruptions, say so: "Decide small choices yourself and tell me what you picked." The captain keeps it in memory.

@@ -105,8 +105,9 @@ func (c *Coordinator) finishTurn(
 			retryReq := turnReq
 			retryReq.ProviderSessionID = ""
 			retryReq.ResumeSessionAt = ""
-			retryReq.ForkSession = false
+			retryReq.ForkSession, retryReq.ForkInto = false, ""
 			retryReq.ResumeFallback = nil
+			retryReq.Prompt, retryReq.Missed = strings.TrimPrefix(retryReq.Prompt, retryReq.Missed), ""
 			// The session file is gone: carry the conversation into the fresh session
 			// (unless this turn already carried it over) (TON-141).
 			if !m.carried.Load() {
@@ -141,8 +142,11 @@ func (c *Coordinator) finishTurn(
 	} else if persona, ok := c.integrationPersona(ctx, thread); ok {
 		c.absorbIntegrationFiles(thread, persona, execTarget)
 	}
-	if outcome.SessionID != "" {
+	read := m.reading.has() || !outcome.Cancelled && outcome.ErrorMessage == ""
+	if outcome.SessionID != "" && (read || turnReq.ForkInto == "" && turnReq.Missed == "") {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
+	}
+	if outcome.SessionID != "" && read { // else the session doesn't hold this turn
 		c.recordSessionOrigin(ctx, thread, turnReq, outcome.SessionID, turnRecord.ID)
 	}
 	if outcome.UserMessageID != "" || outcome.AssistantMessageID != "" {
@@ -167,10 +171,19 @@ func (c *Coordinator) finishTurn(
 		outcome.Cancelled, outcome.ErrorCode, outcome.ErrorMessage = false, over.Code, over.Message
 	}
 
+	if outcome.SessionID != "" {
+		m.reading.inSession(outcome.SessionID)
+	}
 	planDecided := m.planDecided.Load()
 	isCancelled := !planDecided && outcome.Cancelled
 	isFailed := !planDecided && !isCancelled && outcome.ErrorMessage != ""
 	isCompleted := !planDecided && !isCancelled && !isFailed
+
+	if planDecided || isCompleted {
+		c.promptTaken(m)
+	}
+	m.reading.waitStored()
+	c.notesUnread(m, isCompleted)
 
 	switch {
 	case isCancelled:
@@ -232,6 +245,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			CompletedAt: completedAt,
 			DurationMS:  &durMS,
 			Usage:       finalUsage,
@@ -256,10 +270,12 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			Reason:      reason,
 			Code:        code,
 			Message:     msg,
 			CompletedAt: completedAt,
+			Unread:      !m.reading.has(),
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
@@ -280,6 +296,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			Code:        classified.Code,
 			Message:     classified.Message,
 			ErrorKind:   firstNonEmptyStr(string(classified.Kind), string(turnerror.OfCode(classified.Code))),
@@ -321,6 +338,7 @@ func (c *Coordinator) finishTurn(
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
+			ReadTurnIDs: m.reading.earlier(),
 			CompletedAt: completedAt,
 			DurationMS:  &durMS,
 			Usage:       finalUsage,

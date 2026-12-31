@@ -636,6 +636,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // `ton drive ...` / `ton memory ls|show`: handler enforces workspace & visibility
 		case seg[0] == "connectors" && len(seg) == 5 && seg[1] == "conversations" && seg[3] == "files":
 			return true // `ton connectors file`: the handler allows only the token's own conversation
+		case seg[0] == "git-hosts" && len(seg) == 3 && seg[1] == "pulls" && seg[2] != "":
+			return true // `ton prs diff`: the handler allows only repositories of the captain's and its crew's projects
 		}
 		return false
 	}

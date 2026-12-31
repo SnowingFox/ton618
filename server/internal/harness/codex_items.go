@@ -52,7 +52,10 @@ func (t *codexAppServerTurn) handleItemStarted(params json.RawMessage) {
 		}
 		t.mu.Unlock()
 		return
-	case "agentMessage", "userMessage":
+	case "userMessage":
+		t.cb.promptTaken()
+		return
+	case "agentMessage":
 		return
 	}
 

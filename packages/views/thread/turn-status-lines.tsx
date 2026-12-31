@@ -62,6 +62,8 @@ export function TurnPreStreamStatus({
 export interface TurnFooterProps {
   room: ChatRoom | null;
   turnStatus: TurnRecord["status"];
+  /** Why the turn ended early, for a stopped one without Retry. */
+  cancelledNote?: string;
   isSettled: boolean;
   canRetry: boolean;
   retryingPending: boolean;
@@ -95,6 +97,7 @@ export function ReconnectingLine(): React.JSX.Element {
 export function TurnFooter({
   room,
   turnStatus,
+  cancelledNote,
   isSettled,
   canRetry,
   retryingPending,
@@ -175,13 +178,7 @@ export function TurnFooter({
           )}
           {/* The Retry row above already carries the time and the interruption note. */}
           {timestampLabel && !canRetry && <span>{timestampLabel}</span>}
-          {turnStatus === "cancelled" &&
-            !canRetry &&
-            (interruptedByServer ? (
-              <span>· {SERVER_RESTARTED_LABEL}</span>
-            ) : (
-              <span>· Cancelled</span>
-            ))}
+          {cancelledNote && <span>· {cancelledNote}</span>}
         </div>
       )}
 

@@ -23,6 +23,7 @@ type pendingSend struct {
 	person      bool
 	intent      protocol.TurnIntent
 	replyTo     *protocol.TurnReplyRef
+	held        bool // stored as a note of the turn too (holdForTurn)
 }
 
 // openPending starts accepting messages for the turn while its checkout is prepared.
@@ -35,16 +36,15 @@ func (m *managedTurn) openPending() {
 
 // queuePending queues a message on a turn that is preparing its checkout. ok is false when the
 // turn isn't preparing (the caller steers or waits as usual).
-func (m *managedTurn) queuePending(text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, person bool, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (string, bool) {
+func (m *managedTurn) queuePending(id string, held bool, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, person bool, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) bool {
 	if m == nil {
-		return "", false
+		return false
 	}
 	m.pendMu.Lock()
 	defer m.pendMu.Unlock()
 	if !m.pendOpen {
-		return "", false
+		return false
 	}
-	id := uuid.NewString()
 	m.pending = append(m.pending, pendingSend{
 		steerID:     id,
 		text:        text,
@@ -53,8 +53,9 @@ func (m *managedTurn) queuePending(text string, attachments []protocol.TurnAttac
 		person:      person,
 		intent:      intent,
 		replyTo:     cloneTurnReplyRef(replyTo),
+		held:        held,
 	})
-	return id, true
+	return true
 }
 
 // cancelPending withdraws a queued message (edit / remove in the composer queue).
@@ -162,8 +163,15 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	if err := c.letCauseJoin(ctx, m, auth.CauseOf(ctx)); err != nil {
 		return protocol.SteerReceipt{}, false, err
 	}
-	id, ok := m.queuePending(harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
-	if !ok {
+	id := uuid.NewString()
+	held, err := c.holdForTurn(ctx, m, id, sender, harness.MessageText(text), attachments, source, auth.CauseOf(ctx))
+	if err != nil {
+		return protocol.SteerReceipt{}, false, err
+	}
+	if !m.queuePending(id, held, harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo) {
+		if held {
+			c.letGo(ctx, m, id)
+		}
 		return protocol.SteerReceipt{}, false, nil
 	}
 	return protocol.SteerReceipt{SteerID: id, TurnID: turnID, Status: "queued"}, true, nil

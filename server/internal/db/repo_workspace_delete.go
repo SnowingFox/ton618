@@ -69,7 +69,8 @@ func (d *DB) DeleteWorkspace(ctx context.Context, id, person string) (out Worksp
 		{`SELECT id FROM connectors WHERE workspace_id = $1`, &out.Connectors},
 		{`SELECT blob_key FROM drive_entry_versions WHERE workspace_id = $1 AND blob_key <> ''
 			UNION SELECT blob_key FROM drive_entries WHERE workspace_id = $1 AND blob_key <> ''
-			UNION SELECT blob_key FROM uploaded_attachments WHERE workspace_id = $1 AND blob_key <> ''`, &out.BlobKeys},
+			UNION SELECT blob_key FROM uploaded_attachments WHERE workspace_id = $1 AND blob_key <> ''
+			UNION SELECT s.copy_key FROM agent_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.workspace_id = $1 AND s.copy_key <> ''`, &out.BlobKeys},
 		{`SELECT DISTINCT blob_key FROM sandbox_previews WHERE workspace_id = $1 AND blob_key <> ''`, &out.PreviewBlobs},
 	} {
 		rows, err := tx.Query(ctx, q.sql, id)

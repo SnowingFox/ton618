@@ -44,9 +44,17 @@ func takeBackLastTurn(ctx context.Context, tx pgx.Tx, next protocol.TurnRecord) 
 			return nil, err
 		}
 	}
-	added, err := addedMessages(ctx, tx, threadID, turnID)
+	added, err := addedMessages(ctx, tx, threadID, turnID, true)
 	if err != nil {
 		return nil, err
+	}
+	ids := make([]string, len(added))
+	for i, b := range added {
+		ids[i] = b.SteerID
+	}
+	// They go on as messages of next, and no turn reads them a second time.
+	if _, err := tx.Exec(ctx, `DELETE FROM thread_notes WHERE thread_id = $1 AND sent_to = $2 AND id = ANY($3) AND read_at IS NULL`, threadID, turnID, ids); err != nil {
+		return nil, fmt.Errorf("take over the messages of a turn: %w", err)
 	}
 	var session *string
 	if index <= 1 { // nothing is left to go on with
@@ -78,10 +86,11 @@ func refuseWithMore(ctx context.Context, tx pgx.Tx, threadID, turnID string) err
 // AddedMessages are the messages that came into a turn while it started or ran, in order: its steer blocks. A note that its
 // agent never got is not among them: it waits for the thread's next turn.
 func (d *DB) AddedMessages(ctx context.Context, threadID, turnID string) ([]protocol.ChatBlock, error) {
-	return addedMessages(ctx, d.pool, threadID, turnID)
+	return addedMessages(ctx, d.pool, threadID, turnID, false)
 }
 
-func addedMessages(ctx context.Context, q rowQuerier, threadID, turnID string) ([]protocol.ChatBlock, error) {
+// sentInto: also those that were sent into this turn and that its agent never got.
+func addedMessages(ctx context.Context, q rowQuerier, threadID, turnID string, sentInto bool) ([]protocol.ChatBlock, error) {
 	blocks, err := listBlocksForTurns(ctx, q, threadID, []string{turnID}, false)
 	if err != nil {
 		return nil, fmt.Errorf("read the messages of a turn: %w", err)
@@ -98,7 +107,7 @@ func addedMessages(ctx context.Context, q rowQuerier, threadID, turnID string) (
 	for i, b := range added {
 		ids[i] = b.SteerID
 	}
-	rows, err := q.Query(ctx, `SELECT id FROM thread_notes WHERE thread_id = $1 AND id = ANY($2) AND read_at IS NULL`, threadID, ids)
+	rows, err := q.Query(ctx, `SELECT id FROM thread_notes WHERE thread_id = $1 AND id = ANY($2) AND read_at IS NULL AND NOT ($3 AND sent_to = $4)`, threadID, ids, sentInto, turnID)
 	if err != nil {
 		return nil, fmt.Errorf("read waiting notes: %w", err)
 	}

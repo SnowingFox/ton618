@@ -1,4 +1,4 @@
-import { IssueRing } from "../hero-app/glyphs"
+import { IssueRing } from "./issue-ring"
 import { Section, SectionHeader } from "../primitives"
 import { CrewBoard } from "./crew-board"
 import { DiagramPlayback } from "./diagram-playback"

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useLimitsHold } from "@ton618/core";
 import { extendableList, type ListEntry } from "../common/extendable-list";
 import { StepHeader } from "./bare-route-chrome";
 import { OnboardingDeviceStep } from "./onboarding-device-step";
@@ -169,7 +170,7 @@ const OWN_STEPS: readonly OnboardingStep[] = [
   own("device", DeviceStep, { useDone: () => useWizard().deviceAdded }),
   own("models", ModelsStep),
   own("github", EssentialsStep),
-  own("plan", PlanStep),
+  own("plan", PlanStep, { useShown: useLimitsHold }),
 ];
 
 /**

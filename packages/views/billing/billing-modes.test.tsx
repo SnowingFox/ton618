@@ -116,7 +116,7 @@ function makeSummary(account: BillingAccount, runsOutFirst = false): UsageSummar
   };
 }
 
-function seedClient(account: BillingAccount, runsOutFirst = false) {
+function seedClient(account: BillingAccount, runsOutFirst = false, billing: BootstrapResponse["billing"] = "limits") {
   const qc = createDefaultQueryClient();
   const me: AuthMe = {
     signedIn: true,
@@ -127,6 +127,7 @@ function seedClient(account: BillingAccount, runsOutFirst = false) {
   };
   const bootstrap: BootstrapResponse = {
     workspace: { id: "ws_1", slug: "ws", name: "Workspace", kind: "personal", role: "owner" },
+    billing,
   } as BootstrapResponse;
   qc.setQueryData(queryKeys.auth.me(), me);
   qc.setQueryData(queryKeys.bootstrap(), bootstrap);
@@ -149,19 +150,38 @@ function renderWithClient(qc: ReturnType<typeof createDefaultQueryClient>, node:
 }
 
 describe("Billing and Usage modes (TON-214)", () => {
+  test("a server without limits that takes payments keeps its prices and buttons", () => {
+    const account = makeAccount({ billingEnforced: false, outOfCredits: false, checkout: "stripe", stripeConfigured: true });
+    const qc = seedClient(account, false, "use");
+    qc.setQueryData(queryKeys.billing.limits(), {
+      enforced: false, planId: "free", memoryMb: { used: 0, limit: 0 }, largestSize: { vcpu: 0, memoryGb: 0 },
+      driveBytes: { used: 0, limit: 0 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5,
+    });
+    const text = renderWithClient(qc, <BillingSettings />).replace(/<[^>]+>/g, " ");
+    for (const there of ["No limits on this server.", "$20", "Upgrade to Lite", "Add credits", "Purchased balance", "Save 20%"]) expect(text).toContain(there);
+  });
+
   test("public prod defaults keep prices, Official credits, checkout notice and the wording for Cloud time", () => {
     const account = makeAccount();
     const qc = seedClient(account);
+    qc.setQueryData(queryKeys.billing.limits(), {
+      enforced: true, planId: "free", memoryMb: { used: 0, limit: 8192 }, largestSize: { vcpu: 2, memoryGb: 8 },
+      driveBytes: { used: 0, limit: 2 * 1024 ** 3 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5,
+    });
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    // Payments aren't connected: it says so once, and the buttons are off.
-    expect(billingHtml).toContain("Payments aren’t open yet");
-    expect(billingHtml).toMatch(/<button[^>]*disabled=""[^>]*>Add credits/);
+    // Payments aren't connected: it says so once, and nothing offers credits.
+    expect(billingHtml.match(/Payments aren’t set up yet/g)).toHaveLength(1);
+    expect(billingHtml).not.toContain("Add credits");
     expect(billingHtml.match(/>Not available yet</g)).toHaveLength(3);
     expect(billingHtml).toContain("Machine minutes");
     expect(billingHtml).toContain("Memory at once");
     expect(billingHtml).toContain("Contact us");
-    expect(billingHtml).toContain("Credits");
+    expect(billingHtml).toContain("Included model credits");
+    expect(billingHtml).toContain("Purchased balance");
+    expect(billingHtml).toContain("Recent ledger");
+    expect(billingHtml).toContain("Save 20%");
+    expect(billingHtml).not.toContain("No limits on this server.");
     expect(billingHtml).toContain(">$0</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).not.toContain(">$0.00</span><span class=\"text-caption text-muted-foreground-2\">/ mo</span>");
     expect(billingHtml).toContain("$20");
@@ -180,60 +200,35 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
   });
 
-  test("included Max plan with Official off hides sales copy, prices, downgrade buttons and Official credits", () => {
-    const account = makeAccount({
-      planId: "max",
-      plan: MAX_PLAN,
-      machineMinutesIncluded: 300_000,
-      modelMicrosIncluded: 200_000_000,
-      billingEnforced: false,
-      defaultPlan: "max",
-      officialRoutes: false,
-      outOfCredits: false,
+  for (const [name, over] of [
+    ["an included Max plan, Official off", { planId: "max", plan: MAX_PLAN, defaultPlan: "max", officialRoutes: false }],
+    ["an included Lite plan in local mode", { planId: "lite", plan: PLANS.find((p) => p.id === "lite")!, defaultPlan: "lite" }],
+    ["no default plan", {}],
+  ] as const) {
+    test(`a server without limits has the page with its plans, and no limit: ${name}`, () => {
+      const account = makeAccount({ ...over, billingEnforced: false, outOfCredits: false, machineMinutesUsed: 21_350, modelMicrosUsed: 4_200_000 });
+      const qc = seedClient(account, true, "use");
+      qc.setQueryData(queryKeys.billing.limits(), {
+        enforced: false, planId: account.planId, memoryMb: { used: 0, limit: 0 }, largestSize: { vcpu: 0, memoryGb: 0 },
+        driveBytes: { used: 3 * 1024 ** 3, limit: 0 }, snapshotBytes: { used: 0, limit: 0 }, waiting: 0, automationMinutes: 5,
+      });
+      const billingHtml = renderWithClient(qc, <BillingSettings />);
+      const text = billingHtml.replace(/<[^>]+>/g, " ");
+      expect(text.match(/No limits on this server\./g)).toHaveLength(1);
+      expect(text).toContain("21,350 min");
+      expect(text).toContain("3 GB");
+      expect(text.includes("$4.20")).toBe(account.officialRoutes !== false);
+      expect(billingHtml.match(/<dl/g)).toHaveLength(4);
+      // Nothing can be bought and nothing has to be: every plan is included, and no word about payments (TON-633).
+      expect(billingHtml.match(/tracking-\[-0.03em\][^>]*>Included</g)).toHaveLength(4);
+      for (const none of [/Payments/, /payments/, /\/ ?mo\b/, /Monthly/, /Annual/, /Not available yet/, /Switch to/, /Upgrade/]) expect(text).not.toMatch(none);
+      expect(text).toContain("Recent ledger");
+      expect(billingHtml).not.toContain('role="meter"');
+      for (const none of [/\bof [\d$]/, /\bleft\b/, /Plan cap/, /Resets/, /reset every/, /Enterprise/, /Monthly limits/]) expect(text).not.toMatch(none);
+
+      const usage = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>).replace(/<[^>]+>/g, " ");
+      expect(usage).toContain("Spend and tokens");
+      expect(usage).not.toMatch(/What's left|What&#x27;s left|minutes left|credits|Your plan|Manage billing/i);
     });
-    const qc = seedClient(account, true);
-
-    const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml).toContain("Machine minutes");
-    expect(billingHtml).toContain("Included");
-    expect(billingHtml).not.toContain("Payments aren");
-    expect(billingHtml).not.toContain("Add credits");
-    expect(billingHtml).not.toContain("Contact us");
-    expect(billingHtml).not.toContain(">Credits<");
-    expect(billingHtml).not.toContain("Switch to Free");
-    expect(billingHtml).not.toContain("Current plan");
-    expect(billingHtml).not.toContain("$200");
-    expect(billingHtml).not.toContain("$20");
-    expect(billingHtml).not.toContain("Out-of-credits &amp; fallback policy");
-    expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
-
-    const usageHtml = renderWithClient(qc, <><UsageSummarySections /><CloudTimeLeft /></>);
-    expect(usageHtml).toContain("Cloud time");
-    expect(usageHtml).toContain("300,000 minutes left");
-    expect(usageHtml).toContain("Cloud charges");
-    expect(usageHtml).not.toContain("Workspace credits");
-    expect(usageHtml).not.toContain("Runs out first");
-    expect(usageHtml.toLowerCase()).not.toContain("workspace credits");
-    expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
-  });
-
-  test("local-mode included Lite plan marks only Free and Lite as Included, not Pro or Max", () => {
-    const litePlan = PLANS.find((p) => p.id === "lite")!;
-    const account = makeAccount({
-      planId: "lite",
-      plan: litePlan,
-      machineMinutesIncluded: 30_000,
-      modelMicrosIncluded: 20_000_000,
-      billingEnforced: false,
-      defaultPlan: "lite",
-      officialRoutes: true,
-      outOfCredits: false,
-    });
-    const qc = seedClient(account);
-    const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml).toContain("Included");
-    expect(billingHtml).toContain("$100");
-    expect(billingHtml).toContain("$200");
-    expect(billingHtml).not.toContain("Switch to Free");
-  });
+  }
 });

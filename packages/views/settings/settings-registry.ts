@@ -1,3 +1,4 @@
+import type { BillingMode } from "@ton618/core";
 import {
   integrationAt,
   integrationMovedTo,
@@ -25,6 +26,8 @@ interface SettingsRow {
   path?: string;
   /** Only on a site with ads. */
   needsAds?: boolean;
+  /** Only on a server where plans and limits hold. */
+  needsLimits?: boolean;
   /** Only for the owners and admins of the organization. */
   adminOnly?: boolean;
 }
@@ -232,10 +235,11 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     scope: "workspace",
     title: "Billing",
     rows: [
-      { title: "Plan", keywords: ["free", "lite", "pro", "max", "subscription", "upgrade", "enterprise"] },
-      { title: "Balance", keywords: ["credits", "topup", "recharge", "stripe", "payment", "add credits"] },
-      { title: "Limits", keywords: ["cap", "limit", "spend", "per person", "members"] },
-      { title: "History", keywords: ["ledger", "invoices", "transactions"] },
+      { title: "Plan", keywords: ["free", "lite", "pro", "max", "subscription", "upgrade", "machine minutes", "memory"] },
+      { title: "Enterprise", keywords: ["contact", "company", "quote"], needsLimits: true },
+      { title: "Balance", keywords: ["credits", "topup", "recharge", "stripe", "payment", "add credits"], needsLimits: true },
+      { title: "Limits", keywords: ["cap", "limit", "spend", "per person", "members"], needsLimits: true },
+      { title: "Ledger", keywords: ["history", "invoices", "transactions"] },
       { title: "Spending", path: "/settings/billing/spending", keywords: ["daily spend", "by model", "by machine", "by thread", "by member"], adminOnly: true },
     ],
   },
@@ -246,7 +250,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     scope: "workspace",
     title: "Usage",
     rows: [
-      { title: "What's left", keywords: ["credits", "remaining", "runs out", "reset", "period", "billing"] },
+      { title: "What's left", keywords: ["credits", "remaining", "runs out", "reset", "period", "billing"], needsLimits: true },
       { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
       { title: "Turns and sessions", keywords: ["tokens", "usd", "cost", "spend", "cache", "overview"] },
       { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "memory", "running", "paused", "history", "default size", "compute", "hours", "minutes"] },
@@ -351,7 +355,7 @@ export interface SettingsHit {
 /** The list, and with a search the pages and single settings that match it. */
 export function settingsNavigation(
   search: string,
-  { ads = false, admin = false, integrations }: { ads?: boolean; admin?: boolean; integrations?: ShownIntegrations } = {},
+  { ads = false, admin = false, billing, integrations }: { ads?: boolean; admin?: boolean; billing?: BillingMode; integrations?: ShownIntegrations } = {},
 ) {
   const query = search.trim().toLowerCase();
   const rows: SettingsHit[] = [];
@@ -363,7 +367,8 @@ export function settingsNavigation(
       if (page.slug === "account-integrations" && integrationsOf("account", integrations).length === 0) return false; // a server without a code provider
       if (!query) return true;
       const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
-      const hits = pageRows.filter((row) => (ads || !row.needsAds) && (admin || !row.adminOnly) && (matches(row.title) || row.keywords.some(matches)));
+      const limits = billing === undefined || billing === "limits";
+      const hits = pageRows.filter((row) => (ads || !row.needsAds) && (limits || !row.needsLimits) && (admin || !row.adminOnly) && (matches(row.title) || row.keywords.some(matches)));
       for (const row of hits) rows.push({ page, title: row.title, path: row.path ?? page.path });
       return hits.length > 0 || matches(page.title) || matches(settingsHeading(page)) || (group.label !== "" && matches(group.label));
     }),

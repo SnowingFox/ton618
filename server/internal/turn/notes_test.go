@@ -242,10 +242,16 @@ func TestClaimsOfWaitingMessages(t *testing.T) {
 	if queued, _, err := e.store.QueueDueNote(ctx, e.bot.ID); err != nil || queued {
 		t.Fatalf("queued %v, %v, want them left to the turn that starts", queued, err)
 	}
+	var taken []string
 	take := func(turnID, user string, want int) {
 		t.Helper()
-		if got, err := e.store.TakeNotes(ctx, e.bot.ID, turnID, user, nil, db.NoteChoice{}); err != nil || len(got) != want {
+		got, err := e.store.TakeNotes(ctx, e.bot.ID, turnID, user, nil, db.NoteChoice{})
+		if err != nil || len(got) != want {
 			t.Fatalf("%s took %d, %v, want %d", turnID, len(got), err, want)
+		}
+		taken = nil
+		for _, n := range got {
+			taken = append(taken, n.ID)
 		}
 	}
 	take(first.ID, "somebody else", 0) // nor what the owner's own crew reports (TON-499)
@@ -255,7 +261,7 @@ func TestClaimsOfWaitingMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	take("second", db.DefaultUserID, 2)
-	if err := e.store.NotesRead(ctx, e.bot.ID, "second"); err != nil {
+	if err := e.store.NotesRead(ctx, e.bot.ID, "second", taken); err != nil {
 		t.Fatal(err)
 	}
 	take("third", db.DefaultUserID, 0)
