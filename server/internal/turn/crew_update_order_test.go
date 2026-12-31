@@ -150,7 +150,7 @@ func (e *holdEnv) runTurn(c *turn.Coordinator, threadID, message string) {
 func (e *holdEnv) endTurn(c *turn.Coordinator, threadID string) {
 	e.t.Helper()
 	e.finish <- struct{}{}
-	if err := c.WaitThreadIdle(context.Background(), threadID); err != nil {
+	if err := c.WaitReported(context.Background(), threadID); err != nil {
 		e.t.Fatal(err)
 	}
 }

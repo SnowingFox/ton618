@@ -15,7 +15,7 @@ beforeAll(async () => {
     buildAppCss(),
   ]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });

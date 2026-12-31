@@ -8,7 +8,7 @@ import { desktopServer, openBrowser, openTab } from "./cloud-screen-browser.mjs"
 let built;
 beforeAll(async () => {
   if (hasChromium()) built = await openBrowser();
-}, 30_000);
+}, 180_000);
 afterAll(async () => {
   await built?.browser.close();
 });

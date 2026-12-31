@@ -132,7 +132,7 @@ func TestAnotherPersonsWorkDoesNotWakeTheCaptain(t *testing.T) {
 			e.finish <- struct{}{}
 			e.finish <- struct{}{}
 			for _, crew := range []protocol.Thread{e.crew, e.other} {
-				if err := e.c.WaitThreadIdle(ctx, crew.ID); err != nil {
+				if err := e.c.WaitReported(ctx, crew.ID); err != nil {
 					e.t.Fatal(err)
 				}
 			}
@@ -214,7 +214,7 @@ func TestABatchOfTwoPeople(t *testing.T) {
 	e.finish <- struct{}{}
 	e.finish <- struct{}{}
 	for _, crew := range []protocol.Thread{e.crew, e.other} {
-		if err := e.c.WaitThreadIdle(context.Background(), crew.ID); err != nil {
+		if err := e.c.WaitReported(context.Background(), crew.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

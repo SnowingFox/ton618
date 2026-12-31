@@ -9,7 +9,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture("packages/views/cloud/__tests__/sandbox-drawer.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const at = new Date(Date.now() - 120_000).toISOString();

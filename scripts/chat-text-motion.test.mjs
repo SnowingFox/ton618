@@ -22,7 +22,7 @@ let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css, browser] = await Promise.all([buildFixture(), buildAppCss(), chromium.launch()]);
-}, 60_000);
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });

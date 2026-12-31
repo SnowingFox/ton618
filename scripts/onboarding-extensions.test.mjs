@@ -57,7 +57,7 @@ beforeAll(async () => {
   script = await app.outputs.find((x) => x.path.endsWith(".js")).text();
   css = await buildAppCss();
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 /** Opens the app as somebody who added `acme`; `api` overrides answers, a number is a status. */

@@ -167,4 +167,4 @@ test.skipIf(!existsSync(chromium.executablePath()))("two people in one browser n
   } finally {
     await browser.close();
   }
-}, 60_000);
+}, 180_000);

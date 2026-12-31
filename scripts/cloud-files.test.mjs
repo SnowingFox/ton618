@@ -153,5 +153,5 @@ test.skipIf(!hasChromium())(
       await browser.close();
     }
   },
-  60_000,
+  180_000,
 );

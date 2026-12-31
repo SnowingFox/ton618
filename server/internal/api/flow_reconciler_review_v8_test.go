@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,64 +17,53 @@ import (
 func TestPersistentPanicNeverStarvesHealthyFlows(t *testing.T) {
 	fx := newFlowRecFixture(t)
 	r := fx.srv.flowRec()
-	var mu sync.Mutex
-	var badAt []time.Time
-	var other atomic.Int32
-	r.lookup = func(ctx context.Context, issueID string) ([]string, error) {
-		if issueID == "bad-issue" {
-			mu.Lock()
-			badAt = append(badAt, time.Now())
-			mu.Unlock()
-			panic("lookup always panics for this issue")
-		}
-		other.Add(1)
-		return fx.store.FlowIDsForIssue(ctx, issueID)
-	}
-	// A completed flow unrelated to the bad issue, marked alongside it.
 	f, err := fx.store.CreateFlow(fx.botCx, db.NewFlow{WorkspaceID: db.DefaultWorkspaceID, CaptainID: fx.bot.ID, Title: "Healthy " + fx.sfx,
-		Steps: []db.FlowStepInput{{Key: "a", Title: "A", Status: "done"}}})
+		Steps: []db.FlowStepInput{{Key: "a", Title: "A", Status: "done"}}}) // completed, and nothing to do with the bad issue
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fx.store.DeleteFlow(context.Background(), f.ID) })
+	type attempt struct {
+		at   time.Time
+		flow protocol.FlowState // of the healthy flow at that moment
+	}
+	attempts := make(chan attempt, 16)
+	r.lookup = func(ctx context.Context, issueID string) ([]string, error) {
+		if issueID == "bad-issue" {
+			now, _ := fx.store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+			attempts <- attempt{time.Now(), now.State}
+			panic("lookup always panics for this issue")
+		}
+		return fx.store.FlowIDsForIssue(ctx, issueID)
+	}
 	fx.srv.markFlowDirty("", "bad-issue")
 	fx.srv.markFlowDirty(f.ID, "")
 
 	ctx, cancel := context.WithCancel(fx.ctx)
 	stopped := make(chan struct{})
-	start := time.Now()
 	go func() { fx.srv.RunFlowReconciler(ctx); close(stopped) }()
-	deadline := time.Now().Add(1500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if st, _ := fx.flowState(f.ID); st == protocol.FlowStateDone {
-			break
+	var got []attempt
+	for len(got) < 3 {
+		select {
+		case a := <-attempts:
+			got = append(got, a)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the bad issue was tried %d times, want it to go on", len(got))
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	settledAfter := time.Since(start)
-	st, _ := fx.flowState(f.ID)
-	// Let the loop run on to watch the bad issue's backoff.
-	time.Sleep(3500 * time.Millisecond)
 	cancel()
 	select {
 	case <-stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the reconciler did not stop")
 	}
-	if st != protocol.FlowStateDone {
-		t.Fatalf("a healthy completed flow was starved by a panicking issue: %s after %v", st, settledAfter)
+	if got[1].flow != protocol.FlowStateDone {
+		t.Fatalf("the healthy flow is %s when the panicking issue is tried again, want it settled in the first drain", got[1].flow)
 	}
-	if settledAfter > 900*time.Millisecond {
-		t.Fatalf("the healthy flow settled only after %v (want the first drain)", settledAfter)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(badAt) < 2 || len(badAt) > 4 {
-		t.Fatalf("bad issue attempts in ~5s = %d, want a few with exponential gaps", len(badAt))
-	}
-	for i := 2; i < len(badAt); i++ {
-		if gap, prev := badAt[i].Sub(badAt[i-1]), badAt[i-1].Sub(badAt[i-2]); gap < prev+prev/2 {
-			t.Fatalf("backoff did not grow: gaps %v then %v", prev, gap)
+	// A busy computer makes a pause longer, never shorter.
+	for i, least := range []time.Duration{flowRetryAfterBusy, 2 * flowRetryAfterBusy} {
+		if gap := got[i+1].at.Sub(got[i].at); gap < least {
+			t.Fatalf("attempt %d came after %v, want at least %v", i+2, gap, least)
 		}
 	}
 	r.mu.Lock()

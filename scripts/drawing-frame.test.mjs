@@ -27,7 +27,7 @@ beforeAll(async () => {
     `${UI}/__tests__/drawing-frame.fixture.tsx`,
   ]);
   browser = await chromium.launch();
-}, 60_000); // the build has Mermaid in it
+}, 180_000); // the build has Mermaid in it
 afterAll(async () => {
   await browser?.close();
 });

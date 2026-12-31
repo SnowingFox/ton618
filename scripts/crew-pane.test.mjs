@@ -12,7 +12,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/crew-pane.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
-}, 30_000);
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });

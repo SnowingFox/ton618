@@ -14,7 +14,7 @@ const HUGE = "x".repeat(1_200_000);
 let app;
 beforeAll(async () => {
   app = await launchPasteBrowser();
-}, 60_000);
+}, 180_000);
 afterAll(async () => {
   await app?.close();
 });

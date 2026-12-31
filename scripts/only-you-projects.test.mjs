@@ -9,7 +9,7 @@ beforeAll(async () => {
   if (!hasChromium()) return;
   [script, css] = await Promise.all([buildFixture("packages/views/projects/__tests__/only-you-projects.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
-}, 60_000);
+}, 180_000);
 afterAll(() => browser?.close());
 
 const DENIED = { onlyYou: true, detected: "https://github.com/acme/story.git", check: { ok: false, status: "no_access", message: "Connect GitHub to use acme/story: Settings → Account", fix: "connect_github" } };

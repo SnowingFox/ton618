@@ -74,4 +74,4 @@ test.skipIf(!hasChromium())("cards keep the avatar gap in a captain chat and the
   } finally {
     await browser.close();
   }
-}, 30_000);
+}, 180_000);

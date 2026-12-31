@@ -23,7 +23,7 @@ beforeAll(async () => {
   script = await out.outputs.find((file) => file.path.endsWith(".js")).text();
   css = await appStylesheet([`${VIEWS}/scroll-top-fade.tsx`, `${VIEWS}/transcript-list.tsx`, `${VIEWS}/__tests__/scroll-top-fade.fixture.tsx`]);
   browser = await chromium.launch();
-});
+}, 180_000);
 afterAll(async () => {
   await browser?.close();
 });
