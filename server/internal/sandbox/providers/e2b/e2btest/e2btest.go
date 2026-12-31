@@ -43,6 +43,7 @@ type TemplateCapabilities struct {
 // TemplateMeta configures one template alias served by GET /templates/aliases/{alias}.
 type TemplateMeta struct {
 	OS           string                `json:"os,omitempty"`
+	DiskSizeMB   int                   `json:"diskSizeMB,omitempty"`
 	Capabilities *TemplateCapabilities `json:"capabilities,omitempty"`
 }
 

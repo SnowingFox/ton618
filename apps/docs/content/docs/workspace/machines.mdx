@@ -28,8 +28,8 @@ The line below the message box shows where a thread runs. For a Cloud thread, op
 
 - After each turn, the thread's branch is pushed.
 - About 5 minutes after the last turn, the sandbox saves its work and goes to sleep. Changes that aren't committed go to the thread's own branch as a commit that starts with `WIP`. The next message wakes the sandbox with its files. With some providers, opening the thread does too.
-- A sandbox is kept at least until the date that its line shows, usually 7 days after its last use. A message moves the date.
-- Files that look like secrets, such as `.env`, are never saved, and a branch whose new commits contain one isn't pushed. The popover says when work is only in the sandbox, and why.
+- A sandbox is kept for at least 7 days after its last use, unless your server says otherwise. A message starts that time again.
+- Files that look like secrets, such as `.env`, are never saved, and a branch whose new commits contain one isn't pushed. The Cloud popover has one line when a push didn't work and work is only in the sandbox. Point at it to read why. ton618 never deletes such work before you have seen that line and 3 days have passed.
 - When nobody can tell whether everything is saved, the sandbox isn't deleted by itself. You end it.
 
 The operator of a server can change these times.

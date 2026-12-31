@@ -1,0 +1,61 @@
+import type { CloudSandbox } from "@ton618/core";
+
+/** How long before its date a sandbox says what is only in it. The server only counts a look at files that are never saved from then on. */
+const WARN_BEFORE_MS = 72 * 3_600_000;
+
+type Saved = Pick<CloudSandbox, "state" | "stateReason" | "keepUntil" | "pushed" | "files" | "saveReason" | "error">;
+
+/** Work that is only in a sandbox, as the one line about it says it (TON-639). */
+export interface WorkLine {
+  text: string;
+  /** Why, and until when it is safe there. */
+  hint: string;
+  /** What its person can press. Left out when nothing they press can save it. */
+  action?: "Save" | "Try again";
+}
+
+/**
+ * The one line about work that is only in this sandbox, null when there is none. Everything pushed says nothing until its date.
+ * A person has to see this line, and 72 hours have to pass, before the server deletes such work (useReportSeen).
+ */
+export function workLine(sandbox: Saved | null | undefined, now = Date.now()): WorkLine | null {
+  if (!sandbox || !["running", "pausing", "paused", "resuming"].includes(sandbox.state)) return null;
+  const { stateReason, pushed, files = [], keepUntil } = sandbox;
+  const waits = stateReason === "waits_for_person";
+  if (!waits && stateReason !== "not_pushed" && stateReason !== "left_out") return null;
+  const near = Date.parse(keepUntil ?? "") - now <= WARN_BEFORE_MS;
+  const until = keptUntil(keepUntil);
+  const past = Date.parse(keepUntil ?? "") <= now;
+  const line = (text: string, reason: string, action?: WorkLine["action"]): WorkLine => ({
+    text: near ? `${text} ${past || !until ? "It can be deleted soon." : `It can be deleted from ${until}.`}` : text,
+    hint: [reason && sentence(reason), !near && until && `The sandbox is kept at least until ${until}.`, "A message in this thread keeps it longer."].filter(Boolean).join(" "),
+    action,
+  });
+  if (stateReason === "left_out" || (waits && pushed === "all")) {
+    // Nobody has asked the remote since, so before such a sandbox ends its person sees a line all the same, but only once its date is over.
+    if (waits && files.length === 0) return past ? line("Can't tell if everything is still pushed.", sandbox.saveReason ?? "", "Save") : null;
+    if (!near) return null;
+    return line(files.length > 0 ? `Only here: ${fileNames(files)}.` : "Some files are only here.", "ton618 never pushes files like these.");
+  }
+  if (!waits) return line("Couldn't push the work in this sandbox.", sandbox.saveReason || sandbox.error || "", "Try again"); // a push from before the update has only the error
+  return line(pushed === "not" ? "Work in this sandbox isn't pushed." : "Can't tell if everything is pushed.", sandbox.saveReason ?? "", "Save");
+}
+
+function fileNames(files: readonly string[]): string {
+  const more = files.length - 3;
+  return `${files.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+function sentence(line: string): string {
+  const text = line.trim();
+  const first = text.startsWith("ton618") ? "t" : text.charAt(0).toUpperCase();
+  return `${first}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
+}
+
+/** "Dec 29, 14:02" in the reader's time zone. */
+export function keptUntil(iso: string | undefined): string {
+  const at = new Date(iso ?? "");
+  if (Number.isNaN(at.getTime())) return "";
+  const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${day}, ${at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+}

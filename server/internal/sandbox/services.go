@@ -253,7 +253,17 @@ func (s *Service) sizeFor(e *svcEntry, id string) (Size, bool) {
 	if e != nil && e.row.Provider == string(ProviderOpen) {
 		size.Template = "" // the deployment's sizes name E2B templates, and here it would be taken for an image
 	}
-	return size, ok
+	return withRealDisk(e, size), ok
+}
+
+// withRealDisk: an E2B endpoint takes no disk size. A sandbox gets the disk of its template, whatever the list of sizes says (TON-639).
+func withRealDisk(e *svcEntry, size Size) Size {
+	if e != nil && e.driver != nil && e.row.Provider == string(ProviderE2B) && size.Template == "" {
+		if disk := e.driver.Capabilities().DiskMB; disk > 0 {
+			size.DiskMB = disk
+		}
+	}
+	return size
 }
 
 // HealthCheckAll checks every enabled service once and records the result. A service opens its

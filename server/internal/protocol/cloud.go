@@ -515,6 +515,11 @@ type CloudSandbox struct {
 	CopiedAt   string `json:"copiedAt,omitempty"`
 	CopyUntil  string `json:"copyUntil,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
+	// Pushed is what the last save knows about the work in it: all | not | unknown, "" when nothing is said. Files are never saved, like
+	// .env, and are only here. SaveReason is why the work can't be saved. The page puts them into words (TON-639); Error stays the whole text.
+	Pushed     string   `json:"pushed,omitempty"`
+	Files      []string `json:"files,omitempty"`
+	SaveReason string   `json:"saveReason,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`
 	// RoomRunsOut: its work waits for its person, and its service keeps almost as many sandboxes as it may.

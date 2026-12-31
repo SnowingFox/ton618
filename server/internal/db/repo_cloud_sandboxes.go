@@ -80,6 +80,7 @@ type CloudSandboxRow struct {
 	SaveFailure   int64            // its number (0 = nothing is unsaved as far as we know)
 	SaveTries     int              // regular saves of the last use
 	SaveOutcome   CloudSaveOutcome // of the last use
+	SaveState     CloudSaveState   // what is known about the work of Error
 	WarnedAt      *time.Time       // the person was told that work is not saved
 	SaveWaits     bool             // a save runs, or the next one may not begin yet
 	SaveRuns      bool             // a save runs now
@@ -133,7 +134,7 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.use_count, s.end_permit, s.end_permit_use, s.end_permit_failure, ` + cloudDate + `,
 	s.last_used_at, s.provider_until, s.save_failed_at, ` + cloudSaveFailure + `,
 	CASE WHEN s.save_use = s.use_count THEN s.save_tries ELSE 0 END, CASE WHEN s.save_use = s.use_count THEN s.save_outcome ELSE '' END,
-	s.warned_at, s.save_until, COALESCE(s.save_until > clock_timestamp(), FALSE), COALESCE(s.save_until > clock_timestamp() AND s.save_until <= clock_timestamp() + INTERVAL '3 minutes', FALSE), ` + cloudRefusalOld + `, s.pause_error, s.saved_at, CASE WHEN s.save_use = s.use_count AND s.save_outcome IN ('saved', 'refused') THEN s.saved_pulls ELSE '{}' END, s.spare, s.op_seq, COALESCE(s.op_until > clock_timestamp(), FALSE), s.copy_op, CASE WHEN s.copy_use = s.use_count THEN s.copy_fails ELSE 0 END, (SELECT MAX(c.checked_at) FROM cloud_saves c WHERE c.sandbox_id = s.id AND c.state = 'kept'), s.settings_version, s.created_at, s.updated_at,
+	` + cloudSaveState + `, s.warned_at, s.save_until, COALESCE(s.save_until > clock_timestamp(), FALSE), COALESCE(s.save_until > clock_timestamp() AND s.save_until <= clock_timestamp() + INTERVAL '3 minutes', FALSE), ` + cloudRefusalOld + `, s.pause_error, s.saved_at, CASE WHEN s.save_use = s.use_count AND s.save_outcome IN ('saved', 'refused') THEN s.saved_pulls ELSE '{}' END, s.spare, s.op_seq, COALESCE(s.op_until > clock_timestamp(), FALSE), s.copy_op, CASE WHEN s.copy_use = s.use_count THEN s.copy_fails ELSE 0 END, (SELECT MAX(c.checked_at) FROM cloud_saves c WHERE c.sandbox_id = s.id AND c.state = 'kept'), s.settings_version, s.created_at, s.updated_at,
 	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
 	COALESCE(w.name, ''), COALESCE(p.only_user_id, '')`
 
@@ -151,6 +152,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		plain string
 		state string
 		meta  []byte
+		known []byte
 	)
 	if err := row.Scan(&s.ID, &s.RequestID, &s.WorkspaceID, &s.OwnerUserID, &s.Kind, &s.ThreadID, &s.ProjectID,
 		&s.FirstTurnID, &s.Provider, &s.ServiceID, &s.ProviderRef, &s.ProviderDomain, &plain, &enc,
@@ -159,7 +161,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
 		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
 		&s.UseCount, &s.EndPermit, &s.EndPermitUse, &s.EndPermitFail, &s.KeepUntil, &s.LastUsedAt, &s.ProviderUntil, &s.SaveFailedAt, &s.SaveFailure,
-		&s.SaveTries, &s.SaveOutcome, &s.WarnedAt, &s.SaveUntil, &s.SaveWaits, &s.SaveRuns, &s.RefusalOld, &s.PauseError, &s.SavedAt, &s.SavedPulls, &s.Spare, &s.OpSeq, &s.OpOpen, &s.CopyOp, &s.CopyFails, &s.CopiedAt, &s.SettingsVersion, &s.CreatedAt, &s.UpdatedAt,
+		&s.SaveTries, &s.SaveOutcome, &known, &s.WarnedAt, &s.SaveUntil, &s.SaveWaits, &s.SaveRuns, &s.RefusalOld, &s.PauseError, &s.SavedAt, &s.SavedPulls, &s.Spare, &s.OpSeq, &s.OpOpen, &s.CopyOp, &s.CopyFails, &s.CopiedAt, &s.SettingsVersion, &s.CreatedAt, &s.UpdatedAt,
 		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm, &s.ProjectOnlyUserID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
@@ -169,6 +171,9 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 	s.State = protocol.CloudSandboxState(state)
 	if len(meta) > 0 {
 		_ = json.Unmarshal(meta, &s.Metadata)
+	}
+	if err := json.Unmarshal(known, &s.SaveState); err != nil {
+		s.SaveState = CloudSaveState{} // nothing is known
 	}
 	tok, err := d.openString(enc, plain, cloudSandboxAAD(s.ID))
 	if err != nil {

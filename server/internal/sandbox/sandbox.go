@@ -109,6 +109,7 @@ type Capabilities struct {
 	DesktopPort int    // WebSocket VNC port inside the sandbox when Desktop is true (default DefaultDesktopPort)
 	Template    string // base template alias/id when known
 	OS          string // base template OS slug when reported (e.g. "ubuntu-24.04")
+	DiskMB      int    // every sandbox of the base template gets this disk, whatever its size says (0 = not reported)
 }
 
 // IdleAction is what this server does with an idle sandbox that nobody used. A used one is always paused. The

@@ -3,7 +3,6 @@ import {
   isCloudThreadManuallySlept,
   useAuthMe,
   useCloudConfig,
-  useCloudSandboxes,
   useThreadSandbox,
   useWakeThreadSandbox,
   type CloudConfig,
@@ -12,7 +11,6 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import { idleSandboxOf, unsavedWork } from "./sandbox-not-pushed-line";
 
 /** Short debounce on thread open so rapid sidebar navigation doesn't spin up skipped sandboxes. */
 export const AUTO_WAKE_CLOUD_DEBOUNCE_MS = 200;
@@ -198,28 +196,13 @@ export function useThreadCloudSandbox(params: {
   canEdit: boolean;
   isStreaming: boolean;
   sandboxStatus?: TurnRecord["sandboxStatus"];
-  /** The thread ran in the cloud before: after a move its old sandbox can still have unpushed work. */
-  usedCloud?: boolean;
 }) {
-  const { thread, target, canEdit, isStreaming, sandboxStatus, usedCloud = false } = params;
+  const { thread, target, canEdit, isStreaming, sandboxStatus } = params;
   const onCloud = thread?.runOn === "cloud" || target?.kind === "cloud";
   const sandboxOwnerId = thread?.parentThreadId || thread?.id;
   const authMe = useAuthMe();
   const accessReady = !thread?.createdByUserId || Boolean(authMe.data);
-  const threadSandboxQuery = useThreadSandbox(onCloud || usedCloud ? sandboxOwnerId : undefined);
-  const lastSandboxQuery = useCloudSandboxes(
-    { threadId: sandboxOwnerId, limit: 5 },
-    {
-      enabled:
-        onCloud && Boolean(sandboxOwnerId) && threadSandboxQuery.data !== undefined && !threadSandboxQuery.data?.used,
-    },
-  );
-  const live = threadSandboxQuery.data;
-  const idleSandbox = onCloud
-    ? idleSandboxOf(live, lastSandboxQuery.data?.sandboxes)
-    : live && ["warn", "quiet"].includes(unsavedWork(live) ?? "")
-      ? live
-      : null;
+  const threadSandboxQuery = useThreadSandbox(onCloud ? sandboxOwnerId : undefined);
   const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
 
   useAutoWakeCloud({
@@ -241,7 +224,6 @@ export function useThreadCloudSandbox(params: {
   return {
     onCloud,
     sandboxOwnerId,
-    idleSandbox,
     cloudConfig: cloudConfigQuery.data,
   };
 }

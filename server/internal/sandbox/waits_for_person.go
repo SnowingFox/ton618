@@ -19,7 +19,10 @@ var ErrWaitsForPerson = errors.New("waits for the person")
 
 const maxReason = 200
 
-type waitsForPerson struct{ text string }
+type waitsForPerson struct {
+	text  string
+	state db.CloudSaveState
+}
 
 func (e waitsForPerson) Error() string { return e.text }
 func (e waitsForPerson) Unwrap() error { return ErrWaitsForPerson }
@@ -36,16 +39,21 @@ const (
 // WaitsForPerson is that error. reason is the Git host's, and has to stay the same as long as nothing changes for the person:
 // another text is another problem, which needs its own 72 hours. left names files that are never saved.
 func WaitsForPerson(reason string, pushed Pushed, left []string) error {
+	state := db.CloudSaveState{Pushed: db.CloudPushedUnknown, Files: left, Reason: oneLine(reason)}
 	text := "ton618 can't tell whether everything in it is pushed"
 	switch {
 	case pushed == PushedNot:
+		state.Pushed = db.CloudPushedNot
 		text = "Work in it isn't pushed"
 	case pushed == PushedAll && len(left) > 0:
 		text = "Everything but " + FileNames(left) + " was pushed when ton618 last looked"
 	case pushed == PushedAll:
 		text = "Everything was pushed when ton618 last looked"
 	}
-	return waitsForPerson{strings.TrimSuffix(text+". "+oneLine(reason), ".")}
+	if pushed == PushedAll {
+		state.Pushed = db.CloudPushedAll
+	}
+	return waitsForPerson{strings.TrimSuffix(text+". "+oneLine(reason), "."), state}
 }
 
 // oneLine keeps a host's reason short enough for the line in the thread.
@@ -113,7 +121,7 @@ func (s *Service) waits(ctx context.Context, r db.CloudSandboxRow) error {
 // found isn't said again: the work may have changed since.
 func (s *Service) noteWaits(ctx context.Context, r db.CloudSandboxRow, why error) db.CloudSandboxRow {
 	text := notSavedText(why)
-	out, err := s.db.FinishCloudSave(ctx, r.ID, db.CloudSaveResult{Use: r.UseCount, Outcome: db.CloudSaveWaits, Why: text})
+	out, err := s.db.FinishCloudSave(ctx, r.ID, db.CloudSaveResult{Use: r.UseCount, Outcome: db.CloudSaveWaits, Why: text, State: saveState(why)})
 	if err != nil {
 		s.logSandbox(r, "record that its work waits for its person: %v", err)
 		return r
