@@ -86,7 +86,10 @@ func (c *Coordinator) enqueueCrewWake(ctx context.Context, thread protocol.Threa
 
 func (c *Coordinator) aboutCrew(ctx context.Context, thread protocol.Thread, ev crewWakeEvent) crewWakeEvent {
 	ev.ThreadID, ev.Code, ev.Title, ev.Branch = thread.ID, thread.Code, thread.Title, thread.Branch
-	if iss, ok := c.crewAssignedIssue(ctx, thread); ok {
+	// A stored end names the turn in UpdateID; a question or approval in TurnID.
+	captain, _ := c.store.GetThread(ctx, thread.CaptainID)
+	viewer := db.WithIssueViewer(ctx, captain.CreatedByUserID, thread.CaptainID)
+	if iss, ok := c.crewTurnIssue(viewer, thread.ID, firstNonEmptyString(ev.UpdateID, ev.TurnID)); ok {
 		ev.IssueCode = strings.TrimSpace(iss.Code)
 		ev.IssueStatus = string(iss.Status)
 	}
@@ -118,9 +121,8 @@ func (c *Coordinator) storeCrewUpdate(ctx context.Context, e turnEnd) (*db.CrewU
 	if err != nil || botID == "" {
 		return nil, err
 	}
-	u := &db.CrewUpdate{TurnIndex: e.turnIndex, BotID: botID, ThreadID: thread.ID, Status: e.tell, Summary: lastLineSummary(e.summary, 180)}
+	u := &db.CrewUpdate{TurnID: e.turnID, TurnIndex: e.turnIndex, BotID: botID, ThreadID: thread.ID, Status: e.tell, Summary: lastLineSummary(e.summary, 180)}
 	if ts, ok := c.store.(TurnEndStore); ok {
-		u.TurnID = e.turnID
 		if pending, err := ts.PutCrewUpdate(ctx, *u); err != nil || !pending {
 			return nil, err
 		}

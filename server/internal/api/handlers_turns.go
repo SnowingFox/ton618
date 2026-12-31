@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -233,6 +234,35 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	}
 	if source.NoReply = in.NoReply; in.NoReply && target.IsCaptain && !sender.IsCaptain {
 		source.Report = protocol.CrewReportRoutine // nobody has to answer it, so its owner isn't told either
+	}
+	// Only tell --issue sends this reference. Consume it here, before uploaded files,
+	// shares or typed @issue mentions are resolved. They never choose the assignment.
+	dispatch := -1
+	for i, att := range in.Attachments {
+		if att.Kind != "issue" || att.ID != "dispatch-issue" {
+			continue
+		}
+		if dispatch >= 0 || strings.TrimSpace(att.Ref) == "" || att.Token != "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "specify one assigned issue")
+			return
+		}
+		dispatch = i
+	}
+	if dispatch >= 0 {
+		if source.Relation != "captain" || !canShareChat(target, sender) {
+			writeError(w, http.StatusForbidden, "forbidden", "only a captain can dispatch an issue to its own crew")
+			return
+		}
+		iss, ok := s.loadWritableIssue(w, r, target.WorkspaceID, in.Attachments[dispatch].Ref)
+		if !ok {
+			return
+		}
+		if iss.AssignedThreadID != target.ID || (iss.CaptainID != "" && iss.CaptainID != sender.ID) {
+			writeError(w, http.StatusBadRequest, "validation_error", "the issue must already be assigned to this crew")
+			return
+		}
+		source.IssueCode = iss.Code
+		in.Attachments = slices.Delete(in.Attachments, dispatch, dispatch+1)
 	}
 	body := strings.TrimSpace(in.Message)
 	if body == "" && len(in.Attachments) == 0 && in.empty() {

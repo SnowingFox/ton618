@@ -579,6 +579,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssue, link, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage, len(shared) > 0)
+			// The first brief can wait just like a later tell --issue. Keep the
+			// requested issue on the captain's message; the turn checks the assignment.
+			if src != nil && linkedIssue != nil && owningBot != nil && canShareChat(created, *owningBot) &&
+				(linkedIssue.CaptainID == "" || linkedIssue.CaptainID == src.ThreadID) {
+				src.IssueCode = linkedIssue.Code
+			}
 			return turn.StartTurnInput{
 				Message:     msg,
 				Attachments: append(s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), shared...),

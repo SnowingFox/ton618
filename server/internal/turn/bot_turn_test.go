@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -237,6 +239,18 @@ func (s *issueMemStore) ListIssuesForThread(_ context.Context, _ string, threadI
 	return append([]protocol.Issue(nil), s.issuesByThread[threadID]...), nil
 }
 
+// These fixtures have one fixed assignment per crew, unchanged across turns.
+func (s *issueMemStore) CrewTurnIssue(ctx context.Context, threadID, turnID string) (protocol.Issue, error) {
+	if tr, err := s.GetTurn(ctx, turnID); err == nil && tr.ThreadID == threadID {
+		issues, _ := s.ListIssuesForThread(ctx, "", threadID)
+		issues = slices.DeleteFunc(issues, func(iss protocol.Issue) bool { return iss.AssignedThreadID != threadID })
+		if len(issues) == 1 {
+			return issues[0], nil
+		}
+	}
+	return protocol.Issue{}, errRowNotFound
+}
+
 func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
@@ -426,6 +440,58 @@ func TestCoordinatorCrewWakeNamesAssignedIssue(t *testing.T) {
 		t.Fatal("timed out waiting for the crew wake")
 	}
 	_ = coord.WaitThreadIdle(ctx, "bot-i")
+}
+
+// A gate names the live TurnID. The durable end of that turn names its UpdateID,
+// even when a different server takes over after another issue was assigned.
+func TestCrewTurnIssueSurvivesHandoff(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := t.Context()
+	bot, crew := e.crew()
+	assign := func(title string) protocol.Issue {
+		t.Helper()
+		iss, err := e.store.CreateIssue(ctx, protocol.Issue{WorkspaceID: e.ws, CaptainID: bot.ID, AssignedThreadID: crew.ID, Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.store.DeleteIssue(context.Background(), e.ws, iss.ID) })
+		return iss
+	}
+	a := assign("First job")
+	c := e.server()
+	c.SetCrewWakeDebounce(time.Hour)
+	tr, err := c.StartTurn(ctx, crew.ID, turn.StartTurnInput{Message: "Check", UserID: db.DefaultUserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	assign("Later job")
+	e.hold(c)
+	c.ReportCrewProgress(ctx, bot.ID, tr, "question_requested")
+	c.FlushPendingCrewWakes()
+	check := func(server *turn.Coordinator, n int, live, ended string) {
+		t.Helper()
+		q := server.QueuedMessages(ctx, bot.ID)
+		if len(q) != n || q[n-1].Source == nil || len(q[n-1].Source.Items) != 1 {
+			t.Fatalf("wanted %d crew updates, got %+v", n, q)
+		}
+		it := q[n-1].Source.Items[0]
+		if it.TurnID != live || it.UpdateID != ended || it.IssueCode != a.Code || it.IssueStatus != string(a.Status) {
+			t.Fatalf("update = %+v, want %s %s", it, a.Code, a.Status)
+		}
+	}
+	check(c, 1, tr.ID, "")
+	e.endTurn(c, crew.ID)
+	a.Status = protocol.IssueStatusDone
+	if _, err := e.store.UpdateIssue(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	e.age(crew.ID)
+	next := e.server()
+	next.SendLeftCrewUpdates(ctx)
+	next.FlushPendingCrewWakes()
+	c.FlushPendingCrewWakes() // the original server cannot deliver it twice
+	check(next, 2, "", tr.ID)
 }
 
 func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {

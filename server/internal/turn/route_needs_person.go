@@ -48,9 +48,12 @@ func (c *Coordinator) routeNeedsPerson(ctx context.Context, thread protocol.Thre
 		firstNonEmptyString(input.RouteID, thread.RouteID), firstNonEmptyString(input.ModelKey, thread.ModelKey))
 }
 
-// canWaitUnread: a later turn can read input as one message among others. A plan or a command can't.
+// canWaitUnread: a later turn can read input as one message among others.
+// A first brief can wait for a person to read it. A later tell --issue
+// (an automatic wake) must start a separate turn, like a plan or command.
 func canWaitUnread(input StartTurnInput) bool {
-	return !isPlanInput(input) && !harness.IsSlashCommand(input.Message)
+	dispatch := input.AutoWake && isCaptainDispatch(input.Source)
+	return !isPlanInput(input) && !dispatch && !harness.IsSlashCommand(input.Message)
 }
 
 // waitForPerson keeps input that its route refused.
