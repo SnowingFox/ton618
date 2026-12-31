@@ -1,7 +1,10 @@
 import * as React from "react";
 
 export interface NavigationAdapter {
+  /** The path of the page that is drawn. A new page is drawn a moment after its address is there, on a slow computer much later. */
   pathname: string;
+  /** The path in the address at this moment. Ask it when an answer comes late: `pathname` can still be the page that was left. */
+  pathnameNow?: () => string;
   searchParams: URLSearchParams;
   hash: string;
   push: (to: string) => void;

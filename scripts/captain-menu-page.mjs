@@ -1,4 +1,5 @@
 // The real app with invented captains, for the ⋯ menu of a captain and its deletion (TON-498). No live API.
+import { LATE_ANSWER } from "./late-answer.mjs";
 import { openPage } from "./projects-page-data.mjs";
 
 export async function buildApp() {
@@ -12,7 +13,7 @@ export async function buildApp() {
     } }],
   });
   if (!app.success) throw new AggregateError(app.logs);
-  return app.outputs.find((x) => x.path.endsWith(".js")).text();
+  return LATE_ANSWER + await app.outputs.find((x) => x.path.endsWith(".js")).text();
 }
 
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();

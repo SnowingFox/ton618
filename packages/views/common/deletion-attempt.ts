@@ -10,7 +10,7 @@ import { useNavigation } from "../navigation";
 export interface DeletionAttempt {
   /** No other deletion was started or asked about since. */
   isLatest: () => boolean;
-  /** The place that started it is there, and shows the same page. */
+  /** The place that started it is there, and the address is still that page's: the person has not opened another one, drawn or not. */
   isOnPage: () => boolean;
   /** The place that started it is there. */
   isMounted: () => boolean;
@@ -39,7 +39,7 @@ export function onDeletionStart(listener: () => void): () => void {
 
 /** Starts an attempt. Call it in the click. */
 export function useStartDeletion(): () => DeletionAttempt {
-  const { pathname } = useNavigation();
+  const { pathname, pathnameNow } = useNavigation();
   const here = React.useRef<string | null>(null);
   React.useLayoutEffect(() => {
     here.current = pathname;
@@ -48,6 +48,10 @@ export function useStartDeletion(): () => DeletionAttempt {
   return React.useCallback(() => {
     const attempt = supersedeDeletions();
     const page = here.current;
-    return { isLatest: () => attempt === latest, isOnPage: () => page !== null && here.current === page, isMounted: () => here.current !== null };
-  }, []);
+    return {
+      isLatest: () => attempt === latest,
+      isOnPage: () => page !== null && here.current === page && (pathnameNow?.() ?? page) === page,
+      isMounted: () => here.current !== null,
+    };
+  }, [pathnameNow]);
 }

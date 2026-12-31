@@ -3,7 +3,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import { buildAppCss, hasChromium } from "./chat-motion-browser.mjs";
-import { buildApp, buttonOf, captain, menuOf, menuRows, openApp, rowOf, world } from "./captain-menu-page.mjs";
+import { buildApp, buttonOf, captain, CREW, crew, menuOf, menuRows, openApp, rowOf, world } from "./captain-menu-page.mjs";
+import { answerAt, answerHeld, expectStayed } from "./late-answer.mjs";
 
 let script, css, browser;
 beforeAll(async () => {
@@ -208,6 +209,45 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
     await rowOf(p, "Handbook").waitFor({ state: "detached" });
     expect(pathOf(p)).toBe("/captains/shop");
   }), 30_000);
+
+  // The answer comes when the address is the next page's and the deleted one is still drawn (TON-538).
+  const FAILED = { status: 500, json: { code: "internal", message: "The server could not delete it", error: "The server could not delete it" } };
+  const goesOn = async (p, to, left, says, shows) => {
+    await answerHeld(p);
+    await p.locator(`aside a[href="${to}"]`).first().click();
+    await p.getByText(says, { exact: true }).waitFor();
+    await p.getByText(shows).first().waitFor();
+    await expectStayed(p, to, left);
+    expect(await p.getByRole("dialog").count()).toBe(0);
+  };
+  const plain = { ...crew("t9", undefined, "idle"), title: "Old invoices", crewOfCaptain: false, pinned: true };
+  for (const [what, answer, says] of [["success", undefined, "Captain deleted"], ["failure", FAILED, "The server could not delete it"], ["question", SANDBOX_HAS_WORK, "Storefront wasn't deleted: work in its cloud sandbox isn't saved."]]) {
+    test(`a late ${what} for a captain never leaves the captain or thread that was opened since`, async () => {
+      for (const [to, shows] of [["/captains/ops", "Hello Release desk"], ["/threads/t9", "Hello Old invoices"]]) {
+        await inApp({ server: world({ threads: [...CREW, plain] }), onDelete: () => answer }, async ({ p, calls }) => {
+          await p.getByText("Hello Storefront").first().waitFor();
+          await answerAt(p, to);
+          await askToDelete(p, "Storefront");
+          await confirm(p);
+          await goesOn(p, to, "Hello Storefront", says, shows); // the captain after it would be "docs"
+          expect(calls.filter((call) => call.startsWith("DELETE"))).toEqual(["DELETE /api/bots/shop"]);
+        });
+      }
+    }, 40_000);
+  }
+
+  test("a late answer for a crew thread never leaves its captain, opened since", async () => {
+    for (const [answer, says] of [[undefined, "Thread deleted"], [FAILED, "The server could not delete it"]]) {
+      await inApp({ path: "/threads/c3", onDelete: () => answer }, async ({ p, calls }) => {
+        await p.getByText("Hello Crew c3").first().waitFor();
+        await answerAt(p, "/captains/shop");
+        await p.getByRole("button", { name: "Thread actions" }).click();
+        await p.getByRole("menuitem", { name: "Delete thread", exact: true }).click();
+        await goesOn(p, "/captains/shop", "Hello Crew c3", says, "Hello Storefront");
+        expect(calls.filter((call) => call.startsWith("DELETE"))).toEqual(["DELETE /api/threads/c3"]);
+      });
+    }
+  }, 40_000);
 
   test("work in a cloud sandbox has its own question first, and a refusal deletes nothing", () => {
     let asked = 0;
