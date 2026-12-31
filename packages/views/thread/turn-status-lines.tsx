@@ -5,7 +5,7 @@ import { Pressable, TextShimmer, cn, copyText, usePresence } from "@ton618/ui";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { queuedForCheckoutHint } from "./checkout-status-model";
 import { SandboxStatusLine } from "./cloud-transcript-lines";
-import { SERVER_RESTARTED_LABEL } from "./llm-error-notice";
+import { SERVER_RESTARTED_LABEL } from "./turn-error-model";
 import { MachineStatusLine } from "./machine-turn-status";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";

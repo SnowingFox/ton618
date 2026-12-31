@@ -124,9 +124,9 @@ test("a workspace owner who isn't the operator is sent to /new",async()=>{
 });
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
 for(const [code,message,action] of [
- ["free_models_used_up","Free models are used up for this month","Pick another model"],
+ ["free_models_used_up","Free models are used up for this month","Use a different model"],
  ["free_models_too_little","This call costs more than what is left this month","Pick a cheaper model"],
- ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Pick model"],
+ ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Use a different model"],
 ])for(const width of [1440,390])test(code+" "+width,async()=>{
  const modelKey=code==="route_mismatch"?"official/anthropic/claude-opus-5-5":flash.key;
  const t0=at(1);
@@ -136,7 +136,7 @@ for(const [code,message,action] of [
  const t=await open("/threads/th-a",{answers:data,width,role:"owner"});
  try{
    await t.page.waitForTimeout(480);
-   const line=t.page.locator('[data-slot="route-error-notice"]');
+   const line=t.page.locator('[data-slot="turn-error-card"]');
    const body=await t.page.locator("body").innerText();
    expect(await line.count()).toBe(1);expect(await line.getAttribute("data-tone")).toBe("neutral");
    expect(await line.innerText()).toContain(code==="free_models_too_little"?"This costs more than is left this month":message.split(". Pick")[0]);
@@ -230,7 +230,7 @@ for(const width of [390,1440])for(const allowance of [false,true])for(const [nam
  Object.assign(answers["/api/billing/account"],{stripeConfigured:true,checkout:"stripe"});
  const t=await open("/threads/th-a",{answers,width,role:"owner"});
  try{
-  await t.page.locator('[data-slot="route-error-notice"]').waitFor();await t.page.waitForTimeout(300);
+  await t.page.locator('[data-slot="turn-error-card"]').waitFor();await t.page.waitForTimeout(300);
   expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);
   const editor=t.page.locator("textarea:visible").first();await editor.fill("Keep this draft");await editor.press("Enter");
   const box=t.page.getByRole("dialog");await box.waitFor();

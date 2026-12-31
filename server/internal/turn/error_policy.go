@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 const (
@@ -60,25 +60,6 @@ func stripCLIWarnings(msg string) string {
 	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
-type turnFailureInput struct {
-	Harness           protocol.HarnessID
-	RouteKind         protocol.ModelRouteKind
-	RouteMeta         harness.RouteMeta
-	IsCloudMachine    bool
-	UsedPlatformRelay bool
-	// TargetName / WebSignIn: where the turn ran and whether it carried a web sign-in.
-	TargetName string
-	WebSignIn  bool
-	Code       string
-	Message    string
-}
-
-type turnFailureResult struct {
-	Code      string
-	Message   string
-	Sanitized bool
-}
-
 func (c *Coordinator) classifyErrorForTurn(
 	ctx context.Context,
 	thread protocol.Thread,
@@ -86,6 +67,7 @@ func (c *Coordinator) classifyErrorForTurn(
 	turnReq harness.TurnRequest,
 	m *managedTurn,
 	rawCode, rawMessage string,
+	failure harness.APIFailure,
 ) turnFailureResult {
 	var isCloudMachine, usedPlatformRelay, webSignIn bool
 	var targetName, nodeID string
@@ -136,6 +118,7 @@ func (c *Coordinator) classifyErrorForTurn(
 		WebSignIn:         webSignIn,
 		Code:              rawCode,
 		Message:           rawMessage,
+		Failure:           failure,
 	})
 	if res.Sanitized {
 		log.Printf("turn %s (thread %s, %s, route=%s/%s): sanitized turn error as %s (code %s): %s",
@@ -144,7 +127,7 @@ func (c *Coordinator) classifyErrorForTurn(
 	return res
 }
 
-// classifyTurnFailure applies Ton618's route-aware error policy to a failed turn or mid-turn
+// classifyTurnFailureCode applies Ton618's route-aware error policy to a failed turn or mid-turn
 // error event:
 //  1. Special codes (`bypass_permissions_disabled`, billing credit refusals, `machine_*`) are
 //     preserved intact; unclassified cloud-machine runtime failures fall back to `machine_error`.
@@ -156,7 +139,7 @@ func (c *Coordinator) classifyErrorForTurn(
 //     logs the full raw error server-side).
 //     - User's own gateway / Magpie / subscription / BYOK: tagged `user_gateway_error` with a
 //     clean source label and the FULL raw error message passed through verbatim.
-func classifyTurnFailure(in turnFailureInput) turnFailureResult {
+func classifyTurnFailureCode(in turnFailureInput) turnFailureResult {
 	code := strings.TrimSpace(in.Code)
 	rawMsg := strings.TrimSpace(in.Message)
 	msg := stripCLIWarnings(rawMsg)
@@ -260,12 +243,12 @@ func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 	// 5. Route problems the user can fix (subscription not connected, key rejected, Official
 	//    gateway unconfigured) get a classified code and one actionable sentence; the raw error
 	//    is logged server-side (Sanitized).
-	if re := classifyRouteFailure(in.Harness, in.RouteKind, in.RouteMeta, code, msg, routeFailureContext{TargetName: in.TargetName, WebSignIn: in.WebSignIn}); re != nil {
+	if re := classifyRouteFailure(in.Harness, in.RouteKind, in.RouteMeta, code, msg, routeFailureContext{TargetName: in.TargetName, WebSignIn: in.WebSignIn, Kind: in.kind()}); re != nil {
 		return turnFailureResult{Code: re.Code, Message: re.Message, Sanitized: re.Message != msg}
 	}
 
 	// 6. Route-aware LLM / gateway / auth / network classification.
-	if isLLMOrGatewayFailure(code, msg) {
+	if isLLMOrGatewayFailure(code, msg) || in.reportedByProvider() {
 		if managedRoute || (in.UsedPlatformRelay && isInternalPlatformRelayError(msg)) {
 			return turnFailureResult{
 				Code:      ErrorCodeGatewayConnection,
@@ -348,7 +331,8 @@ func isInternalPlatformRelayError(msg string) bool {
 
 func isBillingErrorCode(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "out_of_credits", "model_out_of_credits", "insufficient_credits", "no_plan", "plan_size_locked", "free_models_used_up", "free_models_too_little":
+	case "out_of_credits", "model_out_of_credits", "insufficient_credits", "no_plan", "plan_size_locked", "free_models_used_up", "free_models_too_little",
+		protocol.CloudErrMemberCap, protocol.CloudErrOrganizationCap:
 		return true
 	default:
 		return false

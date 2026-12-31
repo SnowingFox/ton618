@@ -171,6 +171,7 @@ export function ComposerToolbar({
 
         <MemoModelPicker
           harness={harness}
+          threadId={resolvedThreadId}
           targetId={target?.id}
           modelKey={modelKey}
           routeId={routeId}

@@ -77,6 +77,9 @@ func (t *claudeActiveTurn) handleRateLimitEvent(raw json.RawMessage) {
 	if len(windows) == 0 && info.Message == "" {
 		return
 	}
+	t.stateMu.Lock()
+	t.limitResetsAt = usedUpUntil(windows)
+	t.stateMu.Unlock()
 
 	t.cb.emit(protocol.StreamEvent{
 		Type:         "rate_limit_updated",
@@ -129,6 +132,9 @@ type claudeStreamEnvelope struct {
 	RateLimitInfo     json.RawMessage `json:"rate_limit_info"`
 	Error             string          `json:"error"`
 	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	APIErrorStatus    any             `json:"api_error_status"` // on a result
+	APIErrorType      any             `json:"api_error_type"`
+	APIError          any             `json:"api_error"`
 	IsError           bool            `json:"is_error"`
 	Result            any             `json:"result"`
 	Errors            []string        `json:"errors"`
@@ -272,6 +278,7 @@ func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
 		t.mainInterrupted.Store(false)
 		t.errCode = ""
 		t.errMessage = ""
+		t.failure = APIFailure{}
 		t.syntheticAPIErrorCode = ""
 		t.syntheticAPIErrorText = ""
 	}
@@ -287,6 +294,7 @@ func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
 			t.errMessage = "Claude turn failed"
 		}
 		t.errCode = classifyClaudeResultErrorCode(subtype, t.syntheticAPIErrorCode, t.errMessage)
+		t.failure = APIFailure{Status: fieldInt(env.APIErrorStatus), Types: []string{fieldString(env.APIErrorType), fieldString(env.APIError), t.syntheticAPIErrorCode}, ResetsAt: t.limitResetsAt}
 	}
 	t.stateMu.Unlock()
 

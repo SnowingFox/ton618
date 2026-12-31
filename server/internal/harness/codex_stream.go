@@ -153,13 +153,10 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 		var p struct {
 			Status string `json:"status"`
 			Turn   *struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-				Error  *struct {
-					Code    string `json:"code"`
-					Message string `json:"message"`
-				} `json:"error"`
-				Usage *struct {
+				ID     string          `json:"id"`
+				Status string          `json:"status"`
+				Error  *codexTurnError `json:"error"`
+				Usage  *struct {
 					InputTokens       int64 `json:"inputTokens"`
 					OutputTokens      int64 `json:"outputTokens"`
 					CachedInputTokens int64 `json:"cachedInputTokens"`
@@ -167,10 +164,7 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 					TotalTokens       int64 `json:"totalTokens"`
 				} `json:"usage"`
 			} `json:"turn"`
-			Error *struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
+			Error *codexTurnError `json:"error"`
 			Usage *struct {
 				InputTokens       int64 `json:"inputTokens"`
 				OutputTokens      int64 `json:"outputTokens"`
@@ -215,6 +209,7 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 			if errObj != nil {
 				t.errCode = firstNonEmpty(errObj.Code, "codex_turn_failed")
 				t.errMessage = firstNonEmpty(errObj.Message, "Codex turn failed")
+				t.failure = codexErrorInfo(errObj.Info)
 			} else {
 				t.errCode = "codex_turn_failed"
 				t.errMessage = "Codex turn failed"
@@ -250,6 +245,12 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 			t.mu.Unlock()
 		}
 	}
+}
+
+type codexTurnError struct {
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
+	Info    json.RawMessage `json:"codexErrorInfo"`
 }
 
 func (t *codexAppServerTurn) handleRateLimitsUpdated(params json.RawMessage) {
@@ -305,6 +306,9 @@ func (t *codexAppServerTurn) handleRateLimitsUpdated(params json.RawMessage) {
 	if len(windows) == 0 {
 		return
 	}
+	t.mu.Lock()
+	t.limitResetsAt = usedUpUntil(windows)
+	t.mu.Unlock()
 
 	t.cb.emit(protocol.StreamEvent{
 		Type:     "rate_limit_updated",

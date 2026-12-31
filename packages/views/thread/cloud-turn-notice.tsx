@@ -1,7 +1,6 @@
 import * as React from "react";
 import { useThread, type TurnRecord } from "@ton618/core";
 import { Notice, NoticeAction } from "@ton618/ui";
-import { FundingSheet } from "../billing/funding-sheet";
 import { sandboxesPath } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
 import { useOptionalNavigation } from "../navigation";
@@ -85,7 +84,6 @@ function FixAction({ turnId, fix, onRetry, retrying }: {
   const nav = useOptionalNavigation();
   const readOnly = useThreadReadOnly();
   const [wasOpened, setWasOpened] = React.useState(() => opened.has(turnId));
-  const [funding, setFunding] = React.useState(false);
   if (readOnly) return null;
   const done = () => {
     opened.add(turnId);
@@ -94,17 +92,9 @@ function FixAction({ turnId, fix, onRetry, retrying }: {
   const retry = onRetry ? (
     <NoticeAction onClick={onRetry} disabled={retrying}>{retrying ? "Retrying" : "Retry"}</NoticeAction>
   ) : null;
-  if (fix === "retry" || (wasOpened && retry && !funding)) return retry;
+  if (fix === "retry" || (wasOpened && retry)) return retry;
   if (fix === "switch_harness") {
     return <NoticeAction onClick={() => { openModelPicker(); done(); }}>Switch harness</NoticeAction>;
-  }
-  if (fix === "add_credits") {
-    return (
-      <>
-        <NoticeAction onClick={() => setFunding(true)}>Add credits</NoticeAction>
-        <FundingSheet open={funding} onOpenChange={(open) => { setFunding(open); if (!open) done(); }} needs={["machine"]} />
-      </>
-    );
   }
   const link = LINKS[fix];
   return link && nav ? <NoticeAction onClick={() => { done(); nav.push(link.href); }}>{link.label}</NoticeAction> : retry;

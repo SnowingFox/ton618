@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turnerror"
 )
 
 // --- Atomic Thread Events ---
@@ -261,6 +262,7 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 // finishDecodedBlock fills what a block's reader relies on and a stored or replayed one may lack.
 func finishDecodedBlock(b *protocol.ChatBlock) {
 	protocol.StampToolBlock(b)
+	turnerror.FillStored(b)
 	if b.Kind == protocol.BlockKindToolCall && b.Input == nil {
 		b.Input = map[string]any{} // Open pages with older web code read it unchecked.
 	}

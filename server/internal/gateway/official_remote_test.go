@@ -33,6 +33,7 @@ const e2eRoutes = `{"subscriptionProviders":["codex","claude"],"models":[
  {"id":"openai/gpt-6.3-astra","owner":["codex/gpt-6.3-astra"]}]}`
 
 type e2e struct {
+	denied  [][3]string // turn, code, message
 	store   *db.DB
 	server  *httptest.Server // ton618-server
 	ledger  *billing.Ledger
@@ -127,9 +128,11 @@ func newE2E(t *testing.T) *e2e {
 		"ton_sk_owner": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "owner", APIKeyID: "k1", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_free":  {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "free-" + e.ws, APIKeyID: "k3", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_other": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "other", APIKeyID: "k2", Scopes: []auth.Scope{auth.ScopeGateway}},
+		"ton_tt_other": {Kind: auth.PrincipalTurn, WorkspaceID: e.ws, UserID: "other", ThreadID: "th-1", TurnID: "tu-1", RouteID: "official"},
 	}
 	mg := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		Auth: authz, Billing: e.ledger, LocalMode: false,
+		OnTurnAdmissionDenied: func(_, turnID, code, message string) { e.denied = append(e.denied, [3]string{turnID, code, message}) },
 		// The fake BYOK upstream is on loopback, which remote mode refuses by default.
 		BYOKClient: &http.Client{},
 		Routes: func(context.Context, string, string, string) (gateway.RouteTarget, error) {
@@ -274,5 +277,31 @@ func TestOfficialEndToEndOnTheFreeAllowance(t *testing.T) {
 	status, code, body := e.call(t, "ton_sk_free", "deepseek/deepseek-v4-pro-0813")
 	if status != http.StatusPaymentRequired || code != gatewayapi.CodeOutOfCredits || !strings.Contains(body, "used up until") || len(e.asked) != asked {
 		t.Fatalf("used up: %d %s %s", status, code, body)
+	}
+}
+
+// A turn that a spending cap refuses hears which cap, through the hosted gateway too (TON-618).
+func TestARemoteCapTellsTheTurn(t *testing.T) {
+	e := newE2E(t)
+	ctx := context.Background()
+	if _, err := e.ledger.TopUp(ctx, e.ws, 5_000_000, "", billing.Actor{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	nothing := &billing.CapChange{Micros: new(int64)}
+	for _, tc := range []struct {
+		code              string
+		workspace, member *billing.CapChange
+	}{{gatewayapi.CodeMemberCap, nil, nothing}, {gatewayapi.CodeOrganizationCap, nothing, &billing.CapChange{}}} {
+		if err := e.ledger.SetCaps(ctx, e.ws, tc.workspace, tc.member, billing.Actor{}); err != nil {
+			t.Fatal(err)
+		}
+		e.denied = nil
+		status, code, _ := e.call(t, "ton_tt_other", "deepseek/deepseek-v4-pro-0813")
+		if status != http.StatusPaymentRequired || code != tc.code {
+			t.Fatalf("%s: answered %d %s", tc.code, status, code)
+		}
+		if len(e.denied) != 1 || e.denied[0][0] != "tu-1" || e.denied[0][1] != tc.code || !strings.Contains(e.denied[0][2], "spending cap") || strings.Contains(e.denied[0][2], "$") {
+			t.Fatalf("%s: the turn heard %q", tc.code, e.denied)
+		}
 	}
 }

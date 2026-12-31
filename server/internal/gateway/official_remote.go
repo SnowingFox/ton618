@@ -235,7 +235,8 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 	}
 	defer resp.Body.Close()
 	code := resp.Header.Get(gatewayapi.ErrorCodeHeader)
-	if code == gatewayapi.CodeOutOfCredits || code == gatewayapi.CodeFreeModelsUsedUp || code == gatewayapi.CodeFreeModelsTooLittle {
+	switch code {
+	case gatewayapi.CodeOutOfCredits, gatewayapi.CodeMemberCap, gatewayapi.CodeOrganizationCap, gatewayapi.CodeFreeModelsUsedUp, gatewayapi.CodeFreeModelsTooLittle:
 		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body = io.NopCloser(bytes.NewReader(refusal))
 		if code == gatewayapi.CodeOutOfCredits {
@@ -243,7 +244,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		} else {
 			g.officialFailed(p, code, refusalText(refusal))
 		}
-	} else if code == gatewayapi.CodeOfficialUnavailable || code == gatewayapi.CodeSupplyExhausted {
+	case gatewayapi.CodeOfficialUnavailable, gatewayapi.CodeSupplyExhausted:
 		g.officialFailed(p, "official_unavailable", "Official models are temporarily unavailable. Pick another model.")
 	}
 	h := w.Header()

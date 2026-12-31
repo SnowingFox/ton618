@@ -447,6 +447,9 @@ function reduceLifecycle(
         kind: "error",
         code: event.code ?? "turn_failed",
         message: event.message,
+        errorKind: event.errorKind,
+        resetsAt: event.resetsAt,
+        raisedBy: event.raisedBy,
         createdAt: ts,
         updatedAt: ts,
       };

@@ -100,6 +100,7 @@ export {
   type NoticeProps,
   type NoticeTone,
 } from "./notice"
+export { ErrorCard, ErrorCardAction, type ErrorCardProps, type ErrorCardTone } from "./error-card"
 export { Pill, pillVariants, type PillProps } from "./pill"
 export {
   SetupState,

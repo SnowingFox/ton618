@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { computerRows } from "./computer-sign-in";
-import { routeErrorCopy } from "../../thread/route-error-notice";
+import { routeErrorCopy } from "../../thread/route-error-copy";
 import { PROVIDER_PRESETS } from "./provider-presets";
 
 describe("computer subscriptions", () => {

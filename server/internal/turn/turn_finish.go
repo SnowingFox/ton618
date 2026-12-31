@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
+	"github.com/SnowingFox/ton618/server/internal/turnerror"
 )
 
 func (c *Coordinator) finishTurn(
@@ -158,7 +159,7 @@ func (c *Coordinator) finishTurn(
 	gwCode, gwMsg := m.gwErrCode, m.gwErrMessage
 	m.gwErrMu.Unlock()
 	if gwCode != "" && !outcome.Cancelled {
-		outcome.ErrorCode = gwCode
+		outcome.ErrorCode, outcome.Failure = gwCode, harness.APIFailure{}
 		if gwMsg != "" {
 			outcome.ErrorMessage = gwMsg
 		} else if outcome.ErrorMessage == "" {
@@ -288,8 +289,9 @@ func (c *Coordinator) finishTurn(
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified, ours := m.overRunLimit() // written for the person
 		if !ours {
-			classified = c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
+			classified = c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage, outcome.Failure)
 		}
+		money := c.moneyStopOf(ctx, m, thread, classified.Code)
 		end(protocol.TurnStatusFailed, classified.Code, classified.Message, protocol.ThreadStatusError)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
@@ -297,6 +299,9 @@ func (c *Coordinator) finishTurn(
 			ReadTurnIDs: m.reading.earlier(),
 			Code:        classified.Code,
 			Message:     classified.Message,
+			ErrorKind:   firstNonEmptyStr(string(classified.Kind), string(turnerror.OfCode(classified.Code))),
+			ResetsAt:    firstNonEmptyStr(money.resetsAt, classified.ResetsAt),
+			RaisedBy:    money.raisedBy,
 			CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)

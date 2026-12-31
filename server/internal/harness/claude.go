@@ -259,14 +259,13 @@ type claudeActiveTurn struct {
 	flatThinkingAccum int64
 	// lastReqContext is the prompt size (input + cache read + cache write) of the latest
 	// main-agent API request, for the context-window percentage.
-	lastReqContext        int64
-	sawReqUsage           bool
-	stopReason            string
-	errCode               string
-	errMessage            string
-	syntheticAPIErrorCode string
-	syntheticAPIErrorText string
-	bypassDowngradedTo    string
+	lastReqContext int64
+	sawReqUsage    bool
+	stopReason     string
+	errCode        string
+	errMessage     string
+	claudeAPIError
+	bypassDowngradedTo string
 	// agentPlanMode: the agent entered plan mode on its own (EnterPlanMode) in a normal turn.
 	agentPlanMode bool
 	promptState   claudePromptState
@@ -418,6 +417,7 @@ func (t *claudeActiveTurn) run() {
 		Usage:              t.outcomeUsage,
 		ErrorCode:          t.errCode,
 		ErrorMessage:       t.errMessage,
+		Failure:            t.failure,
 		Cancelled:          t.cancelled.Load() || errors.Is(t.turnCtx.Err(), context.Canceled),
 		UserMessageID:      t.userMsgUUID,
 		AssistantMessageID: t.lastAssistantUUID,

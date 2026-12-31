@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import * as React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { TurnErrorKind } from "@ton618/core";
 import {
   formatGenericErrorTitle,
   isLlmGatewayError,
-  LlmErrorNotice,
   parseLlmGatewayError,
-} from "./llm-error-notice";
+  turnErrorCopy,
+} from "./turn-error-model";
 
 describe("isLlmGatewayError", () => {
   test("matches user_gateway_error and gateway_connection_error", () => {
@@ -167,55 +166,90 @@ describe("parseLlmGatewayError", () => {
   });
 });
 
-describe("LlmErrorNotice", () => {
-  test("renders restrained card for user gateway with badge and full passthrough message", () => {
-    const rawDetail =
-      "Failed to authenticate. API Error: 401 invalid x-api-key for sk-ant-***";
-    const html = renderToStaticMarkup(
-      React.createElement(LlmErrorNotice, {
-        code: "user_gateway_error",
-        message: `Your gateway (Magpie): ${rawDetail}`,
-      }),
-    );
+describe("turnErrorCopy (TON-618)", () => {
+  const modelKey = "auto/claude-opus-5-6";
+  const said = "Your gateway (Magpie): API Error: something the provider said";
+  const now = new Date(2026, 11, 29, 14, 0).getTime();
+  const copy = (kind: TurnErrorKind | undefined, more: Partial<Parameters<typeof turnErrorCopy>[0]> = {}) =>
+    turnErrorCopy({ code: "user_gateway_error", message: said, kind, modelKey, now, ...more });
 
-    expect(html).toContain('data-slot="llm-error-notice"');
-    expect(html).toContain('data-error-kind="user_gateway"');
-    expect(html).toContain("Error from your Magpie gateway");
-    expect(html).toContain("Your gateway");
-    expect(html).toContain(rawDetail);
+  test("each kind has its own title and next step, and the provider's words in the details", () => {
+    const rows: [TurnErrorKind, string, string, string][] = [
+      ["usage_limit", "Usage limit reached", "Use a different model", "main"],
+      ["rate_limit", "Too many requests", "Use a different model", "main"],
+      ["provider_credits", "The provider account is out of credits", "Use a different model", "quiet"],
+      ["provider_unavailable", "The model provider is busy or can't be reached", "Use a different model", "main"],
+      ["model_access", "No access to Claude Opus 5.6", "Use a different model, Open model settings", "quiet"],
+      ["access_denied", "The provider refused the request", "Use a different model, Open model settings", "quiet"],
+      ["model_unavailable", "Claude Opus 5.6 isn't available", "Use a different model", "quiet"],
+      ["auth", "Magpie rejected the sign-in or key", "Open model settings, Use a different model", "quiet"],
+      ["context_too_long", "The conversation is too long for this model", "Use a different model", "otherModel"],
+      ["declined", "The provider declined this request", "Use a different model", "quiet"],
+    ];
+    for (const [kind, title, fixes, retry] of rows) {
+      const c = copy(kind);
+      expect([kind, c.title, c.fixes.map((f) => f.label).join(", "), c.retry]).toEqual([kind, title, fixes, retry]);
+      expect(c.details.at(-1)).toEqual({ label: "Message", value: "API Error: something the provider said" });
+    }
   });
 
-  test("renders calm managed gateway notice without leaking internal token errors", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(LlmErrorNotice, {
-        code: "gateway_connection_error",
-        message: "API Error: 401 unauthorized: invalid or unknown token http://127.0.0.1:8654/gateway/official",
-      }),
-    );
+  test("a limit says when it ends only if that is known and still ahead", () => {
+    const at = new Date(2026, 11, 29, 15, 20).toISOString();
+    const ahead = copy("usage_limit", { resetsAt: at });
+    expect(ahead.text).toMatch(/^Resets at (3:20|15:20)/);
+    expect(ahead.retry).toBe("quiet");
+    const passed = copy("usage_limit", { resetsAt: at, now: now + 2 * 3_600_000 });
+    expect([passed.text, passed.retry]).toEqual(["It has reset since then.", "main"]);
+    expect(copy("usage_limit").text).not.toContain("eset");
+  });
 
-    expect(html).toContain('data-slot="llm-error-notice"');
-    expect(html).toContain('data-error-kind="managed_gateway"');
-    expect(html).toContain("Gateway connection issue");
-    expect(html).toContain(
-      "There was a problem connecting to the AI gateway. Please try again in a moment.",
-    );
-    expect(html).not.toContain("401");
-    expect(html).not.toContain("invalid or unknown token");
-    expect(html).not.toContain("127.0.0.1");
+  test("a plan of the person is named", () => {
+    const message = "Your Claude subscription: You've hit your limit";
+    expect(copy("usage_limit", { message }).title).toBe("Claude usage limit reached");
+    expect(copy("model_access", { message }).text).toBe("Your Claude plan doesn't include it.");
+  });
+
+  test("Compact only where it works", () => {
+    const c = copy("context_too_long", { code: "context_length_exceeded", canCompact: true });
+    expect(c.fixes.map((f) => f.label)).toEqual(["Compact", "Use a different model"]);
+  });
+
+  test("unknown names no cause: the message, and Retry", () => {
+    for (const kind of ["unknown", undefined] as const) {
+      const c = copy(kind);
+      expect([c.title, c.text, c.retry, c.details]).toEqual(["The model call failed", "API Error: something the provider said", "main", []]);
+    }
+    const long = copy("unknown", { message: `Your gateway (Magpie): ${"words ".repeat(80)}` });
+    expect(long.clamp).toBe(true);
+    expect(long.details.map((d) => d.label)).toEqual(["Model", "Message"]);
+    expect(turnErrorCopy({ code: "error_during_execution", message: "boom" }).title).toBe("Turn failed");
+  });
+
+  test("a kind that only a newer server knows is unknown here, and the code still counts", () => {
+    const newer = "billing_hold" as TurnErrorKind;
+    expect(copy(newer)).toEqual(copy("unknown"));
+    expect(copy(newer, { code: "context_length_exceeded" }).title).toBe("The conversation is too long for this model");
+  });
+
+  test("nothing of the managed gateway gets out, whatever a turn was stored with", () => {
+    for (const code of ["gateway_connection_error", "success"]) {
+      const text = JSON.stringify(turnErrorCopy({ code, kind: "usage_limit", modelKey, message: "API Error: 401 invalid or unknown token http://127.0.0.1:8654/gateway/official" }));
+      expect(text).toContain("The AI gateway can't be reached");
+      expect(text).not.toMatch(/401|token|127\.0/);
+    }
+  });
+
+  test("codes with words of their own keep them, whatever the kind says", () => {
+    expect(turnErrorCopy({ code: "upstream_auth_failed", kind: "auth", message: "Claude rejected the sign-in (expired or revoked). Reconnect it in Settings > Models." }).fixes)
+      .toEqual([{ label: "Reconnect", href: "/settings/models?connect=claude" }]);
+    expect(turnErrorCopy({ code: "upstream_auth_failed", message: "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 nope" }))
+      .toMatchObject({ title: "OpenRouter rejected the API key", fixes: [{ label: "Update key" }], details: [{ label: "Message", value: "API Error: 401 nope" }] });
+    expect(turnErrorCopy({ code: "machine_unavailable" }).fixes).toEqual([{ label: "Open devices", href: "/devices" }]);
+    expect(turnErrorCopy({ code: "device_offline" })).toMatchObject({ tone: "neutral", retry: "main", fixes: [] });
   });
 
   test("a turn that its cloud sandbox's longest run ended has its own title", () => {
     expect(isLlmGatewayError("run_limit_reached", "A cloud sandbox runs for at most 24 hours without a pause")).toBe(false);
     expect(formatGenericErrorTitle("run_limit_reached")).toBe("Cloud run limit reached");
-  });
-
-  test("returns null for non-gateway errors", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(LlmErrorNotice, {
-        code: "turn_failed",
-        message: "Some generic failure",
-      }),
-    );
-    expect(html).toBe("");
   });
 });

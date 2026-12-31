@@ -107,6 +107,7 @@ type openCodeRunTurn struct {
 	usage       *protocol.TurnUsage
 	errCode     string
 	errMessage  string
+	failure     APIFailure
 	cancelled   atomic.Bool
 	cleanupImgs func()
 
@@ -163,6 +164,7 @@ func (t *openCodeRunTurn) run() {
 		Usage:        t.usage,
 		ErrorCode:    t.errCode,
 		ErrorMessage: t.errMessage,
+		Failure:      t.failure,
 		Cancelled:    cancelled,
 	}
 	if !cancelled && out.ErrorMessage == "" && procErr != nil {
@@ -402,5 +404,6 @@ func (t *openCodeRunTurn) parseLine(line string) {
 	case "error":
 		t.errCode = "opencode_error"
 		t.errMessage = firstNonEmpty(ev.Error.text(), "OpenCode turn failed")
+		t.failure = ev.Error.failure()
 	}
 }

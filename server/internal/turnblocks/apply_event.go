@@ -460,6 +460,9 @@ func (s *State) apply(ev protocol.StreamEvent, seq int64, ts string) {
 			Seq:       seq,
 			Code:      errCode,
 			Message:   ev.Message,
+			ErrorKind: ev.ErrorKind,
+			ResetsAt:  ev.ResetsAt,
+			RaisedBy:  ev.RaisedBy,
 			CreatedAt: ts,
 			UpdatedAt: ts,
 		}

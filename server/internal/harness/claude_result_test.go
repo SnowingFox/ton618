@@ -266,3 +266,17 @@ func TestClaudeNormalNonStreamedAssistantTextStillEmits(t *testing.T) {
 		t.Fatalf("expected normal assistant text_delta, got events: %+v", events)
 	}
 }
+
+// Claude Code 2.1 reports the status and the provider's error type beside the text (TON-618).
+func TestClaudeReportsFailureFields(t *testing.T) {
+	outcome, _ := runClaudeOutcome(t,
+		map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1798560000}},
+		map[string]any{"type": "assistant", "is_api_error_message": true, "error": "rate_limit", "message": map[string]any{
+			"model": "<synthetic>", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "You've hit your limit"}}}},
+		map[string]any{"type": "result", "subtype": "success", "is_error": true, "api_error_status": 429, "api_error_type": "rate_limit_error", "result": "You've hit your limit"},
+	)
+	got := outcome.Failure
+	if got.Status != 429 || got.Types[0] != "rate_limit_error" || got.Types[2] != "rate_limit" || got.ResetsAt != "2026-12-29T16:00:00Z" {
+		t.Fatalf("Failure = %+v", got)
+	}
+}

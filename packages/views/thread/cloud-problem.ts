@@ -4,9 +4,9 @@ import { formatModelDisplayName } from "./thread-metrics";
 /**
  * Why a turn in Cloud stopped or never started, for its one line (TON-425): one sentence that says
  * what happened and what to do, and one next step. This is the only place that turns a Cloud code
- * into words. Errors of models, gateways and devices have their own (route-error-notice.tsx).
+ * into words. Errors of models, gateways and devices have their own (turn-error-model.ts), and so do credits and spending caps (money-stop-copy.ts).
  */
-export type CloudFix = "retry" | "continue" | "add_key" | "add_credits" | "show_sandboxes" | "switch_harness" | "open_project";
+export type CloudFix = "retry" | "continue" | "add_key" | "show_sandboxes" | "switch_harness" | "open_project";
 
 interface Entry {
   text: string;
@@ -26,10 +26,6 @@ const PROBLEMS: Record<string, Entry> = {
   limit_reached: { text: "Cloud stayed busy, so this thread didn't start. Try again later.", server: true },
   kept_limit_reached: { text: "You keep too many cloud sandboxes. End one to start this thread.", server: true, fix: "show_sandboxes" },
   run_limit_reached: { text: "Paused after the longest run", hint: "A sandbox runs only so long without a pause. The files are kept.", fix: "continue" },
-  out_of_credits: { text: "There are no credits left for Cloud. Add some to go on.", server: true, fix: "add_credits" },
-  // A higher cap helps, not credits. A message sent before that waits and starts by itself.
-  member_cap: { text: "A personal spending cap is reached, so the agent stopped.", server: true, fix: "continue" },
-  organization_cap: { text: "The workspace's spending cap is reached, so the agent stopped.", server: true, fix: "continue" },
   harness_missing: { text: "This agent isn't available in Cloud.", error: true, server: true, fix: "switch_harness" },
   cloud_no_route: { text: "This thread has no model that runs in Cloud. Pick one below.", fix: "add_key" },
   // Also on a computer: the project runs only on another one (TON-576).
@@ -38,7 +34,7 @@ const PROBLEMS: Record<string, Entry> = {
 };
 
 /** Codes that machines and models use too: about Cloud only when the turn ran there. */
-const SHARED = new Set(["out_of_credits", "limit_reached"]);
+const SHARED = new Set(["limit_reached"]);
 
 export function isCloudProblem(code: string | undefined, cloudTurn: boolean): code is string {
   return Boolean(code && Object.hasOwn(PROBLEMS, code) && (cloudTurn || !SHARED.has(code)));

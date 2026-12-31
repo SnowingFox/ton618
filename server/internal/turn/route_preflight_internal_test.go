@@ -193,7 +193,7 @@ func TestDeviceOfflineMidTurnIsClassified(t *testing.T) {
 	m := &managedTurn{targetName: "HQMLJ00CYK", nodeID: "device-30b0"}
 	res := c.classifyErrorForTurn(context.Background(), protocol.Thread{ID: "th", Harness: protocol.HarnessClaudeCode}, "t1",
 		harness.TurnRequest{RouteKind: protocol.RouteKindMagpie}, m, "process_exit_error",
-		`[claude-code:unrecognized_model] {"model":"codex/gpt-6.3-astra","query_source":"sdk"}`)
+		`[claude-code:unrecognized_model] {"model":"codex/gpt-6.3-astra","query_source":"sdk"}`, harness.APIFailure{})
 	if res.Code != ErrorCodeDeviceOffline || !strings.HasPrefix(res.Message, "HQMLJ00CYK went offline") {
 		t.Fatalf("got (%q, %q), want device_offline naming the device", res.Code, res.Message)
 	}

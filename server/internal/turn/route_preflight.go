@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/textcut"
+	"github.com/SnowingFox/ton618/server/internal/turnerror"
 )
 
 // Route error codes: the turn's model route can't run. Pickers list every model without
@@ -287,6 +288,8 @@ type routeFailureContext struct {
 	TargetName string
 	// WebSignIn: the turn carried the owner's web sign-in (not the computer's CLI login).
 	WebSignIn bool
+	// Kind is what the provider reported.
+	Kind turnerror.Kind
 }
 
 // classifyRouteFailure turns a raw harness / gateway failure on a route into a RouteError when
@@ -324,7 +327,7 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 		// A subscription runs on the owner's web sign-in or on the computer's own CLI login. The
 		// provider's raw 401 (URLs, request ids) is logged server-side, never shown.
 		label := SubscriptionLabel(h, meta.RouteID)
-		notLoggedIn, rejected := isNotLoggedIn(low), isAuthRejected(low)
+		notLoggedIn, rejected := isNotLoggedIn(low), rc.authRejected(low)
 		switch {
 		case (notLoggedIn || rejected) && !rc.WebSignIn && label != "subscription":
 			return SubscriptionSignedOut(label, rc.TargetName)
@@ -341,7 +344,7 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 			label := cleanGatewayDisplayName(meta.RouteLabel, meta.Provider)
 			return MissingAPIKey(label)
 		}
-		if isAuthRejected(low) {
+		if rc.authRejected(low) {
 			label := cleanGatewayDisplayName(meta.RouteLabel, meta.Provider)
 			if label == "" {
 				label = "Your provider"
@@ -353,6 +356,18 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 		}
 	}
 	return nil
+}
+
+// authRejected: a refusal for another reason, such as a model that the plan doesn't include, is no reason
+// to sign in again or to change the key.
+func (rc routeFailureContext) authRejected(low string) bool {
+	switch rc.Kind {
+	case turnerror.Auth:
+		return true
+	case turnerror.ModelAccess, turnerror.AccessDenied:
+		return false
+	}
+	return isAuthRejected(low)
 }
 
 func isNotLoggedIn(low string) bool {

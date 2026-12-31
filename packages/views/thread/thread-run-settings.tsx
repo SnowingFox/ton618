@@ -43,8 +43,28 @@ export function useThreadRunSettings(): ThreadRunSettingsSource {
   return React.useContext(ThreadRunSettingsContext);
 }
 
+/** The model that the thread's composer has now. */
+export interface ThreadModel {
+  harness: HarnessId;
+  modelKey: string;
+  routeId: string;
+  /** A read-only side thread in the pane: its conversation can't be compacted. */
+  sideThread: boolean;
+}
+
+const PaneModelContext = React.createContext<ThreadModel | null>(null);
+
+/** Unlike `useThreadRunSettings` it renders on every change of the model: only for the last turn. */
+export function useThreadModel(): ThreadModel {
+  const pane = React.useContext(PaneModelContext);
+  const harness = useComposerStore((s) => s.harness);
+  const modelKey = useComposerStore((s) => s.modelKey);
+  const routeId = useComposerStore((s) => s.routeId);
+  return pane ?? { harness, modelKey, routeId, sideThread: false };
+}
+
 export function ThreadRunSettingsProvider({ thread, modelKey, routeId, effort, fastMode, children }: {
-  thread: Pick<Thread, "harness" | "planMode" | "permissionMode"> | undefined;
+  thread: Pick<Thread, "harness" | "planMode" | "permissionMode" | "parentThreadId"> | undefined;
   modelKey: string;
   routeId: string;
   effort: EffortLevel;
@@ -61,5 +81,12 @@ export function ThreadRunSettingsProvider({ thread, modelKey, routeId, effort, f
     () => ({ read: () => settings.current, planApproved: () => undefined }),
     [],
   );
-  return <ThreadRunSettingsContext.Provider value={source}>{children}</ThreadRunSettingsContext.Provider>;
+  const { harness } = settings.current;
+  const sideThread = Boolean(thread?.parentThreadId);
+  const model = React.useMemo(() => ({ harness, modelKey, routeId, sideThread }), [harness, modelKey, routeId, sideThread]);
+  return (
+    <ThreadRunSettingsContext.Provider value={source}>
+      <PaneModelContext.Provider value={model}>{children}</PaneModelContext.Provider>
+    </ThreadRunSettingsContext.Provider>
+  );
 }

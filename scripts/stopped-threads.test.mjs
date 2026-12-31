@@ -230,13 +230,11 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     await t.close();
   }, 20_000);
 
-  test("a computer that went offline: Retry in the line, the rest behind a tap on a phone", async () => {
+  test("a computer that went offline: a card with what helps and Retry, on a phone", async () => {
     const t = await open(["device_offline", "demo-mac went offline before the agent started. Send again once it's back online."], { width: 390, touch: true });
-    expect(await t.line.innerText()).toMatch(/^demo-mac went offline\s+Retry$/);
-    const more = t.page.getByText("The agent had not started. Try again once it's back online.");
-    expect([await more.count(), await t.line.locator('[data-slot="hint"] svg').isVisible()]).toEqual([0, true]);
-    await t.line.locator('[data-slot="hint"]').tap();
-    await more.waitFor();
+    const card = t.chat.locator('[data-slot="turn-error-card"]');
+    expect(await card.innerText()).toMatch(/^demo-mac went offline\s+The agent had not started\. Try again once it's back online\.\s+Retry$/);
+    expect(await card.count()).toBe(1);
     await t.shot("computer-offline");
     await t.page.getByRole("button", { name: "Retry" }).tap();
     await t.page.waitForTimeout(300);

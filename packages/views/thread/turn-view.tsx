@@ -28,7 +28,7 @@ import {
 import { useChatTurn, useCrewTurnView } from "./use-chat-turn";
 import { EarlierUpdates } from "./earlier-updates";
 import { resolveInboundMessage } from "./inbound-message";
-import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
+import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./turn-error-model";
 import { cancelledLabel } from "./cancelled-label";
 import { TurnRetryLine } from "./machine-turn-status";
 import { TEXT_SETTLED_WORKING_MS, useMainAgentBusy, useQuietFor } from "./main-agent-activity";
@@ -55,7 +55,6 @@ import {
 } from "./turn-attachments";
 import { turnNotices } from "./turn-notices";
 import { useTurnRetry } from "./use-turn-retry";
-import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
 import { segmentContent } from "./chat-segment-content";
@@ -74,7 +73,6 @@ export {
   AttachmentThumbnailImage,
   AttachmentThumbnails,
   InlineHighlightedText,
-  TurnErrorLine,
   buildAggregateSummary,
   rewoundToast,
 };
@@ -457,26 +455,19 @@ export const TurnView = React.memo(function TurnView({
     ) : null;
   // What one can only send again, or go on with, is one line with that action in it (TON-425, TON-535).
   const notices = turnNotices({
-    turn, setupView, setupFailedLive, segments, targetId, cwd,
+    turn, setupView, setupThread, setupFailedLive, segments, targetId, cwd,
     onRetry: canRetry ? retryTurn : undefined,
     canContinue: turn.status === "failed" && isLatestTurn && !isActiveTurn && !threadBusy,
     retrying: retryPending,
   });
-  const failedFallbackNode = hasTurnLevelFailure ? notices.turn ?? (
-    <TurnFailedFallback
-      turn={turn}
-      setupFailedLive={setupFailedLive}
-      setupView={setupView}
-      setupThread={setupThread}
-    />
-  ) : null;
+  const failedFallbackNode = hasTurnLevelFailure ? notices.turn : null;
   const turnFooterNode = (
     <TurnFooter
       room={room}
       turnStatus={turn.status}
       cancelledNote={cancelledNote}
       isSettled={isSettled}
-      canRetry={canRetry && !notices.turn}
+      canRetry={canRetry && !notices.hasRetry}
       retryingPending={retryPending}
       onRetry={retryTurn}
       interruptedByServer={interruptedByServer}

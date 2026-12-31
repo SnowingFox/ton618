@@ -118,7 +118,8 @@ function isBlockUnchanged(a: ChatBlock | undefined, b: ChatBlock): boolean {
       );
     case "error":
       return (
-        b.kind === "error" && a.code === b.code && a.message === b.message
+        b.kind === "error" && a.code === b.code && a.message === b.message &&
+        a.errorKind === b.errorKind && a.resetsAt === b.resetsAt && (a.raisedBy?.length ?? 0) === (b.raisedBy?.length ?? 0)
       );
     case "plan":
       return (
