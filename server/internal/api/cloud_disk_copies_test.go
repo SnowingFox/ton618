@@ -59,7 +59,8 @@ func (d *sharedDisk) copied() db.CloudSave {
 	return s
 }
 
-// A copy has the work of everybody on the disk. Whoever can't open one of the threads doesn't learn that there is a copy.
+// A copy has the work of everybody on the disk. Whoever can't open one of the threads doesn't learn that there is a copy. What it
+// lacks, by name, is only for the sandbox's person (TON-640); the others read that it isn't complete.
 func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
 	files := &oneCopy{}
@@ -70,10 +71,11 @@ func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 		t.Helper()
 		var detail protocol.CloudSandboxDetail
 		text := d.get(token, box, &detail)
-		if reads && (len(detail.Copies) != 1 || !slices.Equal(detail.Copies[0].Emptied, s.Report.Emptied) || detail.Copies[0].EmptiedN != 1 || detail.Copies[0].Complete) {
+		mine := who == "creator"
+		if reads && (len(detail.Copies) != 1 || detail.Copies[0].Complete || mine && (!slices.Equal(detail.Copies[0].Emptied, s.Report.Emptied) || detail.Copies[0].EmptiedN != 1)) {
 			t.Errorf("%s, %s: it doesn't say what the commits lack: %s", when, who, text)
 		}
-		if (len(detail.Copies) == 1) != reads || strings.Contains(text, "secret-plan") != reads || strings.Contains(text, s.ID) != reads {
+		if (len(detail.Copies) == 1) != reads || strings.Contains(text, "secret-plan") != (reads && mine) || strings.Contains(text, s.ID) != reads {
 			t.Errorf("%s, %s: %d copies, want them %v: %s", when, who, len(detail.Copies), reads, text)
 		}
 		rec := d.do(token, d.teamWS.ID, http.MethodGet, box+"/copies/"+s.ID+"/download", nil)

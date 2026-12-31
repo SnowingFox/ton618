@@ -59,9 +59,9 @@ func writeDisksInUse(w http.ResponseWriter, message string, disks []db.CloudDisk
 	writeJSON(w, http.StatusConflict, map[string]any{"code": "sandbox_has_work", "error": message, "message": message, "details": map[string]any{"disks": list}})
 }
 
-// writeCloudActionError answers a pause, wake, extension or end that did not work. full: the caller may see what is in the
+// writeCloudActionError answers a pause, wake, extension or end that did not work. names: the caller may read what is in the
 // sandbox. The reason of a failed save can name files.
-func writeCloudActionError(w http.ResponseWriter, err error, full bool) {
+func writeCloudActionError(w http.ResponseWriter, err error, names bool) {
 	var used *sandbox.DisksInUseError
 	if errors.As(err, &used) {
 		writeDisksInUse(w, "The sandbox has changed since you looked. Look at it again before you end it", used.Disks)
@@ -74,13 +74,13 @@ func writeCloudActionError(w http.ResponseWriter, err error, full bool) {
 	if !isKept && errors.As(err, &ge) && (ge.Code == protocol.CloudErrUnavailable || ge.Code == protocol.CloudErrFull) {
 		status = http.StatusServiceUnavailable
 	}
-	writeError(w, status, "cloud_action_failed", cloudActionProblem(err, full))
+	writeError(w, status, "cloud_action_failed", cloudActionProblem(err, names))
 }
 
-// cloudActionProblem is the text of such an error for a caller. full: they may see what is in the sandbox.
-func cloudActionProblem(err error, full bool) string {
+// cloudActionProblem is the text of such an error for a caller. names: they may read what is unsaved in the sandbox, and why.
+func cloudActionProblem(err error, names bool) string {
 	var kept *sandbox.KeptError
-	if errors.As(err, &kept) && !full {
+	if errors.As(err, &kept) && !names {
 		return "Not everything in it is saved. " + kept.How
 	}
 	return err.Error()

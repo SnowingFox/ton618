@@ -498,5 +498,6 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 		writeError(w, status, code, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.cloud.View(row))
+	_, full, manage := s.sandboxAccess(r.Context(), c, row)
+	writeJSON(w, http.StatusOK, s.sandboxView(r.Context(), c.p, row, full, manage))
 }

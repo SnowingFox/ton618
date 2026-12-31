@@ -10,17 +10,21 @@ type CloudSyncSummary struct {
 	Commits int      `json:"commits,omitempty"`
 	Secrets int      `json:"secrets,omitempty"`
 	Bytes   int64    `json:"bytes"`
-	Skipped []string `json:"skipped,omitempty"`
-	Over    string   `json:"over,omitempty"`
+	Skipped []string `json:"skipped,omitempty"` // at most MaxCloudFileNames
+	// SkippedCount is the number of all.
+	SkippedCount int    `json:"skippedCount,omitempty"`
+	Over         string `json:"over,omitempty"`
 }
 
 // CloudApplyResult records the outcome of applying a thread's cloud change set back to a device.
 type CloudApplyResult struct {
-	Files      int      `json:"files"`
-	Conflicts  []string `json:"conflicts,omitempty"`
-	TargetID   string   `json:"targetId,omitempty"`
-	TargetName string   `json:"targetName,omitempty"`
-	AppliedAt  string   `json:"appliedAt,omitempty"`
+	Files     int      `json:"files"`
+	Conflicts []string `json:"conflicts,omitempty"` // at most MaxCloudFileNames
+	// ConflictsCount is the number of all.
+	ConflictsCount int    `json:"conflictsCount,omitempty"`
+	TargetID       string `json:"targetId,omitempty"`
+	TargetName     string `json:"targetName,omitempty"`
+	AppliedAt      string `json:"appliedAt,omitempty"`
 }
 
 // ThreadCloudChanges is returned by GET /api/threads/{id}/cloud-changes (and included as

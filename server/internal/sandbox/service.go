@@ -64,12 +64,12 @@ type Store interface {
 	UseCloudSandboxAlone(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
+	CloudWorkLeft(ctx context.Context, id string, use int64, pushed string) error
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
 	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration, woke bool) error
 	CloudFailedSaveDays(ctx context.Context, id, why string) (int, error)
 	LookAtCloudWorkAgain(ctx context.Context, id string) error
 	SaveMayWork(ctx context.Context, id string) error
-	CloudKeptAt(ctx context.Context, serviceID string) (int, error)
 	LookAgainAfterOlderServers(ctx context.Context) (int64, error)
 	CloudPersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error)
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
@@ -387,7 +387,8 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		SavedAt: rfcPtr(r.SavedAt), SavedPulls: r.SavedPulls, PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
 	}
 	if r.SaveFailure > 0 {
-		v.Pushed, v.Files, v.SaveReason = r.SaveState.Pushed, r.SaveState.Files, r.SaveState.Reason
+		state := r.SaveState.Shortened()
+		v.Pushed, v.Files, v.FilesCount, v.SaveReason = state.Pushed, state.Files, state.Count, state.Reason
 	}
 	if r.State == protocol.CloudSandboxRunning && (r.MeteredAt == nil || r.CopyOp != 0) { // nobody knows since when it runs, or nobody pays for it: the clock stands still
 		v.MeteredAt = rfc(s.now())

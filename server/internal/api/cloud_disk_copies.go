@@ -51,7 +51,7 @@ func (s *Server) readsCopy(ctx context.Context, p auth.Principal, row db.CloudSa
 	return out, true, nil
 }
 
-const maxCopyNames = 50
+const maxCopyNames = protocol.MaxCloudFileNames
 
 // copyViews are the copies of the disk of row that p may read, and whose files are there.
 func (s *Server) copyViews(ctx context.Context, p auth.Principal, row db.CloudSandboxRow) []protocol.CloudDiskCopy {
@@ -73,6 +73,9 @@ func (s *Server) copyViews(ctx context.Context, p auth.Principal, row db.CloudSa
 			NotSaved: c.Report.NotSaved[:min(len(c.Report.NotSaved), maxCopyNames)], NotSavedN: len(c.Report.NotSaved),
 			Emptied: c.Report.Emptied[:min(len(c.Report.Emptied), maxCopyNames)], EmptiedN: len(c.Report.Emptied),
 			Doubts: c.Report.Doubts[:min(len(c.Report.Doubts), maxCopyNames)], Installed: c.Report.Installed[:min(len(c.Report.Installed), maxCopyNames)]}
+		if !s.ownsSandbox(p, row.OwnerUserID) {
+			v.NotSaved, v.NotSavedN, v.Emptied, v.EmptiedN, v.Doubts = nil, 0, nil, 0, nil
+		}
 		if c.KeptUntil != nil {
 			v.KeptUntil = c.KeptUntil.UTC().Format(time.RFC3339)
 		}

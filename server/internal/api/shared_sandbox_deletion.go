@@ -54,7 +54,7 @@ func (s *Server) deleteAfterSaving(r *http.Request, mayStill func(ctx context.Co
 			return "", db.ErrNotFound
 		}
 		if serr != nil {
-			return cloudActionProblem(serr, s.seesInFullNow(r.Context(), c, now, id)), err
+			return cloudActionProblem(serr, s.ownsSandbox(now, row.OwnerUserID) && s.seesInFullNow(r.Context(), c, now, id)), err
 		}
 		if saved.SaveUntil == nil {
 			return "the save has no result", err

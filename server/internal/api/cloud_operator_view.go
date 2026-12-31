@@ -81,8 +81,10 @@ func (s *Server) operatorView(p auth.Principal, row db.CloudSandboxRow, all bool
 	switch {
 	case !s.maySeeOnly(p, row.ProjectOnlyUserID):
 		return hiddenSandbox(v)
-	case all:
+	case all && s.ownsSandbox(p, row.OwnerUserID):
 		return v
+	case all:
+		return withoutWork(v)
 	}
 	out := managedSandbox(v)
 	out.ProjectName = ""
@@ -189,7 +191,7 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 	if events, _, err := s.db.NewestCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
 			if all(row) {
-				out.Events = append(out.Events, sandbox.EventView(e))
+				out.Events = append(out.Events, eventView(e, s.ownsSandbox(p, row.OwnerUserID)))
 			} else {
 				out.Events = append(out.Events, operatorEvent(row, e))
 			}

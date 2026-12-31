@@ -2,10 +2,17 @@ import * as React from "react";
 import type { CloudSandbox } from "@ton618/core";
 import { Notice } from "@ton618/ui";
 import { SandboxWorkLine } from "../thread/sandbox-work-line";
+import { endedWorkLine } from "../thread/sandbox-work-line-model";
 import { cloudEndReasonLabel } from "./cloud-model";
 
+const ABOUT_WORK = new Set(["not_pushed", "waits_for_person", "left_out"]);
+
 /** One restrained line for a failed start or an unreachable service. */
-export function CloudProblemLine({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.Element {
+export function CloudProblemLine({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.Element | null {
+  if (sb.display === "ended" && ABOUT_WORK.has(sb.stateReason ?? "")) {
+    const line = endedWorkLine(sb);
+    return line && <Notice data-slot="cloud-problem" tone="neutral" hint={line.hint || undefined}>{line.text}</Notice>;
+  }
   if (!sb.unavailable && (sb.stateReason === "waits_for_person" || sb.stateReason === "not_pushed")) return <SandboxWorkLine sandbox={sb} />;
   const unavailable = Boolean(sb.unavailable) && sb.display !== "failed";
   // Files that are never saved, or a save without a proof: worth a line, but nothing went wrong.

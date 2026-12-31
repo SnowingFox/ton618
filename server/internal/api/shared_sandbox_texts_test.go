@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The reason of a failed save names files of any thread on the disk. Only somebody who can open all of them at that moment
-// reads it (TH-2784's finding in #452).
+// The reason of a failed save names files of any thread on the disk. Only the sandbox's person reads it (TON-640), and only while
+// they can open all of the threads (TH-2784's finding in #452).
 func TestOnlyReadersOfEveryThreadLearnWhatIsNotSaved(t *testing.T) {
 	const file = "draft-family-452.pem"
 	for name, tc := range map[string]struct {
@@ -44,15 +44,15 @@ func TestOnlyReadersOfEveryThreadLearnWhatIsNotSaved(t *testing.T) {
 					t.Errorf("%s, %s %s: %d, names the file: %v, want %d, %v: %s", who, method, path, rec.Code, !names, status, names, rec.Body)
 				}
 			}
-			look("admin", d.adminTok, http.MethodDelete, "/api/projects/"+d.owner.ProjectID+"?save=1", http.StatusConflict, tc.names)
+			look("admin", d.adminTok, http.MethodDelete, "/api/projects/"+d.owner.ProjectID+"?save=1", http.StatusConflict, false)
 			if d.pushes.Load() == 0 {
 				t.Fatal("setup: nothing was saved")
 			}
-			look("admin", d.adminTok, http.MethodGet, box, http.StatusOK, tc.names)
-			look("admin", d.adminTok, http.MethodGet, "/api/cloud/sandboxes?projectId="+d.owner.ProjectID, http.StatusOK, tc.names)
+			look("admin", d.adminTok, http.MethodGet, box, http.StatusOK, false)
+			look("admin", d.adminTok, http.MethodGet, "/api/cloud/sandboxes?projectId="+d.owner.ProjectID, http.StatusOK, false)
 			look("its person", d.creatorTok, http.MethodGet, box, http.StatusOK, true)
 			d.onPush = nil
-			look("admin", d.adminTok, http.MethodPost, box+"/save", http.StatusConflict, tc.names)
+			look("admin", d.adminTok, http.MethodPost, box+"/save", http.StatusConflict, false)
 		})
 	}
 }

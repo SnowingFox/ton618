@@ -161,7 +161,10 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 			out.SavedAt = row.HandoffAt.UTC().Format(time.RFC3339)
 		}
 	}
-	out.NotSaved = notSavedNow(row)
+	mine := s.ownsSandbox(auth.FromContext(r.Context()), th.CreatedByUserID)
+	if out.NotSaved = notSavedNow(row); out.NotSaved != "" && !mine {
+		out.NotSaved = "it couldn't be saved" // the reason can name files
+	}
 	if row.BaseUploadedAt != nil {
 		out.BaseUploadedAt = row.BaseUploadedAt.UTC().Format(time.RFC3339)
 	}
@@ -175,7 +178,9 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 		if row.ChangesetAt != nil {
 			out.ChangesetAt = row.ChangesetAt.UTC().Format(time.RFC3339)
 		}
-		out.Summary = toProtocolSummary(row.ChangesetSummary)
+		if out.Summary = toProtocolSummary(row.ChangesetSummary); !mine {
+			out.Summary.Skipped, out.Summary.SkippedCount = nil, 0
+		}
 		if s.blobs != nil {
 			if row.Mode == "folder" {
 				okChg, _ := s.blobs.Exists(r.Context(), row.ChangesetBlobKey)
@@ -189,9 +194,21 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 		out.PendingApply = row.Mode == "folder" && row.ChangesetAppliedAt == nil && row.ChangesetSummary.NotNewest == ""
 	}
 	if row.ChangesetApplyResult != nil {
-		out.LastApply = row.ChangesetApplyResult
+		out.LastApply = applyResult(row.ChangesetApplyResult, mine)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// applyResult is what came back to a device, with the names of conflicts only for the person whose work it is.
+func applyResult(res *protocol.CloudApplyResult, mine bool) *protocol.CloudApplyResult {
+	if res == nil {
+		return nil
+	}
+	out := *res
+	if out.Conflicts, out.ConflictsCount = nil, 0; mine {
+		out.Conflicts, out.ConflictsCount = res.Conflicts[:min(len(res.Conflicts), protocol.MaxCloudFileNames)], len(res.Conflicts)
+	}
+	return &out
 }
 
 // notSavedNow is why the thread's newest work isn't stored ("" = it is, or a save of it runs at the moment).
@@ -379,7 +396,7 @@ func (s *Server) handleApplyThreadCloudChanges(w http.ResponseWriter, r *http.Re
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"applied": applied,
-		"result":  res,
+		"result":  applyResult(res, true), // whoever brings it to their own device
 	})
 }
 
@@ -428,8 +445,8 @@ func toProtocolSummary(s cloudsync.Summary) *protocol.CloudSyncSummary {
 		Commits: s.Commits,
 		Secrets: s.Secrets,
 		Bytes:   s.Bytes,
-		Skipped: s.Skipped,
-		Over:    s.Over,
+		Skipped: s.Skipped[:min(len(s.Skipped), protocol.MaxCloudFileNames)], SkippedCount: len(s.Skipped),
+		Over: s.Over,
 	}
 }
 

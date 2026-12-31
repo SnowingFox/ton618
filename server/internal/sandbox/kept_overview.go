@@ -55,16 +55,6 @@ func (s *Service) KeptOverview(ctx context.Context) (out Kept, err error) {
 // nearLimit: four fifths of the kept sandboxes that a service may have (0 = no limit).
 func nearLimit(kept, limit int) bool { return limit > 0 && kept*5 >= limit*4 }
 
-// RoomRunsOut reports whether the service of r keeps almost as many sandboxes as it may. It tells the person of one that
-// waits for them. Unknown is a no.
-func (s *Service) RoomRunsOut(ctx context.Context, r db.CloudSandboxRow) bool {
-	if s.cfg.MaxKeptService <= 0 || r.SaveOutcome != db.CloudSaveWaits {
-		return false
-	}
-	n, err := s.db.CloudKeptAt(ctx, r.ServiceID)
-	return err == nil && nearLimit(n, s.cfg.MaxKeptService)
-}
-
 func (s *Service) serviceName(id string) string {
 	if e := s.entry(id); e != nil && e.row.Name != "" {
 		return e.row.Name

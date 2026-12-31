@@ -78,8 +78,16 @@ const (
 type CloudSaveState struct {
 	Error  string   `json:"error"` // the row's error that it belongs to
 	Pushed string   `json:"pushed,omitempty"`
-	Files  []string `json:"files,omitempty"`  // files that are never saved
+	Files  []string `json:"files,omitempty"`  // files that are never saved, at most protocol.MaxCloudFileNames
+	Count  int      `json:"count,omitempty"`  // of all of them
 	Reason string   `json:"reason,omitempty"` // why the work can't be saved
+}
+
+// Shortened has as many names as anybody gets, and the number of all.
+func (s CloudSaveState) Shortened() CloudSaveState {
+	s.Count = max(s.Count, len(s.Files))
+	s.Files = s.Files[:min(len(s.Files), protocol.MaxCloudFileNames)]
+	return s
 }
 
 // cloudSaveState is the state that belongs to the row's error, and {} without one.
@@ -102,6 +110,7 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 	if r.Outcome == CloudSaveUnproven {
 		note = protocol.CloudStateUnproven
 	}
+	r.State = r.State.Shortened()
 	r.State.Error = r.Why
 	state, err := json.Marshal(r.State)
 	if err != nil {
@@ -138,13 +147,15 @@ func (d *DB) SaveMayWork(ctx context.Context, id string) error {
 	return nil
 }
 
-// CloudKeptAt counts the sandboxes that a service keeps, as its limit does.
-func (d *DB) CloudKeptAt(ctx context.Context, serviceID string) (n int, err error) {
-	err = d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes s WHERE s.service_id = $1 AND s.state NOT IN ('killed', 'failed')`, serviceID).Scan(&n)
+// CloudWorkLeft records that a push at the end of the turn of use left something open, when the last save had found everything
+// pushed. The problem, its number and its warning stay: the next save says what it is.
+func (d *DB) CloudWorkLeft(ctx context.Context, id string, use int64, pushed string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET save_state = jsonb_set(save_state, '{pushed}', to_jsonb($3::text)), state_version = state_version + 1, updated_at = NOW()
+		WHERE id = $1 AND use_count = $2 AND error <> '' AND save_state->>'error' = error AND save_state->>'pushed' = 'all' AND state NOT IN ('killing', 'killed', 'failed')`, id, use, pushed)
 	if err != nil {
-		return 0, fmt.Errorf("count kept sandboxes: %w", err)
+		return fmt.Errorf("note that work is left in a sandbox: %w", err)
 	}
-	return n, nil
+	return nil
 }
 
 // DelayCloudSave postpones the last save, which could not even begin. That is no failed save: the date stays, and

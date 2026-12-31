@@ -39,7 +39,9 @@ func (s *Server) sandboxView(ctx context.Context, p auth.Principal, row db.Cloud
 		}
 		return out
 	}
-	v.RoomRunsOut = s.cloud.RoomRunsOut(ctx, row)
+	if !s.ownsSandbox(p, row.OwnerUserID) {
+		return withoutWork(v)
+	}
 	return v
 }
 
@@ -179,14 +181,10 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
 		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt,
 		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
-	switch v.StateReason {
-	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateWaits, protocol.CloudStateUnproven:
-		out.StateReason, out.Pushed = v.StateReason, v.Pushed // the files and the reason can name what is in the work
-		if len(v.Files) > 0 && v.Pushed == db.CloudPushedAll {
-			out.StateReason = protocol.CloudStateLeftOut // that some are only there, without their names
-		}
+	if workState(v.StateReason) {
+		out.StateReason, out.Pushed, out.FilesCount = v.StateReason, v.Pushed, v.FilesCount
 	}
-	return out
+	return withoutWork(out)
 }
 
 // POST /api/cloud/sandboxes/{id}/warned {use, failure}: the app showed its person this warning that work in their sandbox
@@ -282,7 +280,7 @@ func (s *Server) handleAdminCloudEnd(w http.ResponseWriter, r *http.Request) {
 	out, err := s.cloud.Kill(r.Context(), id, sandbox.Seen{Disk: seenDisk(id, seen), NoSave: true},
 		sandbox.Actor{Kind: protocol.CloudActorUser, ID: s.callerUserID(r)}, protocol.CloudEndAdmin)
 	if err != nil {
-		writeCloudActionError(w, err, all(row))
+		writeCloudActionError(w, err, all(row) && s.ownsSandbox(auth.FromContext(r.Context()), row.OwnerUserID))
 		return
 	}
 	writeJSON(w, http.StatusOK, s.operatorView(auth.FromContext(r.Context()), out, all(row)))

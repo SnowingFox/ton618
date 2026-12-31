@@ -7,15 +7,18 @@ const (
 	CloudEventCopyFailed = "copy_failed"
 )
 
+// MaxCloudFileNames is how many names of unsaved files an answer or a live update has. The number beside them is of all.
+const MaxCloudFileNames = 20
+
 // CloudDiskCopy is one checked copy of a sandbox's /workspace on the server (TON-362).
 type CloudDiskCopy struct {
 	ID        string           `json:"id"`
 	At        string           `json:"at"`
 	Bytes     int64            `json:"bytes"`
 	Complete  bool             `json:"complete"`           // everything in /workspace is in it, but .drive: those files go to the captain's Drive
-	NotSaved  []string         `json:"notSaved,omitempty"` // by name, at most 50
+	NotSaved  []string         `json:"notSaved,omitempty"` // by name, at most MaxCloudFileNames
 	NotSavedN int              `json:"notSavedCount,omitempty"`
-	Emptied   []string         `json:"emptied,omitempty"` // secret paths in Git: every commit is there, their content isn't. At most 50
+	Emptied   []string         `json:"emptied,omitempty"` // secret paths in Git: every commit is there, their content isn't. At most as many
 	EmptiedN  int              `json:"emptiedCount,omitempty"`
 	Doubts    []string         `json:"doubts,omitempty"`    // why the list itself may not be all
 	Installed []string         `json:"installed,omitempty"` // packages and caches, never copied

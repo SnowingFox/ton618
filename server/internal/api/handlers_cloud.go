@@ -364,7 +364,7 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if events, older, err := s.newestEvents(r.Context(), c, row.ID, 0, 50); err == nil {
+	if events, older, err := s.newestEvents(r.Context(), c, row, 0, 50); err == nil {
 		out.Events, out.Older = events, older
 	}
 	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
@@ -386,7 +386,7 @@ func (s *Server) handleCloudSandboxEvents(w http.ResponseWriter, r *http.Request
 		limit = 100
 	}
 	if r.URL.Query().Has("before") {
-		s.writeEventsBefore(w, r, c, row.ID, limit)
+		s.writeEventsBefore(w, r, c, row, limit)
 		return
 	}
 	after, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("cursor")), 10, 64)
@@ -403,7 +403,7 @@ func (s *Server) handleCloudSandboxEvents(w http.ResponseWriter, r *http.Request
 		events = events[:limit]
 		out.Next = strconv.FormatInt(events[len(events)-1].ID, 10)
 	}
-	out.Events = s.eventViews(r.Context(), c, events)
+	out.Events = s.eventViews(r.Context(), c, row, events)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -537,7 +537,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		full = full && s.seesInFullNow(ctx, c, now, row.ID)
 		c.p, c.admin = now, c.admin && isWorkspaceAdmin(now)
 		if err != nil {
-			writeCloudActionError(w, err, full)
+			writeCloudActionError(w, err, full && s.ownsSandbox(now, row.OwnerUserID))
 			return
 		}
 		view, err := s.withSharedThreads(ctx, c, out, s.sandboxView(ctx, c.p, out, full, manage))
@@ -824,7 +824,6 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 		managers[s.userID] = true // the local owner
 	}
 	s.dropWithoutCloud(managers)
-	full := sb
 	send := func(v *protocol.CloudSandbox, ids []string) {
 		if len(ids) > 0 {
 			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent,
@@ -834,13 +833,13 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if only, ok := s.onlyUserOf(ctx, sb.ProjectID); ok && only == "" {
 		opens, rest := s.managersByThread(ctx, sb, managers)
 		managed := managedSandbox(sb)
-		send(&full, opens)
+		s.sendByOwner(sb, opens, send)
 		send(&managed, rest)
 	} else {
 		// Somebody's own project: the admins learn that a sandbox runs, not what for.
 		hidden := hiddenSandbox(sb)
 		if managers[only] {
-			send(&full, []string{only})
+			s.sendByOwner(sb, []string{only}, send)
 		}
 		rest := maps.Clone(managers)
 		delete(rest, only)

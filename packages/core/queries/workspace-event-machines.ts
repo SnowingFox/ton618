@@ -223,6 +223,10 @@ export function applyMachineOrCloudWorkspaceEvent(
           // replaces the ended one without a reload, TON-209). A late event about an older
           // sandbox never overwrites a newer one; its end clears only itself.
           const before = queryClient.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId));
+          // A save or the push at the end of a turn is over: the copy that goes back to a device may be another one now.
+          if (before && (before.savedAt !== sb.savedAt || before.failure !== sb.failure || (before.busy && !sb.busy))) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadChanges(sb.threadId) });
+          }
           queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) => {
             const next = nextThreadSandbox(prev, sb);
             return next && next !== prev ? keepSharedThreads(prev, next) : next;

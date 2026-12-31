@@ -69,12 +69,16 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	err = fullDisk(c.pushProblem(ctx, thread, res, err))
 	if svc, _ := c.cloudService(); svc != nil {
 		// Only a proof settles an earlier failure, so look only when there is one.
-		complete := false
+		complete, left := false, false
 		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
 			proof, perr := c.proofOf(ctx, cl.exec, thread, push)
+			left = perr == nil && proof.Doubt != ""
 			complete = perr == nil && proof.Complete() && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
 		}
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
+		if left {
+			svc.NoteWorkLeft(ctx, cl.started.Row.ID, cl.started.Row.UseCount)
+		}
 	}
 	if err != nil {
 		log.Printf("cloud: thread %s: push at the end of the turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
