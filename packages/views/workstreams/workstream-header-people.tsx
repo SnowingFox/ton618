@@ -32,6 +32,7 @@ import {
 import { PersonAvatar } from "../automations/person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
+import { useAfterAnswer } from "../navigation/page-at-click";
 import { MemberSearchList } from "./workstream-members";
 import { useWorkstreamMemberEditor } from "./workstream-member-queue";
 import { membersLabel } from "./workstream-model";
@@ -146,6 +147,7 @@ function WorkstreamPeopleDialog({
   const members = ws.members ?? [];
   const setMembers = useSetWorkstreamMembers();
   const leave = useLeaveWorkstream();
+  const afterAnswer = useAfterAnswer();
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const workspaceMembers = useWorkspaceMembers(
     open && ws.canManageMembers ? ws.workspaceId : undefined,
@@ -220,16 +222,14 @@ function WorkstreamPeopleDialog({
               intent="danger"
               disabled={leave.isPending}
               onClick={() =>
-                leave.mutate(
-                  { id: ws.id },
-                  {
-                    onSuccess: () => {
-                      onOpenChange(false);
-                      nav.push("/fleet");
-                    },
-                    onError: (err) => toast.error(err.message || "Could not leave"),
+                afterAnswer(leave.mutateAsync({ id: ws.id }), {
+                  done: (onPage) => {
+                    if (!onPage) return;
+                    onOpenChange(false);
+                    nav.push("/fleet");
                   },
-                )
+                  failed: (err) => toast.error(err.message || "Could not leave"),
+                })
               }
             >
               <LogOut aria-hidden="true" />

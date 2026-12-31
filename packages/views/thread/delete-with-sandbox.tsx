@@ -51,7 +51,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
     const now = () => (agreed ? captainInCache(queryClient, id) : undefined);
     const ended = () => (agreed ? agreementEnd(agreed, now()) : null);
     const attempt = start();
-    const mayAsk = () => attempt.isLatest() && attempt.isOnPage();
+    const mayAsk = () => attempt.isLatest() && attempt.isShown();
     // `from`: the refusal that the person acted on. Without it, this is their first try.
     const run = async (choice: DeletionChoice = {}, from?: number): Promise<void> => {
       if (!stillHere()) return;
@@ -83,7 +83,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
       }
       if (!stillHere()) return;
       toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
-      if (attempt.isMounted()) onDeleted?.(attempt.isOnPage());
+      onDeleted?.(attempt.isOpen());
     };
     void run();
   };

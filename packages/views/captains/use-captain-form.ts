@@ -21,6 +21,7 @@ import {
 import { toast } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
+import { useAfterAnswer } from "../navigation/page-at-click";
 import { startPlace } from "../projects/project-access-model";
 import { projectUnavailableReason } from "../projects/project-picker-model";
 import { useProjectPlaces } from "../projects/use-project-places";
@@ -37,10 +38,11 @@ import {
   isHarnessInstalled,
   projectPickPatch,
 } from "./captain-dialog-model";
-import { closeCaptainDialog } from "./captain-dialog-store";
+import { closeCaptainDialog, closeEditCaptainDialog } from "./captain-dialog-store";
 
 export function useCaptainForm(captainId: string | null) {
   const nav = useNavigation();
+  const afterAnswer = useAfterAnswer();
   const isEdit = captainId !== null;
 
   const captainsQuery = useCaptains({ enabled: isEdit });
@@ -557,17 +559,14 @@ export function useCaptainForm(captainId: string | null) {
 
   const archiveExisting = () => {
     if (!existing) return;
-    updateCaptain.mutate(
-      { id: existing.id, patch: { archived: true } },
-      {
-        onSuccess: () => {
-          toast.success("Captain archived");
-          closeCaptainDialog();
-          if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
-        },
-        onError: (err) => toast.error(err.message),
+    afterAnswer(updateCaptain.mutateAsync({ id: existing.id, patch: { archived: true } }), {
+      done: (onPage) => {
+        toast.success("Captain archived");
+        closeEditCaptainDialog(existing.id);
+        if (onPage && isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
       },
-    );
+      failed: (err) => toast.error(err.message),
+    });
   };
 
   const crewSummaryHint = [

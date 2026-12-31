@@ -4,6 +4,7 @@ import { useThreadAccess, useUpdateCaptain, type Thread } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
 import { askToDeleteCaptain } from "../captains/delete-captain-question";
 import { useNavigation } from "../navigation";
+import { useAfterAnswer } from "../navigation/page-at-click";
 
 export interface SetupLifecycleCardProps {
   botId: string;
@@ -18,6 +19,7 @@ export function SetupLifecycleCard({
   onDemoted,
 }: SetupLifecycleCardProps): React.JSX.Element {
   const nav = useNavigation();
+  const afterAnswer = useAfterAnswer();
   const updateCaptain = useUpdateCaptain();
   const access = useThreadAccess(bot);
 
@@ -84,16 +86,13 @@ export function SetupLifecycleCard({
           size="xs"
           disabled={updateCaptain.isPending}
           onClick={() =>
-            updateCaptain.mutate(
-              { id: botId, patch: { archived: true } },
-              {
-                onSuccess: () => {
-                  toast.success("Captain archived");
-                  nav.push("/fleet");
-                },
-                onError: (err) => toast.error(err.message || "Couldn't archive captain"),
+            afterAnswer(updateCaptain.mutateAsync({ id: botId, patch: { archived: true } }), {
+              done: (onPage) => {
+                toast.success("Captain archived");
+                if (onPage) nav.push("/fleet");
               },
-            )
+              failed: (err) => toast.error(err.message || "Couldn't archive captain"),
+            })
           }
         >
           <Archive className="size-3" />
