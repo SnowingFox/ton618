@@ -14,7 +14,7 @@ import { SIDEBAR_ALL_THREADS_PARAMS } from "../shell/sidebar-params";
 import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { threadNoun } from "../thread/use-thread-menu-actions";
 import { CAPTAIN_CHANGED, deletionTerms, useCaptainNow } from "./agreed-captain";
-import { closeCaptainDialog, useCaptainDialogState } from "./captain-dialog-store";
+import { closeEditCaptainDialog } from "./captain-dialog-store";
 import { captainAfter, sidebarCaptains } from "./captain-order";
 import { closeCaptainSettings, getCaptainSettingsState } from "./captain-settings-store";
 import { crewNow, deletionFacts, type CaptainToDelete } from "./delete-captain-model";
@@ -54,9 +54,6 @@ export function DeleteCaptainDialogHost(): React.JSX.Element {
   );
   const nav = useNavigation();
   const { queryClient } = useCore();
-  const editing = useCaptainDialogState();
-  const editingRef = React.useRef(editing);
-  editingRef.current = editing;
   const { remove } = useDeleteAskingAboutSandbox("captain");
   const fleet = useFleetSummary({ enabled: current !== null });
   const now = useCaptainNow(current?.id);
@@ -88,8 +85,7 @@ export function DeleteCaptainDialogHost(): React.JSX.Element {
       (onPage) => {
         const settings = getCaptainSettingsState();
         if (settings.open && settings.captainId === id) closeCaptainSettings();
-        const form = editingRef.current;
-        if (form.open && form.mode === "edit" && form.captainId === id) closeCaptainDialog();
+        closeEditCaptainDialog(id);
         if (!wasOpen || !onPage) return;
         const left = new Set(cards().map((c) => c.id)); // another one can be gone by now
         const next = captainAfter(rows.filter((c) => c.id === id || left.has(c.id)), id);

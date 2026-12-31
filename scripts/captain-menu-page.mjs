@@ -8,8 +8,9 @@ export async function buildApp() {
     plugins: [{ name: "mounted", setup(build) {
       build.onLoad({ filter: /\/views\/web-app\.tsx$/ }, async ({ path }) => ({
         loader: "tsx",
+        // window.otherTab: a new router under the app, as when the desktop app shows another tab
         // window.goTo: a link of the app to any address, also one that nothing on the page links to
-        contents: (await Bun.file(path).text()).replace("<AppearanceSync />", "<AppearanceSync /><GoTo />") + '\nimport {useNavigate} from "react-router-dom";function GoTo(){window.goTo=useNavigate();return null}import {createRoot} from "react-dom/client";createRoot(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={location.origin} wsBaseUrl="wss://fixture.invalid"/>);',
+        contents: (await Bun.file(path).text()).replace("<AppearanceSync />", "<AppearanceSync /><GoTo />").replace("<BrowserRouter>", "<BrowserRouter key={useTab()}>") + '\nimport {useNavigate} from "react-router-dom";function useTab(){const [tab,open]=React.useState(0);window.otherTab=()=>open(tab+1);return tab}function GoTo(){window.goTo=useNavigate();return null}import {createRoot} from "react-dom/client";createRoot(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={location.origin} wsBaseUrl="wss://fixture.invalid"/>);',
       }));
     } }],
   });
