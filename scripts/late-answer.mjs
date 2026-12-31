@@ -1,14 +1,14 @@
-// Gives the answer to a deletion in the moment when the address is already the next page's and that page is not drawn yet
+// Gives the answer to a deletion, or to another request, in the moment when the address is already the next page's and that page is not drawn yet
 // (TON-538). On a slow computer this moment is long; here it is hit every time, at any speed.
 import { expect } from "bun:test";
 
-/** Goes in front of the script of the page: the answer to a DELETE waits there once `lateAnswer.until` is set. */
+/** Goes in front of the script of the page: the answer to a DELETE, or to `method`, waits there once `lateAnswer.until` is set. */
 export const LATE_ANSWER = `{
-  const late = window.lateAnswer = { until: null, held: 0, given: 0, drawn: null, addresses: [] };
+  const late = window.lateAnswer = { until: null, method: "DELETE", held: 0, given: 0, drawn: null, addresses: [] };
   const waiting = [], send = window.fetch.bind(window);
   window.fetch = async (url, init) => {
     const response = await send(url, init);
-    if (init?.method !== "DELETE" || late.until === null) return response;
+    if (init?.method !== late.method || late.until === null) return response;
     const text = await response.text(); // read before the wait, so nothing but the page's own code runs after it
     late.held++;
     await new Promise((give) => waiting.push(give));
@@ -27,8 +27,8 @@ export const LATE_ANSWER = `{
 }
 `;
 
-/** From here on, the answer to a deletion comes when the address becomes `path`. */
-export const answerAt = (page, path) => page.evaluate((to) => { Object.assign(window.lateAnswer, { until: to, addresses: [] }); }, path);
+/** From here on, the answer to a deletion, or to a request with `method`, comes when the address becomes `path`. */
+export const answerAt = (page, path, method = "DELETE") => page.evaluate(([until, method]) => { Object.assign(window.lateAnswer, { until, method, addresses: [] }); }, [path, method]);
 /** The server has answered, and the page doesn't know it yet. */
 export const answerHeld = (page) => page.waitForFunction(() => window.lateAnswer.held === 1);
 

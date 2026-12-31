@@ -24,8 +24,6 @@ import {
   newThreadDraftKey,
   useCaptains,
   useDecideAutomation,
-  useDeleteAutomation,
-  useDuplicateAutomation,
   useModels,
   useProjects,
   useRunAutomation,
@@ -87,6 +85,7 @@ import {
   triggerToInput,
   type ScheduleDraft,
 } from "./automation-model";
+import { useAutomationMoves } from "./use-automation-moves";
 
 /* -------------------------------------------------------------------------- */
 /* Draft state                                                                */
@@ -654,8 +653,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
   const query = useAutomation(automationId);
   const update = useUpdateAutomation();
   const run = useRunAutomation();
-  const del = useDeleteAutomation();
-  const dup = useDuplicateAutomation();
+  const moves = useAutomationMoves(automationId);
   const decide = useDecideAutomation();
   const captains = useCaptains().data ?? [];
   const projects = useProjects().data ?? [];
@@ -753,12 +751,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
               {captains.filter((c) => !c.archived).slice(0, 12).map((c) => (
                 <DropdownMenuItem
                   key={c.id}
-                  onClick={() =>
-                    dup.mutate(
-                      { id: automation.id, captainId: c.id },
-                      { onSuccess: (a) => nav.push(`/automations/${a.id}`), onError: (e) => toast.error(e.message) },
-                    )
-                  }
+                  onClick={() => moves.duplicate({ captainId: c.id })}
                 >
                   <CaptainAvatar avatar={c.captainAvatar} name={c.title} seed={c.id} size={14} />
                   <span className="truncate">{c.title}</span>
@@ -769,12 +762,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
               {projects.filter((p) => !p.archived).slice(0, 8).map((p) => (
                 <DropdownMenuItem
                   key={p.id}
-                  onClick={() =>
-                    dup.mutate(
-                      { id: automation.id, projectId: p.id },
-                      { onSuccess: (a) => nav.push(`/automations/${a.id}`), onError: (e) => toast.error(e.message) },
-                    )
-                  }
+                  onClick={() => moves.duplicate({ projectId: p.id })}
                 >
                   <span className="truncate">{p.name}</span>
                 </DropdownMenuItem>
@@ -784,18 +772,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
           {automation.canEdit && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() =>
-                  del.mutate(automation.id, {
-                    onSuccess: () => {
-                      toast.success("Deleted");
-                      nav.push("/automations");
-                    },
-                    onError: (e) => toast.error(e.message),
-                  })
-                }
-              >
+              <DropdownMenuItem variant="destructive" onClick={moves.remove}>
                 <Trash2 aria-hidden />
                 Delete
               </DropdownMenuItem>

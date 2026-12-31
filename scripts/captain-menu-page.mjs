@@ -8,7 +8,9 @@ export async function buildApp() {
     plugins: [{ name: "mounted", setup(build) {
       build.onLoad({ filter: /\/views\/web-app\.tsx$/ }, async ({ path }) => ({
         loader: "tsx",
-        contents: (await Bun.file(path).text()) + '\nimport {createRoot} from "react-dom/client";createRoot(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={location.origin} wsBaseUrl="wss://fixture.invalid"/>);',
+        // window.otherTab: a new router under the app, as when the desktop app shows another tab
+        // window.goTo: a link of the app to any address, also one that nothing on the page links to
+        contents: (await Bun.file(path).text()).replace("<AppearanceSync />", "<AppearanceSync /><GoTo />").replace("<BrowserRouter>", "<BrowserRouter key={useTab()}>") + '\nimport {useNavigate} from "react-router-dom";function useTab(){const [tab,open]=React.useState(0);window.otherTab=()=>open(tab+1);return tab}function GoTo(){window.goTo=useNavigate();return null}import {createRoot} from "react-dom/client";createRoot(document.getElementById("root")).render(<Ton618WebApp apiBaseUrl={location.origin} wsBaseUrl="wss://fixture.invalid"/>);',
       }));
     } }],
   });
@@ -63,14 +65,15 @@ export function world({ me = "u", role = "member", captains = CAPTAINS, threads 
     },
     patch(id, change) {
       captains = captains.map((c) => (c.id === id ? { ...c, ...change } : c));
+      threads = threads.map((t) => (t.id === id ? { ...t, ...change } : t));
       refresh();
-      return captains.find((c) => c.id === id);
+      return [...captains, ...threads].find((t) => t.id === id);
     },
   };
 }
 
-/** Opens the app at `path`. `onDelete` decides about a deletion; without it, the captain goes. */
-export async function openApp(browser, { script, css, path = "/captains/shop", server = world(), onDelete, sockets, ...page } = {}) {
+/** Opens the app at `path`. `onDelete` decides about a deletion; without it, the captain goes. `onPatch` can refuse a change. */
+export async function openApp(browser, { script, css, path = "/captains/shop", server = world(), onDelete, onPatch, sockets, ...page } = {}) {
   const calls = [];
   const opened = await openPage(browser, { script, css, path, data: server.data, sockets, ...page, onRequest: async ({ method, path: url, body }) => {
     const [, , root, id, action] = url.split("/");
@@ -83,6 +86,8 @@ export async function openApp(browser, { script, css, path = "/captains/shop", s
     }
     if (method === "PATCH" && (root === "threads" || root === "captains" || root === "bots")) {
       calls.push(`PATCH ${JSON.stringify(body)}`);
+      const refused = onPatch?.(id);
+      if (refused) return refused;
       return { json: server.patch(id, body) };
     }
     if (method === "POST" && (action === "unread" || action === "read")) {

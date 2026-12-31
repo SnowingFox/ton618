@@ -83,6 +83,23 @@ describe.skipIf(!hasChromium())("deleting from the real sidebar",()=>{
    await p.waitForURL("**/new");expect(t.errors).toEqual([]);
   }finally{await t.close()}
  });
+ // Back on A, whose page is not drawn yet (TON-643): it goes on, and a question that would close at once is a notice.
+ for(const from of ["sidebar","page"])for(const [what,answer,says,path] of [
+  ["success",{status:204},"Thread deleted","/new"],
+  ["question about the disk",disk("A"),"The thread wasn't deleted: work in its cloud sandbox isn't saved.","/threads/A"],
+ ])test("a late "+what+" for A, after a look at B and back, deleted from the "+from,async()=>{
+  const t=await openThreads(()=>answer);const {p}=t;
+  try{
+   await p.getByText("Question A").first().waitFor();await answerAt(p,"not yet");
+   if(from==="sidebar")await t.remove("A");
+   else{await p.getByRole("button",{name:"Thread actions"}).click();await p.getByRole("menuitem",{name:"Delete thread",exact:true}).click()}
+   await answerHeld(p);await row(p,"B").getByTitle("Thread B").click();await p.getByText("Question B").first().waitFor();
+   await answerAt(p,"/threads/A");await row(p,"A").getByTitle("Thread A").click();
+   await p.getByText(says,{exact:true}).waitFor();await p.waitForURL("**"+path);await p.waitForTimeout(150);
+   const late=await p.evaluate(()=>window.lateAnswer);expect(late.given).toBe(1);expect(late.drawn).toContain("Question B");
+   expect(new URL(p.url()).pathname).toBe(path);expect(await p.getByRole("dialog").count()).toBe(0);expect(t.errors).toEqual([]);
+  }finally{await t.close()}
+ });
  test("A deleted in another tab moves nobody, on B or on A",async()=>{
   for(const open of ["B","A"]){
    const sockets=[],t=await openThreads(()=>undefined,sockets);const {p}=t;

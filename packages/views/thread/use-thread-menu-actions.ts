@@ -1,6 +1,7 @@
 import { isWorkstream, useSetThreadUnread, useUpdateThread, type Thread } from "@ton618/core";
 import { copyText, toast } from "@ton618/ui";
 import { isPathnameForThread, useNavigation } from "../navigation";
+import { useAfterAnswer } from "../navigation/page-at-click";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { threadLink } from "./thread-row-context-menu";
 
@@ -19,6 +20,7 @@ export function threadNoun(thread: Pick<Thread, "isCaptain" | "captainKind">): "
 
 export function useThreadMenuActions(thread: Thread): ThreadMenuActions {
   const nav = useNavigation();
+  const afterAnswer = useAfterAnswer();
   const update = useUpdateThread();
   const setUnread = useSetThreadUnread();
   const noun = threadNoun(thread);
@@ -43,14 +45,14 @@ export function useThreadMenuActions(thread: Thread): ThreadMenuActions {
     toggleArchive: () => {
       const archived = !thread.archived;
       const open = isPathnameForThread(nav.pathname, thread.id);
-      update.mutate(
-        { id: thread.id, patch: { archived } },
+      afterAnswer(
+        update.mutateAsync({ id: thread.id, patch: { archived } }),
         {
-          onSuccess: () => {
+          done: (onPage) => {
             toast.success(`${noun[0]!.toUpperCase()}${noun.slice(1)} ${archived ? "archived" : "unarchived"}`);
-            if (archived && open) nav.push("/new");
+            if (archived && open && onPage) nav.push("/new");
           },
-          onError,
+          failed: onError,
         },
       );
     },

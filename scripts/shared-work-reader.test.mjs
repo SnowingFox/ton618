@@ -13,9 +13,10 @@ import {createRoot} from "react-dom/client";
 import {useDeleteAskingAboutSandbox} from "./thread/delete-with-sandbox";
 import {ProjectSettingsTab} from "./projects/project-settings-tab";
 import {useWorkspaceStore, useCore} from "@ton618/core";
+import {useNavigate} from "react-router-dom";
 import {forgetThread} from "../core/queries/thread-access-loss";
 function Page(){
-  const [pid,choose]=reviewState("p1");
+  const [pid,choose]=reviewState("p1"),go=useNavigate();
   const a=useDeleteAskingAboutSandbox("thread"),b=useDeleteAskingAboutSandbox("captain");
   const {queryClient}=useCore();
   window.loss=id=>forgetThread(queryClient,id);
@@ -23,7 +24,7 @@ function Page(){
   const done=()=>window.completed++;
   return <div><output id="reader">{user}/{ws}</output>
     <button onClick={()=>a.remove("t1",done)}>Remove thread</button><button onClick={()=>b.remove("c1",done)}>Remove captain</button>
-    <button onClick={()=>choose("p2")}>Open the other project</button>
+    <button onClick={()=>{choose("p2");go("/projects/p2")}}>Open the other project</button>
     <ProjectSettingsTab key={pid} project={{id:pid,name:pid==="p1"?"Project A":"Project B",createdAt:"2026-11-01",locations:[],folders:[]}} onDeleted={done} />
   </div>;
 }

@@ -26,6 +26,11 @@ export function closeCaptainDialog(): void {
   emit({ open: false });
 }
 
+/** After an answer about this captain: the dialog of another one can be open by then. */
+export function closeEditCaptainDialog(captainId: string): void {
+  if (state.open && state.mode === "edit" && state.captainId === captainId) closeCaptainDialog();
+}
+
 export function useCaptainDialogState(): CaptainDialogState {
   return React.useSyncExternalStore(
     (cb) => {

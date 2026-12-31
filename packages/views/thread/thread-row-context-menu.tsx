@@ -14,6 +14,7 @@ import {
 } from "@ton618/ui";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { threadRoutePath } from "../navigation";
+import { useAfterAnswer } from "../navigation/page-at-click";
 
 /** `/workstreams/<id>` for workstreams, `/captains/<id>` for captains, `/threads/<id>` otherwise, on this origin. */
 export function threadLink(thread: Pick<Thread, "id" | "isCaptain" | "captainKind">): string {
@@ -34,14 +35,15 @@ export function ThreadRowContextMenu({
 }: {
   thread: Thread;
   onDelete?: (thread: Thread) => void;
-  /** After archiving (e.g. leave the page when it was the open thread). */
-  onArchived?: (thread: Thread) => void;
+  /** After archiving (e.g. leave the page when it was the open thread). `onPage`: the person is still on the page where they did it. */
+  onArchived?: (onPage: boolean) => void;
   children: React.ReactElement<Record<string, unknown>>;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const access = useThreadAccess(thread);
   const update = useUpdateThread();
   const setUnread = useSetThreadUnread();
+  const afterAnswer = useAfterAnswer();
 
   const togglePin = () =>
     update.mutate({ id: thread.id, patch: { pinned: !thread.pinned } }, { onError: (e) => toast.error(e.message) });
@@ -53,16 +55,13 @@ export function ThreadRowContextMenu({
     setUnread.mutate({ id: thread.id, unread }, { onError: (e) => toast.error(e.message) });
   };
   const toggleArchive = () =>
-    update.mutate(
-      { id: thread.id, patch: { archived: !thread.archived } },
-      {
-        onSuccess: () => {
-          toast.success(thread.archived ? "Restored" : "Archived");
-          if (!thread.archived) onArchived?.(thread);
-        },
-        onError: (e) => toast.error(e.message),
+    afterAnswer(update.mutateAsync({ id: thread.id, patch: { archived: !thread.archived } }), {
+      done: (onPage) => {
+        toast.success(thread.archived ? "Restored" : "Archived");
+        if (!thread.archived) onArchived?.(onPage);
       },
-    );
+      failed: (e) => toast.error(e.message),
+    });
   const copyLink = async () => {
     if (await copyText(threadLink(thread))) toast.success("Copied link");
   };

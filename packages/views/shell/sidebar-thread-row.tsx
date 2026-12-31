@@ -74,8 +74,8 @@ export function SidebarThreadRow({
     <ThreadRowContextMenu
       thread={thread}
       onDelete={onDelete}
-      onArchived={() => {
-        if (active) nav.push("/new");
+      onArchived={(onPage) => {
+        if (active && onPage) nav.push("/new");
       }}
     >
       <div

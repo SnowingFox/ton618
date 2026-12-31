@@ -1,19 +1,15 @@
 import * as React from "react";
 import { registerClientStateResetListener } from "@ton618/core";
-import { useNavigation } from "../navigation";
+import { usePageAtClick, type PageAtClick } from "../navigation/page-at-click";
 
 /**
  * One click on Delete. Its answer can take seconds, or minutes when work is saved first, and the questions it leads to don't
  * name what they delete. So an answer may only ask when this is still the last deletion that the person started, and when they
  * are still on the page where they did (TON-430). The sidebar stays mounted on every page, so being mounted says neither.
  */
-export interface DeletionAttempt {
+export interface DeletionAttempt extends PageAtClick {
   /** No other deletion was started or asked about since. */
   isLatest: () => boolean;
-  /** The place that started it is there, and the address is still that page's: the person has not opened another one, drawn or not. */
-  isOnPage: () => boolean;
-  /** The place that started it is there. */
-  isMounted: () => boolean;
 }
 
 let latest = 0;
@@ -39,19 +35,9 @@ export function onDeletionStart(listener: () => void): () => void {
 
 /** Starts an attempt. Call it in the click. */
 export function useStartDeletion(): () => DeletionAttempt {
-  const { pathname, pathnameNow } = useNavigation();
-  const here = React.useRef<string | null>(null);
-  React.useLayoutEffect(() => {
-    here.current = pathname;
-    return () => void (here.current = null);
-  }, [pathname]);
+  const pageAtClick = usePageAtClick();
   return React.useCallback(() => {
     const attempt = supersedeDeletions();
-    const page = here.current;
-    return {
-      isLatest: () => attempt === latest,
-      isOnPage: () => page !== null && here.current === page && (pathnameNow?.() ?? page) === page,
-      isMounted: () => here.current !== null,
-    };
-  }, [pathnameNow]);
+    return { isLatest: () => attempt === latest, ...pageAtClick() };
+  }, [pageAtClick]);
 }

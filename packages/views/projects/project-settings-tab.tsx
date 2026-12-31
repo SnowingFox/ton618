@@ -135,7 +135,7 @@ export function ProjectSettingsTab({
       const text = (err as Error).message;
       if (!work) return projectNotice("error", text);
       setConfirmDeleteOpen(false);
-      const asks = attempt.isLatest() && attempt.isOnPage() &&
+      const asks = attempt.isLatest() && attempt.isShown() &&
         askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again, at) => handleDelete(attempt, stillHere, again, at) }, from);
       // A late answer asks nothing where the person is by now, and its text can name what they no longer see.
       if (!asks) projectNotice("error", `Project "${project.name}" wasn't deleted: work in a shared sandbox isn't saved.`);
@@ -144,7 +144,7 @@ export function ProjectSettingsTab({
     if (!stillHere()) return;
     setConfirmDeleteOpen(false);
     projectNotice("success", `Deleted project "${project.name}"`);
-    if (attempt.isOnPage()) onDeleted();
+    if (attempt.isOpen()) onDeleted();
   };
 
   return (

@@ -155,6 +155,41 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
     }
   }, 40_000);
 
+  // The desktop app has a router for the open tab only, and its dialogs outlive a switch of tabs (review of TON-643).
+  test("a late deletion from the Edit dialog leaves the dialog that was opened since, after another tab was shown", async () => {
+    for (const next of ["New Captain", "the same captain"]) {
+      const answer = Promise.withResolvers();
+      await inApp({ onDelete: () => answer.promise }, async ({ p }) => {
+        const edit = async () => {
+          await p.getByRole("button", { name: "New tab" }).click();
+          await p.getByText("Setup", { exact: true }).first().click();
+          await p.getByRole("button", { name: "Edit", exact: true }).click();
+        };
+        await edit();
+        const dialog = p.getByRole("dialog").filter({ hasText: "Edit Captain" });
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await confirm(p);
+        await question(p).waitFor({ state: "detached" });
+        await p.evaluate(() => window.otherTab());
+        if (next === "New Captain") {
+          await p.keyboard.press("Escape");
+          await dialog.waitFor({ state: "detached" });
+          await p.getByRole("button", { name: "New Captain", exact: true }).first().click();
+          const form = p.getByRole("dialog").getByRole("textbox").first();
+          await form.fill("Typed since");
+          answer.resolve(undefined);
+          await p.getByText("Captain deleted", { exact: true }).waitFor();
+          await p.waitForTimeout(150);
+          expect(await form.inputValue()).toBe("Typed since");
+        } else {
+          answer.resolve(undefined);
+          await p.getByText("Captain deleted", { exact: true }).waitFor();
+          await dialog.waitFor({ state: "detached" }); // still about the captain that is gone
+        }
+      });
+    }
+  }, 40_000);
+
   test("asks once, with what goes and what stays, and then opens the next captain", () => inApp({}, async ({ p, calls }) => {
     await askToDelete(p, "Storefront");
     await question(p).getByText("3 crew threads. 2 are working right now, and their turns are stopped.").waitFor();
