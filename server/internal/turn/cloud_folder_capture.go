@@ -75,7 +75,7 @@ func notCopiedText(s cloudsync.Summary) string {
 // Everybody who may open a thread reads its status and the errors of its turns, so these only count such files. Their names
 // are for the person of the sandbox, in its history (TON-641).
 
-// onlyNotCopied begins the reason why nothing was stored when only such files are left. Their names follow.
+// onlyNotCopied begins the reason why nothing was stored when only such files are left. Their names follow after ": ".
 const onlyNotCopied = "only files are left that aren't copied"
 
 // inHistory tells a reader of the thread where the names are.
@@ -84,7 +84,7 @@ const inHistory = ". The sandbox's owner can see which in Cloud history"
 // withoutNames is a stored reason for all readers of the thread.
 func withoutNames(why string) string {
 	switch {
-	case strings.HasPrefix(why, onlyNotCopied):
+	case strings.HasPrefix(why, onlyNotCopied+": "):
 		return onlyNotCopied
 	case strings.HasPrefix(why, "the submodule "): // cloudsync.Refusal
 		return "a submodule has to be committed first"

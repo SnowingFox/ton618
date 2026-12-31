@@ -242,6 +242,15 @@ func cloudGateMessage(err error) string {
 	return "Couldn't start a cloud sandbox: " + msg
 }
 
+// openError is a gate error for a trace, which admins can read: without the names of unsaved files.
+func openError(err error) error {
+	var ge *sandbox.GateError
+	if errors.As(err, &ge) && ge.Open != "" {
+		return errors.New(ge.Open)
+	}
+	return err
+}
+
 // openCloud starts or resumes the owner thread's sandbox and holds a refcounted turn lease on it.
 // For a side thread (isSide=true), owner is always its verified parent/root thread so the sandbox
 // is never keyed to or owned by a side thread (TON-217). On failure it has already ended the turn
@@ -375,7 +384,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		}
 		// The sandbox paused or ended between Ensure and HoldChecked; ensure again.
 	}
-	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
+	res.addSpan("cloud.ensure", t0, openError(err), map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
 	if err != nil {
 		if ctx.Err() != nil {
 			rep.cancelled()

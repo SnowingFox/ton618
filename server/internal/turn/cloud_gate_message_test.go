@@ -14,7 +14,10 @@ func TestATurnsErrorNamesNoUnsavedFile(t *testing.T) {
 	if got := cloudGateMessage(err); got != "its work could not be saved" {
 		t.Errorf("the turn says %q", got)
 	}
-	if err.Open = ""; cloudGateMessage(err) != "not saved: .env" {
+	if got := openError(err); got.Error() != "its work could not be saved" {
+		t.Errorf("the trace says %q", got)
+	}
+	if err.Open = ""; openError(err) != error(err) || cloudGateMessage(err) != "not saved: .env" {
 		t.Errorf("a text without names is gone: %q", cloudGateMessage(err))
 	}
 }

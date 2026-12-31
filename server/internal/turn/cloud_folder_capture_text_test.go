@@ -24,6 +24,7 @@ func TestNotCopiedText(t *testing.T) {
 func TestAReasonForAllReadersNamesNoFile(t *testing.T) {
 	for why, want := range map[string]string{
 		onlyNotCopied + ": .env, key.pem":                onlyNotCopied,
+		onlyNotCopied + " (2 secret files)":            onlyNotCopied + " (2 secret files)",
 		"the submodule lib/ui has to be committed first": "a submodule has to be committed first",
 		"the changes are too large":                      "the changes are too large",
 	} {

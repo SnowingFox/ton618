@@ -8,11 +8,11 @@ export function savedWorkLine(e: Pick<CloudSandboxEvent, "type" | "data">): { la
   };
   const line = (...parts: string[]) => parts.filter(Boolean).join(" · ") || undefined;
   const branch = text("branch");
-  if (e.type === "wip_failed") {
-    return { label: "Couldn't save work", detail: line(branch, text("error")), tone: "error" };
-  }
   const commit = text("commit");
   const saved = branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit;
+  if (e.type === "wip_failed") {
+    return { label: commit ? "Not everything is saved" : "Couldn't save work", detail: line(saved, text("error")), tone: "error" };
+  }
   return { label: "Saved work", detail: line(saved, keptInPulls(e.data?.pulls), notSaved(e.data)), tone: "default" };
 }
 
