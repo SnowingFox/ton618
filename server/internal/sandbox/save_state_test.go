@@ -68,6 +68,24 @@ func TestPushedWorkThatNobodyWasToldAboutStays(t *testing.T) {
 	}
 }
 
+// A push at the end of a later turn that leaves something open says so at once. The problem, its number and its warning stay (TON-640).
+func TestWorkLeftAfterEverythingWasPushed(t *testing.T) {
+	e, _, _, r := allWasPushed(t)
+	before := e.get(r.ID)
+	e.svc.NoteWorkLeft(context.Background(), r.ID, before.UseCount-1) // of an earlier use
+	if v := e.svc.View(e.get(r.ID)); v.Pushed != "all" {
+		t.Errorf("an old push says %q", v.Pushed)
+	}
+	e.svc.NoteWorkLeft(context.Background(), r.ID, before.UseCount)
+	got := e.get(r.ID)
+	if v := e.svc.View(got); v.Pushed != "not" || v.StateReason != protocol.CloudStateWaits {
+		t.Errorf("the page reads %q, %s", v.Pushed, v.StateReason)
+	}
+	if got.Error != before.Error || got.SaveFailure != before.SaveFailure || (got.WarnedAt == nil) != (before.WarnedAt == nil) || got.UseCount != before.UseCount {
+		t.Errorf("it is another problem now: %q %d %v, was %q %d %v", got.Error, got.SaveFailure, got.WarnedAt, before.Error, before.SaveFailure, before.WarnedAt)
+	}
+}
+
 // The disk is what the provider says, also for a sandbox whose row has the size that was asked for.
 func TestTheDiskIsWhatTheProviderSays(t *testing.T) {
 	e, _, _, r := newFailingSaves(t, nil)

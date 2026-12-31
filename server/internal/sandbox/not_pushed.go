@@ -63,6 +63,12 @@ func saveState(why error) db.CloudSaveState {
 	if errors.As(why, &waits) && why.Error() == waits.text {
 		return waits.state
 	}
+	var shared sharedFailure
+	if errors.As(why, &shared) {
+		if state, ok := shared.allPushed(); ok {
+			return state
+		}
+	}
 	reason := strings.TrimPrefix(why.Error(), ErrNotPushed.Error())
 	return db.CloudSaveState{Pushed: db.CloudPushedNot, Reason: strings.TrimSpace(strings.TrimPrefix(reason, ":"))}
 }
@@ -110,6 +116,18 @@ func (s *Service) NotePush(ctx context.Context, id string, use int64, branch str
 		s.recordSavedWork(ctx, r, SavedWork{Branch: branch, NotSaved: files}, err)
 	}
 	s.emit(r)
+}
+
+// NoteWorkLeft records that a push at the end of the turn that was use worked and still left something in the sandbox. It is for one
+// whose last save had found everything pushed: the page asks its person then, and not only when the date is over (TON-640).
+func (s *Service) NoteWorkLeft(ctx context.Context, id string, use int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.db.CloudWorkLeft(ctx, id, use, db.CloudPushedNot); err != nil {
+		s.logf("cloud: sandbox=%s: %v", id, err)
+	} else if r, err := s.db.GetCloudSandbox(ctx, id); err == nil {
+		s.emit(r)
+	}
 }
 
 // keepUsed is what happens to a used sandbox instead of an end for reason: it is paused, at version. why: its save

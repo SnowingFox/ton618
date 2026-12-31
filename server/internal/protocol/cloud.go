@@ -186,7 +186,7 @@ const (
 	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
 	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
 	// pulls instead of commit: no branch has the work any more, but these pull requests on GitHub have it.
-	// Files on the secret deny list never go along: not_saved (at most 50 names, never content)
+	// Files on the secret deny list never go along: not_saved (at most MaxCloudFileNames names, never content)
 	// and not_saved_count say what stayed behind.
 	CloudEventWIPPushed = "wip_pushed"
 	// CloudEventWIPFailed: the WIP push before a kill, or the push at the end of a turn, did not
@@ -518,12 +518,11 @@ type CloudSandbox struct {
 	// Pushed is what the last save knows about the work in it: all | not | unknown, "" when nothing is said. Files are never saved, like
 	// .env, and are only here. SaveReason is why the work can't be saved. The page puts them into words (TON-639); Error stays the whole text.
 	Pushed     string   `json:"pushed,omitempty"`
-	Files      []string `json:"files,omitempty"`
+	Files      []string `json:"files,omitempty"`      // at most MaxCloudFileNames
+	FilesCount int      `json:"filesCount,omitempty"` // of all of them
 	SaveReason string   `json:"saveReason,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`
-	// RoomRunsOut: its work waits for its person, and its service keeps almost as many sandboxes as it may.
-	RoomRunsOut bool `json:"roomRunsOut,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`

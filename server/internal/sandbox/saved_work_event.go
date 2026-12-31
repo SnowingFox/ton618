@@ -13,7 +13,7 @@ import (
 
 // maxNotSavedNames caps the file names one event carries (an untracked folder of keys can hold
 // thousands); not_saved_count has the full number.
-const maxNotSavedNames = 50
+const maxNotSavedNames = protocol.MaxCloudFileNames
 
 // recordSavedWork writes the outcome of a save as an event of the sandbox.
 func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, saved SavedWork, err error) {

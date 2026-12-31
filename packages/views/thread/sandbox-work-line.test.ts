@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CloudSandbox } from "@ton618/core";
-import { workLine } from "./sandbox-work-line-model";
+import { copyHint, endedWorkLine, workLine } from "./sandbox-work-line-model";
 
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
 const KEPT: Partial<CloudSandbox> = { state: "paused", stateReason: "not_pushed", pushed: "not", saveReason: "commits on this branch contain .env", keepUntil: inDays(6) };
@@ -47,5 +47,31 @@ describe("work that is only in a sandbox (TON-639)", () => {
       expect(left([".env"], inDays(2))!.action).toBeUndefined();
     }
     expect(line({ stateReason: "left_out", pushed: undefined, keepUntil: inDays(2) })!.text).toStartWith("Some files are only here."); // a sandbox from before
+  });
+  test("the number of all files is said when only some names came", () => {
+    const files = Array.from({ length: 20 }, (_, i) => `f${i}`);
+    expect(line({ stateReason: "left_out", files, filesCount: 5000, keepUntil: inDays(2) })!.text).toStartWith("Only here: f0, f1, f2 and 4997 more.");
+  });
+  test("a sandbox from before the update names its files, and other readers get no names", () => {
+    expect(line({ stateReason: "left_out", files: undefined, error: "Not saved: .env and 2 more", keepUntil: inDays(2) })!.text).toStartWith("Only here: .env and 2 more.");
+    expect(line({ stateReason: "left_out", files: undefined, error: undefined, keepUntil: inDays(2) })!.text).toStartWith("Some files are only here.");
+  });
+  test("nothing can be pressed while the service is away", () => {
+    expect(line({ unavailable: true })).toMatchObject({ text: "Couldn't push the work in this sandbox.", action: undefined });
+    expect(waits({ unavailable: true })!.action).toBeUndefined();
+  });
+  test("the copy that goes back to a device: two sentences, and what helps", () => {
+    expect(copyHint("the sandbox couldn't be reached")).toBe("The sandbox couldn't be reached. A message in this thread saves it again.");
+    expect(copyHint("Folder is 600 MB after ignores (cap 500 MB)")).toBe("Folder is 600 MB after ignores (cap 500 MB). It is saved again once the folder is smaller.");
+  });
+  test("a sandbox that has ended says that its work wasn't pushed", () => {
+    const ended = (more: Partial<CloudSandbox>) => endedWorkLine({ ...KEPT, state: "killed", ...more } as CloudSandbox);
+    expect(ended({})).toEqual({ text: "It ended with work that wasn't pushed.", hint: "Commits on this branch contain .env." });
+    expect(ended({ stateReason: "waits_for_person", pushed: "unknown" })!.text).toBe("It ended, and nobody could tell if everything was pushed.");
+    expect(ended({ stateReason: "waits_for_person", pushed: "all" })).toBeNull();
+    expect(ended({ stateReason: "left_out", files: [".env"] })!.text).toBe("It ended with files that are never pushed: .env.");
+    expect(ended({ stateReason: "left_out", files: undefined, error: "Not saved: .env" })!.text).toBe("It ended with files that are never pushed: .env.");
+    expect(ended({ saveReason: undefined, error: undefined })!.hint).toBe(""); // other readers
+    expect(ended({ stateReason: undefined })).toBeNull();
   });
 });

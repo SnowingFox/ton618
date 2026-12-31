@@ -25,6 +25,7 @@ const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me
 async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, changes, save, enable, retry, added, worked, projectId, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
+  let wait = 0;
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
   const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", projectId, targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
   await context.routeWebSocket(/.*/, () => undefined);
@@ -59,7 +60,10 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       ...(added ? [{ id: "steer-1", turnId: turn.id, kind: "steer", seq: 2, steerId: "s1", text: added, steerText: added, fromPerson: true, createdAt: at, updatedAt: at }] : []),
       ...(added && turn.id === "turn-1" ? [{ id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at }] : []),
     ], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
-    if (p === "/api/threads/th-a/sandbox") return json(sandbox);
+    if (p === "/api/threads/th-a/sandbox") {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      return json(sandbox);
+    }
     if (p === "/api/threads/th-a/cloud-changes" && changes) return json(await changes());
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
@@ -74,7 +78,10 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
   await chat.locator('[data-transcript-turn="turn-1"]').waitFor();
   await page.waitForTimeout(300);
   return {
-    page, chat, sent, errors, lost, line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
+    page, chat, sent, errors, lost,
+    /** What the sandbox is from the next read on, which gets its answer after ms. */
+    becomes: (next, ms) => { sandbox = next; wait = ms; },
+    line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
     shot: (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${width}-${dark ? "dark" : "light"}.png` }),
     close: () => context.close(),
   };
@@ -324,6 +331,19 @@ describe.skipIf(!hasChromium())("what the Cloud popover says about the work in a
     await t.page.getByText("The network is away").waitFor();
     await line.getByRole("button", { name: "Try again" }).waitFor();
     expect(t.sent.filter(([p]) => p.includes("/save")).length).toBe(1);
+    await t.close();
+  }, 30_000);
+
+  test("a line that turns into another kind goes away, so an open popover never grows", async () => {
+    const t = await open([], { cloud: true, sandbox: CASES.saved.sandbox, changes: () => COPY });
+    const popover = t.page.locator('[data-slot="footer-cloud-summary"]'), line = popover.locator('[data-slot="footer-sandbox-warning"]');
+    t.becomes(CASES.failed.sandbox, 500);
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    await line.waitFor();
+    const before = (await popover.boundingBox()).height;
+    await t.page.waitForTimeout(900);
+    expect([await line.count(), (await popover.boundingBox()).height <= before]).toEqual([0, true]);
+    expect(t.sent.filter(([p]) => p.endsWith("/warned"))).toEqual([]);
     await t.close();
   }, 30_000);
 });

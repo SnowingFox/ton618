@@ -172,7 +172,7 @@ export function CloudSandboxDetailView({
               now={now}
               idleAction={configQuery.data?.limits.idleAction}
             />
-            {(sb.unavailable || sb.display === "failed" || sb.error) && <CloudProblemLine sandbox={sb} />}
+            {(sb.unavailable || sb.display === "failed" || sb.error || sb.stateReason) && <CloudProblemLine sandbox={sb} />}
           </div>
 
           {/* A snapshot build's steps (TON-209): the same rows as the project's Cloud snapshots. */}

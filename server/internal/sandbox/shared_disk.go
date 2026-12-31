@@ -145,6 +145,21 @@ func (e sharedFailure) Error() string {
 	return strings.Join(parts, "; ")
 }
 
+// allPushed is the state when every thread only waits for its person, and everything of all of them was pushed.
+func (e sharedFailure) allPushed() (db.CloudSaveState, bool) {
+	out := db.CloudSaveState{Pushed: db.CloudPushedAll, Files: slices.Clone(e.notSaved)}
+	for _, err := range e.failed {
+		var waits waitsForPerson
+		if e.doubt != "" || !errors.As(err, &waits) || waits.state.Pushed != db.CloudPushedAll {
+			return db.CloudSaveState{}, false
+		}
+		out.Files, out.Reason = append(out.Files, waits.state.Files...), firstNonEmpty(out.Reason, waits.state.Reason)
+	}
+	slices.Sort(out.Files)
+	out.Files = slices.Compact(out.Files)
+	return out, true
+}
+
 // outcome: while one failure may go away by itself, all is tried again. When nobody can tell about one thread's work, a
 // refusal for another is not the last word about the disk.
 func (e sharedFailure) outcome(fullDays int) db.CloudSaveOutcome {

@@ -468,14 +468,14 @@ export interface CloudSandbox extends CloudSharedThreads {
   spare?: boolean;
   /** What the last save knows about the work in it. Left out when nothing is unsaved, and by an older server. */
   pushed?: "all" | "not" | "unknown";
-  /** Files that are never saved, like .env: they are only here. */
+  /** Files that are never saved, like .env: they are only here. At most 20 names, and only for the sandbox's own person. */
   files?: string[];
-  /** Why the work can't be saved, in the server's words. */
+  /** The number of all of them. */
+  filesCount?: number;
+  /** Why the work can't be saved, in the server's words. Only for the sandbox's own person. */
   saveReason?: string;
   /** Its person was warned that work in it is not saved, since the last use. */
   warned?: boolean;
-  /** Its work waits for its person, and its service keeps almost as many sandboxes as it may. */
-  roomRunsOut?: boolean;
   keepUntil?: string;
   /** The provider lost it, with all work that was not pushed. */
   workLost?: boolean;
@@ -810,14 +810,18 @@ export interface CloudSyncSummary {
   commits?: number;
   secrets?: number;
   bytes: number;
+  /** At most 20 names, and only for the person of the thread. */
   skipped?: string[];
+  skippedCount?: number;
   over?: string;
 }
 
 /** TON-213: outcome of applying a cloud change set back to a device folder. */
 export interface CloudApplyResult {
   files: number;
+  /** At most 20 names, and only for the person of the thread. */
   conflicts?: string[];
+  conflictsCount?: number;
   targetId?: string;
   targetName?: string;
   appliedAt?: string;

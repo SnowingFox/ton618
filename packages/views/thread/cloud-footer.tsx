@@ -64,7 +64,7 @@ import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { CloudFooterChip, CloudFooterSkeleton } from "./cloud-footer-chip";
 import { SandboxWorkLine } from "./sandbox-work-line";
-import { workLine } from "./sandbox-work-line-model";
+import { copyHint, workLine } from "./sandbox-work-line-model";
 import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -195,8 +195,10 @@ export function CloudFooterSummary({
   const showMenu = Boolean((live && !readOnly) || canDownload);
   const work = open && sandbox && workLine(sandbox) ? sandbox : null;
   const notCopied = open && !work ? changesQuery.data?.notSaved : undefined; // the copy that goes back to a device
-  // A line that comes while the popover is open would move everything below it. It waits for the next time.
-  const [saysSomething] = React.useState(Boolean(work || notCopied));
+  // A line that comes or changes its kind while the popover is open would move what is around it. It waits for the next time.
+  const kind = work ? "work" : notCopied ? "copy" : "";
+  const [said, setSaid] = React.useState(kind);
+  if (said && said !== kind) setSaid("");
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -240,9 +242,9 @@ export function CloudFooterSummary({
           </span>
         )}
       </div>
-      {saysSomething && (work || notCopied) && (
+      {said && said === kind && (
         <div data-slot="footer-sandbox-warning" className="border-b-[0.5px] border-border-1 px-3.5 py-2.5">
-          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={`${notCopied} A message in this thread saves it again.`}>The newest work isn't saved.</Notice>}
+          {work ? <SandboxWorkLine sandbox={work} /> : <Notice tone="neutral" hint={copyHint(notCopied)}>The newest work isn't saved.</Notice>}
         </div>
       )}
       {showMetrics && live && (

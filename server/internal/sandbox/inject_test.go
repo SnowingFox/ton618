@@ -130,7 +130,7 @@ func TestSavedWorkEventNamesWhatStayedBehind(t *testing.T) {
 		"pushed the rest":      {&saver{branch: "ton/x", commit: "1234567abc", left: []string{".env"}}, protocol.CloudEventWIPPushed, "", 1},
 		"nothing else changed": {&saver{branch: "ton/x", left: []string{".env"}, complete: true}, protocol.CloudEventWIPPushed, "", 1},
 		"only secret files":    {&saver{branch: "ton/x", left: []string{".env", "a\nb.pem"}}, protocol.CloudEventWIPFailed, `not saved: .env, "a\nb.pem"`, 2},
-		"a folder of keys":     {&saver{branch: "ton/x", left: many}, protocol.CloudEventWIPFailed, "not saved: keys/00.pem, keys/01.pem, keys/02.pem and 57 more", 50},
+		"a folder of keys":     {&saver{branch: "ton/x", left: many}, protocol.CloudEventWIPFailed, "not saved: keys/00.pem, keys/01.pem, keys/02.pem and 57 more", protocol.MaxCloudFileNames},
 		"secrets in a commit":  {&saver{branch: "ton/x", left: []string{".env"}, err: sandbox.SecretsInCommits([]string{".env"})}, protocol.CloudEventWIPFailed, "not pushed: commits on this branch contain .env", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
