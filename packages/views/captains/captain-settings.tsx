@@ -499,7 +499,7 @@ function RemoveSection({
           <SettingsRow
             size="roomy"
             title="Turn back into a thread"
-            description="Keeps the chat; its crew becomes ordinary threads"
+            description="Keeps the chat; crew is archived"
             control={
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDemote(true)}>
                 <ArrowDownLeft />
@@ -540,7 +540,7 @@ function RemoveSection({
         <DialogContent forceBackdrop className="sm:max-w-[380px]">
           <DialogTitle className="truncate pr-6">Turn {captain.title} back into a thread?</DialogTitle>
           <DialogDescription>
-            It stops being a captain. The chat stays, and its crew becomes ordinary threads.
+            It stops being a captain. The chat stays, and its crew is archived.
           </DialogDescription>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={() => setConfirmDemote(false)}>

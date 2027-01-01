@@ -17,6 +17,14 @@ const fromPage = async (p) => {
   await p.getByRole("button", { name: "Thread actions" }).click();
   await p.getByRole("menuitem", { name: /^Archive/ }).click();
 };
+const openSetup = async (p) => {
+  await p.getByRole("button", { name: "New tab" }).click();
+  await p.getByText("Setup", { exact: true }).first().click();
+};
+const openSettings = async (p) => {
+  await p.getByRole("button", { name: "Thread actions" }).click();
+  await p.getByRole("menuitem", { name: "Captain settings" }).click();
+};
 const PLACES = {
   "a thread, from its page": ["/threads/t8", "Thread archived", fromPage],
   "a thread, from its row": ["/threads/t8", "Archived", async (p) => {
@@ -25,9 +33,39 @@ const PLACES = {
   }],
   "a captain, from its page": ["/captains/shop", "Captain archived", fromPage],
   "a captain, in Setup": ["/captains/shop", "Captain archived", async (p) => {
-    await p.getByRole("button", { name: "New tab" }).click();
-    await p.getByText("Setup", { exact: true }).first().click();
+    await openSetup(p);
     await p.locator('[data-slot="setup-lifecycle-card"]').getByRole("button", { name: "Archive", exact: true }).click();
+  }],
+  "a captain, in the Edit dialog": ["/captains/shop", "Captain archived", async (p) => {
+    await openSetup(p);
+    await p.getByRole("button", { name: "Edit", exact: true }).click();
+    await p.getByRole("dialog").getByRole("button", { name: "Archive", exact: true }).click();
+  }],
+  "a captain, in its settings": ["/captains/shop", "Captain archived", async (p) => {
+    await openSettings(p);
+    await p.getByRole("dialog").getByRole("button", { name: "Archive", exact: true }).click();
+  }],
+  "a captain that is turned back into a thread, in its settings": ["/captains/shop", "Turned back into a thread", async (p) => {
+    await openSettings(p);
+    await p.getByRole("button", { name: "Turn back", exact: true }).click();
+    const question = p.getByRole("dialog").filter({ hasText: "back into a thread?" });
+    await question.getByText("its crew is archived").waitFor();
+    await question.getByRole("button", { name: "Turn back", exact: true }).click();
+  }],
+  "a captain that is turned back into a thread, in Setup": ["/captains/shop", "Demoted to thread", async (p) => {
+    await openSetup(p);
+    await p.getByRole("button", { name: "Demote to thread", exact: true }).click();
+    await p.getByRole("button", { name: "Confirm demote", exact: true }).click();
+  }],
+  "a captain that is deleted": ["/captains/shop", "Captain deleted", async (p) => {
+    await p.getByRole("button", { name: "Thread actions" }).click();
+    await p.getByRole("menuitem", { name: "Delete captain", exact: true }).click();
+    await p.locator('[data-slot="delete-captain-dialog"]').getByRole("button", { name: "Delete captain", exact: true }).click();
+  }],
+  "a thread, on the Threads page": ["/threads", "Archived", async (p) => {
+    const row = p.locator('[data-slot="threads-page-row"]').filter({ hasText: "Old invoices" });
+    await row.hover();
+    await row.getByRole("button", { name: "Archive", exact: true }).click();
   }],
 };
 
@@ -37,7 +75,7 @@ describe.skipIf(!hasChromium())("archiving", () => {
       for (const [waiting, text] of [[2, "2 waiting messages were not delivered"], [1, "1 waiting message was not delivered"], [0, null]]) {
         const app = await openApp(browser, { script, css, path, server: world({ threads: [...CREW, plain] }), waiting });
         try {
-          await app.page.locator("main").getByText(/^Hello /).first().waitFor();
+          await app.page.locator("main").getByText(path === "/threads" ? "Old invoices" : /^Hello /).first().waitFor();
           await archive(app.page);
           await app.page.getByText(says, { exact: true }).waitFor();
           if (text) await app.page.getByText(text, { exact: true }).waitFor();
