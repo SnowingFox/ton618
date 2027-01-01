@@ -3,6 +3,7 @@ import { Archive, ArrowDownLeft, Trash2 } from "lucide-react";
 import { useThreadAccess, useUpdateCaptain, type Thread } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
 import { askToDeleteCaptain } from "../captains/delete-captain-question";
+import { undelivered } from "../common/undelivered-messages";
 import { useNavigation } from "../navigation";
 import { useAfterAnswer } from "../navigation/page-at-click";
 
@@ -45,8 +46,8 @@ export function SetupLifecycleCard({
                 updateCaptain.mutate(
                   { id: botId, patch: { isCaptain: false } },
                   {
-                    onSuccess: () => {
-                      toast.success("Demoted to thread");
+                    onSuccess: (card) => {
+                      toast.success("Demoted to thread", undelivered(card));
                       setConfirmDemote(false);
                       if (onDemoted) onDemoted();
                       else nav.push(`/threads/${botId}`);
@@ -87,8 +88,8 @@ export function SetupLifecycleCard({
           disabled={updateCaptain.isPending}
           onClick={() =>
             afterAnswer(updateCaptain.mutateAsync({ id: botId, patch: { archived: true } }), {
-              done: (onPage) => {
-                toast.success("Captain archived");
+              done: (onPage, card) => {
+                toast.success("Captain archived", undelivered(card));
                 if (onPage) nav.push("/fleet");
               },
               failed: (err) => toast.error(err.message || "Couldn't archive captain"),

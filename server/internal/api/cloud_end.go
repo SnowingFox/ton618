@@ -105,10 +105,11 @@ func confirmedDisks(r *http.Request) []db.CloudDiskUse {
 }
 
 // deleteThreadAndSandboxes deletes a thread or a captain with everything that goes with it, and then stops what still runs
-// there. A refused deletion changes nothing. It has answered the request when it returns false.
-func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
+// there. A refused deletion changes nothing. It has answered the request when it returns false. undelivered
+// counts the messages that waited in its crew.
+func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) (undelivered int, ok bool) {
 	if !s.mayDeleteThread(w, r, th, missing) {
-		return false
+		return 0, false
 	}
 	var gone db.ThreadDeletion
 	mayStill := func(ctx context.Context, p auth.Principal) (bool, error) {
@@ -124,20 +125,20 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 	})
 	var used *db.CloudDisksInUse
 	if s.refusedForSharedWork(w, r, problem, err) {
-		return false
+		return 0, false
 	} else if errors.As(err, &used) {
 		writeDisksInUse(w, "Its cloud sandbox would be deleted too, with all work that isn't pushed. Nothing was deleted", used.Disks)
-		return false
+		return 0, false
 	} else if err != nil {
 		handleDBError(w, err, missing)
-		return false
+		return 0, false
 	}
-	s.afterThreadDeletion(context.WithoutCancel(r.Context()), th, gone) // it is deleted, whether or not somebody waits for the answer
-	return true
+	return s.afterThreadDeletion(context.WithoutCancel(r.Context()), th, gone), true // it is deleted, whether or not somebody waits for the answer
 }
 
-// afterThreadDeletion tells everybody that th is deleted, and stops and cleans up what it left.
-func (s *Server) afterThreadDeletion(ctx context.Context, th protocol.Thread, gone db.ThreadDeletion) {
+// afterThreadDeletion tells everybody that th is deleted, and stops and cleans up what it left. undelivered: see
+// deleteThreadAndSandboxes.
+func (s *Server) afterThreadDeletion(ctx context.Context, th protocol.Thread, gone db.ThreadDeletion) (undelivered int) {
 	// What runs now is taken before anybody hears of it: a crew thread can be restored and run again at once.
 	var running []turn.RunningTurn
 	if s.coordinator != nil {
@@ -147,6 +148,7 @@ func (s *Server) afterThreadDeletion(ctx context.Context, th protocol.Thread, go
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	for _, c := range gone.Crew { // a captain's crew would otherwise fall into the owner's thread list
+		undelivered += s.settleArchived(ctx, c.ID)
 		s.broadcastThreadUpdated(c)
 	}
 	for _, id := range gone.Connectors {
@@ -171,6 +173,7 @@ func (s *Server) afterThreadDeletion(ctx context.Context, th protocol.Thread, go
 			}
 		}
 	}()
+	return undelivered
 }
 
 func crewIDs(crew []protocol.Thread) []string {

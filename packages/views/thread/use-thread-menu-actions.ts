@@ -1,5 +1,6 @@
 import { isWorkstream, useSetThreadUnread, useUpdateThread, type Thread } from "@ton618/core";
 import { copyText, toast } from "@ton618/ui";
+import { undelivered } from "../common/undelivered-messages";
 import { isPathnameForThread, useNavigation } from "../navigation";
 import { useAfterAnswer } from "../navigation/page-at-click";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
@@ -48,8 +49,8 @@ export function useThreadMenuActions(thread: Thread): ThreadMenuActions {
       afterAnswer(
         update.mutateAsync({ id: thread.id, patch: { archived } }),
         {
-          done: (onPage) => {
-            toast.success(`${noun[0]!.toUpperCase()}${noun.slice(1)} ${archived ? "archived" : "unarchived"}`);
+          done: (onPage, updated) => {
+            toast.success(`${noun[0]!.toUpperCase()}${noun.slice(1)} ${archived ? "archived" : "unarchived"}`, undelivered(updated));
             if (archived && open && onPage) nav.push("/new");
           },
           failed: onError,

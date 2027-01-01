@@ -1,3 +1,4 @@
+import type { UndeliveredMessages } from "../protocol/undelivered-messages";
 import type {
   EffortLevel,
   HarnessId,
@@ -318,8 +319,8 @@ export const threadClientMethods = {
     return page;
   },
 
-  updateThread(this: Ton618ApiTransport, id: string, patch: UpdateThreadInput): Promise<Thread> {
-    return this.request<Thread>(`/api/threads/${enc(id)}`, {
+  updateThread(this: Ton618ApiTransport, id: string, patch: UpdateThreadInput): Promise<Thread & UndeliveredMessages> {
+    return this.request<Thread & UndeliveredMessages>(`/api/threads/${enc(id)}`, {
       method: "PATCH",
       body: patch,
     });
@@ -334,8 +335,8 @@ export const threadClientMethods = {
   },
 
   /** Refused with `sandbox_has_work` while its cloud sandbox has work, unless `disks` names exactly what it answered with. */
-  deleteThread(this: Ton618ApiTransport, id: string, options?: DeletionChoice): Promise<void> {
-    return this.request<void>(`/api/threads/${enc(id)}`, {
+  deleteThread(this: Ton618ApiTransport, id: string, options?: DeletionChoice): Promise<UndeliveredMessages | undefined> {
+    return this.request<UndeliveredMessages | undefined>(`/api/threads/${enc(id)}`, {
       method: "DELETE",
       query: deletionQuery(options),
     });

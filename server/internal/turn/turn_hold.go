@@ -282,6 +282,7 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 	if !ok || c.crewWakeForwardSet() {
 		return
 	}
+	c.settleArchivedQueues(ctx)
 	held := c.noticeHold(ctx)
 	if !held {
 		c.queueDueNotes(ctx)

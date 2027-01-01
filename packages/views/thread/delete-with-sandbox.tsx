@@ -1,9 +1,10 @@
 import * as React from "react";
-import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useCore, useDeleteBot, useDeleteThread, type AgreedDeletion, type DeletionChoice } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useCore, useDeleteBot, useDeleteThread, type AgreedDeletion, type DeletionChoice, type UndeliveredMessages } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 import { agreementEnd, CAPTAIN_CHANGED, captainInCache, useAgreedCaptain } from "../captains/agreed-captain";
 import { onDeletionStart, useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
 import { deletionNotice } from "../common/deletion-notices";
+import { undelivered } from "../common/undelivered-messages";
 import { useNavigation } from "../navigation";
 
 /**
@@ -58,8 +59,9 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
       const before = ended();
       if (before === "changed") deletionNotice("message", CAPTAIN_CHANGED);
       if (before) return;
+      let answer: UndeliveredMessages | undefined;
       try {
-        await mutation.mutateAsync({ id, ...choice });
+        answer = await mutation.mutateAsync({ id, ...choice });
       } catch (err) {
         if (!stillHere()) return;
         const used = disksInUse(err);
@@ -82,7 +84,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
         return;
       }
       if (!stillHere()) return;
-      toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
+      toast.success(what === "thread" ? "Thread deleted" : "Captain deleted", undelivered(answer));
       onDeleted?.(attempt.isOpen());
     };
     void run();

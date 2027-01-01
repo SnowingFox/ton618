@@ -20,6 +20,7 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { undelivered } from "../common/undelivered-messages";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { useAfterAnswer } from "../navigation/page-at-click";
 import { startPlace } from "../projects/project-access-model";
@@ -545,8 +546,8 @@ export function useCaptainForm(captainId: string | null) {
     updateCaptain.mutate(
       { id: existing.id, patch: { isCaptain: false } },
       {
-        onSuccess: () => {
-          toast.success("Demoted to thread");
+        onSuccess: (card) => {
+          toast.success("Demoted to thread", undelivered(card));
           closeCaptainDialog();
           if (isPathnameForThread(nav.pathname, existing.id)) {
             nav.push(`/threads/${existing.id}`);
@@ -560,8 +561,8 @@ export function useCaptainForm(captainId: string | null) {
   const archiveExisting = () => {
     if (!existing) return;
     afterAnswer(updateCaptain.mutateAsync({ id: existing.id, patch: { archived: true } }), {
-      done: (onPage) => {
-        toast.success("Captain archived");
+      done: (onPage, card) => {
+        toast.success("Captain archived", undelivered(card));
         closeEditCaptainDialog(existing.id);
         if (onPage && isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
       },

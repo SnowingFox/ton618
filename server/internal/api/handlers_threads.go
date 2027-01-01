@@ -437,8 +437,10 @@ func decodeAttachmentImageDataURL(dataURL, fallbackMIME string) (string, []byte,
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, ok := s.loadDeletableThread(w, r, id)
-	if !ok || !s.deleteThreadAndSandboxes(w, r, existing, "thread not found") {
+	if !ok {
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if undelivered, ok := s.deleteThreadAndSandboxes(w, r, existing, "thread not found"); ok {
+		writeUndelivered(w, undelivered)
+	}
 }

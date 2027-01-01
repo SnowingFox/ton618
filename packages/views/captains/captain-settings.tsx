@@ -45,6 +45,7 @@ import {
   toast,
   type SettingsNavItem,
 } from "@ton618/ui";
+import { undelivered } from "../common/undelivered-messages";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
@@ -470,8 +471,8 @@ function RemoveSection({
     update.mutate(
       { id: captain.id, patch: { archived: !captain.archived } },
       {
-        onSuccess: () => {
-          toast.success(captain.archived ? "Captain restored" : "Captain archived");
+        onSuccess: (card) => {
+          toast.success(captain.archived ? "Captain restored" : "Captain archived", undelivered(card));
           if (!captain.archived) closeCaptainSettings();
         },
         onError: (err) => toast.error(err.message || "Couldn’t archive"),
@@ -481,10 +482,10 @@ function RemoveSection({
     update.mutate(
       { id: captain.id, patch: { isCaptain: false } },
       {
-        onSuccess: () => {
+        onSuccess: (card) => {
           setConfirmDemote(false);
           closeCaptainSettings();
-          toast.success("Turned back into a thread");
+          toast.success("Turned back into a thread", undelivered(card));
           nav.push(`/threads/${captain.id}`);
         },
         onError: (err) => toast.error(err.message || "Couldn’t change it"),
@@ -498,7 +499,7 @@ function RemoveSection({
           <SettingsRow
             size="roomy"
             title="Turn back into a thread"
-            description="Keeps the chat; its crew becomes ordinary threads"
+            description="Keeps the chat; crew is archived"
             control={
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDemote(true)}>
                 <ArrowDownLeft />
@@ -539,7 +540,7 @@ function RemoveSection({
         <DialogContent forceBackdrop className="sm:max-w-[380px]">
           <DialogTitle className="truncate pr-6">Turn {captain.title} back into a thread?</DialogTitle>
           <DialogDescription>
-            It stops being a captain. The chat stays, and its crew becomes ordinary threads.
+            It stops being a captain. The chat stays, and its crew is archived.
           </DialogDescription>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={() => setConfirmDemote(false)}>

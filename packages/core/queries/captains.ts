@@ -1,3 +1,4 @@
+import type { UndeliveredMessages } from "../protocol/undelivered-messages";
 import {
   useMutation,
   useQuery,
@@ -126,7 +127,7 @@ export function useUpdateCaptain() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<
-    CaptainCard,
+    CaptainCard & UndeliveredMessages,
     Error,
     { id: string; patch: UpdateCaptainInput }
   >({
@@ -159,7 +160,7 @@ export function useRecruitCaptainCrew() {
 export function useReleaseCaptainCrew() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, { captainId: string; threadId: string }>({
+  return useMutation<UndeliveredMessages | undefined, Error, { captainId: string; threadId: string }>({
     mutationFn: ({ captainId, threadId }) =>
       api.releaseCaptainCrew(captainId, threadId),
     onSuccess: () => invalidateCaptainQueries(queryClient),

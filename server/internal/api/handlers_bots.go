@@ -13,7 +13,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -240,34 +239,33 @@ func writeBotFileError(w http.ResponseWriter, err error) {
 // archiveBotCrew archives a deleted bot's crew threads. They keep their captain_id: bots manage
 // their own sessions, so a deleted bot's crew stay out of the owner's thread list instead of
 // being dumped into it (the archive still lists them).
-func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) error {
+// undelivered counts the messages that still waited there.
+func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) (undelivered int, err error) {
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	if s.coordinator != nil {
-		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: workspaceID, CaptainID: botID, AllVisibility: true, Limit: 500})
-		if err == nil {
-			for _, th := range crew {
-				if s.coordinator.IsTurnActive(th.ID) {
-					_ = s.coordinator.CancelTurn(ctx, th.ID)
-				}
-			}
-		}
-	}
+	// Archived first: the end of a turn starts what waits behind it, but not in an archived thread.
 	archived, err := s.db.ArchiveCrew(ctx, workspaceID, botID)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	for _, th := range archived { // all of them before the first turn is stopped, which can take a while
+		undelivered += s.settleArchived(ctx, th.ID)
 	}
 	for _, th := range archived {
+		if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) {
+			_ = s.coordinator.CancelTurn(ctx, th.ID)
+		}
 		s.broadcastThreadUpdated(th)
 	}
-	return nil
+	return undelivered, nil
 }
 
 // releaseBotCrew archives every crew thread of a bot (captain_id is kept, archived=true) so
 // demoting a bot never dumps its old crew sessions into the owner's personal sidebar.
-func (s *Server) releaseBotCrew(ctx context.Context, workspaceID, botID string) {
-	_ = s.archiveBotCrew(ctx, workspaceID, botID)
+func (s *Server) releaseBotCrew(ctx context.Context, workspaceID, botID string) (undelivered int) {
+	undelivered, _ = s.archiveBotCrew(ctx, workspaceID, botID)
+	return undelivered
 }
 
 func (s *Server) handleListBotFiles(w http.ResponseWriter, r *http.Request) {
@@ -399,13 +397,14 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	connIDs := s.connectorIDsForBot(r.Context(), bot.WorkspaceID, bot.ID)
-	if !s.deleteThreadAndSandboxes(w, r, bot, "bot not found") {
+	undelivered, ok := s.deleteThreadAndSandboxes(w, r, bot, "bot not found")
+	if !ok {
 		return
 	}
 	for _, cid := range connIDs {
 		s.reloadConnector(cid)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeUndelivered(w, undelivered)
 }
 
 // botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use

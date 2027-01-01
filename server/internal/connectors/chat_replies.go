@@ -96,7 +96,7 @@ func chatReplyRequest(p ChatProvider, conv protocol.ExternalConversation, in Rep
 // NotifyMessagesDropped clears typing reactions left on queued or setup-buffered connector
 // messages that were withdrawn, dropped (e.g. removed Workstream member or synchronous StartTurn
 // failure), or cancelled before launch. When notifyFailure is true on a still-bound Workstream
-// group, it also posts the generic failure notice and records reason in the connector notice.
+// group, or in the chat of an archived thread, it also posts the generic failure notice and records reason in the connector notice.
 func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
 	if len(sources) == 0 {
 		return
@@ -138,7 +138,7 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 		if berr != nil {
 			m.log.Printf("connector %s: a message was dropped, but its chat can't be told: %s", c.ID, errkind.Of(berr))
 		}
-		if notifyFailure && bound {
+		if notifyFailure && (bound || (th.Archived && th.IntegrationBotID != "" && !th.IsCaptain)) {
 			if reason != "" {
 				author := cleanProviderName(p, src.Author)
 				m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" could not start a turn: "+reason)

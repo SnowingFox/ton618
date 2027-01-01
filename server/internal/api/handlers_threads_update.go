@@ -398,6 +398,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	undelivered := 0
+	if updated.Archived && !before.Archived {
+		undelivered = s.settleArchived(r.Context(), updated.ID)
+	}
 	if in.EditorUserIDs != nil {
 		if updated, err = s.db.SetThreadEditors(r.Context(), updated.ID, nextEditors); err != nil {
 			handleDBError(w, err, "thread not found")
@@ -478,7 +482,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if changesSharing {
 		s.followSharingChange(r.Context(), before, updated)
 	}
-	writeJSON(w, http.StatusOK, s.threadForViewer(r, updated))
+	writeJSON(w, http.StatusOK, struct {
+		protocol.Thread
+		undeliveredMessages
+	}{s.threadForViewer(r, updated), undeliveredMessages{undelivered}})
 }
 
 // validateThreadEditors checks a new editor list for thread th: workspace members of th's

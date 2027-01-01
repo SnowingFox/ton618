@@ -1,3 +1,4 @@
+import type { UndeliveredMessages } from "../protocol/undelivered-messages";
 import {
   useMutation,
   useQuery,
@@ -421,7 +422,7 @@ export function useCreateThread() {
 export function useUpdateThread() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<Thread, Error, { id: string; patch: UpdateThreadInput }>({
+  return useMutation<Thread & UndeliveredMessages, Error, { id: string; patch: UpdateThreadInput }>({
     mutationFn: ({ id, patch }) => api.updateThread(id, patch),
     onSuccess: (updated, vars) => {
       if (vars.patch.archived) discardThreadSnapshot(updated.id);
@@ -536,7 +537,7 @@ export interface DeleteTarget extends DeletionChoice {
 export function useDeleteThread() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, DeleteTarget>({
+  return useMutation<UndeliveredMessages | undefined, Error, DeleteTarget>({
     mutationFn: ({ id, ...choice }) => api.deleteThread(id, choice),
     onSuccess: (_data, { id }) => {
       discardThreadSnapshot(id);

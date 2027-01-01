@@ -79,6 +79,16 @@ ton618 sets the status from what the agent is doing:
 | `idle` | At rest until someone messages it. |
 | `archived` | Hidden from the sidebar. |
 
+### Archive a thread with waiting messages
+
+Messages that still wait when a thread is archived are not delivered, also when you bring the thread back later. Whoever archives it is told how many there were:
+
+- a message from another thread goes back to that thread, which reads it with its next turn
+- your own message stays in the archived thread, marked **not sent**, so you can copy it
+- in a connected chat, the bot answers that it couldn't start
+
+The same happens when a captain releases a crew thread, and to the crew of a captain that is deleted or turned back into a thread.
+
 ### Threads nobody uses
 
 In the sidebar, a branch without activity for 3 days moves below the others, and a project shows five branches until you click **Show more**.

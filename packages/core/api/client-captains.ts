@@ -1,3 +1,4 @@
+import type { UndeliveredMessages } from "../protocol/undelivered-messages";
 import type {
   CreateWorkstreamInput,
   WorkstreamCard,
@@ -100,8 +101,8 @@ export const captainClientMethods = {
     });
   },
 
-  updateCaptain(this: Ton618ApiTransport, id: string, patch: UpdateCaptainInput): Promise<CaptainCard> {
-    return this.request<CaptainCard>(`/api/captains/${enc(id)}`, {
+  updateCaptain(this: Ton618ApiTransport, id: string, patch: UpdateCaptainInput): Promise<CaptainCard & UndeliveredMessages> {
+    return this.request<CaptainCard & UndeliveredMessages>(`/api/captains/${enc(id)}`, {
       method: "PATCH",
       body: patch,
     });
@@ -134,8 +135,8 @@ export const captainClientMethods = {
     });
   },
 
-  releaseCaptainCrew(this: Ton618ApiTransport, captainId: string, threadId: string): Promise<void> {
-    return this.request<void>(
+  releaseCaptainCrew(this: Ton618ApiTransport, captainId: string, threadId: string): Promise<UndeliveredMessages | undefined> {
+    return this.request<UndeliveredMessages | undefined>(
       `/api/captains/${enc(captainId)}/crew/${enc(threadId)}`,
       { method: "DELETE" },
     );
@@ -162,16 +163,16 @@ export const captainClientMethods = {
     });
   },
 
-  updateBot(this: Ton618ApiTransport, id: string, patch: UpdateCaptainInput): Promise<CaptainCard> {
-    return this.request<CaptainCard>(`/api/bots/${enc(id)}`, {
+  updateBot(this: Ton618ApiTransport, id: string, patch: UpdateCaptainInput): Promise<CaptainCard & UndeliveredMessages> {
+    return this.request<CaptainCard & UndeliveredMessages>(`/api/bots/${enc(id)}`, {
       method: "PATCH",
       body: patch,
     });
   },
 
   /** Refused with `sandbox_has_work` while its cloud sandbox has work, unless `disks` names exactly what it answered with. */
-  deleteBot(this: Ton618ApiTransport, botId: string, options?: DeletionChoice): Promise<void> {
-    return this.request<void>(`/api/bots/${enc(botId)}`, {
+  deleteBot(this: Ton618ApiTransport, botId: string, options?: DeletionChoice): Promise<UndeliveredMessages | undefined> {
+    return this.request<UndeliveredMessages | undefined>(`/api/bots/${enc(botId)}`, {
       method: "DELETE",
       query: deletionQuery(options),
     });

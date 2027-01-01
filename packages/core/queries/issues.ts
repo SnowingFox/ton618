@@ -1,4 +1,5 @@
 import * as React from "react";
+import type { UndeliveredMessages } from "../protocol/undelivered-messages";
 import {
   useMutation,
   useQuery,
@@ -561,7 +562,7 @@ export function useSaveBotFile() {
 export function useDeleteBot() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, DeleteTarget>({
+  return useMutation<UndeliveredMessages | undefined, Error, DeleteTarget>({
     mutationFn: ({ id, ...choice }) => api.deleteBot(id, choice),
     onSuccess: (_data, { id: botId }) => {
       forgetThread(queryClient, botId); // its row goes now, also while the socket is away

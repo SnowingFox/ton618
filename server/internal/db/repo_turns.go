@@ -101,11 +101,14 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 			return protocol.TurnRecord{}, err
 		}
 	}
-	var crew, queuedRetry bool
-	if err := tx.QueryRow(ctx, `SELECT captain_id IS NOT NULL AND NOT is_captain FROM threads WHERE id = $1 FOR NO KEY UPDATE`, turn.ThreadID).Scan(&crew); err != nil {
+	var crew, archived, queuedRetry bool
+	if err := tx.QueryRow(ctx, `SELECT captain_id IS NOT NULL AND NOT is_captain, archived FROM threads WHERE id = $1 FOR NO KEY UPDATE`, turn.ThreadID).Scan(&crew, &archived); err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("lock thread: %w", err)
 	}
 	if len(queuedIDs) > 0 {
+		if archived { // since its queue was read: SettleArchivedQueue takes them
+			return protocol.TurnRecord{}, ErrQueuedMessageGone
+		}
 		if err := refuseBusyThread(ctx, tx, turn.ThreadID); err != nil {
 			return protocol.TurnRecord{}, err
 		}
