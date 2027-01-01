@@ -17,7 +17,7 @@ func TestCloudPeriodWithoutReader(t *testing.T) {
 	if err := db.SeedLocalDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ws := newWorkspace(t, db)
+	ws := newWorkspaceAt(t, db)
 	person := "usr-review-" + ws
 	if _, err := db.Pool().Exec(ctx, "INSERT INTO users(id,workspace_id,email,name) VALUES ($1,$2,$1||'@example.invalid',$1)", person, ws); err != nil {
 		t.Fatal(err)

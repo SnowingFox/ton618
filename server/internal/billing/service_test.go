@@ -49,6 +49,15 @@ func newWorkspace(t *testing.T, store *db.DB) string {
 	return id
 }
 
+// newWorkspaceAt is newWorkspace for a test whose clock stands at a fixed date. A new workspace gets its account from the
+// database, in the month of the real clock. Without that one, the ledger makes it at its first use, in the month of its own.
+func newWorkspaceAt(t *testing.T, store *db.DB) string {
+	t.Helper()
+	id := newWorkspace(t, store)
+	exec(t, store, `DELETE FROM billing_accounts WHERE workspace_id = $1`, id)
+	return id
+}
+
 func sizes() []billing.Size {
 	out := make([]billing.Size, 0, len(machines.Sizes))
 	for _, s := range machines.Sizes {
@@ -391,7 +400,7 @@ func TestConcurrentRecordingIsConsistent(t *testing.T) {
 func TestPeriodRollover(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
-	ws := newWorkspace(t, store)
+	ws := newWorkspaceAt(t, store)
 	clk := newClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	l := newLedger(store, billing.Options{Now: clk.Now})
 
