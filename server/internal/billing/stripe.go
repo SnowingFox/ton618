@@ -477,6 +477,8 @@ func (c *StripeClient) HandleWebhook(ctx context.Context, ledger *Ledger, payloa
 	switch ev.Type {
 	case "checkout.session.completed":
 		return c.handleCheckoutCompleted(ctx, ledger, ev.ID, ev.Data.Object)
+	case "customer.subscription.updated":
+		return c.handleSubscriptionUpdated(ctx, ledger, ev.Data.Object)
 	case "customer.subscription.deleted":
 		return c.handleSubscriptionDeleted(ctx, ledger, ev.ID, ev.Data.Object)
 	default:
@@ -579,57 +581,16 @@ func (c *StripeClient) handleCheckoutCompleted(ctx context.Context, ledger *Ledg
 			}
 			priceID = c.planPriceID(planID, normInterval)
 		}
-		if _, err := ledger.ChangePlan(ctx, wsID, planID, actor); err != nil {
+		period := c.periodAtCheckout(ctx, subscriptionID)
+		if _, err := ledger.changePlan(ctx, wsID, planID, actor, period); err != nil {
 			return err
 		}
-		return ledger.SetStripeLink(ctx, wsID, customerID, subscriptionID, priceID, interval)
+		if err := ledger.SetStripeLink(ctx, wsID, customerID, subscriptionID, priceID, interval); err != nil || period == nil {
+			return err
+		}
+		return ledger.followStripe(ctx, wsID, subscriptionID, *period) // it can have had this plan already
 
 	default:
 		return nil
 	}
-}
-
-func (c *StripeClient) handleSubscriptionDeleted(ctx context.Context, ledger *Ledger, eventID string, raw json.RawMessage) error {
-	var sub struct {
-		ID       string            `json:"id"`
-		Customer stripeID          `json:"customer"`
-		Status   string            `json:"status"`
-		Metadata map[string]string `json:"metadata"`
-	}
-	if err := json.Unmarshal(raw, &sub); err != nil {
-		return fmt.Errorf("stripe: decode subscription: %w", err)
-	}
-	customerID := strings.TrimSpace(string(sub.Customer))
-	var wsID string
-	var storedSubID string
-	if customerID != "" {
-		acct, err := ledger.store.GetBillingAccountByStripeCustomer(ctx, customerID)
-		if err == nil {
-			wsID = acct.WorkspaceID
-			storedSubID = acct.StripeSubscriptionID
-		} else if !errors.Is(err, db.ErrNotFound) {
-			return err
-		}
-	}
-	if wsID == "" {
-		if metaWS := strings.TrimSpace(sub.Metadata["workspace_id"]); metaWS != "" {
-			acct, err := ledger.store.GetBillingAccount(ctx, metaWS)
-			if err == nil {
-				wsID = acct.WorkspaceID
-				storedSubID = acct.StripeSubscriptionID
-			} else if !errors.Is(err, db.ErrNotFound) {
-				return err
-			}
-		}
-	}
-	if wsID == "" {
-		return nil
-	}
-	if storedSubID != "" && sub.ID != "" && storedSubID != sub.ID {
-		return nil
-	}
-	if _, err := ledger.ChangePlan(ctx, wsID, PlanFree, Actor{Kind: "stripe", ID: eventID}); err != nil {
-		return err
-	}
-	return ledger.ClearStripeSubscription(ctx, wsID, sub.ID)
 }

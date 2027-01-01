@@ -39,6 +39,8 @@ One machine minute is a minute of a sandbox with 1 vCPU and up to 4 GB of memory
 
 Only running time counts. A paused sandbox costs nothing.
 
+What a paid plan includes starts again every month, on the day on which the plan began. A plan that began on the 31st renews on the last day of a shorter month, and on the 31st again after it. Changing the plan starts a new day.
+
 When the included minutes are used up, Cloud costs what the provider charges. A server can also give each person free Cloud time every month. **Settings → Usage → Sandboxes** shows what is left.
 
 ### Enterprise
@@ -122,7 +124,7 @@ With `TON618_BILLING=on`, a workspace on a local-mode server starts on Lite. The
 
 ### Stripe
 
-Credits and paid plans are only granted after a verified payment. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, Settings → Billing goes through Stripe Checkout and the billing portal. Point the webhook at `/api/webhooks/stripe`. Credits land when Stripe's signed `checkout.session.completed` reports the session paid, in USD, for no more than Stripe charged.
+Credits and paid plans are only granted after a verified payment. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, Settings → Billing goes through Stripe Checkout and the billing portal. Point the webhook at `/api/webhooks/stripe`, with the events `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. A plan that is paid through Stripe renews on the dates of its subscription. Credits land when Stripe's signed `checkout.session.completed` reports the session paid, in USD, for no more than Stripe charged.
 
 Without Stripe, checkout returns `503 billing_unavailable`, and Settings → Billing says that payments aren't set up. Moving to Free still works.
 

@@ -11,38 +11,6 @@ import (
 
 // --- accounts and periods ---
 
-func monthStart(t time.Time) time.Time {
-	t = t.UTC()
-	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-}
-
-// addMonths adds n calendar months, clamping the day to the target month's length (Jan 31
-// + 1 month = Feb 28/29, not Mar 3).
-func addMonths(t time.Time, n int) time.Time {
-	t = t.UTC()
-	first := time.Date(t.Year(), t.Month()+time.Month(n), 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
-	last := first.AddDate(0, 1, -1).Day()
-	return first.AddDate(0, 0, min(t.Day(), last)-1)
-}
-
-// nextPeriod returns the monthly period containing now (now ≥ end) that follows [start,
-// end). Periods keep start's day of month; the new one never begins before end, so no time
-// is skipped or counted twice.
-func nextPeriod(start, end, now time.Time) (time.Time, time.Time) {
-	for k := 0; k < 12*100; k++ {
-		s, e := addMonths(start, k), addMonths(start, k+1)
-		if !now.Before(e) {
-			continue
-		}
-		if s.Before(end) {
-			s = end
-		}
-		return s, e
-	}
-	s := monthStart(now)
-	return s, addMonths(s, 1)
-}
-
 type lockedFn func(tx *db.BillingTx, acct *db.BillingAccount, plan *db.BillingPlan, now time.Time) error
 
 // withAccount runs fn under the workspace account lock after rolling the period over, then
@@ -106,7 +74,17 @@ func (l *Ledger) rollover(ctx context.Context, tx *db.BillingTx, acct *db.Billin
 	if now.Before(acct.PeriodEnd) {
 		return nil
 	}
-	start, end := nextPeriod(acct.PeriodStart, acct.PeriodEnd, now)
+	anchor, err := periodAnchor(ctx, tx, acct)
+	if err != nil {
+		return err
+	}
+	acct.PeriodAnchor = &anchor
+	start, end := nextPeriod(anchor, acct.PeriodEnd, now)
+	return l.startPeriod(ctx, tx, acct, plan, start, end, now)
+}
+
+// startPeriod begins the period from start to end, with all that the plan includes. That is given once per start.
+func (l *Ledger) startPeriod(ctx context.Context, tx *db.BillingTx, acct *db.BillingAccount, plan db.BillingPlan, start, end, now time.Time) error {
 	prevMinutes, prevModel := acct.MachineMinutesUsed, acct.ModelMicrosUsed
 	acct.PeriodStart, acct.PeriodEnd = start, end
 	acct.MachineMinutesUsed, acct.ModelMicrosUsed = 0, 0

@@ -206,4 +206,4 @@ export STRIPE_WEBHOOK_SECRET="whsec_..."
 # STRIPE_PRICE_LITE_MONTHLY, STRIPE_PRICE_LITE_ANNUAL, STRIPE_PRICE_PRO_MONTHLY, ...
 ```
 
-Point Stripe webhook events (`checkout.session.completed`, `customer.subscription.deleted`) to `https://ton618.ai-skills.sh/api/webhooks/stripe`.
+Point Stripe webhook events (`checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`) to `https://ton618.ai-skills.sh/api/webhooks/stripe`.
