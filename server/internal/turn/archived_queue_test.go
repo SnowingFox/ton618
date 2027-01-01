@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -289,5 +290,97 @@ func TestAChatIsAnsweredOnce(t *testing.T) {
 	got := <-told
 	if len(got) != 2 || got[0].ConversationID != "two" || got[1].ExternalMessageID != "om_4" || strings.Join(got[1].MergedMessageIDs, " ") != "om_1 om_2" {
 		t.Errorf("told %+v", got)
+	}
+}
+
+// What a thread sent and believes to be read comes back as well: a job that could not start, and a message that a turn did
+// not read before it ended. They come back without the line that said why they waited.
+func TestMessagesThatWerePutAsideComeBack(t *testing.T) {
+	e := newCutEnv(t)
+	c, ctx := e.server(), context.Background()
+	th, sender := e.thread(false), e.thread(false)
+	e.queue(th, "msg-job", fromThread(sender))
+	run, err := e.store.NextQueuedRun(ctx, th.ID)
+	if err != nil || len(run) != 1 {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	run[0].Message += "\n" + turn.NotStartedNote
+	if err := e.store.PutAside(ctx, th.ID, run, db.DefaultUserID, false); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := e.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "work", Status: protocol.TurnStatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.PutNoteOfTurn(ctx, "note-"+tr.ID, tr.ID, db.Note{ThreadID: th.ID, WorkspaceID: e.ws, UserID: db.DefaultUserID, Message: "msg-unread", Source: fromThread(sender)}); err != nil {
+		t.Fatal(err)
+	}
+	e.setArchived(th, true)
+	if n := c.SettleArchived(ctx, th.ID); n != 1 {
+		t.Errorf("%d messages, want the job: the turn can still read the other one", n)
+	}
+	if _, err := e.store.Pool().Exec(ctx, `UPDATE turns SET status = 'cancelled' WHERE id = $1`, tr.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.GiveNotesBack(ctx, th.ID, tr.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	c.SweepQueues(ctx)
+	e.gaveBackOnce(sender, "msg-job", "msg-unread")
+	if text := e.givenBack(sender)[0]; strings.Contains(text, "[ton618:") {
+		t.Errorf("it says why it waited there: %q", text)
+	}
+	// What came back to a thread that is archived too stays there.
+	e.setArchived(sender, true)
+	c.SweepQueues(ctx)
+	e.gaveBackOnce(sender, "msg-job", "msg-unread")
+	if got := e.givenBack(th); len(got) != 0 {
+		t.Errorf("sent back again: %q", got)
+	}
+}
+
+// A message that waited for the owner of an archived captain, because Bob set it off, waits for the owner at its sender too.
+func TestWhatWaitedForAnOwnerStillDoes(t *testing.T) {
+	e := newPayEnv(t)
+	ctx := context.Background()
+	asker := e.owned(true)
+	if _, err := e.c.Tell(ctx, e.bot.ID, turn.StartTurnInput{Message: "msg-bob", UserID: e.bob, CausedBy: e.bob, AutoWake: true, Source: fromThread(asker)}, turn.TellRoutine); err != nil {
+		t.Fatal(err)
+	}
+	e.setArchived(e.bot, true)
+	if n := e.c.SettleArchived(ctx, e.bot.ID); n != 1 {
+		t.Fatalf("%d messages", n)
+	}
+	var user, text string
+	var waits bool
+	if err := e.store.Pool().QueryRow(ctx, `SELECT user_id, for_owner, message FROM thread_notes WHERE thread_id = $1`, asker.ID).Scan(&user, &waits, &text); err != nil {
+		t.Fatal(err)
+	}
+	if user != e.alice || !waits || !strings.Contains(text, "> msg-bob") || strings.Contains(text, turn.WaitedNote) {
+		t.Errorf("read by %s, waits for the owner %v: %q", user, waits, text)
+	}
+}
+
+// A chat whose message waited for months is not answered any more.
+func TestAnOldChatIsNotAnswered(t *testing.T) {
+	e := newCutEnv(t)
+	c, ctx := e.server(), context.Background()
+	th := e.thread(false)
+	for _, id := range []string{"old", "new"} {
+		e.queue(th, id, &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: id, ExternalMessageID: id})
+	}
+	if _, err := e.store.Pool().Exec(ctx, `UPDATE thread_queued_messages SET created_at = NOW() - INTERVAL '120 days' WHERE thread_id = $1 AND message = 'old'`, th.ID); err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan string, 4)
+	c.SetOnMessagesDropped(func(_ protocol.Thread, sources []*protocol.MessageSource, answer bool, _ string) {
+		for _, s := range sources {
+			told <- fmt.Sprintf("%s %v", s.ConversationID, answer)
+		}
+	})
+	e.setArchived(th, true)
+	c.SettleArchived(ctx, th.ID)
+	if a, b := <-told, <-told; a != "old false" || b != "new true" {
+		t.Errorf("told %q, %q", a, b)
 	}
 }

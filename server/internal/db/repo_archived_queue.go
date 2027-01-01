@@ -60,8 +60,14 @@ func (d *DB) SettleArchivedQueue(ctx context.Context, threadID string) (out Unde
 		if err != nil {
 			return fmt.Errorf("read the queue of an archived thread: %w", err)
 		}
-		// What waits for others to come along would have started a turn soon. A one-way message asks for none, and stays.
-		notes, err := collectMessages(tx.Query(ctx, `DELETE FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at IS NOT NULL AND n.source->>'kind' = 'thread' AND `+freeNote+` AND `+fromKnownSender+` RETURNING `+noteCols, threadID, senders))
+		rows, err = tx.Query(ctx, `DELETE FROM thread_notes n WHERE n.thread_id = $1 AND `+asksToBeRead+` AND `+freeNote+` AND `+fromKnownSender+` RETURNING `+noteCols+`, `+forOwnerNote+`, n.due_at IS NOT NULL`, threadID, senders)
+		if err != nil {
+			return fmt.Errorf("take the notes of an archived thread: %w", err)
+		}
+		notes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (n TakenNote, err error) {
+			n.QueuedMessage, err = scanQueuedMessage(rowWithMore{row, []any{&n.ForOwner, &n.Due}})
+			return n, err
+		})
 		if err != nil {
 			return fmt.Errorf("take the notes of an archived thread: %w", err)
 		}
@@ -91,9 +97,15 @@ func (d *DB) SettleArchivedQueue(ctx context.Context, threadID string) (out Unde
 			}
 		}
 		out.Changed = len(waiting)+len(notes) > 0
-		for _, q := range slices.Concat(waiting, notes) {
+		for _, n := range notes {
+			if err := giveBack(ctx, tx, n, code); err != nil {
+				return err
+			}
+			out.Messages = append(out.Messages, n.QueuedMessage)
+		}
+		for _, q := range waiting {
 			if q.Source != nil && q.Source.Kind == protocol.MessageSourceThread {
-				if err := giveBack(ctx, tx, q, code); err != nil {
+				if err := giveBack(ctx, tx, TakenNote{QueuedMessage: q}, code); err != nil {
 					return err
 				}
 			}
@@ -109,6 +121,10 @@ func (d *DB) SettleArchivedQueue(ctx context.Context, threadID string) (out Unde
 	return out, nil
 }
 
+// asksToBeRead: a thread sent the note n and believes that it is read: it waits for others to come along, could not start a turn,
+// or its turn ended before the agent had it. A one-way message asks for nothing and stays, and so does one that came back.
+const asksToBeRead = `n.source->>'kind' = 'thread' AND COALESCE(n.source->>'noReply', '') <> 'true'`
+
 // fromKnownSender: the message is not from a thread, or from one of $2, or from one that is gone.
 const fromKnownSender = `(COALESCE(source->>'kind', '') <> 'thread' OR source->>'threadId' = ANY($2) OR NOT EXISTS (SELECT 1 FROM threads s WHERE s.id = source->>'threadId'))`
 
@@ -122,13 +138,16 @@ func collectMessages(rows pgx.Rows, err error) ([]protocol.QueuedMessage, error)
 
 // giveBack stores q as a note for the thread that sent it, unless that one is gone. It starts no turn. archived is the code of
 // the thread that did not read it: its title can have changed since, to one that the sender may not see.
-func giveBack(ctx context.Context, tx pgx.Tx, q protocol.QueuedMessage, archived string) error {
+func giveBack(ctx context.Context, tx pgx.Tx, q TakenNote, archived string) error {
 	src := &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: q.ThreadID, ThreadCode: archived, NoReply: true}
 	text := strings.TrimSpace(q.Message)
 	if strings.HasPrefix(text, "[message from ") { // the line that said who it is from: the one who reads it now
 		_, text, _ = strings.Cut(text, "\n")
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "[ton618: ") { // why it waited there, for its reader
+		lines = lines[:len(lines)-1]
+	}
 	message := "[message from " + archived + "]\n" + ReasonThreadArchived + ", so your message was not delivered:\n\n> " + strings.Join(lines, "\n> ")
 	files := 0
 	for _, att := range q.Attachments { // the others are mentions in the text
@@ -143,14 +162,19 @@ func giveBack(ctx context.Context, tx pgx.Tx, q protocol.QueuedMessage, archived
 	if err != nil {
 		return fmt.Errorf("marshal source: %w", err)
 	}
-	// In a captain that another person had write this, its owner reads it with a message of their own (TON-499).
+	// In a captain that another person had write this, its owner reads it with a message of their own (TON-499). One that waited
+	// for the owner of the archived captain names that owner, so it goes by who caused it.
+	person := strings.TrimSpace(q.SenderUserID)
+	if by := strings.TrimSpace(q.CausedBy); q.ForOwner && by != "" {
+		person = by
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, source, caused_by, caused_via, caused_directly, for_owner)
 		SELECT $1, t.id, t.workspace_id, CASE WHEN o.other THEN t.created_by_user_id ELSE $3 END, $4, $5::jsonb || CASE WHEN t.is_captain THEN '{"report":"routine"}'::jsonb ELSE '{}'::jsonb END,
 			$6, $7, FALSE, o.other
-		FROM threads t, LATERAL (SELECT t.is_captain AND t.captain_kind <> 'workstream' AND COALESCE(t.created_by_user_id, '') NOT IN ('', $3) AND $3 <> '' AS other) o
+		FROM threads t, LATERAL (SELECT t.is_captain AND t.captain_kind <> 'workstream' AND COALESCE(t.created_by_user_id, '') <> '' AND ($8 OR $3 NOT IN ('', t.created_by_user_id)) AS other) o
 		WHERE t.id = $2`,
-		uuid.NewString(), q.Source.ThreadID, strings.TrimSpace(q.SenderUserID), message, raw, q.CausedBy, string(q.CausedVia)); err != nil {
+		uuid.NewString(), q.Source.ThreadID, person, message, raw, q.CausedBy, string(q.CausedVia), q.ForOwner); err != nil {
 		return fmt.Errorf("give a message back to its sender: %w", err)
 	}
 	return nil
@@ -163,7 +187,7 @@ func (d *DB) ArchivedThreadsWithMessages(ctx context.Context, after time.Duratio
 	rows, err := d.pool.Query(ctx, `
 		SELECT t.id FROM (
 			SELECT q.thread_id FROM thread_queued_messages q WHERE q.start_error = ''
-			UNION SELECT n.thread_id FROM thread_notes n WHERE n.due_at IS NOT NULL AND n.source->>'kind' = 'thread' AND `+freeNote+`
+			UNION SELECT n.thread_id FROM thread_notes n WHERE `+asksToBeRead+` AND `+freeNote+`
 		) w JOIN threads t ON t.id = w.thread_id
 		WHERE t.archived AND t.updated_at < clock_timestamp() - make_interval(secs => $1) ORDER BY t.id LIMIT 50`, after.Seconds())
 	if err != nil {

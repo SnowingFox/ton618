@@ -20,6 +20,9 @@ type ArchivedQueueStore interface {
 // archivedSettleAfter leaves the one who archives a thread the time to settle it themselves.
 const archivedSettleAfter = 30 * time.Second
 
+// chatAnswerWanted: nobody in a chat wants an answer to an older message any more (as db.ChatAnswer.Old).
+const chatAnswerWanted = 24 * time.Hour
+
 // SettleArchived gives the messages that still wait in an archived thread back to their senders (db.SettleArchivedQueue), and
 // says how many there were. Call it after the thread is archived. When it fails or the server stops, the queue sweeper of the
 // next one does it, and nobody hears the number.
@@ -42,20 +45,27 @@ func (c *Coordinator) SettleArchived(ctx context.Context, threadID string) int {
 		return len(left.Messages)
 	}
 	c.broadcastQueue(ctx, thread)
-	var chats []*protocol.MessageSource
+	var chats, oldChats []*protocol.MessageSource
 	told := map[string]bool{}
 	for _, q := range left.Messages {
 		switch {
 		case q.Source == nil:
 		case q.Source.Kind == protocol.MessageSourceConnector:
-			chats = withChatMessage(chats, q.Source)
+			if sent, err := time.Parse(time.RFC3339Nano, q.CreatedAt); err == nil && time.Since(sent) > chatAnswerWanted {
+				oldChats = withChatMessage(oldChats, q.Source)
+			} else {
+				chats = withChatMessage(chats, q.Source)
+			}
 		case q.Source.Kind == protocol.MessageSourceThread && !told[q.Source.ThreadID]:
 			told[q.Source.ThreadID] = true
 			c.broadcastThreadSnapshot(ctx, q.Source.ThreadID) // its page shows what waits for its owner
 		}
 	}
-	if len(chats) > 0 {
-		go c.notifyMessagesDropped(thread, chats, true, db.ReasonThreadArchived) // a chat app can take its time
+	if len(chats)+len(oldChats) > 0 {
+		go func() { // a chat app can take its time
+			c.notifyMessagesDropped(thread, oldChats, false, "") // only the typing sign goes
+			c.notifyMessagesDropped(thread, chats, true, db.ReasonThreadArchived)
+		}()
 	}
 	return len(left.Messages)
 }
