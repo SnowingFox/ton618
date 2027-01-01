@@ -13,6 +13,7 @@ import {
   useMenuShortcuts,
 } from "@ton618/ui";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
+import { undelivered } from "../common/undelivered-messages";
 import { threadRoutePath } from "../navigation";
 import { useAfterAnswer } from "../navigation/page-at-click";
 
@@ -56,8 +57,8 @@ export function ThreadRowContextMenu({
   };
   const toggleArchive = () =>
     afterAnswer(update.mutateAsync({ id: thread.id, patch: { archived: !thread.archived } }), {
-      done: (onPage) => {
-        toast.success(thread.archived ? "Restored" : "Archived");
+      done: (onPage, updated) => {
+        toast.success(thread.archived ? "Restored" : "Archived", undelivered(updated));
         if (!thread.archived) onArchived?.(onPage);
       },
       failed: (e) => toast.error(e.message),

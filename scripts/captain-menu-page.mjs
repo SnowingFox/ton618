@@ -72,8 +72,8 @@ export function world({ me = "u", role = "member", captains = CAPTAINS, threads 
   };
 }
 
-/** Opens the app at `path`. `onDelete` decides about a deletion; without it, the captain goes. `onPatch` can refuse a change. */
-export async function openApp(browser, { script, css, path = "/captains/shop", server = world(), onDelete, onPatch, sockets, ...page } = {}) {
+/** Opens the app at `path`. `onDelete` decides about a deletion; without it, the captain goes. `onPatch` can refuse a change. `waiting`: messages that an archived thread had not read. */
+export async function openApp(browser, { script, css, path = "/captains/shop", server = world(), onDelete, onPatch, waiting = 0, sockets, ...page } = {}) {
   const calls = [];
   const opened = await openPage(browser, { script, css, path, data: server.data, sockets, ...page, onRequest: async ({ method, path: url, body }) => {
     const [, , root, id, action] = url.split("/");
@@ -88,7 +88,7 @@ export async function openApp(browser, { script, css, path = "/captains/shop", s
       calls.push(`PATCH ${JSON.stringify(body)}`);
       const refused = onPatch?.(id);
       if (refused) return refused;
-      return { json: server.patch(id, body) };
+      return { json: { ...server.patch(id, body), ...(waiting && body.archived ? { undeliveredMessages: waiting } : {}) } };
     }
     if (method === "POST" && (action === "unread" || action === "read")) {
       calls.push(action);

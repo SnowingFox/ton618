@@ -45,6 +45,7 @@ import {
   toast,
   type SettingsNavItem,
 } from "@ton618/ui";
+import { undelivered } from "../common/undelivered-messages";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
@@ -470,8 +471,8 @@ function RemoveSection({
     update.mutate(
       { id: captain.id, patch: { archived: !captain.archived } },
       {
-        onSuccess: () => {
-          toast.success(captain.archived ? "Captain restored" : "Captain archived");
+        onSuccess: (card) => {
+          toast.success(captain.archived ? "Captain restored" : "Captain archived", undelivered(card));
           if (!captain.archived) closeCaptainSettings();
         },
         onError: (err) => toast.error(err.message || "Couldn’t archive"),
@@ -481,10 +482,10 @@ function RemoveSection({
     update.mutate(
       { id: captain.id, patch: { isCaptain: false } },
       {
-        onSuccess: () => {
+        onSuccess: (card) => {
           setConfirmDemote(false);
           closeCaptainSettings();
-          toast.success("Turned back into a thread");
+          toast.success("Turned back into a thread", undelivered(card));
           nav.push(`/threads/${captain.id}`);
         },
         onError: (err) => toast.error(err.message || "Couldn’t change it"),

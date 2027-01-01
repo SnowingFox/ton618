@@ -65,6 +65,7 @@ func newCrewDispatch(t *testing.T) *crewDispatch {
 	router := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, Coordinator: coord, NodeHub: hub,
 		Auth: fakeResolver{tokens: map[string]auth.Principal{
 			"ton_tt_lead": {Kind: auth.PrincipalTurn, WorkspaceID: captain.WorkspaceID, ThreadID: captain.ID, UserID: db.DefaultUserID, TurnID: "brief"},
+			"person":      {Kind: auth.PrincipalLocalOwner, WorkspaceID: captain.WorkspaceID, UserID: db.DefaultUserID},
 		}},
 	}).Router()
 	return &crewDispatch{t, store, captain, crew, runner, coord, router}

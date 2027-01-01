@@ -418,6 +418,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
 	}
+	undelivered := 0
+	if updated.Archived && !before.Archived {
+		undelivered = s.settleArchived(r.Context(), updated.ID)
+	}
 	if in.Archived != nil && *in.Archived != before.Archived {
 		s.syncWorkstreamIssueFor(updated) // TON-342: archive/restore moves the tracking issue
 	}
@@ -478,7 +482,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if changesSharing {
 		s.followSharingChange(r.Context(), before, updated)
 	}
-	writeJSON(w, http.StatusOK, s.threadForViewer(r, updated))
+	writeJSON(w, http.StatusOK, struct {
+		protocol.Thread
+		undeliveredMessages
+	}{s.threadForViewer(r, updated), undeliveredMessages{undelivered}})
 }
 
 // validateThreadEditors checks a new editor list for thread th: workspace members of th's

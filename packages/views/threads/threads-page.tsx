@@ -71,6 +71,7 @@ import {
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { formatRelativeTime } from "../common/format";
+import { undelivered } from "../common/undelivered-messages";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { findModelEntry } from "../model-picker/model-compat";
@@ -717,7 +718,7 @@ export function ThreadsListPage(): React.JSX.Element {
     updateThread.mutate(
       { id: thread.id, patch: { archived: !thread.archived } },
       {
-        onSuccess: () => toast.success(thread.archived ? "Restored" : "Archived"),
+        onSuccess: (updated) => toast.success(thread.archived ? "Restored" : "Archived", undelivered(updated)),
         onError: (err) => toast.error(err.message),
       },
     );

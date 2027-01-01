@@ -18,6 +18,7 @@ import {
   Switch,
   toast,
 } from "@ton618/ui";
+import { undelivered } from "../common/undelivered-messages";
 import { compactPath } from "../common/format";
 
 export interface DeleteWorktreeDialogProps {
@@ -95,9 +96,10 @@ export function DeleteWorktreeDialog({
   }, [open, worktree?.path]);
 
   const archiveGroupThreads = () => {
-    for (const id of archiveThreadIds ?? []) {
-      updateThread.mutate({ id, patch: { archived: true } });
-    }
+    void Promise.allSettled((archiveThreadIds ?? []).map((id) => updateThread.mutateAsync({ id, patch: { archived: true } }))).then((answers) => {
+      const note = undelivered({ undeliveredMessages: answers.reduce((n, a) => n + (a.status === "fulfilled" ? (a.value.undeliveredMessages ?? 0) : 0), 0) });
+      if (note) toast(note.description);
+    });
   };
 
   const finish = (message: string) => {

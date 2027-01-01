@@ -13,6 +13,7 @@ import { formatStatus, shortId } from '../../ui/format';
 import { deleteSavingSharedWork } from '../save-shared-sandbox';
 import { hasShares, readShares } from './shares';
 import type { ThreadsControlOptions } from './types';
+import { notDelivered } from '../undelivered-messages';
 
 /** An operator holds new turns (TON-386): the message is stored, so nobody has to send it again. */
 const HELD_NOTE = 'Updates are being installed. The message is saved and will run afterwards.';
@@ -271,7 +272,7 @@ export const runThreadsUpdateCommand = async (
 
   writeLine(
     runtime,
-    `Updated thread ${shortId(updated.id)}  title=${JSON.stringify(updated.title)}  status=${updated.status}`
+    `Updated thread ${shortId(updated.id)}  title=${JSON.stringify(updated.title)}  status=${updated.status}${notDelivered(updated)}`
   );
   return 0;
 };
@@ -290,7 +291,7 @@ const deleteWithSandboxes = async (
   for (let tries = 0; ; tries += 1) {
     try {
       const confirmed = disks ? { disks } : {};
-      await deleteSavingSharedWork((save) => client.deleteThread(threadId, save ? { ...confirmed, save } : disks ? confirmed : undefined), options, runtime);
+      await deleteSavingSharedWork(async (save) => { await client.deleteThread(threadId, save ? { ...confirmed, save } : disks ? confirmed : undefined); }, options, runtime);
       return;
     } catch (error) {
       const used = disksInUse(error);

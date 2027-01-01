@@ -182,7 +182,7 @@ func takeQueuedMessages(ctx context.Context, tx pgx.Tx, threadID, turnID string,
 	if len(ids) == 0 {
 		return nil
 	}
-	runs, wakeups, n, err := deleteQueued(ctx, tx, `thread_id = $1 AND id = ANY($2) AND after_cut = ''`, threadID, ids)
+	runs, wakeups, n, err := deleteQueued(ctx, tx, `thread_id = $1 AND id = ANY($2) AND after_cut = '' AND start_error = ''`, threadID, ids)
 	if err != nil {
 		return err
 	}

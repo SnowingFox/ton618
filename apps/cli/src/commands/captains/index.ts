@@ -23,6 +23,7 @@ import {
 } from '../../ui/format';
 import { formatWhere } from '../../ui/git';
 import type { CaptainsCommandOptions } from './types';
+import { notDelivered } from '../undelivered-messages';
 
 export const formatCaptainListText = (
   captains: CaptainCard[],
@@ -272,7 +273,7 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        `Updated bot ${shortId(updated.id)}  name=${JSON.stringify(updated.title)}`
+        `Updated bot ${shortId(updated.id)}  name=${JSON.stringify(updated.title)}${notDelivered(updated)}`
       );
       return 0;
     }
@@ -360,14 +361,14 @@ export const runCaptainsCommand = async (
         runtime,
         options
       );
-      await client.releaseCaptainCrew(captainId, threadId);
+      const left = await client.releaseCaptainCrew(captainId, threadId);
       if (isJsonMode(options)) {
-        writeJson(runtime, { ok: true, captainId, threadId, action: 'release' });
+        writeJson(runtime, { ok: true, captainId, threadId, action: 'release', ...left });
         return 0;
       }
       writeLine(
         runtime,
-        `Released thread ${shortId(threadId)} from bot ${shortId(captainId)}.`
+        `Released thread ${shortId(threadId)} from bot ${shortId(captainId)}.${notDelivered(left)}`
       );
       return 0;
     }
