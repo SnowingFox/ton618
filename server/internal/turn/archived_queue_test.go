@@ -384,3 +384,62 @@ func TestAnOldChatIsNotAnswered(t *testing.T) {
 		t.Errorf("told %q, %q", a, b)
 	}
 }
+
+// A message that comes back keeps who caused it and how they were signed in, and it is never their own message any more. The
+// turn that reads it counts for no more than that (TON-528). Nobody known stays nobody known.
+func TestAReturnedMessageKeepsItsCause(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cause func(alice string) protocol.Cause
+		via   protocol.SignIn // of Alice's turn in the app after it has read the message
+	}{
+		"Alice, in the app": {inTheApp, protocol.SignInWeb},
+		"Alice, in a chat":  {func(alice string) protocol.Cause { return protocol.Cause{By: alice, Via: protocol.SignInChat} }, protocol.SignInChat},
+		"nobody known":      {func(string) protocol.Cause { return protocol.Cause{} }, protocol.SignInUnknown},
+	} {
+		for _, where := range []string{"the queue", "a note"} {
+			t.Run(name+", from "+where, func(t *testing.T) {
+				e := newPayEnv(t)
+				ctx := context.Background()
+				cause := tc.cause(e.alice)
+				var err error
+				if where == "the queue" {
+					_, err = e.store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: e.crew.ID, SenderUserID: e.alice, Message: "msg-back", Source: fromThread(e.bot),
+						CausedBy: cause.By, CausedVia: cause.Via, CausedDirectly: cause.Directly}, e.ws)
+				} else {
+					_, err = e.store.PutNote(ctx, db.Note{ThreadID: e.crew.ID, WorkspaceID: e.ws, UserID: e.alice, Message: "msg-back", Source: fromThread(e.bot),
+						CausedBy: cause.By, CausedVia: cause.Via, CausedDirectly: cause.Directly})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.setArchived(e.crew, true)
+				if n := e.c.SettleArchived(ctx, e.crew.ID); n != 1 {
+					t.Fatalf("%d messages came back", n)
+				}
+				var got protocol.Cause
+				if err := e.store.Pool().QueryRow(ctx, `SELECT caused_by, caused_via, caused_directly FROM thread_notes WHERE thread_id = $1`, e.bot.ID).Scan(&got.By, &got.Via, &got.Directly); err != nil {
+					t.Fatal(err)
+				}
+				if want := cause.Follows(); got != want {
+					t.Errorf("it came back with %+v, want %+v", got, want)
+				}
+
+				// A turn that starts by itself reads only what has its own cause.
+				wake := turn.StartTurnInput{Message: "a reminder", UserID: e.alice, AutoWake: true, Source: &protocol.MessageSource{Kind: protocol.MessageSourceTimer}}
+				e.sends(wake.CausedAs(inTheApp(e.alice).Follows()))
+				id := e.waitStarted()
+				if read := strings.Contains(e.told(id), "msg-back"); read != (cause.By != "") {
+					t.Errorf("a turn that Alice caused has read it: %v", read)
+				}
+				if cause.By == "" { // it still waits, for her own message
+					e.endTurn(e.c, e.bot.ID)
+					id = e.says("from alice", "")
+					e.reads(id, "from alice", "msg-back")
+				}
+				if got, want := e.cause(id), (protocol.Cause{By: e.alice, Via: tc.via}); got != want {
+					t.Errorf("the turn that read it was caused by %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}
