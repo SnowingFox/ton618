@@ -34,6 +34,7 @@ type BillingAccount struct {
 	PlanID               string
 	PeriodStart          time.Time
 	PeriodEnd            time.Time
+	PeriodAnchor         *time.Time // what the periods are counted from; nil = not known yet
 	MachineMinutesUsed   int64
 	ModelMicrosUsed      int64
 	BalanceMicros        int64
@@ -81,13 +82,13 @@ type BillingUsageRow struct {
 
 const billingAccountColumns = `workspace_id, plan_id, period_start, period_end, machine_minutes_used,
 	model_micros_used, balance_micros,
-	stripe_customer_id, stripe_subscription_id, stripe_price_id, billing_interval, updated_at`
+	stripe_customer_id, stripe_subscription_id, stripe_price_id, billing_interval, updated_at, period_anchor`
 
 func scanBillingAccount(row pgx.Row) (BillingAccount, error) {
 	var a BillingAccount
 	err := row.Scan(&a.WorkspaceID, &a.PlanID, &a.PeriodStart, &a.PeriodEnd, &a.MachineMinutesUsed,
 		&a.ModelMicrosUsed, &a.BalanceMicros,
-		&a.StripeCustomerID, &a.StripeSubscriptionID, &a.StripePriceID, &a.BillingInterval, &a.UpdatedAt)
+		&a.StripeCustomerID, &a.StripeSubscriptionID, &a.StripePriceID, &a.BillingInterval, &a.UpdatedAt, &a.PeriodAnchor)
 	if err != nil {
 		return BillingAccount{}, err
 	}
@@ -210,11 +211,11 @@ func (b *BillingTx) SaveAccount(ctx context.Context, a BillingAccount) error {
 			plan_id = $2, period_start = $3, period_end = $4, machine_minutes_used = $5,
 			model_micros_used = $6, balance_micros = $7,
 			stripe_customer_id = $8, stripe_subscription_id = $9, stripe_price_id = $10,
-			billing_interval = $11, updated_at = $12
+			billing_interval = $11, updated_at = $12, period_anchor = $13
 		WHERE workspace_id = $1
 	`, b.workspaceID, a.PlanID, a.PeriodStart.UTC(), a.PeriodEnd.UTC(), a.MachineMinutesUsed,
 		a.ModelMicrosUsed, a.BalanceMicros,
-		a.StripeCustomerID, a.StripeSubscriptionID, a.StripePriceID, a.BillingInterval, a.UpdatedAt.UTC()); err != nil {
+		a.StripeCustomerID, a.StripeSubscriptionID, a.StripePriceID, a.BillingInterval, a.UpdatedAt.UTC(), a.PeriodAnchor); err != nil {
 		return fmt.Errorf("save billing account: %w", err)
 	}
 	return nil
@@ -228,6 +229,27 @@ func (d *DB) GetBillingAccountByStripeCustomer(ctx context.Context, customerID s
 		return BillingAccount{}, mapNotFound(err)
 	}
 	return a, nil
+}
+
+// LastPlanChange is when the workspace's plan changed last, or nil.
+func (b *BillingTx) LastPlanChange(ctx context.Context) (at *time.Time, err error) {
+	if err := b.tx.QueryRow(ctx, `SELECT MAX(created_at) FROM billing_ledger WHERE workspace_id = $1 AND entry_type = 'plan_change'`, b.workspaceID).Scan(&at); err != nil {
+		return nil, fmt.Errorf("read the last plan change: %w", err)
+	}
+	return at, nil
+}
+
+// FirstPeriodReset is the first period that began by itself in the workspace's ledger.
+func (b *BillingTx) FirstPeriodReset(ctx context.Context) (start, end time.Time, found bool, err error) {
+	err = b.tx.QueryRow(ctx, `SELECT (quantity->>'periodStart')::timestamptz, (quantity->>'periodEnd')::timestamptz FROM billing_ledger
+		WHERE workspace_id = $1 AND entry_type = 'period_reset' AND quantity ? 'periodStart' AND quantity ? 'periodEnd' ORDER BY created_at, id LIMIT 1`, b.workspaceID).Scan(&start, &end)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return start, end, false, nil
+	}
+	if err != nil {
+		return start, end, false, fmt.Errorf("read the first period: %w", err)
+	}
+	return start, end, true, nil
 }
 
 // LedgerKeyExists reports whether an entry with this idempotency key was already written.

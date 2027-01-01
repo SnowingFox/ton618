@@ -515,6 +515,13 @@ func TestSetPolicyStripeLinkAndBroadcastWorkspaceIDDB(t *testing.T) {
 	}
 }
 
+// noStripe is the address of a Stripe that answers nothing: no test may reach the real one.
+func noStripe(t *testing.T) string {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func TestHandleWebhookDB(t *testing.T) {
 	store := openStripeTestDB(t)
 	ctx := context.Background()
@@ -528,6 +535,7 @@ func TestHandleWebhookDB(t *testing.T) {
 		WebhookSecret:  secret,
 		PriceProAnnual: "price_pro_yr",
 	}, store)
+	client.BaseURL = noStripe(t)
 	client.Now = func() time.Time { return now }
 
 	// 1. credits_topup webhook (and idempotent replay).
@@ -647,6 +655,7 @@ func TestHandleWebhookRejectsUnpaidAndMismatchedSessionsDB(t *testing.T) {
 	now := time.Now().UTC()
 	l := NewLedger(store, Options{StripeConfigured: true})
 	client := NewStripeClient(config.StripeConfig{SecretKey: "sk_test_ton106", WebhookSecret: secret}, store)
+	client.BaseURL = noStripe(t)
 	client.Now = func() time.Time { return now }
 
 	n := 0

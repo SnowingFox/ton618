@@ -80,6 +80,11 @@ func (l *Ledger) TopUp(ctx context.Context, workspaceID string, amountMicros int
 // starts with the new plan's full allowances (no Stripe, so nothing is charged or prorated).
 // Changing to the current plan does nothing.
 func (l *Ledger) ChangePlan(ctx context.Context, workspaceID, planID string, actor Actor) (AccountView, error) {
+	return l.changePlan(ctx, workspaceID, planID, actor, nil)
+}
+
+// changePlan is ChangePlan with the dates of the subscription that pays for it, if they are known.
+func (l *Ledger) changePlan(ctx context.Context, workspaceID, planID string, actor Actor, paid *stripePeriod) (AccountView, error) {
 	planID = strings.TrimSpace(planID)
 	newPlan, err := l.store.GetBillingPlan(ctx, planID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -94,7 +99,7 @@ func (l *Ledger) ChangePlan(ctx context.Context, workspaceID, planID string, act
 			return nil
 		}
 		from = p.ID
-		return l.applyPlan(ctx, tx, a, *p, newPlan, actor, fmt.Sprintf("Plan changed from %s to %s", p.Name, newPlan.Name), now)
+		return l.applyPlan(ctx, tx, a, *p, newPlan, actor, fmt.Sprintf("Plan changed from %s to %s", p.Name, newPlan.Name), now, paid)
 	})
 	if err != nil {
 		return AccountView{}, err
@@ -193,10 +198,14 @@ func (l *Ledger) ClearStripeSubscription(ctx context.Context, workspaceID, subsc
 	return nil
 }
 
-func (l *Ledger) applyPlan(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, oldPlan, newPlan db.BillingPlan, actor Actor, desc string, now time.Time) error {
+func (l *Ledger) applyPlan(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, oldPlan, newPlan db.BillingPlan, actor Actor, desc string, now time.Time, paid *stripePeriod) error {
 	a.PlanID = newPlan.ID
-	a.PeriodStart, a.PeriodEnd = now, addMonths(now, 1)
-	a.MachineMinutesUsed, a.ModelMicrosUsed = 0, 0
+	beginPeriods(a, now)
+	if paid != nil {
+		if start, end := paid.month(now); end.After(now) {
+			a.PeriodAnchor, a.PeriodStart, a.PeriodEnd = &paid.anchor, start, end
+		}
+	}
 	if _, _, err := tx.InsertLedger(ctx, db.BillingLedgerEntry{
 		EntryType:      EntryPlanChange,
 		UserID:         actor.ID,
@@ -247,7 +256,7 @@ func (l *Ledger) seedPlanLocked(ctx context.Context, tx *db.BillingTx, a *db.Bil
 	if err != nil {
 		return false, err
 	}
-	if err := l.applyPlan(ctx, tx, a, *p, newPlan, Actor{Kind: "system"}, "Default plan: "+newPlan.Name, now); err != nil {
+	if err := l.applyPlan(ctx, tx, a, *p, newPlan, Actor{Kind: "system"}, "Default plan: "+newPlan.Name, now, nil); err != nil {
 		return false, err
 	}
 	*p = newPlan
