@@ -57,10 +57,19 @@ type runEnv struct {
 
 func (e *runEnv) now() time.Time { return e.base.Add(time.Duration(e.elapsed.Load())) }
 
+// awayFromMonthEnd is now, or 12 hours earlier on the last day of a month (UTC): free minutes start again with the month, and
+// a run of some hours must not cross into it.
+func awayFromMonthEnd(now time.Time) time.Time {
+	if now.Add(12*time.Hour).Month() != now.Month() {
+		return now.Add(-12 * time.Hour)
+	}
+	return now
+}
+
 // newRunEnv is newEnv with a clock that the test moves, the public settings and another Billing.
 func newRunEnv(t *testing.T, bill func(*runEnv) sandbox.Billing) *runEnv {
 	t.Helper()
-	e := &runEnv{base: time.Now().UTC().Truncate(time.Microsecond), ended: make(chan sandbox.RunLimit, 1)}
+	e := &runEnv{base: awayFromMonthEnd(time.Now().UTC().Truncate(time.Microsecond)), ended: make(chan sandbox.RunLimit, 1)}
 	e.env = newEnv(t, func(c *sandbox.Config) {
 		c.IdleAfter, c.PausedRetention = 5*time.Minute, 7*24*time.Hour
 		c.TurnLeaseTTL, c.TurnLeaseHeartbeat = 3*time.Minute, 20*time.Millisecond
