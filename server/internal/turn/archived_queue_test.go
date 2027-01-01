@@ -21,7 +21,7 @@ func fromThread(th protocol.Thread) *protocol.MessageSource {
 
 func (e *cutEnv) setArchived(th protocol.Thread, archived bool) {
 	e.t.Helper()
-	if _, err := e.store.Pool().Exec(context.Background(), `UPDATE threads SET archived = $2, status = CASE WHEN $2 THEN 'archived' ELSE 'idle' END WHERE id = $1`, th.ID, archived); err != nil {
+	if _, err := e.store.Pool().Exec(context.Background(), `UPDATE threads SET archived = $2, status = CASE WHEN $2 THEN 'archived' ELSE 'idle' END, updated_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, th.ID, archived); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -248,4 +248,46 @@ func TestNoTurnStartsWithAMessageOfAnArchivedThread(t *testing.T) {
 	refused("settled")
 	e.setArchived(th, false)
 	refused("brought back")
+}
+
+// Whoever archives the thread settles it and hears the number: the sweeper of any server leaves them the time.
+func TestTheSweeperLeavesAFreshArchiveAlone(t *testing.T) {
+	e := newCutEnv(t)
+	c, ctx := e.server(), context.Background()
+	th, sender := e.thread(false), e.thread(false)
+	e.queue(th, "msg", fromThread(sender))
+	e.setArchived(th, true)
+	if _, err := e.store.Pool().Exec(ctx, `UPDATE threads SET updated_at = NOW() WHERE id = $1`, th.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.SweepQueues(ctx)
+	if n := c.SettleArchived(ctx, th.ID); n != 1 {
+		t.Errorf("whoever archived it hears of %d messages, want 1", n)
+	}
+	e.gaveBackOnce(sender, "msg")
+}
+
+// A chat with several waiting messages hears once that they were not read.
+func TestAChatIsAnsweredOnce(t *testing.T) {
+	e := newCutEnv(t)
+	c := e.server()
+	th := e.thread(false)
+	for _, m := range [][2]string{{"one", "om_1"}, {"one", "om_2"}, {"two", "om_3"}, {"one", "om_4"}} {
+		e.queue(th, m[1], &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: m[0], ExternalMessageID: m[1]})
+	}
+	told := make(chan []*protocol.MessageSource, 2)
+	c.SetOnMessagesDropped(func(_ protocol.Thread, sources []*protocol.MessageSource, failure bool, reason string) {
+		if !failure || reason != db.ReasonThreadArchived {
+			t.Errorf("failure %v, %q", failure, reason)
+		}
+		told <- sources
+	})
+	e.setArchived(th, true)
+	if n := c.SettleArchived(context.Background(), th.ID); n != 4 {
+		t.Errorf("%d messages, want 4", n)
+	}
+	got := <-told
+	if len(got) != 2 || got[0].ConversationID != "two" || got[1].ExternalMessageID != "om_4" || strings.Join(got[1].MergedMessageIDs, " ") != "om_1 om_2" {
+		t.Errorf("told %+v", got)
+	}
 }

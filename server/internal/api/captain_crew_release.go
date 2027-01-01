@@ -44,6 +44,10 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	undelivered := 0
+	if updated.Archived {
+		undelivered = s.settleArchived(r.Context(), updated.ID)
+	}
 	if s.realtimeHub != nil {
 		cp := updated
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
@@ -52,10 +56,6 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 			ThreadID:    updated.ID,
 			Thread:      &cp,
 		})
-	}
-	undelivered := 0
-	if updated.Archived {
-		undelivered = s.settleArchived(r.Context(), updated.ID)
 	}
 	writeUndelivered(w, undelivered)
 }

@@ -398,6 +398,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	undelivered := 0
+	if updated.Archived && !before.Archived {
+		undelivered = s.settleArchived(r.Context(), updated.ID)
+	}
 	if in.EditorUserIDs != nil {
 		if updated, err = s.db.SetThreadEditors(r.Context(), updated.ID, nextEditors); err != nil {
 			handleDBError(w, err, "thread not found")
@@ -417,10 +421,6 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
-	}
-	undelivered := 0
-	if updated.Archived && !before.Archived {
-		undelivered = s.settleArchived(r.Context(), updated.ID)
 	}
 	if in.Archived != nil && *in.Archived != before.Archived {
 		s.syncWorkstreamIssueFor(updated) // TON-342: archive/restore moves the tracking issue

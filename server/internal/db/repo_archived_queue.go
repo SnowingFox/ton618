@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -155,13 +156,16 @@ func giveBack(ctx context.Context, tx pgx.Tx, q protocol.QueuedMessage, archived
 	return nil
 }
 
-// ArchivedThreadsWithMessages lists archived threads where something still waits: archived by a server without
-// SettleArchivedQueue, by one that stopped in between, or written to since.
-func (d *DB) ArchivedThreadsWithMessages(ctx context.Context) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `SELECT t.id FROM threads t WHERE t.archived AND (
-			t.id IN (SELECT q.thread_id FROM thread_queued_messages q WHERE q.start_error = '')
-			OR t.id IN (SELECT n.thread_id FROM thread_notes n WHERE n.due_at IS NOT NULL AND n.source->>'kind' = 'thread' AND `+freeNote+`))
-		ORDER BY t.id LIMIT 50`)
+// ArchivedThreadsWithMessages lists threads that were archived longer than after ago and where something still waits: archived
+// by a server without SettleArchivedQueue, by one that stopped in between, or written to since. Until then, whoever archives
+// the thread settles it and hears how many messages there were.
+func (d *DB) ArchivedThreadsWithMessages(ctx context.Context, after time.Duration) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT t.id FROM (
+			SELECT q.thread_id FROM thread_queued_messages q WHERE q.start_error = ''
+			UNION SELECT n.thread_id FROM thread_notes n WHERE n.due_at IS NOT NULL AND n.source->>'kind' = 'thread' AND `+freeNote+`
+		) w JOIN threads t ON t.id = w.thread_id
+		WHERE t.archived AND t.updated_at < clock_timestamp() - make_interval(secs => $1) ORDER BY t.id LIMIT 50`, after.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list archived threads with messages: %w", err)
 	}

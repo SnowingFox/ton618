@@ -249,11 +249,13 @@ func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) 
 	if err != nil {
 		return 0, err
 	}
+	for _, th := range archived { // all of them before the first turn is stopped, which can take a while
+		undelivered += s.settleArchived(ctx, th.ID)
+	}
 	for _, th := range archived {
 		if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) {
 			_ = s.coordinator.CancelTurn(ctx, th.ID)
 		}
-		undelivered += s.settleArchived(ctx, th.ID)
 		s.broadcastThreadUpdated(th)
 	}
 	return undelivered, nil
